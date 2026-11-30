@@ -31,6 +31,8 @@ const REQUESTS = [
   // Necrophagic Vigor: a flat 360% at max stacks, and from the frame's health (Ash + Vitality) otherwise.
   { weapon: 'Coda Hema', enemy: 'Heavy Gunner', level: 150, pool: 14, simulate: false, kills: 1, limit: 1, base: { stackMode: 'max' as const } },
   { weapon: 'Coda Hema', enemy: 'Heavy Gunner', level: 150, pool: 14, simulate: false, kills: 1, limit: 1, base: { frame: 'Ash', frameMods: ['Vitality'] } },
+  // Impact-proc mods (#120): Magnetic per Impact proc onto shields.
+  { weapon: 'Hek', enemy: 'Corpus Tech', level: 150, pool: 14, simulate: true, kills: 1, limit: 1, fixed: ['Magnetic Welt'] },
 ];
 
 /** Starts a process and resolves once a stdout line matches. */

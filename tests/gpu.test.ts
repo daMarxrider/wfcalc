@@ -105,6 +105,10 @@ const mirrored: Array<[string, Record<string, unknown>]> = [
   ['Primary Debilitate', { weapon: 'Soma Prime', enemy: 'Bombard', base: { arcanes: ['Primary Debilitate'] } }],
   ['Archon Continuity (exalted)', { weapon: 'Dex Pixia', enemy: 'Heavy Gunner', base: { frameMods: ['Archon Continuity'] }, requireStatus: ['toxin'] }],
   ['Archon Vitality (exalted)', { weapon: 'Dex Pixia', enemy: 'Bombard', base: { frameMods: ['Archon Vitality'] }, requireStatus: ['heat'] }],
+  // Impact-proc mods (#120): doubled below 2.5 fire rate, overlap with Hunter Munitions, Magnetic on shields.
+  ['Internal Bleeding, Fulmin semi-auto', { weapon: 'Fulmin', enemy: 'Heavy Gunner', fixed: ['Internal Bleeding'], requireStatus: ['impact'] }],
+  ['Internal Bleeding + Hunter Munitions', { weapon: 'Soma Prime', enemy: 'Heavy Gunner', fixed: ['Internal Bleeding', 'Hunter Munitions'] }],
+  ['Magnetic Welt on shields', { weapon: 'Hek', enemy: 'Corpus Tech', fixed: ['Magnetic Welt'] }],
   ['Madurai Phoenix Talons', { weapon: 'Hek', enemy: 'Corpus Tech', base: { buffs: ['phoenix-talons'] } }],
   ['Focus Void Strike + Void Fuel', { weapon: 'Hek', enemy: 'Corpus Tech', base: { buffs: ['void-strike', 'void-fuel'] } }],
   ['Infinite Ammo on hit (Chamber Cascade)', { weapon: 'Magnus Prime', enemy: 'Heavy Gunner', base: { stackMode: 'max' } }],
@@ -116,7 +120,9 @@ for (const [name, extra] of mirrored) {
     const model = gpuModel(snapshot, request, 20);
     const top = cpuSearch(model, 20);
     const names = top.map(({ combo }) => combo.map((i: number) => model.candidates[i]));
-    const exact = new Map(scoreCombinations(snapshot, gpuPlan(snapshot, request), names, 20).top.map((build) => [build.mods.map((mod) => mod.name).sort().join(), build.score]));
+    const fixed = new Set((request.fixed ?? []).map(String));
+    const exact = new Map(scoreCombinations(snapshot, gpuPlan(snapshot, request), names, 20).top
+      .map((build) => [build.mods.map((mod) => mod.name).filter((name) => !fixed.has(name)).sort().join(), build.score]));
     top.forEach(({ score }, i) => {
       const ratio = score / exact.get([...names[i]].sort().join())!;
       assert.ok(ratio > 0.99 && ratio < 1.01, `proxy/exact ${ratio}: ${names[i].join(', ')}`);

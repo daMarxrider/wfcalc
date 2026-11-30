@@ -27,6 +27,8 @@ export const CHANNELS = [
   ...DAMAGE_TYPES.map((type) => `forcedCrit:${type}`),
   ...DAMAGE_TYPES.map((type) => `forced:${type}`),
   'vigilante', 'gladiator', 'baseDamageFlat',
+  // Internal Bleeding / Hemorrhage (Slash) and Magnetic Welt: raw chance per Impact proc (build.ts impactProcs).
+  'impactProc:slash', 'impactProc:magnetic',
 ];
 export const CH = Object.fromEntries(CHANNELS.map((name, index) => [name, index]));
 const NC = CHANNELS.length;
@@ -103,12 +105,25 @@ const DEBILITATE = [[T.viral, T.cold, T.toxin, 6], [T.corrosive, T.electricity, 
 /** Statuses Secondary Encumber picks from: every type up to Viral (dot.ts ENCUMBER_TYPES). */
 const ENCUMBER_COUNT = T.viral + 1;
 
+/** Types an Impact proc can add (CHANNELS impactProc:*). */
+const IMPACT_PROC_TYPES = ['slash', 'magnetic'];
+
 /**
- * Procs per second Encumber, Primed Debilitate and the Archon mods add on top of `rateOf` (dot.ts arcaneProcRates):
- * Encumber at most one random status per pull, Debilitate a base status on combined procs that
- * land on 10+ stacks.
+ * Chance per Impact proc of each IMPACT_PROC_TYPES entry (build.ts impactProcs): doubled below 2.5
+ * fire rate, minus the hits a forced proc of the same type already covers.
+ * shortcut: forced chances are summed per channel, not multiplied per source as build.ts does; same for one source.
  */
-function arcaneExtra(params, rateOf, chance, multishot, pulls, duration) {
+function impactChances(S, fireRate, pCrit) {
+  return IMPACT_PROC_TYPES.map((type) => Math.min(1, S[CH[`impactProc:${type}`]] * (fireRate < 2.5 ? 2 : 1))
+    * (1 - Math.min(1, S[CH[`forced:${type}`]])) * (1 - Math.min(1, S[CH[`forcedCrit:${type}`]] * pCrit)));
+}
+
+/**
+ * Procs per second Encumber, Primed Debilitate, the Archon mods and Impact-proc mods add on top of
+ * `rateOf` (dot.ts arcaneProcRates): Encumber at most one random status per pull, Debilitate a base
+ * status on combined procs that land on 10+ stacks, `impact` the impactChances.
+ */
+function arcaneExtra(params, rateOf, chance, multishot, pulls, duration, impact = [0, 0]) {
   const extra = new Array(16).fill(0);
   const encumber = Math.min(1, params[P.encumber]);
   if (encumber > 0 && chance > 0) {
@@ -127,6 +142,8 @@ function arcaneExtra(params, rateOf, chance, multishot, pulls, duration) {
   // Archon Continuity / Vitality on an exalted weapon's frame (dot.ts arcaneProcRates).
   if (params[P.continuity] > 0) extra[T.corrosive] += rateOf(T.toxin) + extra[T.toxin];
   if (params[P.vitality] > 0) extra[T.heat] += rateOf(T.heat) + extra[T.heat];
+  const impactRate = rateOf(T.impact) + extra[T.impact];
+  IMPACT_PROC_TYPES.forEach((type, i) => { extra[T[type]] += impact[i] * impactRate; });
   return extra;
 }
 
@@ -345,6 +362,8 @@ function scoreState(params, A, B, order, plain, killSpacing) {
   const pulls = magazine / cycle;
   const duration = 1 + Math.max(-0.9, S[CH.statusDuration]);
   const forcedOf = (t, pCrit) => S[CH['forcedCrit:impact'] + t] * pCrit + S[CH['forced:impact'] + t];
+  // build.ts gates the overlap on the body-shot crit chance.
+  const impact = impactChances(S, fireRate, Math.min(1, Math.max(0, critBase)));
   // Without the status build-up (simulate off) only the player's own stacks count.
   const steady = params[P.steady] > 0;
   const seed = (baseTotal + S[CH.baseDamageFlat]) * db * finalFactor;
@@ -385,7 +404,7 @@ function scoreState(params, A, B, order, plain, killSpacing) {
     const rateAt = (t, chance, pCrit) => multishot * pulls * (chance * (damage[t] / total) + forcedOf(t, pCrit));
     const pCrit0 = Math.min(1, crit0);
     // Encumber and Debilitate procs, at the crit and status before the build-up (damage.ts withSteadyCrit).
-    const extra0 = arcaneExtra(params, (t) => rateAt(t, status, pCrit0), status, multishot, pulls, duration);
+    const extra0 = arcaneExtra(params, (t) => rateAt(t, status, pCrit0), status, multishot, pulls, duration, impact);
     const puncture = stacks(rateAt(T.puncture, status, pCrit0) + extra0[T.puncture], 10 * duration, 5);
     // Secondary Cryogenic: Cold stacks per Puncture proc.
     const coldRate = rateAt(T.cold, status, pCrit0) + extra0[T.cold] + params[P.cryogenic] * (rateAt(T.puncture, status, pCrit0) + extra0[T.puncture]);
@@ -405,7 +424,7 @@ function scoreState(params, A, B, order, plain, killSpacing) {
     const pCrit = Math.min(1, crit);
     const critOnCrit = pCrit > 0 ? (averageCrit - (1 - pCrit)) / pCrit : 1 + perTier;
     // With the build-up's crit and status (damage.ts steadyStatusDebuffs, computeDot).
-    const extra = arcaneExtra(params, (t) => rateAt(t, chance, pCrit), chance, multishot, pulls, duration);
+    const extra = arcaneExtra(params, (t) => rateAt(t, chance, pCrit), chance, multishot, pulls, duration, impact);
     const rate = (t) => rateAt(t, chance, pCrit) + extra[t];
     const viral = viralMultiplier(Math.max(params[P.viralFloor], stacks(rate(T.viral), 6 * duration, 10)));
     // Magnetic amplifies damage to shields and Overguard like Viral does health (damage.ts hitOnce).
@@ -836,6 +855,12 @@ fn scoreState(order: array<u32, 4>, len: u32, plain: bool, killSpacing: f32) -> 
   kHead = params[${P.head}u] > 0.0;
   kZoneMul = max(0.0, 1.0 + S[${CH.bodyshotMultiplier}u]);
   kCrit0 = max(0.0, critBase);
+  // Impact-proc mods (JS impactChances, body-shot crit for the overlap).
+  let pBody = min(1.0, max(0.0, critBase));
+  let impactDouble = select(1.0, 2.0, kFireRate < 2.5);
+  kImpact = vec2<f32>(
+    min(1.0, S[${CH['impactProc:slash']}u] * impactDouble) * (1.0 - min(1.0, S[${CH['forced:impact'] + T.slash}u])) * (1.0 - min(1.0, S[${CH['forcedCrit:impact'] + T.slash}u] * pBody)),
+    min(1.0, S[${CH['impactProc:magnetic']}u] * impactDouble) * (1.0 - min(1.0, S[${CH['forced:impact'] + T.magnetic}u])) * (1.0 - min(1.0, S[${CH['forcedCrit:impact'] + T.magnetic}u] * pBody)));
   if (kHead) {
     var wp = params[${P.weakPointOverride}u];
     if (wp == 0.0) { wp = params[${P.weakPointBase}u]; }
@@ -978,6 +1003,7 @@ var<private> kCrit0: f32;
 var<private> kCritMods: f32;
 var<private> kMultishot: f32;
 var<private> kFireRate: f32;
+var<private> kImpact: vec2<f32>;
 var<private> kFireTime: f32;
 var<private> kCycle: f32;
 var<private> kPulls: f32;
@@ -1043,6 +1069,10 @@ fn arcaneExtra(chance: f32, pCrit: f32) {
   // Archon Continuity / Vitality (JS arcaneExtra).
   if (params[${P.continuity}u] > 0.0) { extraProc[${T.corrosive}u] += rateAt(${T.toxin}u, chance, pCrit) + extraProc[${T.toxin}u]; }
   if (params[${P.vitality}u] > 0.0) { extraProc[${T.heat}u] += rateAt(${T.heat}u, chance, pCrit) + extraProc[${T.heat}u]; }
+  // Impact-proc mods (JS arcaneExtra).
+  let impactRate = rateAt(${T.impact}u, chance, pCrit) + extraProc[${T.impact}u];
+  extraProc[${T.slash}u] += kImpact.x * impactRate;
+  extraProc[${T.magnetic}u] += kImpact.y * impactRate;
 }
 fn rateAt(t: u32, chance: f32, pCrit: f32) -> f32 {
   return kMultishot * kPulls * (chance * (dmg[t] / kTotal) + S[${CH['forcedCrit:impact']}u + t] * pCrit + S[${CH['forced:impact']}u + t]);
