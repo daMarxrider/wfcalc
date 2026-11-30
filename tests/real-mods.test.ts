@@ -440,3 +440,14 @@ test('snapshot: Cannonade mods lock the fire rate and need a semi-auto trigger',
   assert.deepEqual(cardOf('Semi-Rifle Cannonade'), ['baseDamage +2.4', 'punchThrough +1.5 flat', 'fireRateLock +1', 'requiresSemiTrigger +1']);
 });
 
+
+// #112: an "On Critical Hit" arcane never triggers on a build that cannot crit, even in max stack mode.
+test('Arcane Fury on Dark Split-Sword (0% crit): no damage in max mode, listed as never crits', () => {
+  const fury = resolve({ weapon: 'Dark Split-Sword', mods: [], warframeArcanes: ['Arcane Fury'], stackMode: 'max' });
+  assert.equal(fury.bonusTotals.baseDamage ?? 0, 0);
+  assert.deepEqual(fury.inactiveConditions, ['Arcane Fury: +180% Melee Damage to Melee Weapons for 18s (this build never crits)']);
+});
+
+test('Arcane Fury on Skana (crits): +180% damage in max mode', () => {
+  assert.equal(resolve({ weapon: 'Skana', mods: [], warframeArcanes: ['Arcane Fury'], stackMode: 'max' }).bonusTotals.baseDamage, 1.8);
+});

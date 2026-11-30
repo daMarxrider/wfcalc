@@ -572,14 +572,23 @@ function resolveGated(snapshot: Snapshot, build: Build): ResolvedBuild {
     ? (first.statusChance > 0 && (first.damage.perProjectile[type as DamageType] ?? 0) > 0) || first.forcedProcs.some((proc) => proc.type === type)
       || (arcaneExtraProcs(first)[type as DamageType] ?? 0) > 0
     : ownStatusTypes(first) > 0);
-  const idle = first.conditionalSources.filter((source) => source.stacks > 0 && build.sourceStacks?.[source.name] === undefined
-    && source.conditions.some((condition) => {
-      const match = /^on_(?:(\w+)_)?status_effect$/.exec(condition);
-      return match !== null && !procs(match[1]);
-    }));
-  if (!idle.length) return first;
-  const sourceStacks = { ...(build.sourceStacks ?? {}), ...Object.fromEntries(idle.map((source) => [source.name, 0])) };
-  return resolveCounted(snapshot, { ...build, sourceStacks });
+  // Why a source can never trigger on this build, or null when it can (#112).
+  const never = (condition: string): string | null => {
+    if (condition === 'on_critical_hit') return hitProfile(first, null).critChance > 0 ? null : 'this build never crits';
+    const match = /^on_(?:(\w+)_)?status_effect$/.exec(condition);
+    return match !== null && !procs(match[1]) ? `this build never procs ${match[1] ?? 'a status'}` : null;
+  };
+  const idle = new Map(first.conditionalSources.filter((source) => source.stacks > 0 && build.sourceStacks?.[source.name] === undefined)
+    .map((source) => [source.name, source.conditions.map(never).find(Boolean)] as const)
+    .filter((entry): entry is readonly [string, string] => Boolean(entry[1])));
+  if (!idle.size) return first;
+  const sourceStacks = { ...(build.sourceStacks ?? {}), ...Object.fromEntries([...idle.keys()].map((name) => [name, 0])) };
+  const gated = resolveCounted(snapshot, { ...build, sourceStacks });
+  const inactiveConditions = gated.inactiveConditions.map((line) => {
+    const reason = idle.get(line.slice(0, line.indexOf(': ')));
+    return reason ? `${line} (${reason})` : line;
+  });
+  return { ...gated, inactiveConditions };
 }
 
 function resolveCounted(snapshot: Snapshot, build: Build): ResolvedBuild {
