@@ -29,28 +29,39 @@ const hostArg = args.indexOf('--host');
 const PORT = portArg >= 0 ? Number(args[portArg + 1]) : 7777;
 const HOST = hostArg >= 0 ? args[hostArg + 1] : '127.0.0.1';
 
-/** Mod artwork the snapshot lacks, from WFCD's export when we have it (data/raw is not in git). */
-try {
-  const raw = JSON.parse(readFileSync(new URL('../data/raw/wfcd-Mods.json', import.meta.url).pathname, 'utf8')) as any[];
-  for (const mod of raw) {
-    if (typeof mod?.name === 'string' && typeof mod?.imageName === 'string' && !art.mod.has(mod.name)) art.mod.set(mod.name, mod.imageName);
+/** The entries of a WFCD export file as plain objects; none when the file is absent (data/raw is not in git). */
+function exportEntries(file: string): Record<string, unknown>[] {
+  let raw: unknown;
+  try {
+    raw = JSON.parse(readFileSync(new URL(`../data/raw/wfcd-${file}.json`, import.meta.url).pathname, 'utf8'));
+  } catch {
+    /* the export may be absent; the UI just shows no art */
+    return [];
   }
-} catch {
-  /* the export may be absent; the UI just shows no art */
+  return Array.isArray(raw) ? raw.filter((entry): entry is Record<string, unknown> => entry !== null && typeof entry === 'object') : [];
+}
+
+const text = (entry: Record<string, unknown>, key: string): string | undefined => (typeof entry[key] === 'string' ? entry[key] : undefined);
+
+/** Mod artwork the snapshot lacks, from WFCD's export when we have it. */
+for (const mod of exportEntries('Mods')) {
+  const name = text(mod, 'name');
+  const imageName = text(mod, 'imageName');
+  if (name !== undefined && imageName !== undefined && !art.mod.has(name)) art.mod.set(name, imageName);
 }
 
 /** Weapon artwork and melee stance polarity, from the same export. */
 for (const file of ['Primary', 'Secondary', 'Melee', 'Arch-Gun', 'Arch-Melee', 'SentinelWeapons']) {
-  try {
-    const raw = JSON.parse(readFileSync(new URL(`../data/raw/wfcd-${file}.json`, import.meta.url).pathname, 'utf8')) as any[];
-    for (const weapon of raw) {
-      if (typeof weapon?.name !== 'string') continue;
-      if (typeof weapon.imageName === 'string') art.weapon.set(weapon.name, weapon.imageName);
-      if (typeof weapon.stancePolarity === 'string') art.stance.set(weapon.name, weapon.stancePolarity);
-    }
-  } catch {
-    /* export missing; the UI degrades to no art */
-  }
+  for (const weapon of exportEntries(file)) addWeaponArt(weapon);
+}
+
+function addWeaponArt(weapon: Record<string, unknown>): void {
+  const name = text(weapon, 'name');
+  if (name === undefined) return;
+  const imageName = text(weapon, 'imageName');
+  const stancePolarity = text(weapon, 'stancePolarity');
+  if (imageName !== undefined) art.weapon.set(name, imageName);
+  if (stancePolarity !== undefined) art.stance.set(name, stancePolarity);
 }
 
 const MIME: Record<string, string> = {
@@ -70,7 +81,7 @@ function json(res: ServerResponse, status: number, body: unknown): void {
 
 const MAX_BODY = 1_000_000;
 
-async function readBody(req: IncomingMessage): Promise<any> {
+async function readBody(req: IncomingMessage): Promise<object> {
   const chunks: Buffer[] = [];
   let size = 0;
   for await (const chunk of req) {
@@ -100,116 +111,128 @@ function foreignOrigin(req: IncomingMessage): boolean {
   }
 }
 
-const server = createServer(async (req, res) => {
-  const url = new URL(req.url ?? '/', `http://${req.headers.host ?? 'localhost'}`);
+/** An /api/ request: answered as JSON, or streamed as NDJSON lines. False when no route takes it. */
+async function serveApi(req: IncomingMessage, res: ServerResponse, url: URL): Promise<boolean> {
+  if (foreignOrigin(req)) { json(res, 403, { error: 'cross-origin request refused', code: 'bad_origin' }); return true; }
+  // A dropped connection (the Find tab's stop button) stops the search behind it.
+  const stopped = new AbortController();
+  res.on('close', () => { if (!res.writableFinished) stopped.abort(new Error('stopped by the client')); });
+  const ndjson = (): void => { if (!res.headersSent) res.writeHead(200, { 'content-type': 'application/x-ndjson; charset=utf-8', 'cache-control': 'no-store' }); };
+  const answer = await handleApi(req.method ?? 'GET', url, await readBody(req), {
+    signal: stopped.signal,
+    progress: (line) => { ndjson(); res.write(`${JSON.stringify(line)}\n`); },
+  });
+  if (!answer) return false;
+  if (!answer.status) return true;
+  if (!answer.stream) { json(res, answer.status, answer.body); return true; }
+  ndjson();
+  res.write(`${JSON.stringify(answer.body)}\n`);
+  res.end();
+  return true;
+}
+
+/** Where an image is cached and fetched from on first use. */
+interface ImageSource { root: string; upstream: (file: string) => string; userAgent: string; missing: string }
+
+/** Wiki card art: the full in-game card (frame, name and stat baked in). */
+const CARD_SOURCE: ImageSource = {
+  root: CARD_ROOT,
+  upstream: (file) => `${CARD_UPSTREAM}/${encodeURIComponent(file)}?width=220`,
+  userAgent: 'wfcalc/0.1 (personal damage calculator)',
+  missing: 'no card',
+};
+const IMG_SOURCE: ImageSource = { root: IMG_ROOT, upstream: (file) => `${IMG_UPSTREAM}/${file}`, userAgent: 'wfcalc/0.1', missing: 'no image' };
+
+/** An image from the cache, fetched and cached on first request (which keeps the tool offline afterwards). */
+async function serveImage(res: ServerResponse, file: string, source: ImageSource): Promise<void> {
+  await mkdir(source.root, { recursive: true });
+  const cached = join(source.root, file);
+  let bytes: Buffer;
   try {
-    if (url.pathname.startsWith('/api/')) {
-      if (foreignOrigin(req)) { json(res, 403, { error: 'cross-origin request refused', code: 'bad_origin' }); return; }
-      // A dropped connection (the Find tab's stop button) stops the search behind it.
-      const stopped = new AbortController();
-      res.on('close', () => { if (!res.writableFinished) stopped.abort(new Error('stopped by the client')); });
-      const ndjson = (): void => { if (!res.headersSent) res.writeHead(200, { 'content-type': 'application/x-ndjson; charset=utf-8', 'cache-control': 'no-store' }); };
-      const answer = await handleApi(req.method ?? 'GET', url, await readBody(req), {
-        signal: stopped.signal,
-        progress: (line) => { ndjson(); res.write(`${JSON.stringify(line)}\n`); },
-      });
-      if (answer) {
-        if (!answer.status) return;
-        if (!answer.stream) { json(res, answer.status, answer.body); return; }
-        ndjson();
-        res.write(`${JSON.stringify(answer.body)}\n`);
-        return res.end();
-      }
-    }
-
-    // Full mod cards from the wiki: frame, name and stat baked in. Cached on first use,
-    // which keeps the tool offline after the first look at a mod.
-    if (url.pathname.startsWith('/card/')) {
-      // Wiki file names can hold parentheses and apostrophes ("IncarnonReloadSpeed(xWhite).png");
-      // still no slashes, so the name cannot leave the cache folder.
-      let file = '';
-      try { file = decodeURIComponent(url.pathname.slice(6)); } catch { /* malformed escape: rejected below */ }
-      if (!/^[A-Za-z0-9._'()-]+\.(png|jpe?g|webp)$/i.test(file) || file.startsWith('.')) {
-        json(res, 400, { error: 'bad card name' }); return;
-      }
-      await mkdir(CARD_ROOT, { recursive: true });
-      const cached = join(CARD_ROOT, file);
-      let bytes: Buffer;
-      try {
-        bytes = await readFile(cached);
-      } catch {
-        const upstream = await fetch(`${CARD_UPSTREAM}/${encodeURIComponent(file)}?width=220`, {
-          headers: { 'user-agent': 'wfcalc/0.1 (personal damage calculator)' },
-        });
-        if (!upstream.ok) {
-          res.writeHead(404, { 'content-type': 'text/plain' });
-          return res.end('no card');
-        }
-        bytes = Buffer.from(await upstream.arrayBuffer());
-        await writeFile(cached, bytes);
-      }
-      res.writeHead(200, {
-        'content-type': file.toLowerCase().endsWith('.png') ? 'image/png' : 'image/jpeg',
-        'cache-control': 'public, max-age=2592000',
-      });
-      return res.end(bytes);
-    }
-
-    // Mod artwork: cached on first request, then served from disk.
-    if (url.pathname.startsWith('/img/')) {
-      const file = url.pathname.slice(5);
-      if (!/^[A-Za-z0-9._-]+\.(png|jpe?g|webp)$/i.test(file)) {
-        json(res, 400, { error: 'bad image name' }); return;
-      }
-      await mkdir(IMG_ROOT, { recursive: true });
-      const cached = join(IMG_ROOT, file);
-      let bytes: Buffer;
-      try {
-        bytes = await readFile(cached);
-      } catch {
-        const upstream = await fetch(`${IMG_UPSTREAM}/${file}`, { headers: { 'user-agent': 'wfcalc/0.1' } });
-        if (!upstream.ok) {
-          res.writeHead(404, { 'content-type': 'text/plain' });
-          return res.end('no image');
-        }
-        bytes = Buffer.from(await upstream.arrayBuffer());
-        await writeFile(cached, bytes);
-      }
-      res.writeHead(200, {
-        'content-type': file.toLowerCase().endsWith('.png') ? 'image/png' : 'image/jpeg',
-        'cache-control': 'public, max-age=2592000',
-      });
-      return res.end(bytes);
-    }
-
-    // Static files.
-    const relative = url.pathname === '/' ? 'index.html' : url.pathname.slice(1);
-    const path = join(WEB_ROOT, normalize(relative).replace(/^(\.\.[/\\])+/, ''));
-    const file = await readFile(path);
-    res.writeHead(200, { 'content-type': MIME[extname(path)] ?? 'application/octet-stream' });
-    return res.end(file);
-  } catch (error) {
-    const code = (error as NodeJS.ErrnoException).code;
-    if (code === 'ENOENT' || code === 'EISDIR') {
+    bytes = await readFile(cached);
+  } catch {
+    const upstream = await fetch(source.upstream(file), { headers: { 'user-agent': source.userAgent } });
+    if (!upstream.ok) {
       res.writeHead(404, { 'content-type': 'text/plain' });
-      return res.end('not found');
+      res.end(source.missing);
+      return;
     }
-    // Bad input from any route (a level of "abc") is the caller's mistake, not a server fault.
-    if (error instanceof InputError) { json(res, 400, { error: error.message, code: error.code }); return; }
-    console.error(error);
-    json(res, 500, { error: 'internal error' }); return;
+    bytes = Buffer.from(await upstream.arrayBuffer());
+    await writeFile(cached, bytes);
   }
+  res.writeHead(200, {
+    'content-type': file.toLowerCase().endsWith('.png') ? 'image/png' : 'image/jpeg',
+    'cache-control': 'public, max-age=2592000',
+  });
+  res.end(bytes);
+}
+
+/**
+ * Wiki file names can hold parentheses and apostrophes ("IncarnonReloadSpeed(xWhite).png");
+ * still no slashes, so the name cannot leave the cache folder.
+ */
+function cardName(pathname: string): string | null {
+  let file = '';
+  try { file = decodeURIComponent(pathname.slice(6)); } catch { /* malformed escape: rejected below */ }
+  return /^[\w.'()-]+\.(png|jpe?g|webp)$/i.test(file) && !file.startsWith('.') ? file : null;
+}
+
+async function serveStatic(res: ServerResponse, url: URL): Promise<void> {
+  const relative = url.pathname === '/' ? 'index.html' : url.pathname.slice(1);
+  const path = join(WEB_ROOT, normalize(relative).replace(/^(\.\.[/\\])+/, ''));
+  const file = await readFile(path);
+  res.writeHead(200, { 'content-type': MIME[extname(path)] ?? 'application/octet-stream' });
+  res.end(file);
+}
+
+async function route(req: IncomingMessage, res: ServerResponse, url: URL): Promise<void> {
+  if (url.pathname.startsWith('/api/') && await serveApi(req, res, url)) return;
+  // Full mod cards from the wiki, cached on first use.
+  if (url.pathname.startsWith('/card/')) {
+    const file = cardName(url.pathname);
+    if (file === null) json(res, 400, { error: 'bad card name' });
+    else await serveImage(res, file, CARD_SOURCE);
+    return;
+  }
+  // Mod artwork: cached on first request, then served from disk.
+  if (url.pathname.startsWith('/img/')) {
+    const file = url.pathname.slice(5);
+    if (!/^[\w.-]+\.(png|jpe?g|webp)$/i.test(file)) json(res, 400, { error: 'bad image name' });
+    else await serveImage(res, file, IMG_SOURCE);
+    return;
+  }
+  await serveStatic(res, url);
+}
+
+function serveError(res: ServerResponse, error: unknown): void {
+  const code = (error as NodeJS.ErrnoException).code;
+  if (code === 'ENOENT' || code === 'EISDIR') {
+    res.writeHead(404, { 'content-type': 'text/plain' });
+    res.end('not found');
+    return;
+  }
+  // Bad input from any route (a level of "abc") is the caller's mistake, not a server fault.
+  if (error instanceof InputError) { json(res, 400, { error: error.message, code: error.code }); return; }
+  console.error(error);
+  json(res, 500, { error: 'internal error' });
+}
+
+const server = createServer((req, res) => {
+  const url = new URL(req.url ?? '/', `http://${req.headers.host ?? 'localhost'}`);
+  route(req, res, url).catch((error: unknown) => { serveError(res, error); });
 });
+
+/** Every reachable address, so opening the UI from the phone is copy-paste. */
+function printAddresses(): void {
+  for (const [name, addrs] of Object.entries(networkInterfaces())) {
+    for (const address of addrs ?? []) {
+      if (address.family === 'IPv4' && !address.internal) console.log(`  also on http://${address.address}:${String(PORT)}  (${name})`);
+    }
+  }
+}
 
 server.listen(PORT, HOST, () => {
   console.log(`wfcalc web UI: http://${HOST === '0.0.0.0' ? '127.0.0.1' : HOST}:${String(PORT)}`);
-  if (HOST === '0.0.0.0') {
-    // Print every reachable address, so opening the UI from the phone is copy-paste.
-    for (const [name, addrs] of Object.entries(networkInterfaces())) {
-      for (const address of addrs ?? []) {
-        if (address.family === 'IPv4' && !address.internal) console.log(`  also on http://${address.address}:${String(PORT)}  (${name})`);
-      }
-    }
-  }
+  if (HOST === '0.0.0.0') printAddresses();
   console.log(`data: ${String(Object.keys(snapshot.weapons).length)} weapons, ${String(Object.keys(snapshot.mods).length)} mods, ${String(Object.keys(snapshot.enemies).length)} enemies`);
 });
