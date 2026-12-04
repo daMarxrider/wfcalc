@@ -246,6 +246,26 @@ export function procRates(
   });
 }
 
+/**
+ * Hits that landed at least one Impact proc, per Impact proc landed (1 at 100% status or less with
+ * no forced Impact proc). Wiki (Internal Bleeding): "Proccing impact more than once in a single
+ * instance of damage will not allow this mod to proc more than once, nor will it increase the
+ * chance of the mod proccing". Above 100% a hit rolls floor(chance) procs and one more at the
+ * remainder, each drawing its type by damage share (wiki: Status Effect). `forced` are the chances
+ * of the weapon's guaranteed Impact procs: the first shares the hit with the status roll, and what
+ * exceeds one a hit is a second damage instance with a roll of its own (Kuva Chakkhurr's explosion).
+ * shortcut: the forced chances are summed, as the GPU pre-filter's channels are; exact for one source.
+ */
+export function impactHitRatio(statusChance: number, share: number, forced: number[] = []): number {
+  const chance = Math.max(0, statusChance);
+  const whole = Math.floor(chance);
+  const forcedProcs = forced.reduce((sum, each) => sum + Math.max(0, each), 0);
+  const sameHit = Math.min(1, forcedProcs);
+  const none = (1 - sameHit) * Math.pow(1 - share, whole) * (1 - (chance - whole) * share);
+  const procs = chance * share + forcedProcs;
+  return procs > 0 ? Math.min(1, (1 - none + forcedProcs - sameHit) / procs) : 1;
+}
+
 /** Statuses Secondary Encumber picks from, uniformly and independent of the weapon (wiki). */
 export const ENCUMBER_TYPES: DamageType[] = ['impact', 'puncture', 'slash', 'heat', 'cold', 'electricity', 'toxin', 'blast', 'corrosive', 'magnetic', 'viral', 'gas', 'radiation'];
 
@@ -257,10 +277,11 @@ export const ENCUMBER_TYPES: DamageType[] = ['impact', 'puncture', 'slash', 'hea
  *   - Secondary Cryogenic: every Puncture proc puts `cryogenicStacks` Cold stacks on the target.
  *   - Archon Continuity / Vitality (exalted weapons): a Corrosive proc per Toxin proc, a second
  *     Heat proc per Heat proc, arcane ones included (wiki: Secondary Encumber's Toxin counts).
- *   - Internal Bleeding / Hemorrhage / Magnetic Welt: a Slash (Magnetic) proc per Impact proc at `impactProcs`.
+ *   - Internal Bleeding / Hemorrhage / Magnetic Welt: a Slash (Magnetic) proc at `impactProcs` per hit
+ *     that landed an Impact proc, one roll however many Impact procs the hit landed (`impactHitRatio`).
  */
 export function arcaneProcRates(
-  build: Pick<ResolvedBuild, 'statusChance' | 'multishot' | 'statusDurationBonus' | 'debilitateChance' | 'encumberChance' | 'cryogenicStacks' | 'archonContinuity' | 'archonVitality'> & Partial<Pick<ResolvedBuild, 'impactProcs'>>,
+  build: Pick<ResolvedBuild, 'statusChance' | 'multishot' | 'statusDurationBonus' | 'debilitateChance' | 'encumberChance' | 'cryogenicStacks' | 'archonContinuity' | 'archonVitality'> & Partial<Pick<ResolvedBuild, 'impactProcs' | 'damage' | 'forcedProcs' | 'critChance'>>,
   pullsPerSecond: number,
   rateOf: (type: DamageType) => number,
 ): Partial<Record<DamageType, number>> {
@@ -277,9 +298,14 @@ export function arcaneProcRates(
   // shortcut: Continuity's Corrosive does not feed Debilitate back; second-order, add it if asked.
   if (build.archonContinuity) extra.corrosive = (extra.corrosive ?? 0) + rateOf('toxin') + (extra.toxin ?? 0);
   if (build.archonVitality) extra.heat = (extra.heat ?? 0) + rateOf('heat') + (extra.heat ?? 0);
-  // Internal Bleeding / Hemorrhage / Magnetic Welt: a proc per Impact proc at its chance, Encumber's and Debilitate's Impact included.
+  // Internal Bleeding / Hemorrhage / Magnetic Welt: one roll per hit with an Impact proc, at its chance.
   // build.ts already leaves out the hits where Hunter Munitions-style forced procs land the same type.
-  const impact = rateOf('impact') + (extra.impact ?? 0);
+  // shortcut: Encumber's and Debilitate's Impact procs each count as a hit of their own; a crit-only
+  // forced Impact proc lands at the body-shot crit chance.
+  const bodyCrit = Math.min(1, Math.max(0, build.critChance ?? 0));
+  const impactShare = build.damage ? (build.damage.perProjectile.impact ?? 0) / (build.damage.projectileTotal || 1) : 0;
+  const forcedImpact = (build.forcedProcs ?? []).filter((proc) => proc.type === 'impact').map((proc) => proc.chance * (proc.requiresCrit ? bodyCrit : 1));
+  const impact = rateOf('impact') * impactHitRatio(build.statusChance, impactShare, forcedImpact) + (extra.impact ?? 0);
   for (const [type, chance] of Object.entries(build.impactProcs ?? {}) as Array<[DamageType, number]>) extra[type] = (extra[type] ?? 0) + chance * impact;
   return extra;
 }

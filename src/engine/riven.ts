@@ -141,9 +141,10 @@ export const findRivenAttribute = (id: string): RivenAttribute | undefined =>
 
 /** Which column of the wiki table a weapon uses. */
 export function rivenClass(weapon: WeaponData): string {
+  // Shotguns are primaries in the data (category 'primary', type 'Shotgun') with their own column:
+  // Multishot 119.7% against the rifle's 90%, Critical Chance 90% against 150%.
+  if (weapon.type === 'Shotgun' && weapon.category === 'primary') return 'shotgun';
   switch (weapon.category) {
-    case 'shotgun':
-      return 'shotgun';
     case 'primary':
       return 'rifle'; // rifles, bows, snipers and launchers all share the rifle table
     case 'secondary':

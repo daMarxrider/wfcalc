@@ -119,11 +119,26 @@ function impactChances(S, fireRate, pCrit) {
 }
 
 /**
+ * Hits with an Impact proc per Impact proc (dot.ts impactHitRatio): one roll per hit, not one per
+ * proc. `share` is Impact's share of the damage, `procs` the Impact procs a second, forced ones
+ * included, from `pellets` a second; forced Impact procs beyond one a hit are a second damage instance.
+ */
+function impactHitRatio(chance, share, procs, pellets) {
+  if (procs <= 0 || pellets <= 0) return 1;
+  const perPellet = procs / pellets;
+  const whole = Math.floor(chance);
+  const forced = Math.max(0, perPellet - chance * share);
+  const sameHit = Math.min(1, forced);
+  const none = (1 - sameHit) * Math.pow(1 - share, whole) * (1 - (chance - whole) * share);
+  return Math.min(1, (1 - none + forced - sameHit) / perPellet);
+}
+
+/**
  * Procs per second Encumber, Primed Debilitate, the Archon mods and Impact-proc mods add on top of
  * `rateOf` (dot.ts arcaneProcRates): Encumber at most one random status per pull, Debilitate a base
  * status on combined procs that land on 10+ stacks, `impact` the impactChances.
  */
-function arcaneExtra(params, rateOf, chance, multishot, pulls, duration, impact = [0, 0]) {
+function arcaneExtra(params, rateOf, chance, multishot, pulls, duration, impact = [0, 0], impactShare = 0) {
   const extra = new Array(16).fill(0);
   const encumber = Math.min(1, params[P.encumber]);
   if (encumber > 0 && chance > 0) {
@@ -142,7 +157,7 @@ function arcaneExtra(params, rateOf, chance, multishot, pulls, duration, impact 
   // Archon Continuity / Vitality on an exalted weapon's frame (dot.ts arcaneProcRates).
   if (params[P.continuity] > 0) extra[T.corrosive] += rateOf(T.toxin) + extra[T.toxin];
   if (params[P.vitality] > 0) extra[T.heat] += rateOf(T.heat) + extra[T.heat];
-  const impactRate = rateOf(T.impact) + extra[T.impact];
+  const impactRate = rateOf(T.impact) * impactHitRatio(Math.max(0, chance), impactShare, rateOf(T.impact), multishot * pulls) + extra[T.impact];
   IMPACT_PROC_TYPES.forEach((type, i) => { extra[T[type]] += impact[i] * impactRate; });
   return extra;
 }
@@ -319,7 +334,9 @@ function scoreState(params, A, B, order, plain, killSpacing) {
   const types = params[P.fixedStatusTypes] >= 0 ? params[P.fixedStatusTypes] : Math.max(1, own + params[P.extraStatusTypes]);
   const S = A.map((a, c) => a + B[c] * (types - 1));
 
+  // Floor as in build.ts: a damage bonus of -100% or worse deals no damage, so the build scores nothing.
   const db = 1 + S[CH.baseDamage];
+  if (db <= 0) return 0;
   const overloadShare = S[CH.overloadAdd] / db;
   const finalFactor = (1 - overloadShare) * (1 + S[CH.damageMultiplier]) + overloadShare;
   const direct = (1 + S[CH.directDamage]) * finalFactor;
@@ -339,8 +356,9 @@ function scoreState(params, A, B, order, plain, killSpacing) {
   const pieces = (table, count) => params[table + Math.min(7, Math.max(0, Math.round(count)))];
   const critBase = params[P.critChance] * (1 + S[CH.critChance]) + S[CH.critChanceFlat] + pieces(P.gladiator, S[CH.gladiator]) * params[P.comboFactor];
   const critMods = params[P.critMultiplier] * (1 + S[CH.critDamage]) + S[CH.critDamageFlat];
-  const multishot = params[P.multishot] * (1 + S[CH.multishot]);
-  const fireRate = S[CH.fireRateLock] > 0 ? params[P.fireRate] : params[P.fireRate] * (1 + S[CH.fireRate] - (plain ? params[P.timedFireRate] : 0));
+  // Floors as in build.ts: multishot not below 1 (a held beam: 0), fire rate not below 0.05.
+  const multishot = Math.max(params[P.beamStart] > 0 ? 0 : Math.min(1, params[P.multishot]), params[P.multishot] * (1 + S[CH.multishot]));
+  const fireRate = S[CH.fireRateLock] > 0 ? params[P.fireRate] : Math.max(0.05, params[P.fireRate] * (1 + S[CH.fireRate] - (plain ? params[P.timedFireRate] : 0)));
   // Shell-by-shell reloads load the real capacity, not the Ammo Efficiency stretched magazine.
   const shells = Math.max(1, Math.round(params[P.shellMagazine] * (1 + S[CH.magazine])));
   const reload = params[P.reloadFixed] + (params[P.reloadTime] + params[P.reloadPerShell] * shells) / (1 + S[CH.reloadSpeed]);
@@ -348,7 +366,7 @@ function scoreState(params, A, B, order, plain, killSpacing) {
   // Spool-up (traits.ts) restarts with every magazine: a pause of its own, like the reload.
   const pause = reload + params[P.spoolSum] / Math.max(0.01, fireRate);
   const magazine = shells / Math.max(1e-6, ammoCostOf(params, plain, shells, fireRate, pause, multishot, killSpacing));
-  const status = params[P.statusChance] * (1 + S[CH.statusChance]) + S[CH.statusChanceFlat];
+  const status = Math.max(0, params[P.statusChance] * (1 + S[CH.statusChance]) + S[CH.statusChanceFlat]);
   const tier = pieces(P.vigilante, S[CH.vigilante]);
   const head = params[P.head] > 0;
   const location = head
@@ -404,7 +422,7 @@ function scoreState(params, A, B, order, plain, killSpacing) {
     const rateAt = (t, chance, pCrit) => multishot * pulls * (chance * (damage[t] / total) + forcedOf(t, pCrit));
     const pCrit0 = Math.min(1, crit0);
     // Encumber and Debilitate procs, at the crit and status before the build-up (damage.ts withSteadyCrit).
-    const extra0 = arcaneExtra(params, (t) => rateAt(t, status, pCrit0), status, multishot, pulls, duration, impact);
+    const extra0 = arcaneExtra(params, (t) => rateAt(t, status, pCrit0), status, multishot, pulls, duration, impact, damage[T.impact] / total);
     const puncture = stacks(rateAt(T.puncture, status, pCrit0) + extra0[T.puncture], 10 * duration, 5);
     // Secondary Cryogenic: Cold stacks per Puncture proc.
     const coldRate = rateAt(T.cold, status, pCrit0) + extra0[T.cold] + params[P.cryogenic] * (rateAt(T.puncture, status, pCrit0) + extra0[T.puncture]);
@@ -413,18 +431,19 @@ function scoreState(params, A, B, order, plain, killSpacing) {
     const cold = stacks(coldRate, 6 * duration, boss ? 4 : Infinity);
     const tau = stacks(rateAt(T.tau, status, pCrit0), 8 * duration, 10);
     const crit = crit0 + 0.05 * puncture;
-    const critDamage = Math.max(1, critMods + coldBonus(cold, coldRate, duration, !boss));
+    // Not below zero (build.ts): under 1x a crit deals less than a plain hit; the crits no less than nothing (hit.ts critAverages).
+    const critDamage = Math.max(0, critMods + coldBonus(cold, coldRate, duration, !boss));
     const chance = status * (1 + Math.min(1, 0.1 * tau));
     const perTier = head && params[P.critHeadshot] > 0 ? 2 * critDamage - 1 : critDamage - 1;
-    const averageCrit = 1 + (crit + Math.min(1, crit) * tier) * perTier;
+    const averageCrit = Math.max(1 - Math.min(1, crit), 1 + (crit + Math.min(1, crit) * tier) * perTier);
     // On Overguard only Cold lands: at most 4 stacks, no freeze, no Puncture (damage.ts withSteadyCrit).
-    const guardCritDamage = Math.max(1, critMods + coldBonus(stacks(coldRate, 6 * duration, 4), coldRate, duration, false));
+    const guardCritDamage = Math.max(0, critMods + coldBonus(stacks(coldRate, 6 * duration, 4), coldRate, duration, false));
     const guardPerTier = head && params[P.critHeadshot] > 0 ? 2 * guardCritDamage - 1 : guardCritDamage - 1;
-    const guardCrit = 1 + (crit0 + Math.min(1, crit0) * tier) * guardPerTier;
+    const guardCrit = Math.max(1 - Math.min(1, crit0), 1 + (crit0 + Math.min(1, crit0) * tier) * guardPerTier);
     const pCrit = Math.min(1, crit);
     const critOnCrit = pCrit > 0 ? (averageCrit - (1 - pCrit)) / pCrit : 1 + perTier;
     // With the build-up's crit and status (damage.ts steadyStatusDebuffs, computeDot).
-    const extra = arcaneExtra(params, (t) => rateAt(t, chance, pCrit), chance, multishot, pulls, duration, impact);
+    const extra = arcaneExtra(params, (t) => rateAt(t, chance, pCrit), chance, multishot, pulls, duration, impact, damage[T.impact] / total);
     const rate = (t) => rateAt(t, chance, pCrit) + extra[t];
     const viral = viralMultiplier(Math.max(params[P.viralFloor], stacks(rate(T.viral), 6 * duration, 10)));
     // Magnetic amplifies damage to shields and Overguard like Viral does health (damage.ts hitOnce).
@@ -820,7 +839,9 @@ fn scoreState(order: array<u32, 4>, len: u32, plain: bool, killSpacing: f32) -> 
     var types = max(1.0, own + params[${P.extraStatusTypes}u]);
     if (params[${P.fixedStatusTypes}u] >= 0.0) { types = params[${P.fixedStatusTypes}u]; }
     for (var c = 0u; c < NC; c++) { S[c] = A[c] + B[c] * (types - 1.0); }
+    // Floor as in build.ts: a damage bonus of -100% or worse deals no damage (the JS mirror).
     db = 1.0 + S[${CH.baseDamage}u];
+    if (!(db > 0.0)) { return 0.0; }
   }
   let overloadShare = S[${CH.overloadAdd}u] / db;
   let finalFactor = (1.0 - overloadShare) * (1.0 + S[${CH.damageMultiplier}u]) + overloadShare;
@@ -840,17 +861,19 @@ fn scoreState(order: array<u32, 4>, len: u32, plain: bool, killSpacing: f32) -> 
 
   let critBase = params[${P.critChance}u] * (1.0 + S[${CH.critChance}u]) + S[${CH.critChanceFlat}u] + pieces(${P.gladiator}u, S[${CH.gladiator}u]) * params[${P.comboFactor}u];
   kCritMods = params[${P.critMultiplier}u] * (1.0 + S[${CH.critDamage}u]) + S[${CH.critDamageFlat}u];
-  kMultishot = params[${P.multishot}u] * (1.0 + S[${CH.multishot}u]);
+  var multishotFloor = min(1.0, params[${P.multishot}u]);
+  if (params[${P.beamStart}u] > 0.0) { multishotFloor = 0.0; }
+  kMultishot = max(multishotFloor, params[${P.multishot}u] * (1.0 + S[${CH.multishot}u]));
   var timedFireRate = 0.0;
   if (plain) { timedFireRate = params[${P.timedFireRate}u]; }
-  kFireRate = params[${P.fireRate}u] * (1.0 + S[${CH.fireRate}u] - timedFireRate);
+  kFireRate = max(0.05, params[${P.fireRate}u] * (1.0 + S[${CH.fireRate}u] - timedFireRate));
   if (S[${CH.fireRateLock}u] > 0.0) { kFireRate = params[${P.fireRate}u]; }
   let shells = max(1.0, round(params[${P.shellMagazine}u] * (1.0 + S[${CH.magazine}u])));
   let reload = params[${P.reloadFixed}u] + (params[${P.reloadTime}u] + params[${P.reloadPerShell}u] * shells) / (1.0 + S[${CH.reloadSpeed}u]);
   // Spool-up restarts with every magazine (JS pause).
   let pause = reload + params[${P.spoolSum}u] / max(0.01, kFireRate);
   let magazine = shells / max(1e-6, ammoCost(plain, shells, kFireRate, pause, kMultishot, killSpacing));
-  kStatus = params[${P.statusChance}u] * (1.0 + S[${CH.statusChance}u]) + S[${CH.statusChanceFlat}u];
+  kStatus = max(0.0, params[${P.statusChance}u] * (1.0 + S[${CH.statusChance}u]) + S[${CH.statusChanceFlat}u]);
   kTier = pieces(${P.vigilante}u, S[${CH.vigilante}u]);
   kHead = params[${P.head}u] > 0.0;
   kZoneMul = max(0.0, 1.0 + S[${CH.bodyshotMultiplier}u]);
@@ -1070,7 +1093,16 @@ fn arcaneExtra(chance: f32, pCrit: f32) {
   if (params[${P.continuity}u] > 0.0) { extraProc[${T.corrosive}u] += rateAt(${T.toxin}u, chance, pCrit) + extraProc[${T.toxin}u]; }
   if (params[${P.vitality}u] > 0.0) { extraProc[${T.heat}u] += rateAt(${T.heat}u, chance, pCrit) + extraProc[${T.heat}u]; }
   // Impact-proc mods (JS arcaneExtra).
-  let impactRate = rateAt(${T.impact}u, chance, pCrit) + extraProc[${T.impact}u];
+  // One roll per hit with an Impact proc, not one per proc (the JS impactHitRatio).
+  let impactShare = dmg[${T.impact}u] / kTotal;
+  let procChance = max(0.0, chance);
+  let forcedImpact = max(0.0, S[${CH['forcedCrit:impact'] + T.impact}u] * pCrit + S[${CH['forced:impact'] + T.impact}u]);
+  let perPellet = procChance * impactShare + forcedImpact;
+  let sameHit = min(1.0, forcedImpact);
+  let none = (1.0 - sameHit) * pow(1.0 - impactShare, floor(procChance)) * (1.0 - fract(procChance) * impactShare);
+  var hitRatio = 1.0;
+  if (perPellet > 0.0) { hitRatio = min(1.0, (1.0 - none + forcedImpact - sameHit) / perPellet); }
+  let impactRate = rateAt(${T.impact}u, chance, pCrit) * hitRatio + extraProc[${T.impact}u];
   extraProc[${T.slash}u] += kImpact.x * impactRate;
   extraProc[${T.magnetic}u] += kImpact.y * impactRate;
 }
@@ -1106,15 +1138,16 @@ fn layerDps(at: f32, firing: f32, inf: bool, beam: f32) -> vec4<f32> {
   let boss = params[${P.boss}u] > 0.0;
   let cold = stacksAt(coldRate, 6.0 * d, select(1e30, 4.0, boss), at, inf);
   let crit = kCrit0 + 0.05 * puncture;
-  let critDamage = max(1.0, kCritMods + coldCrit(cold, coldRate, d, !boss));
+  // Not below zero, the crits no less than nothing (JS layerDps).
+  let critDamage = max(0.0, kCritMods + coldCrit(cold, coldRate, d, !boss));
   // On Overguard only Cold lands: at most 4 stacks, no freeze, no Puncture (JS layerDps).
-  let guardCritDamage = max(1.0, kCritMods + coldCrit(stacksAt(coldRate, 6.0 * d, 4.0, at, inf), coldRate, d, false));
+  let guardCritDamage = max(0.0, kCritMods + coldCrit(stacksAt(coldRate, 6.0 * d, 4.0, at, inf), coldRate, d, false));
   var guardPerTier = guardCritDamage - 1.0;
   if (kHead && params[${P.critHeadshot}u] > 0.0) { guardPerTier = 2.0 * guardCritDamage - 1.0; }
-  let guardCrit = 1.0 + (kCrit0 + min(1.0, kCrit0) * kTier) * guardPerTier;
+  let guardCrit = max(1.0 - min(1.0, kCrit0), 1.0 + (kCrit0 + min(1.0, kCrit0) * kTier) * guardPerTier);
   var perTier = critDamage - 1.0;
   if (kHead && params[${P.critHeadshot}u] > 0.0) { perTier = 2.0 * critDamage - 1.0; }
-  let averageCrit = 1.0 + (crit + min(1.0, crit) * kTier) * perTier;
+  let averageCrit = max(1.0 - min(1.0, crit), 1.0 + (crit + min(1.0, crit) * kTier) * perTier);
   var critOnCrit = 1.0 + perTier;
   if (pCrit > 0.0) { critOnCrit = (averageCrit - (1.0 - pCrit)) / pCrit; }
   let viral = viralMul(max(params[${P.viralFloor}u], stacksAt(rateAt(${T.viral}u, chance, pCrit) + extraProc[${T.viral}u], 6.0 * d, 10.0, at, inf)));

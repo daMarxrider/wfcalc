@@ -49,7 +49,8 @@ export function hitProfile(build: ResolvedBuild, faction: string | null | undefi
     ? ((build.weakPointOverride || weakPointBase(faction)) + 1.5 * build.weakPointDamageBonus) * (1 + build.headshotMultiplierBonus) * (build.headshotFactor ?? 1)
     : Math.max(0, 1 + build.bodyshotMultiplierBonus);
   const critChance = Math.max(0, build.critChance + (head ? build.weakPointCritChance : 0));
-  const critDamage = Math.max(1, build.critMultiplier);
+  // Not below zero (build.ts): under 1x a crit deals less than a plain hit, and at 0 or less nothing.
+  const critDamage = Math.max(0, build.critMultiplier);
   // Expected crit tier equals the crit chance at any value, so the average is linear in it.
   const critHeadshot = head && !NO_CRIT_HEADSHOT.has(String(faction ?? '').toLowerCase());
   const { averageCrit, critOnCrit } = critAverages(build, critChance, critDamage, critHeadshot);
@@ -61,7 +62,9 @@ export function critAverages(build: ResolvedBuild, critChance: number, critDamag
   const perTier = critHeadshot ? 2 * critDamage - 1 : critDamage - 1;
   const p = Math.min(1, critChance);
   // Vigilante: a hit that crits gains one more tier at `critTierBonus` odds.
-  const crits = 1 + (critChance + p * build.critTierBonus) * perTier;
+  // Under 1x the tiers pull the average down; the hits that crit deal no less than nothing.
+  // shortcut: above 100% crit chance the tiers are averaged before that floor, not floored one by one.
+  const crits = Math.max(1 - p, 1 + (critChance + p * build.critTierBonus) * perTier);
   const critOnCrit = p > 0 ? (crits - (1 - p)) / p : 1 + perTier;
   // Cull the Weak: "Non-critical hits deal +240%" lifts only the share that does not crit.
   return { averageCrit: crits + (1 - p) * build.nonCritBonus, critOnCrit };

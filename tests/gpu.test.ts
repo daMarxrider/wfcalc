@@ -108,7 +108,16 @@ const mirrored: Array<[string, Record<string, unknown>]> = [
   // Impact-proc mods (#120): doubled below 2.5 fire rate, overlap with Hunter Munitions, Magnetic on shields.
   ['Internal Bleeding, Fulmin semi-auto', { weapon: 'Fulmin', enemy: 'Heavy Gunner', fixed: ['Internal Bleeding'], requireStatus: ['impact'] }],
   ['Internal Bleeding + Hunter Munitions', { weapon: 'Soma Prime', enemy: 'Heavy Gunner', fixed: ['Internal Bleeding', 'Hunter Munitions'] }],
+  // One roll per hit: Daikyu's guaranteed Impact proc plus the ones its status chance adds.
+  ['Internal Bleeding, guaranteed Impact proc', { weapon: 'Daikyu', enemy: 'Heavy Gunner', fixed: ['Internal Bleeding'] }],
+  ['Internal Bleeding, a guaranteed Impact proc on the hit and on its explosion', { weapon: 'Kuva Chakkhurr', enemy: 'Heavy Gunner', fixed: ['Internal Bleeding'] }],
   ['Magnetic Welt on shields', { weapon: 'Hek', enemy: 'Corpus Tech', fixed: ['Magnetic Welt'] }],
+  // A riven's negative stat at its worst (wiki: Riven Mods), down to the floors of build.ts.
+  ['riven with -Critical Chance', { weapon: 'Soma Prime', enemy: 'Heavy Gunner', base: { riven: { stats: ['multishot', 'toxin'], malus: 'crit-chance', roll: 1.1 } } }],
+  ['riven with -Multishot on a shotgun', { weapon: 'Hek', enemy: 'Heavy Gunner', base: { riven: { stats: ['crit-chance', 'toxin'], malus: 'multishot', roll: 1.1 } } }],
+  ['riven with -Damage on a pistol', { weapon: 'Lex Prime', enemy: 'Heavy Gunner', base: { riven: { stats: ['multishot', 'crit-chance'], malus: 'damage', roll: 1.1 } } }],
+  ['riven with -Critical Damage', { weapon: 'Soma Prime', enemy: 'Heavy Gunner', base: { riven: { stats: ['multishot', 'toxin'], malus: 'crit-damage', roll: 1.1 } } }],
+  ['riven with -Multishot on a held beam', { weapon: 'Glaxion Vandal', enemy: 'Heavy Gunner', base: { riven: { stats: ['crit-chance', 'toxin'], malus: 'multishot', roll: 1.1 } } }],
   ['Madurai Phoenix Talons', { weapon: 'Hek', enemy: 'Corpus Tech', base: { buffs: ['phoenix-talons'] } }],
   ['Focus Void Strike + Void Fuel', { weapon: 'Hek', enemy: 'Corpus Tech', base: { buffs: ['void-strike', 'void-fuel'] } }],
   ['Infinite Ammo on hit (Chamber Cascade)', { weapon: 'Magnus Prime', enemy: 'Heavy Gunner', base: { stackMode: 'max' } }],
@@ -129,6 +138,21 @@ for (const [name, extra] of mirrored) {
     });
   });
 }
+
+void test('GPU pre-filter scores nothing where the exact ranking deals no damage: -Damage riven without a damage mod', () => {
+  // A pistol riven's worst negative Damage is -217.4% (wiki: Riven Mods): below -100% the hit deals nothing.
+  const request = { weapon: 'Lex Prime', enemy: 'Heavy Gunner', level: 150, pool: 40, limit: 1, workers: 1, simulate: false,
+    base: { riven: { stats: ['multishot', 'crit-chance'], malus: 'damage', roll: 1.1 } } };
+  const model = gpuModel(snapshot, request, 5);
+  const mods = ['Barrel Diffusion', 'Lethal Torrent'];
+  const combo = mods.map((name) => model.candidates.indexOf(name)).sort((a, b) => a - b);
+  assert.ok(!combo.includes(-1), 'both mods are candidates');
+  assert.equal(scoreCombinations(snapshot, gpuPlan(snapshot, request), [mods], 1).top[0]?.score ?? 0, 0);
+  assert.equal(proxyScore(model, combo), 0);
+  // With Hornet Strike (+220%) the bonus is positive again and both score.
+  const withDamage = [...combo, model.candidates.indexOf('Hornet Strike')].sort((a, b) => a - b);
+  assert.ok(proxyScore(model, withDamage) > 0);
+});
 
 test('the GPU model carries the fixed build\'s timed ammo buffs', () => {
   const pistoleer = gpuModel(snapshot, { weapon: 'Lex Prime', enemy: 'Heavy Gunner', base: { hit: 'head', stackMode: 'max', warframeArcanes: ['Arcane Pistoleer'] } }, 10);
