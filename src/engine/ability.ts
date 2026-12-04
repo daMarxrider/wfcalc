@@ -265,7 +265,7 @@ export function abilityCast(snapshot: Snapshot, abilityName: string, options: Ab
       const seed = proc.seed !== undefined
         ? proc.seed * (strength / 100) * seconds
         : scaledDamage * (proc.seedFraction ?? 1);
-      const dot = statusProcDamage(snapshot, proc.type, seed, scaled, { armorBase: armor?.amount }, viralStacks);
+      const dot = statusProcDamage(snapshot, { type: proc.type, seed }, scaled, { armorBase: armor?.amount, viralStacks });
       return {
         type: proc.type,
         stacks: proc.stacks,

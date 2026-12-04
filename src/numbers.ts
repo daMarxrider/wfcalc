@@ -3,3 +3,6 @@
  * the guards on user input and divisions need.
  */
 export const isPositive = (value: number): boolean => value > 0;
+
+/** True when `value` is above `limit`; false for NaN, like isPositive. */
+export const exceeds = (value: number, limit: number): boolean => value > limit;

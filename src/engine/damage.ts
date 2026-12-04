@@ -543,7 +543,7 @@ function hitOnce(snapshot: Snapshot, build: ResolvedBuild, scaled: ScaledEnemy, 
 
   // Sequential kill, as rates rather than shots so status damage counts:
   // shields first (shield-capable direct damage + DoT), then health (direct + DoT).
-  const dot = computeDot(snapshot, build, scaled, debuffs, factionMultiplier);
+  const dot = computeDot(snapshot, build, { scaled, context: debuffs, factionMultiplier });
   // A short fight only sees the ticks that land before the kill.
   if (options.steadyStatus && options.at !== undefined && options.at !== Infinity) {
     const durationScale = 1 + Math.max(-0.9, build.statusDurationBonus ?? 0);
