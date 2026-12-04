@@ -221,7 +221,9 @@ export function initDropsTab() {
   for (const input of document.querySelectorAll('input[name="baro-group"]')) input.onchange = renderBaro;
   byId('baro-q').oninput = debounce(renderBaro, 120);
   byId('baro-sort').onchange = renderBaro;
-  // ?tab=drops&item=Serration or &source=Axi%20A1%20Relic opens that lookup.
+  // ?tab=drops&item=Serration or &source=Axi%20A1%20Relic opens that lookup; &baro=Primed%20Continuity that item's record.
   const query = new URLSearchParams(location.search);
+  openItem = query.get('baro') ?? '';
+  byId('baro-q').value = openItem;
   for (const kind of ['item', 'source']) if (query.get(kind)) void showDrops(query.get(kind), kind);
 }
