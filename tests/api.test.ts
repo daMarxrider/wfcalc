@@ -371,3 +371,70 @@ void test('POST /api/riven-picker/gpu-model: the model without the riven specs t
   assert.ok(index.length > 0);
   assert.equal(index.length % 4, 0);
 });
+
+// ------------------------------------------------------------- drop tables and Baro Ki'Teer
+
+void test('GET /api/drops: where the tables come from and how much they hold', async () => {
+  const { status, body } = await get('/api/drops');
+  assert.equal(status, 200);
+  assert.equal(text(body, 'source'), 'https://www.warframe.com/droptables');
+  assert.ok(num(body, 'lines') > 30_000 && num(body, 'items') > 2000 && num(body, 'sources') > 2000);
+  assert.ok(text(body, 'updated').length > 0);
+});
+
+void test('GET /api/drops/search: items and sources by name; an empty query finds nothing', async () => {
+  const found = list((await get('/api/drops/search?q=hydron')).body);
+  assert.deepEqual(found, [{ name: 'Sedna/Hydron (Defense)', kind: 'source' }]);
+  assert.deepEqual((await get('/api/drops/search')).body, []);
+});
+
+void test('GET /api/drops/item: every place it drops, best chance first, with the chance per kill or roll', async () => {
+  const { status, body } = await get('/api/drops/item?name=serration');
+  assert.equal(status, 200);
+  const drops = list(body, 'drops');
+  assert.equal(num(body, 'total'), drops.length);
+  assert.ok(drops.length > 0 && drops.length < 300);
+  const chances = drops.map((drop) => num(drop, 'effectiveChance'));
+  assert.deepEqual(chances, [...chances].sort((a, b) => b - a));
+  assert.ok(column(drops, 'sectionLabel').includes('Mission'));
+});
+
+void test('GET /api/drops/item: a long list is cut to 300 lines and says how many there are', async () => {
+  const { body } = await get('/api/drops/item?name=Forma%20Blueprint');
+  assert.ok(num(body, 'total') > 300, `Forma Blueprint drops in ${String(num(body, 'total'))} places`);
+  assert.equal(list(body, 'drops').length, 300);
+});
+
+void test('GET /api/drops/source: what a mission drops; a relic lists its refinements', async () => {
+  const mission = await get('/api/drops/source?name=Sedna/Hydron%20(Defense)');
+  assert.equal(mission.status, 200);
+  assert.ok(column(list(mission.body, 'drops'), 'detail').includes('Rotation A'));
+  assert.deepEqual([...new Set(column(list((await get('/api/drops/source?name=Axi%20A1%20Relic')).body, 'drops'), 'detail'))], ['Intact', 'Exceptional', 'Flawless', 'Radiant']);
+});
+
+void test('GET /api/drops/item and /source: an unknown name is a 404 with a code', async () => {
+  for (const path of ['/api/drops/item?name=Nope', '/api/drops/source?name=Nope', '/api/drops/item']) {
+    const { status, body } = await get(path);
+    assert.deepEqual([status, at(body, 'code')], [404, 'unknown_drop'], path);
+  }
+});
+
+void test('GET /api/baro: the history since his first visit, and a forecast with the most likely item first', async () => {
+  const { status, body } = await get('/api/baro');
+  assert.equal(status, 200);
+  assert.equal(text(body, 'firstVisit'), '2014-12-12');
+  assert.ok(text(body, 'nextVisit') > text(body, 'lastVisit'));
+  const forecast = list(body, 'forecast');
+  const chances = forecast.map((entry) => num(entry, 'chance'));
+  assert.deepEqual(chances, [...chances].sort((a, b) => b - a));
+  const continuity = named(list(body, 'history'), 'Primed Continuity');
+  assert.equal(text(continuity, 'firstOffered'), '2014-12-12');
+  assert.ok(named(forecast, 'Primed Continuity'), 'still sold, so it is in the forecast');
+});
+
+void test('GET /api/baro/backtest: 60 replayed visits, the forecast ahead of ranking by frequency', async () => {
+  const { status, body } = await get('/api/baro/backtest');
+  assert.equal(status, 200);
+  assert.equal(num(body, 'visits'), 60);
+  assert.ok(num(body, 'hitRate') > num(body, 'frequencyHitRate'));
+});
