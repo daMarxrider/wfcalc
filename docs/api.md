@@ -363,6 +363,21 @@ Time is counted in visits (every two weeks, weekly during some events).
   share of the forecast's top picks that were in the visit (about 0.22), `frequencyHitRate` the same
   for ranking by plain frequency (about 0.10), `calibration` the predicted chance against what happened.
 
+## `GET /api/recipe?weapon=Soma%20Prime`
+
+What the weapon costs to build in the Foundry, from DE's Public Export (`data/recipes.json`,
+fetched by `npm run drops`). `recipe` is `null` for a weapon that is not built there (bought,
+awarded, a Kuva or Tenet weapon).
+
+```json
+{ "weapon": "Soma Prime",
+  "recipe": { "credits": 15000, "seconds": 43200, "rushPlatinum": 50, "makes": 1,
+    "ingredients": [{ "name": "Soma Prime Barrel", "count": 1,
+                      "source": { "kind": "drop", "source": "Lith M2 Relic", "detail": "Intact", "sectionLabel": "Relic", "chance": 25.33, "places": 12 } }] } }
+```
+
+`source` is what `/api/drops/best` gives for the ingredient: its best drop, Baro, or `null`.
+
 ## `GET /api/primes`
 
 Prime release history and forecast, from the wiki's Warframe, weapon and version modules

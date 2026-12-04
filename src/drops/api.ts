@@ -8,11 +8,13 @@
 import { readFileSync } from 'node:fs';
 import { baroBacktest, baroForecast, baroHistory, nextVisitDate, type BaroBacktest, type BaroData } from './baro.ts';
 import { primeBacktest, primeForecast, primeHistory, primePace, standalonePrimes, type PrimeData } from './primes.ts';
+import { recipeOf, type RecipeData } from './recipes.ts';
 import { DROP_SECTIONS, dropsAt, dropsOf, effectiveChance, searchDrops, unpackDrop, type Drop, type DropData } from './droptables.ts';
 
 const DROPS_PATH = new URL('../../data/drops.json', import.meta.url).pathname;
 const BARO_PATH = new URL('../../data/baro.json', import.meta.url).pathname;
 const PRIMES_PATH = new URL('../../data/primes.json', import.meta.url).pathname;
+const RECIPES_PATH = new URL('../../data/recipes.json', import.meta.url).pathname;
 /** Lines sent for one item or source; "Endo" alone has several hundred. */
 const MAX_LINES = 300;
 
@@ -20,6 +22,7 @@ let drops: DropData | null = null;
 let baro: BaroData | null = null;
 let backtest: BaroBacktest | null = null;
 let primes: PrimeData | null = null;
+let recipes: RecipeData | null = null;
 
 function dropData(): DropData {
   drops ??= JSON.parse(readFileSync(DROPS_PATH, 'utf8')) as DropData;
@@ -112,6 +115,15 @@ export function itemSource(name: string): ItemSource | null {
   return { kind: 'drop', source: best.source, detail: best.detail, sectionLabel: DROP_SECTIONS[best.section], chance: effectiveChance(best), places };
 }
 
+/** A weapon's Foundry recipe, each ingredient with where to get it. `recipe` is null for a weapon that is not built. */
+function recipeReply(query: URLSearchParams): DropsReply {
+  recipes ??= JSON.parse(readFileSync(RECIPES_PATH, 'utf8')) as RecipeData;
+  const weapon = query.get('weapon') ?? '';
+  const recipe = recipeOf(recipes, weapon);
+  const ingredients = recipe?.ingredients.map((ingredient) => ({ ...ingredient, source: itemSource(ingredient.name) }));
+  return { status: 200, body: { weapon, recipe: recipe ? { ...recipe, ingredients } : null } };
+}
+
 type Route = (query: URLSearchParams) => DropsReply;
 
 const ROUTES: Record<string, Route> = {
@@ -126,6 +138,7 @@ const ROUTES: Record<string, Route> = {
   '/api/baro': baroReply,
   '/api/baro/backtest': () => ({ status: 200, body: backtestOnce() }),
   '/api/primes': primesReply,
+  '/api/recipe': recipeReply,
 };
 
 /** Answers a Drops tab request; null when `url` is not one of its endpoints. */

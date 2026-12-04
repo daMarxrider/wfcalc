@@ -7,7 +7,7 @@
  */
 
 import { gpuAdapter, adapterName, gpuSearch, gpuRivenSearch } from './gpu-search.js';
-import { initDropsTab, showDropsTab } from './drops.js';
+import { initDropsTab, showDropsTab, showRecipe } from './drops.js';
 import { showPrimesTab } from './primes.js';
 
 /** Artwork: the server caches it under img/ and card/; the GitHub Pages build ships the same folders (tools/build-pages.ts). */
@@ -1588,9 +1588,11 @@ function renderWeaponMeta(result) {
     const empty = document.getElementById('weapon-desc');
     if (empty) { empty.textContent = ''; empty.hidden = true; }
     $('mode-field').hidden = true;
+    void showRecipe('');
     return;
   }
   const weapon = result.weapon;
+  void showRecipe(weapon.name);
   // `type` is usually the first mod class, so don't print it twice.
   const classes = weapon.modClasses.filter((name) => name !== weapon.type);
   const meta = weaponData.get(state.weapon);

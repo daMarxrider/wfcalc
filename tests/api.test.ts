@@ -469,3 +469,14 @@ void test('GET /api/drops/best: the best drop of an item, Baro for what only he 
   assert.equal(await best('Archon Vitality'), null);
   assert.equal(await best(''), null);
 });
+
+void test('GET /api/recipe: a weapon\'s Foundry recipe with where each ingredient comes from; null for a weapon that is not built', async () => {
+  const { status, body } = await get('/api/recipe?weapon=Soma%20Prime');
+  assert.equal(status, 200);
+  assert.equal(num(body, 'recipe', 'credits'), 15_000);
+  const ingredients = list(body, 'recipe', 'ingredients');
+  assert.deepEqual(column(ingredients, 'name'), ['Soma Prime Barrel', 'Soma Prime Receiver', 'Soma Prime Stock', 'Orokin Cell']);
+  assert.equal(at(named(ingredients, 'Soma Prime Barrel'), 'source', 'sectionLabel'), 'Relic');
+  assert.equal(at((await get('/api/recipe?weapon=Kuva%20Bramma')).body, 'recipe'), null);
+  assert.equal(at((await get('/api/recipe')).body, 'recipe'), null);
+});

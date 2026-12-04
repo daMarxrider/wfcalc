@@ -108,6 +108,11 @@
     <datalist id="weapon-list"></datalist>
     <div id="weapon-meta" class="meta"></div>
     <p id="weapon-desc" class="weapon-desc"></p>
+    <details id="weapon-recipe" class="recipe" hidden>
+      <summary>Build it <span class="badge" id="recipe-sum"></span></summary>
+      <table class="breakdown recipe-table"><tbody id="recipe-rows"></tbody></table>
+      <template id="recipe-row"><tr><td class="num count"></td><td class="what"></td><td class="from"></td></tr></template>
+    </details>
     <div id="weapon-summary" class="summary"></div>
       </div>
     </div>
