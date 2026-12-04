@@ -72,7 +72,8 @@ function partScorer(snapshot: Snapshot, request: PartSearchRequest, objective: P
   // search() assumes a 12x melee combo unless told otherwise; the scores here have to match.
   const base = request.kind === 'zaw' && request.base?.comboHits === undefined ? { ...(request.base ?? {}), comboHits: 220 } : (request.base ?? {});
   return (parts, build = {}, mode = base.mode) => makeScorer(
-    snapshot, parts.join(' / '), { ...base, mode, arcanes: build.arcanes ?? base.arcanes }, scaled, objective, request.attenuation, request.simulate ? 'steady' : 'plain', [], request.kills ?? DEFAULT_KILLS,
+    snapshot, parts.join(' / '), { ...base, mode, arcanes: build.arcanes ?? base.arcanes },
+    { scaled, objective, attenuation: request.attenuation, mode: request.simulate ? 'steady' : 'plain', kills: request.kills ?? DEFAULT_KILLS },
   )((build.mods ?? []).map(({ name, rank }) => ({ name, rank })), null);
 }
 

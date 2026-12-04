@@ -36,9 +36,13 @@ import { rivenAsMod } from './riven.ts';
 import { byExactName, loadSnapshot, modsForWeapon } from '../data.ts';
 import { BASE_ELEMENTS, DAMAGE_TYPES, ELEMENT_COMBINATIONS, type BaseElement, type DamageType, type ModData, type Snapshot, type WeaponData } from '../types.ts';
 import { lookup } from '../lookup.ts';
+import { byCodeUnit } from '../sort.ts';
+import { isPositive } from '../numbers.ts';
 
 /** The eight standard mod slots. */
 const STANDARD_SLOTS = 8;
+
+export type Objective = 'ttk' | 'dps' | 'kpm' | 'group';
 
 export interface BruteForceRequest {
   weapon: string;
@@ -50,7 +54,7 @@ export interface BruteForceRequest {
   overguard?: number;
   attenuation?: string | AttenuationProfile | null;
   /** `ttk` minimises time to kill the target; `dps` maximises damage per second against it. */
-  objective?: 'ttk' | 'dps' | 'kpm' | 'group';
+  objective?: Objective;
   /** Kills in the run the time to kill is averaged over (default 10, see HitOptions.kills). */
   kills?: number;
   /** Mod capacity: 30, or 60 with an Orokin Catalyst. */
@@ -101,7 +105,7 @@ export interface BruteForceRequest {
 /** Everything a shard needs to walk the tree; plain data so it can cross into a worker. */
 export interface BruteForcePlan {
   weapon: string;
-  objective: 'ttk' | 'dps' | 'kpm' | 'group';
+  objective: Objective;
   /** Kills in the run the time to kill is averaged over (HitOptions.kills). */
   kills: number;
   enemy: string;
@@ -138,6 +142,14 @@ export interface ScoredCombination {
   /** Mods in slot order (fixed first, then the chosen ones in their best elemental order). */
   mods: BuildMod[];
   score: number;
+}
+
+/** Which share of the leaves a shard scores (every `shards`-th, from `shard`), how many it keeps, and its progress. */
+export interface ShardOptions {
+  shard?: number;
+  shards?: number;
+  limit?: number;
+  onProgress?: (done: number) => void;
 }
 
 export interface ShardResult {
@@ -181,7 +193,7 @@ export interface BruteForceBuild {
 
 export interface BruteForceResult {
   weapon: string;
-  objective: 'ttk' | 'dps' | 'kpm' | 'group';
+  objective: Objective;
   enemy: string;
   level: number;
   steelPath: boolean;
@@ -250,7 +262,8 @@ function pairingSignature(hierarchy: BaseElement[]): string {
     const combined = Object.entries(ELEMENT_COMBINATIONS).find(([, pair]) => pair.includes(first) && pair.includes(second));
     result.push(combined ? combined[0] : `${first}+${second}`);
   }
-  return result.sort().join(',');
+  result.sort(byCodeUnit);
+  return result.join(',');
 }
 
 /**
@@ -285,41 +298,49 @@ export function elementalOrders(mods: BuildMod[], elementOf: (name: string) => B
   return orders;
 }
 
-/**
- * Validates the request and decides the candidate set.
- *
- * The shortlist (when the full set is too large) is ranked by how much each mod is worth inside
- * the greedy search's best builds: the score of each build with that mod swapped into its best
- * slot. That measures a mod in the company it would actually keep, which a mod-on-its-own score
- * does not (Vital Sense is worthless alone and essential next to Point Strike). The two best mods
- * of every base element are always kept, because the best elemental pairing is the decision a
- * greedy seed is most likely to get wrong.
- */
-export function planBruteForce(snapshot: Snapshot, request: BruteForceRequest): BruteForcePlan {
-  const weapon = lookup(snapshot.weapons, request.weapon);
-  if (!weapon) throw new InputError(`unknown weapon: ${request.weapon}`, 'unknown_weapon');
-  const enemyName = request.enemy ?? 'Bombard';
-  const enemy = lookup(snapshot.enemies, enemyName);
-  if (!enemy) throw new InputError(`unknown enemy: ${enemyName}`, 'unknown_enemy');
+/** What planning a brute force works from: the request read once, and what it decided so far. */
+interface PlanContext {
+  snapshot: Snapshot;
+  request: BruteForceRequest;
+  weapon: WeaponData;
+  enemy: Snapshot['enemies'][string];
+  objective: Objective;
+  level: number;
+  capacity: number;
+  maxForma: number | null;
+  base: Partial<Build>;
+  fixed: BuildMod[];
+  exilus: BuildMod | null;
+  /** True when the Exilus mod was chosen here, not pinned. */
+  exilusPicked: boolean;
+  rivenMod: ModData | null;
+  freeSlots: number;
+  requireStatus: DamageType[];
+  assumptions: string[];
+  notes: string[];
+}
 
-  const objective = request.objective ?? 'ttk';
-  const level = request.level ?? 150;
-  const capacity = request.capacity ?? 60;
-  const maxForma = request.maxForma ?? null;
-  const maxEvaluations = request.allCombinations ? Infinity : request.maxEvaluations ?? 2_000_000;
-  const assumptions: string[] = [];
-  const notes: string[] = [];
+/** Damage types every build must carry, checked against the known ones. */
+function requiredStatus(request: BruteForceRequest): DamageType[] {
   const requireStatus = [...new Set((request.requireStatus ?? []).map((type) => type.trim().toLowerCase()).filter(Boolean))] as DamageType[];
   const unknownStatus = requireStatus.find((type) => !(DAMAGE_TYPES as readonly string[]).includes(type));
   if (unknownStatus) throw new InputError(`unknown status type: ${unknownStatus} (one of ${DAMAGE_TYPES.join(', ')})`, 'invalid_argument');
+  return requireStatus;
+}
 
-  // Melee: Blood Rush and Weeping Wounds are worth nothing at 1x combo, so the same 12x
-  // assumption as the greedy search applies unless the player gave a combo count.
+/**
+ * Melee: Blood Rush and Weeping Wounds are worth nothing at 1x combo, so the same 12x
+ * assumption as the greedy search applies unless the player gave a combo count.
+ */
+function planBase(weapon: WeaponData, request: BruteForceRequest, assumptions: string[]): Partial<Build> {
   const assumedCombo = weapon.category === 'melee' && request.base?.comboHits === undefined;
   const base: Partial<Build> = assumedCombo ? { ...(request.base ?? {}), comboHits: 220 } : { ...(request.base ?? {}) };
   if (assumedCombo) assumptions.push('Melee combo assumed at 12x (220 hits)');
+  return base;
+}
 
-  // Fixed mods: resolve names, keep ranks, split off an Exilus mod.
+/** Fixed mods: resolve names, keep ranks, split off an Exilus mod. */
+function fixedMods(snapshot: Snapshot, weapon: WeaponData, request: BruteForceRequest): { fixed: BuildMod[]; exilus: BuildMod | null } {
   const fitting = new Set(modsForWeapon(snapshot, weapon).map((mod) => mod.name));
   const fixed: BuildMod[] = [];
   let exilus: BuildMod | null = null;
@@ -334,54 +355,72 @@ export function planBruteForce(snapshot: Snapshot, request: BruteForceRequest): 
     if (mod.isExilus && !exilus) exilus = resolved;
     else fixed.push(resolved);
   }
-  const fixedNames = new Set([...fixed, ...(exilus ? [exilus] : [])].map((mod) => mod.name));
+  return { fixed, exilus };
+}
+
+function fixedNamesOf(context: Pick<PlanContext, 'fixed' | 'exilus'>): Set<string> {
+  return new Set([...context.fixed, ...(context.exilus ? [context.exilus] : [])].map((mod) => mod.name));
+}
+
+function checkFixedClashes(snapshot: Snapshot, fixedNames: Set<string>): void {
   for (const name of fixedNames) {
     const clash = snapshot.mods[name].incompatible.find((other) => fixedNames.has(other));
     if (clash) throw new InputError(`fixed mods ${name} and ${clash} cannot be equipped together`, 'incompatible_mods');
   }
+}
 
-  // A riven occupies one of the eight slots.
-  const rivenSlot = base.riven ? 1 : 0;
-  const freeSlots = STANDARD_SLOTS - fixed.length - rivenSlot;
-  if (freeSlots < 0) throw new InputError(`too many fixed mods: ${String(fixed.length)} (+${String(rivenSlot)} riven) for ${String(STANDARD_SLOTS)} slots`, 'too_many_mods');
-  const rivenMod = base.riven ? rivenAsMod(base.riven) : null;
-  if (rivenMod) assumptions.push(`Riven in one slot: drain ${String(rivenMod.baseDrain)}${rivenMod.polarity ? `, ${rivenMod.polarity}` : ''}`);
-
-  const exilusDrain = exilusCost(snapshot, weapon, exilus, maxForma).drain;
-  const fixedFit = fitMods([
-    ...fixed.map((mod) => ({ mod: snapshot.mods[mod.name], rank: mod.rank ?? 0 })),
+/** Fit entries of the fixed mods, the given extra ones and the riven. */
+function fitEntries(context: PlanContext, extra: BuildMod[]): { mod: ModData; rank: number }[] {
+  const { snapshot, rivenMod } = context;
+  return [
+    ...[...context.fixed, ...extra].map((mod) => ({ mod: snapshot.mods[mod.name], rank: mod.rank ?? 0 })),
     ...(rivenMod ? [{ mod: rivenMod, rank: 0 }] : []),
-  ], weapon, capacity - exilusDrain);
-  if (fixedFit.drain + exilusDrain > capacity || (maxForma !== null && fixedFit.formaNeeded > maxForma)) {
-    throw new InputError(`the fixed mods alone do not fit in ${String(capacity)} capacity${maxForma !== null ? ` with ${String(maxForma)} Forma` : ''}`, 'does_not_fit');
-  }
+  ];
+}
 
-  const excluded = new Set((request.exclude ?? []).map((name) => name.toLowerCase()));
-  // Mods that only work while aiming (Bladed Rounds) are dead weight unless the player aims.
+function checkFixedFit(context: PlanContext): void {
+  const { capacity, maxForma } = context;
+  const exilusDrain = exilusCost(context.snapshot, context.weapon, context.exilus, maxForma).drain;
+  const fixedFit = fitMods(fitEntries(context, []), context.weapon, capacity - exilusDrain);
+  if (fixedFit.drain + exilusDrain > capacity || (maxForma !== null && fixedFit.formaNeeded > maxForma)) {
+    const forma = maxForma !== null ? ` with ${String(maxForma)} Forma` : '';
+    throw new InputError(`the fixed mods alone do not fit in ${String(capacity)} capacity${forma}`, 'does_not_fit');
+  }
+}
+
+/** Mods that only work while aiming (Bladed Rounds) are dead weight unless the player aims: they join `excluded`. */
+function aimingOnlyMods(snapshot: Snapshot, weapon: WeaponData, base: Partial<Build>, excluded: Set<string>): string[] {
   const aiming = base.stackMode !== 'none' && Boolean(base.conditions?.aiming);
   const aimingOnly: string[] = [];
-  if (!aiming) {
-    for (const mod of modsForWeapon(snapshot, weapon)) {
-      const live = mod.effects.filter((effect) => DAMAGE_TARGETS.has(String(effect.target)));
-      if (live.length && live.every((effect) => effect.condition?.split('+').includes('aiming')) && !base.sourceStacks?.[mod.name]) {
-        excluded.add(mod.name.toLowerCase());
-        aimingOnly.push(mod.name);
-      }
+  if (aiming) return aimingOnly;
+  for (const mod of modsForWeapon(snapshot, weapon)) {
+    const live = mod.effects.filter((effect) => DAMAGE_TARGETS.has(String(effect.target)));
+    if (live.length && live.every((effect) => effect.condition?.split('+').includes('aiming')) && !base.sourceStacks?.[mod.name]) {
+      excluded.add(mod.name.toLowerCase());
+      aimingOnly.push(mod.name);
     }
   }
-  const fittingMods = searchableMods(snapshot, weapon, excluded)
+  return aimingOnly;
+}
+
+/**
+ * The mods worth searching. A mod whose Primed version is also a candidate is not searched: the
+ * Primed one does the same job better. Exclude the Primed one (not owned) and the plain one comes back.
+ */
+function searchCandidates(context: PlanContext, excluded: Set<string>, fixedNames: Set<string>): ModData[] {
+  const fittingMods = searchableMods(context.snapshot, context.weapon, excluded)
     .filter((mod) => !fixedNames.has(mod.name))
     .filter((mod) => !mod.incompatible.some((other) => fixedNames.has(other)));
-  // A mod whose Primed version is also a candidate is not searched: the Primed one does the same
-  // job better. Exclude the Primed one (not owned) and the plain one comes back.
   const names = new Set(fittingMods.map((mod) => mod.name));
   const all = fittingMods.filter((mod) => !names.has(`Primed ${mod.name}`));
   const outclassed = fittingMods.filter((mod) => names.has(`Primed ${mod.name}`)).map((mod) => mod.name);
-  if (outclassed.length) assumptions.push(`Primed versions only: ${outclassed.join(', ')} not searched`);
+  if (outclassed.length) context.assumptions.push(`Primed versions only: ${outclassed.join(', ')} not searched`);
+  return all;
+}
 
-  // Rank the candidates in the company of the greedy search's best builds.
-  const scaled = scaleTarget(snapshot, request, enemy, level);
-  const scoreOf = makeScorer(snapshot, weapon.name, base, scaled, objective, request.attenuation, request.simulate === false ? 'plain' : 'steady', [], request.kills ?? DEFAULT_KILLS);
+/** The greedy search's best builds, without the fixed mods: the company candidates are ranked in. */
+function greedySeeds(context: PlanContext, excluded: Set<string>, fixedNames: Set<string>): string[][] {
+  const { snapshot, request, weapon, objective, enemy, level, capacity, maxForma, base, exilus, freeSlots } = context;
   const seed = search(snapshot, {
     weapon: weapon.name, objective, enemy: enemy.name, level, capacity, maxForma,
     exclude: [...excluded], mustInclude: [...fixedNames].filter((name) => name !== exilus?.name),
@@ -389,111 +428,236 @@ export function planBruteForce(snapshot: Snapshot, request: BruteForceRequest): 
     attenuation: request.attenuation, base, limit: 3,
   });
   // The greedy seed already leaves the riven's slot free; the trim drops the fixed mods' share.
-  const seedSets = seed.builds.map((build) => build.mods.map((mod) => mod.name).filter((name) => !fixedNames.has(name)).slice(0, freeSlots));
-  // Exilus slot, when none is pinned: the Exilus mod that does most for the greedy builds (and
-  // still fits) takes it, before the ranking, so set pieces in the eight slots are valued with it.
-  // shortcut: picked once on the greedy builds, not searched per combination; pin one with --fixed to override.
-  let exilusPicked = false;
-  if (!exilus) {
-    const fitsWith = (set: string[], drain: number): boolean => {
-      const fit = fitMods([
-        ...[...fixed, ...set.map((name) => ({ name, rank: snapshot.mods[name].maxRank }))].map((mod) => ({ mod: snapshot.mods[mod.name], rank: mod.rank ?? 0 })),
-        ...(rivenMod ? [{ mod: rivenMod, rank: 0 }] : []),
-      ], weapon, capacity - drain);
-      return fit.drain <= capacity - drain && (maxForma === null || fit.formaNeeded <= maxForma);
-    };
-    const bestWith = (candidate: BuildMod | null): number => Math.max(...seedSets
-      .filter((set) => fitsWith(set, exilusCost(snapshot, weapon, candidate, maxForma).drain))
-      .map((set) => scoreOf([...fixed, ...set.map((name) => ({ name }))], candidate)));
-    let best = bestWith(null);
-    for (const mod of searchableMods(snapshot, weapon, excluded, true)) {
-      const candidate: BuildMod = { name: mod.name, rank: mod.maxRank };
-      const score = bestWith(candidate);
-      if (score > best) [best, exilus, exilusPicked] = [score, candidate, true];
-    }
+  return seed.builds.map((build) => build.mods.map((mod) => mod.name).filter((name) => !fixedNames.has(name)).slice(0, freeSlots));
+}
+
+type ModScorer = (mods: BuildMod[], exilus: BuildMod | null) => number;
+
+/**
+ * Exilus slot, when none is pinned: the Exilus mod that does most for the greedy builds (and
+ * still fits) takes it, before the ranking, so set pieces in the eight slots are valued with it.
+ * shortcut: picked once on the greedy builds, not searched per combination; pin one with --fixed to override.
+ */
+function pickExilus(context: PlanContext, seedSets: string[][], scoreOf: ModScorer, excluded: Set<string>): void {
+  const { snapshot, weapon, capacity, maxForma, fixed } = context;
+  const fitsWith = (set: string[], drain: number): boolean => {
+    const fit = fitMods(fitEntries(context, set.map((name) => ({ name, rank: snapshot.mods[name].maxRank }))), weapon, capacity - drain);
+    return fit.drain <= capacity - drain && (maxForma === null || fit.formaNeeded <= maxForma);
+  };
+  const bestWith = (candidate: BuildMod | null): number => Math.max(...seedSets
+    .filter((set) => fitsWith(set, exilusCost(snapshot, weapon, candidate, maxForma).drain))
+    .map((set) => scoreOf([...fixed, ...set.map((name) => ({ name }))], candidate)));
+  let best = bestWith(null);
+  for (const mod of searchableMods(snapshot, weapon, excluded, true)) {
+    const candidate: BuildMod = { name: mod.name, rank: mod.maxRank };
+    const score = bestWith(candidate);
+    if (score > best) [best, context.exilus, context.exilusPicked] = [score, candidate, true];
   }
+}
+
+/** A seed set with `name` added, or swapped into each of its slots when it is full. */
+function trialsOf(set: string[], name: string, freeSlots: number): string[][] {
+  return set.length < freeSlots ? [[...set, name]] : set.map((_, slot) => set.map((other, i) => (i === slot ? name : other)));
+}
+
+/** Candidates best first, each worth the best score of a greedy build with it swapped in. */
+function rankInSeeds(context: PlanContext, all: ModData[], seedSets: string[][], scoreOf: ModScorer): string[] {
   const value = new Map<string, number>();
   for (const mod of all) {
     let best = -Infinity;
-    for (const set of seedSets) {
-      const trials = set.length < freeSlots ? [[...set, mod.name]] : set.map((_, slot) => set.map((name, i) => (i === slot ? mod.name : name)));
-      for (const trial of trials) {
-        if (new Set(trial).size !== trial.length) continue;
-        best = Math.max(best, scoreOf([...fixed, ...trial.map((name) => ({ name }))], exilus));
-      }
-    }
+    const trials = seedSets.flatMap((set) => trialsOf(set, mod.name, context.freeSlots)).filter((trial) => new Set(trial).size === trial.length);
+    for (const trial of trials) best = Math.max(best, scoreOf([...context.fixed, ...trial.map((name) => ({ name }))], context.exilus));
     value.set(mod.name, best);
   }
-  const ranked = all.map((mod) => mod.name).sort((a, b) => (value.get(b) ?? -Infinity) - (value.get(a) ?? -Infinity));
+  return all.map((mod) => mod.name).sort((a, b) => (value.get(b) ?? -Infinity) - (value.get(a) ?? -Infinity));
+}
 
-  let candidates: string[];
-  let exhaustive: boolean;
-  if (request.pool === undefined && combinationBound(ranked.length, freeSlots) <= maxEvaluations) {
-    candidates = ranked;
-    exhaustive = true;
-  } else {
-    let size = request.pool ?? freeSlots;
-    if (request.pool === undefined) {
-      while (size < ranked.length && combinationBound(size + 1, freeSlots) <= maxEvaluations) size++;
-    }
-    size = Math.max(0, Math.min(size, ranked.length));
-    const keep = new Set<string>(seedSets.flat());
-    for (const element of BASE_ELEMENTS) {
-      ranked.filter((name) => modElement(snapshot.mods[name]) === element).slice(0, 2).forEach((name) => keep.add(name));
-    }
-    for (const name of ranked) {
-      if (keep.size >= size) break;
-      keep.add(name);
-    }
-    candidates = ranked.filter((name) => keep.has(name));
-    exhaustive = candidates.length === ranked.length;
+/**
+ * Every ranked mod when the full set fits the budget; otherwise the best-ranked that do, plus the
+ * greedy builds' mods and the two best mods of every base element.
+ */
+function shortlist(context: PlanContext, ranked: string[], seedSets: string[][], maxEvaluations: number): { candidates: string[]; exhaustive: boolean } {
+  const { request, freeSlots, snapshot } = context;
+  if (request.pool === undefined && combinationBound(ranked.length, freeSlots) <= maxEvaluations) return { candidates: ranked, exhaustive: true };
+  let size = request.pool ?? freeSlots;
+  if (request.pool === undefined) {
+    while (size < ranked.length && combinationBound(size + 1, freeSlots) <= maxEvaluations) size++;
   }
-  // A kept drawback twin (Heavy Caliber) is only usable next to its clean mod (Serration): keep both.
+  size = Math.max(0, Math.min(size, ranked.length));
+  const keep = new Set<string>(seedSets.flat());
+  for (const element of BASE_ELEMENTS) {
+    ranked.filter((name) => modElement(snapshot.mods[name]) === element).slice(0, 2).forEach((name) => keep.add(name));
+  }
+  for (const name of ranked) {
+    if (keep.size >= size) break;
+    keep.add(name);
+  }
+  const candidates = ranked.filter((name) => keep.has(name));
+  return { candidates, exhaustive: candidates.length === ranked.length };
+}
+
+/** A kept drawback twin (Heavy Caliber) is only usable next to its clean mod (Serration): keep both. */
+function addTwins(candidates: string[], all: ModData[]): void {
   const shortlistTwins = drawbackTwins(all);
   for (const name of [...candidates]) {
     const clean = shortlistTwins.get(name);
     if (clean && !candidates.includes(clean)) candidates.push(clean);
   }
-  const leftOut = ranked.filter((name) => !candidates.includes(name));
+}
 
-  assumptions.push(`${String(capacity)} capacity${capacity === 60 ? ' (Orokin Catalyst)' : ''}${maxForma !== null ? `, at most ${String(maxForma)} Forma` : ''}`);
-  assumptions.push({
-    ttk: `Objective: kill ${enemy.name} at level ${String(level)} as fast as possible`,
-    dps: `Objective: highest damage per second against ${enemy.name} at level ${String(level)}, status damage included`,
-    group: `Objective: fastest clear of ${String(GROUP_SIZE)} ${enemy.name} at level ${String(level)} in range of each other (Electricity, Gas and Blast spread to the others)`,
-    kpm: `Objective: most kills per minute of ${enemy.name} at level ${String(level)}, one after the other (reloads between kills count)`,
-  }[objective]);
-  if (request.steelPath) assumptions.push('Steel Path: target health and shields x2.5 (armour unchanged)');
-  if (request.eximus) assumptions.push('Eximus target: raised base health/shields and Overguard');
-  if (requireStatus.length) assumptions.push(`Every build carries ${requireStatus.join(', ')} damage`);
-  const pinned = [...fixed, ...(exilus && !exilusPicked ? [exilus] : [])];
-  if (pinned.length) assumptions.push(`Fixed mods: ${pinned.map((mod) => `${mod.name} R${String(mod.rank)}`).join(', ')}`);
-  if (base.buffs?.length) assumptions.push(`Buffs: ${base.buffs.join(', ')}${base.abilityStrength ? ` at ${String(base.abilityStrength)}% Ability Strength` : ''}`);
-  if (base.incarnon?.length) assumptions.push(`Incarnon: ${base.incarnon.join(', ')}`);
-  if (base.arcanes?.length) assumptions.push(`Arcanes: ${base.arcanes.map((entry) => (typeof entry === 'string' ? entry : entry.name)).join(', ')}`);
+function objectiveAssumption(objective: Objective, enemy: string, level: number): string {
+  return {
+    ttk: `Objective: kill ${enemy} at level ${String(level)} as fast as possible`,
+    dps: `Objective: highest damage per second against ${enemy} at level ${String(level)}, status damage included`,
+    group: `Objective: fastest clear of ${String(GROUP_SIZE)} ${enemy} at level ${String(level)} in range of each other (Electricity, Gas and Blast spread to the others)`,
+    kpm: `Objective: most kills per minute of ${enemy} at level ${String(level)}, one after the other (reloads between kills count)`,
+  }[objective];
+}
+
+function capacityAssumption(capacity: number, maxForma: number | null): string {
+  const catalyst = capacity === 60 ? ' (Orokin Catalyst)' : '';
+  const forma = maxForma !== null ? `, at most ${String(maxForma)} Forma` : '';
+  return `${String(capacity)} capacity${catalyst}${forma}`;
+}
+
+/** The target, and what the player fixed: mods, buffs, Incarnon, arcanes. */
+function settingAssumptions(context: PlanContext, requireStatus: DamageType[]): string[] {
+  const { request } = context;
+  const lines = [capacityAssumption(context.capacity, context.maxForma), objectiveAssumption(context.objective, context.enemy.name, context.level)];
+  if (request.steelPath) lines.push('Steel Path: target health and shields x2.5 (armour unchanged)');
+  if (request.eximus) lines.push('Eximus target: raised base health/shields and Overguard');
+  if (requireStatus.length) lines.push(`Every build carries ${requireStatus.join(', ')} damage`);
+  return [...lines, ...loadoutAssumptions(context)];
+}
+
+/** The mods the player fixed: an Exilus mod picked here is not one. */
+function pinnedMods({ fixed, exilus, exilusPicked }: PlanContext): BuildMod[] {
+  return [...fixed, ...(exilus && !exilusPicked ? [exilus] : [])];
+}
+
+const arcaneName = (entry: string | { name: string }): string => (typeof entry === 'string' ? entry : entry.name);
+
+/** What the player fixed: mods, buffs, Incarnon, arcanes. */
+function loadoutAssumptions(context: PlanContext): string[] {
+  const { base } = context;
+  const lines: string[] = [];
+  const pinned = pinnedMods(context);
+  const modLabel = (mod: BuildMod): string => `${mod.name} R${String(mod.rank)}`;
+  if (pinned.length) lines.push(`Fixed mods: ${pinned.map(modLabel).join(', ')}`);
+  const strength = base.abilityStrength ? ` at ${String(base.abilityStrength)}% Ability Strength` : '';
+  if (base.buffs?.length) lines.push(`Buffs: ${base.buffs.join(', ')}${strength}`);
+  if (base.incarnon?.length) lines.push(`Incarnon: ${base.incarnon.join(', ')}`);
+  if (base.arcanes?.length) lines.push(`Arcanes: ${base.arcanes.map(arcaneName).join(', ')}`);
+  return lines;
+}
+
+/** Notes on the shortlist and assumptions on the Exilus slot and aiming, in the order the result shows them. */
+function closingLines(context: PlanContext, shortlisted: { candidates: string[]; ranked: string[]; exhaustive: boolean; maxEvaluations: number }, aimingOnly: string[]): void {
+  const { assumptions, notes, exilus, base } = context;
+  const { candidates, ranked, exhaustive, maxEvaluations } = shortlisted;
   if (!exhaustive) {
     notes.push(
       `Exhaustive over the ${String(candidates.length)} best-ranked of ${String(ranked.length)} candidate mods `
       + `(budget ${maxEvaluations.toLocaleString('en-US')}); raise --max-evals or --pool to widen it.`,
     );
   }
-  if (exilusPicked) assumptions.push(`Exilus: ${exilus!.name} R${String(exilus!.rank)}, the best Exilus mod on the greedy builds; pin one with --fixed to choose`);
+  if (context.exilusPicked && exilus) assumptions.push(`Exilus: ${exilus.name} R${String(exilus.rank)}, the best Exilus mod on the greedy builds; pin one with --fixed to choose`);
   else if (!exilus) notes.push('No Exilus mod adds damage here, so the Exilus slot stays empty.');
   if (aimingOnly.length) assumptions.push(`Not aiming: ${aimingOnly.join(', ')} left out`);
   if (needsAiming(base)) assumptions.push(COMPRESSION_NOT_AIMING);
+}
+
+/** A riven occupies one of the eight slots: the slots left, and the riven as a mod. */
+function rivenSlot(base: Partial<Build>, fixed: BuildMod[], assumptions: string[]): { freeSlots: number; rivenMod: ModData | null } {
+  const rivenSlots = base.riven ? 1 : 0;
+  const freeSlots = STANDARD_SLOTS - fixed.length - rivenSlots;
+  if (freeSlots < 0) throw new InputError(`too many fixed mods: ${String(fixed.length)} (+${String(rivenSlots)} riven) for ${String(STANDARD_SLOTS)} slots`, 'too_many_mods');
+  const rivenMod = base.riven ? rivenAsMod(base.riven) : null;
+  if (rivenMod) {
+    const polarity = rivenMod.polarity ? `, ${rivenMod.polarity}` : '';
+    assumptions.push(`Riven in one slot: drain ${String(rivenMod.baseDrain)}${polarity}`);
+  }
+  return { freeSlots, rivenMod };
+}
+
+/** The weapon and the enemy the request names. */
+function requestTarget(snapshot: Snapshot, request: BruteForceRequest): { weapon: WeaponData; enemy: Snapshot['enemies'][string] } {
+  const weapon = lookup(snapshot.weapons, request.weapon);
+  if (!weapon) throw new InputError(`unknown weapon: ${request.weapon}`, 'unknown_weapon');
+  const enemyName = request.enemy ?? 'Bombard';
+  const enemy = lookup(snapshot.enemies, enemyName);
+  if (!enemy) throw new InputError(`unknown enemy: ${enemyName}`, 'unknown_enemy');
+  return { weapon, enemy };
+}
+
+/** The request read and checked: weapon, target, base, fixed mods and the riven's slot. */
+function planContext(snapshot: Snapshot, request: BruteForceRequest): PlanContext {
+  const { weapon, enemy } = requestTarget(snapshot, request);
+  const requireStatus = requiredStatus(request);
+  const assumptions: string[] = [];
+  const base = planBase(weapon, request, assumptions);
+  const { fixed, exilus } = fixedMods(snapshot, weapon, request);
+  checkFixedClashes(snapshot, fixedNamesOf({ fixed, exilus }));
+  const { freeSlots, rivenMod } = rivenSlot(base, fixed, assumptions);
+  return {
+    snapshot, request, weapon, enemy, base, fixed, exilus, rivenMod, freeSlots, requireStatus, assumptions,
+    objective: request.objective ?? 'ttk',
+    level: request.level ?? 150,
+    capacity: request.capacity ?? 60,
+    maxForma: request.maxForma ?? null,
+    exilusPicked: false,
+    notes: [],
+  };
+}
+
+/**
+ * Validates the request and decides the candidate set.
+ *
+ * The shortlist (when the full set is too large) is ranked by how much each mod is worth inside
+ * the greedy search's best builds: the score of each build with that mod swapped into its best
+ * slot. That measures a mod in the company it would actually keep, which a mod-on-its-own score
+ * does not (Vital Sense is worthless alone and essential next to Point Strike). The two best mods
+ * of every base element are always kept, because the best elemental pairing is the decision a
+ * greedy seed is most likely to get wrong.
+ */
+export function planBruteForce(snapshot: Snapshot, request: BruteForceRequest): BruteForcePlan {
+  const maxEvaluations = request.allCombinations ? Infinity : request.maxEvaluations ?? 2_000_000;
+  const context = planContext(snapshot, request);
+  const { weapon, objective, base, requireStatus } = context;
+  const fixedNames = fixedNamesOf(context);
+  checkFixedFit(context);
+
+  const excluded = new Set((request.exclude ?? []).map((name) => name.toLowerCase()));
+  const aimingOnly = aimingOnlyMods(snapshot, weapon, base, excluded);
+  const all = searchCandidates(context, excluded, fixedNames);
+
+  // Rank the candidates in the company of the greedy search's best builds.
+  const scaled = scaleTarget(snapshot, request, context.enemy, context.level);
+  const scoreOf = makeScorer(snapshot, weapon.name, base, {
+    scaled, objective, attenuation: request.attenuation, mode: request.simulate === false ? 'plain' : 'steady', kills: request.kills ?? DEFAULT_KILLS,
+  });
+  const seedSets = greedySeeds(context, excluded, fixedNames);
+  if (!context.exilus) pickExilus(context, seedSets, scoreOf, excluded);
+  const ranked = rankInSeeds(context, all, seedSets, scoreOf);
+  const { candidates, exhaustive } = shortlist(context, ranked, seedSets, maxEvaluations);
+  addTwins(candidates, all);
+  const leftOut = ranked.filter((name) => !candidates.includes(name));
+
+  context.assumptions.push(...settingAssumptions(context, requireStatus));
+  closingLines(context, { candidates, ranked, exhaustive, maxEvaluations }, aimingOnly);
 
   return {
     weapon: weapon.name,
     objective,
-    enemy: enemy.name,
-    level,
-    capacity,
-    maxForma,
-    fixed,
-    exilus,
+    enemy: context.enemy.name,
+    level: context.level,
+    capacity: context.capacity,
+    maxForma: context.maxForma,
+    fixed: context.fixed,
+    exilus: context.exilus,
     candidates,
-    freeSlots,
-    plannedCombinations: combinationBound(candidates.length, freeSlots),
+    freeSlots: context.freeSlots,
+    plannedCombinations: combinationBound(candidates.length, context.freeSlots),
     exhaustive,
     leftOut,
     requireStatus,
@@ -504,8 +668,8 @@ export function planBruteForce(snapshot: Snapshot, request: BruteForceRequest): 
     eximus: Boolean(request.eximus),
     overguard: request.overguard,
     attenuation: request.attenuation,
-    assumptions,
-    notes,
+    assumptions: context.assumptions,
+    notes: context.notes,
   };
 }
 
@@ -547,31 +711,36 @@ function tiePenalty(snapshot: Snapshot, mods: BuildMod[]): number {
   return penalty;
 }
 
+/** What a scorer scores against: the target, the objective, and how status build-up is counted. */
+export interface ScorerTarget {
+  scaled: ScaledEnemy;
+  objective: Objective;
+  attenuation: string | AttenuationProfile | null | undefined;
+  mode?: 'steady' | 'simulate' | 'plain';
+  requireStatus?: DamageType[];
+  kills?: number;
+}
+
+/** A hit's score for the objective, `tie` applied; -Infinity when it never kills. */
+function objectiveValue(hit: ReturnType<typeof hitEnemy>, objective: Objective, tie: number): number {
+  if (objective === 'dps') return hit.totalDps * tie;
+  if (objective === 'kpm') return hit.killsPerMinute > 0 ? hit.killsPerMinute * tie : -Infinity;
+  if (objective === 'group') return hit.groupTimeToKill ? tie / hit.groupTimeToKill : -Infinity;
+  if (hit.timeToKill === null) return -Infinity;
+  // Builds that one-shot all share a kill time; the harder hit wins the tie (at most a 1e-4
+  // relative nudge, so it never reorders builds whose times really differ).
+  return (1 / Math.max(hit.timeToKill, 1e-9)) * (1 + 1e-4 * Math.min(1, Math.log10(1 + hit.damagePerShotHealth) / 10)) * tie;
+}
+
 /** Score of one mod list: higher is better for either objective. Invalid builds score -Infinity. */
-export function makeScorer(
-  snapshot: Snapshot,
-  weapon: string,
-  base: Partial<Build>,
-  scaled: ScaledEnemy,
-  objective: 'ttk' | 'dps' | 'kpm' | 'group',
-  attenuation: string | AttenuationProfile | null | undefined,
-  mode: 'steady' | 'simulate' | 'plain' = 'plain',
-  requireStatus: DamageType[] = [],
-  kills = 1,
-): (mods: BuildMod[], exilus: BuildMod | null) => number {
+export function makeScorer(snapshot: Snapshot, weapon: string, base: Partial<Build>, target: ScorerTarget): ModScorer {
+  const { scaled, objective, attenuation, mode = 'plain', requireStatus = [], kills = 1 } = target;
   return (mods, exilus) => {
     try {
       const resolved = resolveBuild(snapshot, { ...base, weapon, mods: exilus ? [...mods, exilus] : mods });
-      if (requireStatus.some((type) => !((resolved.damage.perProjectile[type] ?? 0) > 0))) return -Infinity;
+      if (requireStatus.some((type) => !isPositive(resolved.damage.perProjectile[type] ?? 0))) return -Infinity;
       const hit = hitEnemy(snapshot, resolved, scaled, { attenuation, steadyStatus: mode === 'steady', simulate: mode === 'simulate', kills, targets: objective === 'group' ? GROUP_SIZE : undefined });
-      const tie = 1 - 1e-9 * tiePenalty(snapshot, mods);
-      if (objective === 'dps') return hit.totalDps * tie;
-      if (objective === 'kpm') return hit.killsPerMinute > 0 ? hit.killsPerMinute * tie : -Infinity;
-      if (objective === 'group') return hit.groupTimeToKill ? tie / hit.groupTimeToKill : -Infinity;
-      if (hit.timeToKill === null) return -Infinity;
-      // Builds that one-shot all share a kill time; the harder hit wins the tie (at most a 1e-4
-      // relative nudge, so it never reorders builds whose times really differ).
-      return (1 / Math.max(hit.timeToKill, 1e-9)) * (1 + 1e-4 * Math.min(1, Math.log10(1 + hit.damagePerShotHealth) / 10)) * tie;
+      return objectiveValue(hit, objective, 1 - 1e-9 * tiePenalty(snapshot, mods));
     } catch {
       return -Infinity;
     }
@@ -586,14 +755,8 @@ export function makeScorer(
  * a mod never lowers drain or Forma. A node is a leaf when it is full, or when no later candidate
  * fits (a seven-mod build is the answer when nothing else fits the capacity).
  */
-export function runShard(
-  snapshot: Snapshot,
-  plan: BruteForcePlan,
-  shard = 0,
-  shards = 1,
-  limit = 5,
-  onProgress?: (done: number) => void,
-): ShardResult {
+export function runShard(snapshot: Snapshot, plan: BruteForcePlan, options: ShardOptions = {}): ShardResult {
+  const { shard = 0, shards = 1, limit = 5, onProgress } = options;
   const { mods, clashes, fits, scoreSet, twinsOk } = leafScorer(snapshot, plan);
   const top: ScoredCombination[] = [];
   const keep = (candidate: ScoredCombination): void => {
@@ -672,7 +835,7 @@ function leafScorer(snapshot: Snapshot, plan: BruteForcePlan) {
   const weapon = snapshot.weapons[plan.weapon];
   const enemy = snapshot.enemies[plan.enemy];
   const scaled = scaleTarget(snapshot, plan, enemy, plan.level);
-  const scoreOf = makeScorer(snapshot, weapon.name, plan.base, scaled, plan.objective, plan.attenuation, plan.simulate ? 'steady' : 'plain', plan.requireStatus, plan.kills);
+  const scoreOf = makeScorer(snapshot, weapon.name, plan.base, { scaled, objective: plan.objective, attenuation: plan.attenuation, mode: plan.simulate ? 'steady' : 'plain', requireStatus: plan.requireStatus, kills: plan.kills });
   const innate = innateElements(weapon, plan.base);
   const exilusDrain = exilusCost(snapshot, weapon, plan.exilus, plan.maxForma).drain;
 
@@ -728,6 +891,35 @@ function leafScorer(snapshot: Snapshot, plan: BruteForcePlan) {
   return { mods, clashes, fits, scoreSet, twinsOk };
 }
 
+/** How the combination and the riven sit in the slots, and what the Exilus mod adds. */
+function combinationFit(snapshot: Snapshot, plan: BruteForcePlan, combination: ScoredCombination) {
+  const weapon = snapshot.weapons[plan.weapon];
+  const rivenMod = plan.base.riven ? rivenAsMod(plan.base.riven) : null;
+  const entries = [
+    ...combination.mods.map((mod) => ({ mod: snapshot.mods[mod.name], rank: mod.rank ?? snapshot.mods[mod.name].maxRank })),
+    ...(rivenMod ? [{ mod: rivenMod, rank: 0 }] : []),
+  ];
+  const { drain: exilusDrain, forma: exilusForma } = exilusCost(snapshot, weapon, plan.exilus, plan.maxForma);
+  return { fit: fitMods(entries, weapon, plan.capacity - exilusDrain), exilusDrain, exilusForma };
+}
+
+function exilusOf(plan: BruteForcePlan): BruteForceBuild['exilus'] {
+  return plan.exilus ? { name: plan.exilus.name, rank: plan.exilus.rank ?? 0 } : null;
+}
+
+/** Damage composition per projectile, largest first. */
+function elementShares(resolved: ReturnType<typeof resolveBuild>): BruteForceBuild['elements'] {
+  const total = resolved.damage.projectileTotal || 1;
+  return (Object.entries(resolved.damage.perProjectile) as [DamageType, number][])
+    .filter(([, amount]) => amount > 0)
+    .map(([type, amount]) => ({ type, share: amount / total }))
+    .sort((a, b) => b.share - a.share);
+}
+
+function simulationOf(hit: ReturnType<typeof hitEnemy>): Pick<BruteForceBuild, 'statusAtKill' | 'damageBySource'> {
+  return { statusAtKill: hit.simulation?.atEnd ?? null, damageBySource: hit.simulation?.damageBySource ?? null };
+}
+
 /** Full report for one winning combination. */
 function describe(snapshot: Snapshot, plan: BruteForcePlan, scaled: ScaledEnemy, combination: ScoredCombination): BruteForceBuild {
   const weapon = snapshot.weapons[plan.weapon];
@@ -735,19 +927,12 @@ function describe(snapshot: Snapshot, plan: BruteForcePlan, scaled: ScaledEnemy,
   const input = { ...plan.base, weapon: weapon.name, mods: plan.exilus ? [...combination.mods, plan.exilus] : combination.mods };
   const resolved = resolveBuild(snapshot, input);
   const hit = hitEnemy(snapshot, resolved, scaled, { attenuation: plan.attenuation, simulate: plan.simulate, input, kills: plan.kills, targets: plan.objective === 'group' ? GROUP_SIZE : undefined });
-  const rivenMod = plan.base.riven ? rivenAsMod(plan.base.riven) : null;
-  const entries = [
-    ...combination.mods.map((mod) => ({ mod: snapshot.mods[mod.name], rank: mod.rank ?? snapshot.mods[mod.name].maxRank })),
-    ...(rivenMod ? [{ mod: rivenMod, rank: 0 }] : []),
-  ];
-  const { drain: exilusDrain, forma: exilusForma } = exilusCost(snapshot, weapon, plan.exilus, plan.maxForma);
-  const fit = fitMods(entries, weapon, plan.capacity - exilusDrain);
-  const total = resolved.damage.projectileTotal || 1;
+  const { fit, exilusDrain, exilusForma } = combinationFit(snapshot, plan, combination);
   return {
     mods: fit.entries.map((entry) => ({ ...entry, fixed: fixedNames.has(entry.name) || entry.name === 'Riven' })),
     riven: resolved.rivenLines,
     arcanes: (plan.base.arcanes ?? []).map((entry) => (typeof entry === 'string' ? { name: entry } : { name: entry.name, rank: entry.rank })),
-    exilus: plan.exilus ? { name: plan.exilus.name, rank: plan.exilus.rank ?? 0 } : null,
+    exilus: exilusOf(plan),
     capacityUsed: fit.drain + exilusDrain,
     capacity: plan.capacity,
     formaNeeded: fit.formaNeeded + exilusForma,
@@ -763,12 +948,8 @@ function describe(snapshot: Snapshot, plan: BruteForcePlan, scaled: ScaledEnemy,
     critMultiplier: resolved.critMultiplier,
     statusChance: resolved.statusChance,
     multishot: resolved.multishot,
-    elements: (Object.entries(resolved.damage.perProjectile) as [DamageType, number][])
-      .filter(([, amount]) => amount > 0)
-      .map(([type, amount]) => ({ type, share: amount / total }))
-      .sort((a, b) => b.share - a.share),
-    statusAtKill: hit.simulation?.atEnd ?? null,
-    damageBySource: hit.simulation?.damageBySource ?? null,
+    elements: elementShares(resolved),
+    ...simulationOf(hit),
     warnings: [...resolved.warnings, ...hit.warnings],
   };
 }
@@ -777,21 +958,30 @@ function mergeTop(results: ShardResult[], limit: number): ScoredCombination[] {
   return results.flatMap((result) => result.top).sort((a, b) => b.score - a.score).slice(0, limit);
 }
 
-function runInWorkers(
-  plan: BruteForcePlan,
-  snapshotPath: string | undefined,
-  workers: number,
-  limit: number,
-  onProgress?: (done: number) => void,
-  signal?: AbortSignal,
-): Promise<ShardResult[]> {
+/** Where worker threads load the snapshot from, how many run, and how the caller follows or stops them. */
+interface WorkerRun {
+  snapshotPath: string | undefined;
+  workers: number;
+  limit: number;
+  onProgress?: (done: number) => void;
+  signal?: AbortSignal;
+}
+
+/** An aborted signal's reason as an Error (an AbortSignal's default reason already is one). */
+function abortReason(signal: AbortSignal): Error {
+  const reason: unknown = signal.reason;
+  return reason instanceof Error ? reason : new Error(String(reason));
+}
+
+function runInWorkers(plan: BruteForcePlan, run: WorkerRun): Promise<ShardResult[]> {
+  const { snapshotPath, workers, limit, onProgress, signal } = run;
   const progress = new Array<number>(workers).fill(0);
   return Promise.all(Array.from({ length: workers }, (_, shard) => new Promise<ShardResult>((resolve, reject) => {
     const worker = new Worker(new URL('./bruteforce-worker.ts', import.meta.url), {
       workerData: { plan, snapshotPath, shard, shards: workers, limit },
     });
     const stop = (): void => {
-      reject(signal!.reason);
+      if (signal) reject(abortReason(signal));
       void worker.terminate();
     };
     if (signal?.aborted) stop();
@@ -835,7 +1025,10 @@ export function arcaneSetsFor(snapshot: Snapshot, request: BruteForceRequest, ke
 /** The best of one brute force per arcane set, with a note on what was tried. */
 export function bestArcaneSet(results: BruteForceResult[], elapsedMs: number): BruteForceResult {
   const scored = results.map((result) => ({ result, score: objectiveScore(result.builds[0], result.objective) }));
-  const best = scored.reduce((a, b) => (b.score > a.score + 1e-9 ? b : a)).result;
+  const first = lookup(scored, 0);
+  if (!first) throw new Error('no arcane set was searched');
+  const rest = scored.slice(1);
+  const best = rest.reduce((a, b) => (b.score > a.score + 1e-9 ? b : a), first).result;
   const label = (result: BruteForceResult) => result.builds[0]?.arcanes.map((arcane) => arcane.name).join(' + ') || 'no arcane';
   return {
     ...best,
@@ -850,15 +1043,34 @@ export async function bruteForce(snapshot: Snapshot, request: BruteForceRequest)
   if (!request.chooseArcane) return bruteForceOnce(snapshot, request);
   const started = performance.now();
   const sets = arcaneSetsFor(snapshot, request);
+  const { onProgress } = request;
   const results: BruteForceResult[] = [];
   for (const [index, arcanes] of sets.entries()) {
     results.push(await bruteForceOnce(snapshot, {
       ...request,
       base: { ...(request.base ?? {}), arcanes },
-      onProgress: request.onProgress && ((done, total) => { request.onProgress!(index * total + done, sets.length * total); }),
+      onProgress: onProgress && ((done, total) => { onProgress(index * total + done, sets.length * total); }),
     }));
   }
   return bestArcaneSet(results, performance.now() - started);
+}
+
+/** The worker threads asked for, every core by default, at most 64. */
+function threadCount(request: BruteForceRequest): number {
+  return Math.max(1, Math.min(request.workers ?? availableParallelism(), 64));
+}
+
+/** Worker threads load the snapshot from a path: the given one, or the bundled one when that is what runs. */
+function workersCanLoad(snapshot: Snapshot, request: BruteForceRequest): boolean {
+  return request.snapshotPath !== undefined || snapshot === loadSnapshot();
+}
+
+/**
+ * How many of the best combinations to keep. Ranking uses the fast build-up estimate; the best few
+ * are then simulated shot by shot, because the stacks a fight actually reaches can reorder close builds.
+ */
+function rerankPool(plan: BruteForcePlan, request: BruteForceRequest, limit: number): number {
+  return plan.simulate ? Math.max(request.rerank ?? limit * 40, 200, limit) : limit;
 }
 
 async function bruteForceOnce(snapshot: Snapshot, request: BruteForceRequest): Promise<BruteForceResult> {
@@ -867,22 +1079,16 @@ async function bruteForceOnce(snapshot: Snapshot, request: BruteForceRequest): P
   const plan = planBruteForce(snapshot, request);
   const limit = request.limit ?? 5;
   // Small trees are not worth a thread start-up each.
-  const wanted = request.workers ?? availableParallelism();
-  const loadable = request.snapshotPath !== undefined || snapshot === loadSnapshot();
-  const workers = !loadable || plan.plannedCombinations < 2000 ? 1 : Math.max(1, Math.min(wanted, 64));
-  const progress = request.onProgress
-    ? (done: number) => { request.onProgress!(Math.min(done, plan.plannedCombinations), plan.plannedCombinations); }
-    : undefined;
-
-  // Ranking uses the fast build-up estimate; the best few are then simulated shot by shot,
-  // because the stacks a fight actually reaches can reorder close builds.
-  const pool = plan.simulate ? Math.max(request.rerank ?? limit * 40, 200, limit) : limit;
+  const workers = !workersCanLoad(snapshot, request) || plan.plannedCombinations < 2000 ? 1 : threadCount(request);
+  const { onProgress } = request;
+  const progress = onProgress && ((done: number) => { onProgress(Math.min(done, plan.plannedCombinations), plan.plannedCombinations); });
+  const pool = rerankPool(plan, request, limit);
   const shards = workers === 1
-    ? [runShard(snapshot, plan, 0, 1, pool, progress)]
+    ? [runShard(snapshot, plan, { limit: pool, onProgress: progress })]
     : await queued(() => {
       // Stopped while waiting its turn: no threads to start.
       request.signal?.throwIfAborted();
-      return runInWorkers(plan, request.snapshotPath, workers, pool, progress, request.signal);
+      return runInWorkers(plan, { snapshotPath: request.snapshotPath, workers, limit: pool, onProgress: progress, signal: request.signal });
     });
   // An in-thread walk cannot be interrupted (it is small: under 2,000 leaves), so check after it.
   request.signal?.throwIfAborted();
@@ -899,6 +1105,14 @@ async function bruteForceOnce(snapshot: Snapshot, request: BruteForceRequest): P
  * combinations its reduced model liked best, and each is checked and scored here with the real
  * engine, exactly as the CPU brute force would. `plan` must come from gpuPlan for the same request.
  */
+/** Bad names are refused before any thread starts. */
+function checkCombinations(plan: BruteForcePlan, combinations: string[][]): void {
+  const known = new Set(plan.candidates);
+  if (combinations.some((names) => names.some((name) => !known.has(name)) || new Set(names).size !== names.length)) {
+    throw new InputError('combination with a mod that is not a candidate of this search', 'invalid_argument');
+  }
+}
+
 export async function bruteForceFromCombinations(
   snapshot: Snapshot,
   request: BruteForceRequest,
@@ -908,32 +1122,34 @@ export async function bruteForceFromCombinations(
   const started = performance.now() - gpu.elapsedMs;
   const plan = gpuPlan(snapshot, request);
   const limit = request.limit ?? 5;
-  const pool = plan.simulate ? Math.max(request.rerank ?? limit * 40, 200, limit) : limit;
-  // Bad names are refused before any thread starts.
-  const known = new Set(plan.candidates);
-  if (combinations.some((names) => names.some((name) => !known.has(name)) || new Set(names).size !== names.length)) {
-    throw new InputError('combination with a mod that is not a candidate of this search', 'invalid_argument');
-  }
+  const pool = rerankPool(plan, request, limit);
+  checkCombinations(plan, combinations);
   // About 35 µs a build: below a few thousand combinations a thread's start-up costs more than it saves.
-  const loadable = request.snapshotPath !== undefined || snapshot === loadSnapshot();
-  const workers = loadable ? Math.max(1, Math.min(request.workers ?? availableParallelism(), 64, Math.ceil(combinations.length / 1500))) : 1;
+  const workers = workersCanLoad(snapshot, request) ? Math.max(1, Math.min(request.workers ?? availableParallelism(), 64, Math.ceil(combinations.length / 1500))) : 1;
   const parts = workers === 1
     ? [scoreCombinations(snapshot, plan, combinations, pool)]
-    : await scoreInWorkers(plan, request.snapshotPath, workers, combinations, pool);
+    : await scoreInWorkers(plan, { snapshotPath: request.snapshotPath, workers, limit: pool }, combinations);
   const top = mergeTop(parts.map((part) => ({ ...part, combinations: 0 })), pool);
   const result = report(snapshot, plan, top, {
     limit, pool, workers, started, combinations: gpu.combinations,
     evaluated: parts.reduce((sum, part) => sum + part.evaluated, 0),
   });
-  result.device = `GPU${gpu.adapter ? `: ${gpu.adapter}` : ''}`;
+  result.device = gpu.adapter ? `GPU: ${gpu.adapter}` : 'GPU';
+  const on = gpu.adapter ? ` on ${gpu.adapter}` : '';
   result.notes.unshift(
-    `GPU pre-filter${gpu.adapter ? ` on ${gpu.adapter}` : ''}: all ${gpu.combinations.toLocaleString('en-US')} combinations scored with a reduced model; `
+    `GPU pre-filter${on}: all ${gpu.combinations.toLocaleString('en-US')} combinations scored with a reduced model; `
     + `the best ${combinations.length.toLocaleString('en-US')} were scored exactly. A build the reduced model ranks far too low can be missed.`,
   );
   if (gpu.drift !== undefined && gpu.drift > 1e-3) {
     result.notes.unshift(`GPU and JS reduced models disagree by ${(gpu.drift * 100).toFixed(2)}%: the shader may be out of date.`);
   }
   return result;
+}
+
+function candidateIndex(index: Map<string, number>, name: string): number {
+  const found = index.get(name);
+  if (found === undefined) throw new InputError(`${name} is not a candidate of this search`, 'invalid_argument');
+  return found;
 }
 
 /** Scores a list of combinations (candidate names) exactly; infeasible ones are skipped. */
@@ -943,7 +1159,7 @@ export function scoreCombinations(snapshot: Snapshot, plan: BruteForcePlan, comb
   const top: ScoredCombination[] = [];
   let evaluated = 0;
   for (const names of combinations) {
-    const picked = names.map((name) => index.get(name)!).sort((a, b) => a - b);
+    const picked = names.map((name) => candidateIndex(index, name)).sort((a, b) => a - b);
     if (picked.some((i) => picked.some((j) => clashes[i].has(j))) || !twinsOk(picked) || !fits(picked)) continue;
     const { best, orders } = scoreSet(picked);
     evaluated += orders;
@@ -1010,7 +1226,8 @@ function runJobs<T>(snapshotPath: string | undefined, jobs: object[]): Promise<T
 }
 
 /** scoreCombinations split across warm worker threads, one slice of the list each. */
-function scoreInWorkers(plan: BruteForcePlan, snapshotPath: string | undefined, workers: number, combinations: string[][], limit: number) {
+function scoreInWorkers(plan: BruteForcePlan, run: WorkerRun, combinations: string[][]) {
+  const { snapshotPath, workers, limit } = run;
   const size = Math.ceil(combinations.length / workers);
   return runOnPool<{ top: ScoredCombination[]; evaluated: number }>(snapshotPath, Array.from({ length: workers }, (_, shard) => (
     { kind: 'combinations', plan, limit, combinations: combinations.slice(shard * size, (shard + 1) * size) })));
@@ -1045,7 +1262,7 @@ function report(
   const scaled = scaleTarget(snapshot, plan, snapshot.enemies[plan.enemy], plan.level);
   let winners = ranked;
   if (plan.simulate) {
-    const simulated = makeScorer(snapshot, plan.weapon, plan.base, scaled, plan.objective, plan.attenuation, 'simulate', plan.requireStatus, plan.kills);
+    const simulated = makeScorer(snapshot, plan.weapon, plan.base, { scaled, objective: plan.objective, attenuation: plan.attenuation, mode: 'simulate', requireStatus: plan.requireStatus, kills: plan.kills });
     winners = winners
       .map((winner) => ({ ...winner, score: simulated(winner.mods, plan.exilus) }))
       .sort((a, b) => b.score - a.score);

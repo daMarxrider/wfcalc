@@ -30,6 +30,6 @@ if (persistent) {
     }
   });
 } else {
-  const result = runShard(snapshot, plan, shard, shards, limit, (done) => { port.postMessage({ type: 'progress', done }); });
+  const result = runShard(snapshot, plan, { shard, shards, limit, onProgress: (done) => { port.postMessage({ type: 'progress', done }); } });
   port.postMessage({ type: 'done', result });
 }

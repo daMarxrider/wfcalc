@@ -368,7 +368,7 @@ void test('every Incarnon evolution has its wiki icon and a real name', () => {
 void test('equally fast builds: the one without a drawback wins (Serration over Heavy Caliber)', () => {
   // Both add +165% damage, so they kill in the same time; Heavy Caliber also costs accuracy.
   const scaled = scaleTarget(snapshot, {}, snapshot.enemies.Bombard, 150);
-  const score = makeScorer(snapshot, 'Braton Prime', { arcanes: ['Primary Deadhead'] }, scaled, 'ttk', undefined);
+  const score = makeScorer(snapshot, 'Braton Prime', { arcanes: ['Primary Deadhead'] }, { scaled, objective: 'ttk', attenuation: undefined });
   const serration = score([{ name: 'Serration' }], null);
   const heavyCaliber = score([{ name: 'Heavy Caliber' }], null);
   assert.ok(serration > heavyCaliber);

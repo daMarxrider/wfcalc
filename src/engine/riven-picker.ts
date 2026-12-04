@@ -201,7 +201,7 @@ function placedScore(context: ShardContext, shardRiven: ShardRiven, kept: BuildM
   for (const order of elementalOrders([...kept, { name: RIVEN_SLOT }], elementOf, [])) {
     const slot = order.findIndex((mod) => mod.name === RIVEN_SLOT);
     const base = { ...(request.base ?? {}), riven: shardRiven.riven, rivenSlot: slot };
-    const scorer = makeScorer(snapshot, context.weapon.name, base, scaled, objective, null, 'steady', [], request.kills ?? DEFAULT_KILLS);
+    const scorer = makeScorer(snapshot, context.weapon.name, base, { scaled, objective, attenuation: null, mode: 'steady', kills: request.kills ?? DEFAULT_KILLS });
     top = Math.max(top, scorer([...order.filter((mod) => mod.name !== RIVEN_SLOT), ...fixed], null));
     context.evaluated++;
   }
@@ -386,7 +386,7 @@ export async function rivenPicker(snapshot: Snapshot, request: RivenPickerReques
   }));
 
   const scaled = scaleTarget(snapshot, { steelPath: request.steelPath, eximus: request.eximus }, enemy, level);
-  const baselineScore = makeScorer(snapshot, weapon.name, base, scaled, objective, null, 'steady', [], kills)([...mods, ...fixed], null);
+  const baselineScore = makeScorer(snapshot, weapon.name, base, { scaled, objective, attenuation: null, mode: 'steady', kills })([...mods, ...fixed], null);
   const { gpu } = request;
   return {
     weapon: weapon.name,
