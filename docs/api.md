@@ -334,6 +334,10 @@ DE's official drop tables (`https://www.warframe.com/droptables`, fetched by `np
 - `detail` is the rotation, bounty stage or relic refinement.
 - `chance` is the item's share of its table, in percent. An enemy first has to roll that table:
   `tableChance` (null elsewhere), and `effectiveChance = tableChance x chance`, capped at 100.
+- `/api/drops/best?name=`: where to get one item, in short. `{ "name", "source" }` with `source` either
+  `{ "kind": "drop", "source", "detail", "sectionLabel", "chance", "places" }` (its best line and the
+  number of lines), `{ "kind": "baro", "chance", "medianWait", "visitsAway", "ducats", "credits" }` for
+  what only Baro Ki'Teer sells, or `null` for what neither lists (vendors, syndicates, quests, events).
 - At most 300 lines are sent; `total` is the full count. An unknown name is a 404 with `code: "unknown_drop"`.
 
 ## `GET /api/baro` and `GET /api/baro/backtest`

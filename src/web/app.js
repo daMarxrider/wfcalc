@@ -1048,9 +1048,36 @@ function showPreview(modName, event) {
         <span>R${mod.maxRank}</span>
         ${lastContributions.get(mod.name) ? `<span class="pv-share">+${(lastContributions.get(mod.name) * 100).toFixed(0)}% dps</span>` : ''}
       </div>
+      <div class="pv-source"></div>
     </div>`;
+  bubble.dataset.mod = mod.name;
   bubble.hidden = false;
   positionPreview(event);
+  void showSource(mod.name, event);
+}
+
+/** Where each item comes from (/api/drops/best), asked once per name. */
+const sourceCache = new Map();
+const sourceLine = (source) => {
+  if (!source) return 'Not in the drop tables: a vendor, syndicate, quest or event.';
+  if (source.kind === 'baro') return `Baro Ki'Teer: ${(source.chance * 100).toFixed(1)}% next visit, half back within ${source.medianWait} visits · ${source.ducats} ducats`;
+  const where = [source.source, source.detail].filter(Boolean).join(', ');
+  return `Best drop: ${where} · ${Number(source.chance.toFixed(source.chance >= 1 ? 2 : 3))}% · ${source.places} ${source.places === 1 ? 'place' : 'places'}`;
+};
+
+/** Fills the preview's source line, unless the pointer has moved on to another mod meanwhile. */
+async function showSource(name, event) {
+  if (!sourceCache.has(name)) sourceCache.set(name, getJson(`/api/drops/best?name=${encodeURIComponent(name)}`).then((reply) => reply.source));
+  const bubble = $('preview');
+  try {
+    const source = await sourceCache.get(name);
+    if (bubble.dataset.mod !== name || bubble.hidden) return;
+    bubble.querySelector('.pv-source').textContent = sourceLine(source);
+    positionPreview(event);
+  } catch {
+    // The source line is an extra: without it the preview still shows the mod.
+    sourceCache.delete(name);
+  }
 }
 
 function positionPreview(event) {

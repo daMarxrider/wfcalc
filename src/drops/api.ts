@@ -8,7 +8,7 @@
 import { readFileSync } from 'node:fs';
 import { baroBacktest, baroForecast, baroHistory, nextVisitDate, type BaroBacktest, type BaroData } from './baro.ts';
 import { primeBacktest, primeForecast, primeHistory, primePace, standalonePrimes, type PrimeData } from './primes.ts';
-import { DROP_SECTIONS, dropsAt, dropsOf, effectiveChance, searchDrops, type Drop, type DropData } from './droptables.ts';
+import { DROP_SECTIONS, dropsAt, dropsOf, effectiveChance, searchDrops, unpackDrop, type Drop, type DropData } from './droptables.ts';
 
 const DROPS_PATH = new URL('../../data/drops.json', import.meta.url).pathname;
 const BARO_PATH = new URL('../../data/baro.json', import.meta.url).pathname;
@@ -72,6 +72,46 @@ function primesReply(): DropsReply {
   };
 }
 
+/** Where to get an item, in one line's worth: its best drop, or Baro's next visit; null if neither source lists it. */
+export type ItemSource =
+  | { kind: 'drop'; source: string; detail: string; sectionLabel: string; chance: number; places: number }
+  | { kind: 'baro'; chance: number; medianWait: number; visitsAway: number; ducats: number; credits: number };
+
+let bestDrops: Map<string, { best: Drop; places: number }> | null = null;
+
+/** Each item's best line (highest chance per kill or roll) and how many lines it has; built once. */
+function bestDropIndex(): Map<string, { best: Drop; places: number }> {
+  if (bestDrops) return bestDrops;
+  const data = dropData();
+  bestDrops = new Map();
+  for (const row of data.rows) {
+    const drop = unpackDrop(data, row);
+    const key = drop.item.toLowerCase();
+    const known = bestDrops.get(key);
+    if (!known) bestDrops.set(key, { best: drop, places: 1 });
+    else bestDrops.set(key, { best: effectiveChance(drop) > effectiveChance(known.best) ? drop : known.best, places: known.places + 1 });
+  }
+  return bestDrops;
+}
+
+function baroSource(name: string): ItemSource | null {
+  const data = baroData();
+  const wanted = name.toLowerCase();
+  const item = data.items.find((entry) => entry.name.toLowerCase() === wanted);
+  const forecast = item ? baroForecast(data).find((entry) => entry.name === item.name) : undefined;
+  return item && forecast
+    ? { kind: 'baro', chance: forecast.chance, medianWait: forecast.medianWait, visitsAway: forecast.visitsAway, ducats: item.ducats, credits: item.credits }
+    : null;
+}
+
+/** The drop tables first, then Baro; null for what neither lists (vendors, syndicates, quests, events). */
+export function itemSource(name: string): ItemSource | null {
+  const found = bestDropIndex().get(name.trim().toLowerCase());
+  if (!found) return baroSource(name.trim());
+  const { best, places } = found;
+  return { kind: 'drop', source: best.source, detail: best.detail, sectionLabel: DROP_SECTIONS[best.section], chance: effectiveChance(best), places };
+}
+
 type Route = (query: URLSearchParams) => DropsReply;
 
 const ROUTES: Record<string, Route> = {
@@ -81,6 +121,7 @@ const ROUTES: Record<string, Route> = {
   },
   '/api/drops/search': (query) => ({ status: 200, body: searchDrops(dropData(), query.get('q') ?? '') }),
   '/api/drops/item': (query) => linesReply(query.get('name') ?? '', dropsOf(dropData(), query.get('name') ?? '')),
+  '/api/drops/best': (query) => ({ status: 200, body: { name: query.get('name') ?? '', source: itemSource(query.get('name') ?? '') } }),
   '/api/drops/source': (query) => linesReply(query.get('name') ?? '', dropsAt(dropData(), query.get('name') ?? '')),
   '/api/baro': baroReply,
   '/api/baro/backtest': () => ({ status: 200, body: backtestOnce() }),

@@ -453,3 +453,19 @@ void test('GET /api/primes: the history, the forecast in rotation order, and how
   assert.ok(num(body, 'backtest', 'topThree') >= num(body, 'backtest', 'oldest'));
   assert.ok(list(body, 'standalone').length > 0);
 });
+
+void test('GET /api/drops/best: the best drop of an item, Baro for what only he sells, null for neither', async () => {
+  const best = async (name: string) => at((await get(`/api/drops/best?name=${encodeURIComponent(name)}`)).body, 'source');
+  const serration = await best('serration');
+  assert.equal(at(serration, 'kind'), 'drop');
+  assert.ok(num(serration, 'places') > 1 && num(serration, 'chance') > 0);
+  // The best line is the one /api/drops/item lists first.
+  const first = list((await get('/api/drops/item?name=Serration')).body, 'drops')[0];
+  assert.deepEqual([at(serration, 'source'), at(serration, 'chance')], [at(first, 'source'), at(first, 'effectiveChance')]);
+  const continuity = await best('Primed Continuity');
+  assert.equal(at(continuity, 'kind'), 'baro');
+  assert.equal(num(continuity, 'ducats'), 350);
+  // A syndicate augment is in neither source.
+  assert.equal(await best('Archon Vitality'), null);
+  assert.equal(await best(''), null);
+});
