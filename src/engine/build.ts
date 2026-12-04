@@ -55,6 +55,8 @@ export type StackMode = 'custom' | 'none' | 'max';
 export const hitZoneOf = (build: Pick<Build, 'hit' | 'headshot'>): HitZone =>
   build.hit ?? (build.headshot ? 'head' : 'body');
 
+/** Lowest modded fire rate (wiki: Fire Rate): one shot every 20 seconds. */
+const MIN_FIRE_RATE = 0.05;
 /** Conditions that only a weak-point or headshot hit can trigger. */
 const WEAK_POINT_CONDITION = /weakpoint|weak_point|headshot/i;
 /** Conditions that describe how the player plays: "max" stacks never assume them, the switch decides. */
@@ -1197,7 +1199,10 @@ function resolveOnce(snapshot: Snapshot, build: Build): ResolvedBuild {
   // "Fire Rate cannot be modified" (Cannonade mods) locks the rate to the weapon's own.
   const fireRateLocked = (collected.byTarget.get('fireRateLock') ?? 0) > 0;
   // Multiplicative fire rate traits (Dual Toxocyst's Frenzy) apply on top of the additive bucket.
-  const fireRate = fireRateLocked ? stats.fireRate ?? 1 : (stats.fireRate ?? 1) * (1 + bonus('fireRate')) * (collected.byTarget.get('fireRateMult') ?? 1);
+  // Floor (wiki: Fire Rate): "cannot drop below 0.05 rounds per second". A riven's negative on a
+  // bow (doubled) passes -100%, which would otherwise turn the rate and every DPS figure negative.
+  const fireRate = fireRateLocked ? stats.fireRate ?? 1
+    : Math.max(MIN_FIRE_RATE, (stats.fireRate ?? 1) * (1 + bonus('fireRate')) * (collected.byTarget.get('fireRateMult') ?? 1));
   // Magazine is an integer in game: 6 x 2.1 shows as 13, not 12.6.
   const magazineSize = Math.max(1, Math.round((stats.magazineSize ?? 1) * (1 + bonus('magazine'))));
   // The Incarnon forms fire from their own charges, not the shell tube.
@@ -1210,7 +1215,9 @@ function resolveOnce(snapshot: Snapshot, build: Build): ResolvedBuild {
   const platedRound = platedDuration > 0
     ? 0.15 * Math.sqrt(5 * magazineSize) * Math.min(1, (platedDuration * fireRate) / magazineSize)
     : 0;
-  const damageBonus = (1 + bonus('baseDamage') + platedRound + compressionAdd) * compressionMultiplier;
+  // Not below zero: a riven's negative Damage reaches -163% (wiki: Riven Mods). The wiki does not say
+  // what the game does below -100%; zero damage is an assumption, not a measurement.
+  const damageBonus = Math.max(0, 1 + bonus('baseDamage') + platedRound + compressionAdd) * compressionMultiplier;
   // Flat base damage (Incarnon perks: "Increase Base Damage by +51") is spread over the
   // weapon's existing damage distribution, like any other base damage.
   const flatBase = collected.byTarget.get('baseDamageFlat') ?? 0;
@@ -1357,7 +1364,11 @@ function resolveOnce(snapshot: Snapshot, build: Build): ResolvedBuild {
   };
   const gladiatorCrit = setValue('Gladiator Set') * Math.max(0, comboMultiplier - 1);
   const vigilante = setValue('Vigilante Set');
-  const baseMultishot = (stats.multishot ?? 1) * (1 + bonus('multishot'));
+  // Wiki (Multishot): "When affected by a Multishot curse, Multishot can no longer go below 1". The
+  // same sentence lists beam weapons among those a curse still affects, read here as: a held beam
+  // has no floor of 1 (its multishot scales the beam), only the floor of 0.
+  const multishotFloor = weapon.trigger === 'Held' ? 0 : Math.min(1, stats.multishot ?? 1);
+  const baseMultishot = Math.max(multishotFloor, (stats.multishot ?? 1) * (1 + bonus('multishot')));
   const enervateResets = bonus('enervateResets');
   const critChanceRaw = enervateResets > 0
     ? enervateCritChance(baseCritChance + gladiatorCrit, enervateResets, baseMultishot,
@@ -1370,8 +1381,11 @@ function resolveOnce(snapshot: Snapshot, build: Build): ResolvedBuild {
   const nextShot = NEXT_SHOT[weapon.name];
   const nextShare = nextShot ? nextShot.chance * Math.min(1, nextShot.trigger === 'crit' ? critChanceRaw : statusChanceRaw) : 0;
   const blend = (raw: number, stat: 'critChance' | 'statusChance'): number => (nextShot?.sets === stat ? (1 - nextShare) * raw + nextShare * nextShot.value : raw);
-  const critChance = blend(critChanceRaw, 'critChance');
-  const statusChance = blend(statusChanceRaw, 'statusChance');
+  // Not below zero: a riven's negative reaches -148.5% Critical Chance (wiki: Riven Mods), and at
+  // 0% or less "No hit can crit" (wiki: Critical Hit, tier table). The wiki states no floor for
+  // status chance; 0 is an assumption there.
+  const critChance = Math.max(0, blend(critChanceRaw, 'critChance'));
+  const statusChance = Math.max(0, blend(statusChanceRaw, 'statusChance'));
   // Venato Prime (wiki): every hit that applies a status also applies Tau.
   if (weapon.name === 'Venato Prime' && statusChance > 0) collected.forcedProcs.push({ type: 'tau', chance: Math.min(1, statusChance), requiresCrit: false });
   // Melee Doughty (wiki): +bonus x per 10% of status chance that is Puncture's damage share,

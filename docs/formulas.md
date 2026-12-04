@@ -57,6 +57,20 @@ steps before mods (wiki `Critical Hit`): `round(base × 4095/32) × 32/4095` in 
 2.2037. Crit tiers (orange/red) are only relevant on a per-hit basis; the expected-value
 formula above is what every calculator shows as "average damage".
 
+### Floors
+
+Negative bonuses are real: a riven's negative stat reaches -148.5% Critical Chance, -163.4% Damage,
+-89.1% Multishot and -59.4% Fire Rate, doubled on bows (wiki `Riven Mods`). So after the sums:
+
+- critical chance stops at 0 (wiki `Critical Hit`, tier table: "x ≤ 0%: No hit can crit");
+- fire rate stops at 0.05 shots a second (wiki `Fire Rate`: "cannot drop below 0.05 rounds per second");
+- multishot stops at 1 (wiki `Multishot`: "When affected by a Multishot curse, Multishot can no
+  longer go below 1"). The same sentence names beam weapons among those a curse still affects; the
+  engine reads that as no floor of 1 for a held beam, which is an interpretation, not a wiki statement;
+- status chance and the damage bonus bucket stop at 0. The wiki states no floor for either: this is
+  an assumption (no negative proc counts, no negative damage), not measured in game.
+- a magazine holds at least one round.
+
 ### Mod ranks
 
 Mods have `maxRank + 1` equal steps, so rank `r` of a `maxRank` mod is

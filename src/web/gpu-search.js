@@ -319,7 +319,8 @@ function scoreState(params, A, B, order, plain, killSpacing) {
   const types = params[P.fixedStatusTypes] >= 0 ? params[P.fixedStatusTypes] : Math.max(1, own + params[P.extraStatusTypes]);
   const S = A.map((a, c) => a + B[c] * (types - 1));
 
-  const db = 1 + S[CH.baseDamage];
+  // Floor as in build.ts (no negative damage); a hair above zero so the shares below divide.
+  const db = Math.max(1e-6, 1 + S[CH.baseDamage]);
   const overloadShare = S[CH.overloadAdd] / db;
   const finalFactor = (1 - overloadShare) * (1 + S[CH.damageMultiplier]) + overloadShare;
   const direct = (1 + S[CH.directDamage]) * finalFactor;
@@ -339,8 +340,9 @@ function scoreState(params, A, B, order, plain, killSpacing) {
   const pieces = (table, count) => params[table + Math.min(7, Math.max(0, Math.round(count)))];
   const critBase = params[P.critChance] * (1 + S[CH.critChance]) + S[CH.critChanceFlat] + pieces(P.gladiator, S[CH.gladiator]) * params[P.comboFactor];
   const critMods = params[P.critMultiplier] * (1 + S[CH.critDamage]) + S[CH.critDamageFlat];
-  const multishot = params[P.multishot] * (1 + S[CH.multishot]);
-  const fireRate = S[CH.fireRateLock] > 0 ? params[P.fireRate] : params[P.fireRate] * (1 + S[CH.fireRate] - (plain ? params[P.timedFireRate] : 0));
+  // Floors as in build.ts: multishot not below 1 (a held beam: 0), fire rate not below 0.05.
+  const multishot = Math.max(params[P.beamStart] > 0 ? 0 : Math.min(1, params[P.multishot]), params[P.multishot] * (1 + S[CH.multishot]));
+  const fireRate = S[CH.fireRateLock] > 0 ? params[P.fireRate] : Math.max(0.05, params[P.fireRate] * (1 + S[CH.fireRate] - (plain ? params[P.timedFireRate] : 0)));
   // Shell-by-shell reloads load the real capacity, not the Ammo Efficiency stretched magazine.
   const shells = Math.max(1, Math.round(params[P.shellMagazine] * (1 + S[CH.magazine])));
   const reload = params[P.reloadFixed] + (params[P.reloadTime] + params[P.reloadPerShell] * shells) / (1 + S[CH.reloadSpeed]);
@@ -348,7 +350,7 @@ function scoreState(params, A, B, order, plain, killSpacing) {
   // Spool-up (traits.ts) restarts with every magazine: a pause of its own, like the reload.
   const pause = reload + params[P.spoolSum] / Math.max(0.01, fireRate);
   const magazine = shells / Math.max(1e-6, ammoCostOf(params, plain, shells, fireRate, pause, multishot, killSpacing));
-  const status = params[P.statusChance] * (1 + S[CH.statusChance]) + S[CH.statusChanceFlat];
+  const status = Math.max(0, params[P.statusChance] * (1 + S[CH.statusChance]) + S[CH.statusChanceFlat]);
   const tier = pieces(P.vigilante, S[CH.vigilante]);
   const head = params[P.head] > 0;
   const location = head
@@ -820,7 +822,7 @@ fn scoreState(order: array<u32, 4>, len: u32, plain: bool, killSpacing: f32) -> 
     var types = max(1.0, own + params[${P.extraStatusTypes}u]);
     if (params[${P.fixedStatusTypes}u] >= 0.0) { types = params[${P.fixedStatusTypes}u]; }
     for (var c = 0u; c < NC; c++) { S[c] = A[c] + B[c] * (types - 1.0); }
-    db = 1.0 + S[${CH.baseDamage}u];
+    db = max(1e-6, 1.0 + S[${CH.baseDamage}u]);
   }
   let overloadShare = S[${CH.overloadAdd}u] / db;
   let finalFactor = (1.0 - overloadShare) * (1.0 + S[${CH.damageMultiplier}u]) + overloadShare;
@@ -840,17 +842,19 @@ fn scoreState(order: array<u32, 4>, len: u32, plain: bool, killSpacing: f32) -> 
 
   let critBase = params[${P.critChance}u] * (1.0 + S[${CH.critChance}u]) + S[${CH.critChanceFlat}u] + pieces(${P.gladiator}u, S[${CH.gladiator}u]) * params[${P.comboFactor}u];
   kCritMods = params[${P.critMultiplier}u] * (1.0 + S[${CH.critDamage}u]) + S[${CH.critDamageFlat}u];
-  kMultishot = params[${P.multishot}u] * (1.0 + S[${CH.multishot}u]);
+  var multishotFloor = min(1.0, params[${P.multishot}u]);
+  if (params[${P.beamStart}u] > 0.0) { multishotFloor = 0.0; }
+  kMultishot = max(multishotFloor, params[${P.multishot}u] * (1.0 + S[${CH.multishot}u]));
   var timedFireRate = 0.0;
   if (plain) { timedFireRate = params[${P.timedFireRate}u]; }
-  kFireRate = params[${P.fireRate}u] * (1.0 + S[${CH.fireRate}u] - timedFireRate);
+  kFireRate = max(0.05, params[${P.fireRate}u] * (1.0 + S[${CH.fireRate}u] - timedFireRate));
   if (S[${CH.fireRateLock}u] > 0.0) { kFireRate = params[${P.fireRate}u]; }
   let shells = max(1.0, round(params[${P.shellMagazine}u] * (1.0 + S[${CH.magazine}u])));
   let reload = params[${P.reloadFixed}u] + (params[${P.reloadTime}u] + params[${P.reloadPerShell}u] * shells) / (1.0 + S[${CH.reloadSpeed}u]);
   // Spool-up restarts with every magazine (JS pause).
   let pause = reload + params[${P.spoolSum}u] / max(0.01, kFireRate);
   let magazine = shells / max(1e-6, ammoCost(plain, shells, kFireRate, pause, kMultishot, killSpacing));
-  kStatus = params[${P.statusChance}u] * (1.0 + S[${CH.statusChance}u]) + S[${CH.statusChanceFlat}u];
+  kStatus = max(0.0, params[${P.statusChance}u] * (1.0 + S[${CH.statusChance}u]) + S[${CH.statusChanceFlat}u]);
   kTier = pieces(${P.vigilante}u, S[${CH.vigilante}u]);
   kHead = params[${P.head}u] > 0.0;
   kZoneMul = max(0.0, 1.0 + S[${CH.bodyshotMultiplier}u]);
