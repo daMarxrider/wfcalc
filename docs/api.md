@@ -359,6 +359,35 @@ Time is counted in visits (every two weeks, weekly during some events).
   share of the forecast's top picks that were in the visit (about 0.22), `frequencyHitRate` the same
   for ranking by plain frequency (about 0.10), `calibration` the predicted chance against what happened.
 
+## `GET /api/primes`
+
+Prime release history and forecast, from the wiki's Warframe, weapon and version modules
+(`data/primes.json`, fetched by `npm run drops`).
+
+```json
+{ "pace": { "days": 97.5, "shortest": 70, "longest": 119 },
+  "backtest": { "releases": 30, "oldest": 0.7, "topTwo": 0.87, "topThree": 1, "worstRank": 3, "rotation": 0.8,
+                "rhythm": "alternating", "due": "Male", "releasedWith": 0.79, "releasedWithReleases": 29 },
+  "forecast": [{ "frame": "Kullervo", "sex": "Male", "released": "2023-06-21", "position": 1, "ageRank": 1,
+                 "expected": "2026-12-30", "earliest": "2026-12-02", "latest": "2027-01-20",
+                 "releasedWith": [{ "name": "Rauta", "kind": "Primary" }] }],
+  "history": [{ "frame": "Citrine", "sex": "Female", "released": "2023-02-15", "primed": "2026-09-23", "version": "44.0",
+                "vaulted": false, "waitDays": 1316, "rank": 1,
+                "with": [{ "name": "Corufell", "kind": "Melee", "signature": true }] }],
+  "standalone": [{ "name": "Gotva", "kind": "Primary", "prime": { "version": "33.6.6", "date": "2023-08-25" } }] }
+```
+
+- `forecast`: the Warframes without a Prime in the order they are expected. The order follows the
+  male/female rhythm of the latest releases (`backtest.rhythm`: `alternating`, `pairs` or `none`):
+  the oldest waiting frame of the sex due goes next; `ageRank` is its place by age alone. Dates step
+  from the latest Prime by `pace.days`; `earliest` and `latest` use the shortest and longest recent gap.
+- `releasedWith`: gear from the frame's own update that has no Prime yet. Such gear is what usually
+  gets primed with the frame (`backtest.releasedWith`); the wiki data does not mark signature weapons.
+- `backtest`, over the last 30 Primes: how often the primed frame was the oldest waiting (`oldest`),
+  among the oldest two or three, and how often the rotation rule named it (`rotation`).
+- `history[].rank`: where the frame stood among the frames waiting at its release, oldest first.
+- `standalone`: Prime weapons whose update primed no Warframe.
+
 ## Agent recipes
 
 "Is my build good against high-level Grineer?"

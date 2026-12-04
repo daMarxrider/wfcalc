@@ -438,3 +438,18 @@ void test('GET /api/baro/backtest: 60 replayed visits, the forecast ahead of ran
   assert.equal(num(body, 'visits'), 60);
   assert.ok(num(body, 'hitRate') > num(body, 'frequencyHitRate'));
 });
+
+// ------------------------------------------------------------- Prime releases
+
+void test('GET /api/primes: the history, the forecast in rotation order, and how the rules have done', async () => {
+  const { status, body } = await get('/api/primes');
+  assert.equal(status, 200);
+  assert.equal(text(list(body, 'history')[0], 'frame'), 'Excalibur');
+  const forecast = list(body, 'forecast');
+  assert.deepEqual(forecast.map((row) => num(row, 'position')), forecast.map((_, index) => index + 1));
+  assert.ok(text(forecast[0], 'expected') > text(list(body, 'history').at(-1), 'primed'));
+  assert.ok(num(body, 'pace', 'days') > 60 && num(body, 'pace', 'days') < 150);
+  assert.ok(['alternating', 'pairs', 'none'].includes(text(body, 'backtest', 'rhythm')));
+  assert.ok(num(body, 'backtest', 'topThree') >= num(body, 'backtest', 'oldest'));
+  assert.ok(list(body, 'standalone').length > 0);
+});
