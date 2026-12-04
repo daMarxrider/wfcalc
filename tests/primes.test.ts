@@ -19,7 +19,7 @@ const quarter = (index: number): string => new Date(Date.UTC(2030, 3 * index, 1)
 /** Frame number `index`, released in month `index`, primed in `primed` (a quarter number) or not yet. */
 const frame = (index: number, sex: string, primed?: number): PrimeFrame => ({
   name: `Frame ${String(index)}`, sex, version: `F${String(index)}`, date: month(index),
-  ...(primed === undefined ? {} : { prime: { version: `P${String(primed)}`, date: quarter(primed), vaulted: false } }),
+  ...(primed === undefined ? {} : { prime: { version: `P${String(primed)}`, date: quarter(primed), relics: 'available' as const } }),
 });
 const world = (frames: PrimeFrame[], items: PrimeItem[] = []): PrimeData => ({ source: 'test', fetchedAt: '2030-01-01T00:00:00Z', frames, items });
 const M = 'Male';
@@ -50,8 +50,12 @@ void test('versions: a placeholder date (0000-00-00) is no date', () => {
 
 const WARFRAMES = parseLuaModule(`return { Warframes = {
   ["Ash"] = { Name = "Ash", Sex = "Male", Introduced = "Vanilla" },
-  ["Ash Prime"] = { Name = "Ash Prime", Sex = "Male", Introduced = "9.1", Vaulted = "2016-01-01" },
+  ["Ash Prime"] = { Name = "Ash Prime", Sex = "Male", Introduced = "9.1", Vaulted = true },
   ["Nova"] = { Name = "Nova", Sex = "Female", Introduced = "9" },
+  ["Mag"] = { Name = "Mag", Sex = "Female", Introduced = "9" },
+  ["Mag Prime"] = { Name = "Mag Prime", Sex = "Female", Introduced = "9.1", Vaulted = false },
+  ["Excalibur"] = { Name = "Excalibur", Sex = "Male", Introduced = "Vanilla" },
+  ["Excalibur Prime"] = { Name = "Excalibur Prime", Sex = "Male", Introduced = "9", Vaulted = "N/A" },
   ["Excalibur Umbra"] = { Name = "Excalibur Umbra", Sex = "Male", Introduced = "9" },
   ["Ghost"] = { Name = "Ghost", Sex = "Male", Introduced = "not an update" },
   ["Dummy"] = { Name = "Dummy", Sex = "Male", Introduced = "9", _IgnoreEntry = true },
@@ -60,13 +64,18 @@ const frames = framesFromModule(WARFRAMES, dates);
 
 void test('frames: a Prime is joined to its Warframe with its own release and whether it is vaulted', () => {
   assert.deepEqual(frames.find((entry) => entry.name === 'Ash'), {
-    name: 'Ash', sex: 'Male', version: 'Vanilla', date: '2012-10-25', prime: { version: '9.1', date: '2013-07-20', vaulted: true },
+    name: 'Ash', sex: 'Male', version: 'Vanilla', date: '2012-10-25', prime: { version: '9.1', date: '2013-07-20', relics: 'vaulted' },
   });
   assert.equal(frames.find((entry) => entry.name === 'Nova')?.prime, undefined);
 });
 
+void test('frames: relics are vaulted, still dropping, or never existed (Excalibur Prime: "N/A")', () => {
+  const relics = (name: string) => frames.find((entry) => entry.name === name)?.prime?.relics;
+  assert.deepEqual([relics('Ash'), relics('Mag'), relics('Excalibur')], ['vaulted', 'available', 'never']);
+});
+
 void test('frames: Primes, Umbra, ignored entries and frames without a known update are no base frames; oldest first', () => {
-  assert.deepEqual(frames.map((entry) => entry.name), ['Ash', 'Nova']);
+  assert.deepEqual(frames.map((entry) => entry.name), ['Ash', 'Excalibur', 'Mag', 'Nova']);
 });
 
 const WEAPONS = parseLuaModule(`return {

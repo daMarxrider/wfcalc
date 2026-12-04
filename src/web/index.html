@@ -45,6 +45,7 @@
     <button class="tab" data-tab="saved" role="tab"><svg class="i"><use href="#i-save"/></svg>Saved</button>
     <button class="tab" data-tab="riven" role="tab"><svg class="i"><use href="#i-gem"/></svg>Riven</button>
     <button class="tab" data-tab="drops" role="tab"><svg class="i"><use href="#i-cube"/></svg>Drops</button>
+    <button class="tab" data-tab="primes" role="tab"><svg class="i"><use href="#i-chart"/></svg>Primes</button>
     <span class="sp"></span>
     <button class="tab" data-tab="settings" role="tab"><svg class="i"><use href="#i-gear"/></svg>Settings</button>
 </nav>
@@ -706,7 +707,7 @@
     <!-- Baro Ki'Teer: what the next visit is likely to hold, and each item's record -->
     <div id="drops-baro" class="drops-view" hidden>
       <div class="card pad">
-        <div class="baro-facts">
+        <div class="ref-facts">
           <div><span>Next visit</span><b id="baro-next"></b></div>
           <div><span>Visits on record</span><b id="baro-visits"></b></div>
           <div><span>Track record</span><b id="baro-track">replaying his last 60 visits…</b></div>
@@ -760,6 +761,51 @@
   </section>
 </main>
 
+<main id="tab-primes" class="tab-panel">
+  <section class="panel wide find-panel primes-panel">
+    <div class="panel-head"><h2>Primes</h2></div>
+
+    <!-- what comes next, and how well the rules behind it have held -->
+    <div class="card pad">
+      <div class="ref-facts">
+        <div><span>Expected next</span><b id="primes-next"></b></div>
+        <div><span>Rotation</span><b id="primes-rhythm"></b></div>
+        <div><span>Pace</span><b id="primes-pace"></b></div>
+      </div>
+      <p class="hint" id="primes-track"></p>
+      <p class="hint">An estimate from the release history, not an announcement. The order follows the male/female rotation of the latest
+        releases, oldest Warframe first within it; the dates step from the latest Prime by the usual gap between two.</p>
+    </div>
+
+    <div class="card pad">
+      <h3>Expected order</h3>
+      <div class="table-scroll">
+        <table class="breakdown ref-table primes-forecast">
+          <thead><tr><th class="num">#</th><th>Warframe</th><th>Expected</th><th title="With every gap as short, and as long, as the recent ones got">Window</th><th class="num" title="Its place by age alone: 1 is the oldest Warframe without a Prime">By age</th><th>Released</th><th title="Weapons from the Warframe's own update that have no Prime yet. Such weapons are usually primed with it.">Likely with it</th></tr></thead>
+          <tbody id="primes-forecast-rows"></tbody>
+        </table>
+      </div>
+    </div>
+
+    <div class="card pad">
+      <h3>Released so far</h3>
+      <div class="table-scroll">
+        <table class="breakdown ref-table primes-history">
+          <thead><tr><th>Prime</th><th>Released</th><th>Update</th><th class="num" title="Years from the Warframe to its Prime">Waited</th><th class="num" title="Where it stood among the Warframes without a Prime, oldest first">In line</th><th>Primed with it</th><th>Relics</th></tr></thead>
+          <tbody id="primes-history-rows"></tbody>
+        </table>
+      </div>
+      <h3 class="primes-sub">Prime weapons released on their own</h3>
+      <p class="primes-standalone" id="primes-standalone"></p>
+      <p class="hint" id="primes-meta"></p>
+      <p class="hint">Another reading of the same history: <a href="https://jwflab.com/en/warframe-prime-order/" rel="noopener">jWFlab's Prime release order</a>.</p>
+    </div>
+
+    <template id="primes-forecast-row"><tr><td class="num pos"></td><td><span class="nm"></span><span class="badge sex"></span></td><td class="expected"></td><td class="window"></td><td class="num age"></td><td class="released"></td><td class="gear"></td></tr></template>
+    <template id="primes-history-row"><tr><td><span class="nm"></span><span class="badge sex"></span></td><td class="primed"></td><td class="version"></td><td class="num waited"></td><td class="num rank"></td><td class="gear"></td><td class="relics"></td></tr></template>
+  </section>
+</main>
+
 <main id="tab-settings" class="tab-panel">
   <section class="panel wide find-panel settings-panel">
     <div class="panel-head"><h2>Settings</h2></div>
@@ -785,7 +831,7 @@
     <div class="card pad"><h3>Data &amp; credits</h3>
     <p class="hint">Data: <a href="https://github.com/WFCD/warframe-items">WFCD/warframe-items</a> (MIT) and
       <a href="https://wiki.warframe.com">wiki.warframe.com</a> (<a href="https://creativecommons.org/licenses/by-nc-sa/3.0/">CC BY-NC-SA 3.0</a>),
-      which is also where Baro Ki'Teer's offering history comes from. Drop tables: Digital Extremes'
+      which is also where Baro Ki'Teer's offering history and the Prime release history come from. Drop tables: Digital Extremes'
       <a href="https://www.warframe.com/droptables">official drop tables</a>, copied when the data was last updated.
       Warframe and its artwork belong to Digital Extremes; this is an unofficial fan tool.
       Source: <a href="https://github.com/daMarxrider/wfcalc">github.com/daMarxrider/wfcalc</a> (GPL-3.0).</p>

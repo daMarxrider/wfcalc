@@ -372,7 +372,7 @@ Prime release history and forecast, from the wiki's Warframe, weapon and version
                  "expected": "2026-12-30", "earliest": "2026-12-02", "latest": "2027-01-20",
                  "releasedWith": [{ "name": "Rauta", "kind": "Primary" }] }],
   "history": [{ "frame": "Citrine", "sex": "Female", "released": "2023-02-15", "primed": "2026-09-23", "version": "44.0",
-                "vaulted": false, "waitDays": 1316, "rank": 1,
+                "relics": "available", "waitDays": 1316, "rank": 1,
                 "with": [{ "name": "Corufell", "kind": "Melee", "signature": true }] }],
   "standalone": [{ "name": "Gotva", "kind": "Primary", "prime": { "version": "33.6.6", "date": "2023-08-25" } }] }
 ```
@@ -386,6 +386,7 @@ Prime release history and forecast, from the wiki's Warframe, weapon and version
 - `backtest`, over the last 30 Primes: how often the primed frame was the oldest waiting (`oldest`),
   among the oldest two or three, and how often the rotation rule named it (`rotation`).
 - `history[].rank`: where the frame stood among the frames waiting at its release, oldest first.
+  `relics` is `available`, `vaulted`, or `never` (Excalibur Prime: Founders only).
 - `standalone`: Prime weapons whose update primed no Warframe.
 
 ## Agent recipes

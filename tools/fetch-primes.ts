@@ -12,7 +12,7 @@
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { luaList, parseLua, parseLuaModule, type LuaTable, type LuaValue } from './parse-lua.ts';
-import type { PrimeData, PrimeFrame, PrimeItem, PrimeRelease } from '../src/drops/primes.ts';
+import type { PrimeData, PrimeFrame, PrimeItem, PrimeRelease, PrimeRelics } from '../src/drops/primes.ts';
 
 const ROOT = new URL('..', import.meta.url).pathname;
 const OUT = join(ROOT, 'data/primes.json');
@@ -59,6 +59,12 @@ function named(list: LuaTable[]): Map<string, LuaTable> {
   return new Map(list.filter(real).map((entry) => [text(entry.Name), entry]));
 }
 
+/** The wiki's `Vaulted`: true, false, or "N/A" for a Prime that never came from relics (Excalibur Prime: Founders only). */
+function relicsOf(vaulted: LuaValue | undefined): PrimeRelics {
+  if (vaulted === true) return 'vaulted';
+  return typeof vaulted === 'string' ? 'never' : 'available';
+}
+
 export function framesFromModule(module: LuaTable, dates: Map<string, string>): PrimeFrame[] {
   const all = named(entries(module.Warframes));
   const frames: PrimeFrame[] = [];
@@ -67,8 +73,7 @@ export function framesFromModule(module: LuaTable, dates: Map<string, string>): 
     if (!release || name.endsWith(PRIME) || name.endsWith(' Umbra')) continue;
     const primeEntry = all.get(name + PRIME);
     const prime = primeEntry ? releaseOf(primeEntry, dates) : null;
-    // "Vaulted" is a date or "N/A" (Excalibur Prime: Founders only) once the Prime left the drop tables.
-    frames.push({ name, sex: text(entry.Sex), ...release, ...(prime ? { prime: { ...prime, vaulted: text(primeEntry?.Vaulted) !== '' } } : {}) });
+    frames.push({ name, sex: text(entry.Sex), ...release, ...(prime ? { prime: { ...prime, relics: relicsOf(primeEntry?.Vaulted) } } : {}) });
   }
   return frames.sort((a, b) => a.date.localeCompare(b.date) || a.name.localeCompare(b.name));
 }

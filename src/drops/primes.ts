@@ -25,11 +25,14 @@ export interface PrimeRelease {
   date: string;
 }
 
+/** Whether the Prime's relics drop now: in the drop tables, vaulted, or never sold through relics (Excalibur Prime: Founders only). */
+export type PrimeRelics = 'available' | 'vaulted' | 'never';
+
 export interface PrimeFrame extends PrimeRelease {
   name: string;
   sex: string;
   /** Its Prime's release; absent while it has none. */
-  prime?: PrimeRelease & { vaulted: boolean };
+  prime?: PrimeRelease & { relics: PrimeRelics };
 }
 
 export interface PrimeItem extends PrimeRelease {
@@ -67,7 +70,7 @@ export interface PrimeHistoryRow {
   /** The Prime's release. */
   primed: string;
   version: string;
-  vaulted: boolean;
+  relics: PrimeRelics;
   /** Days from the base Warframe to its Prime. */
   waitDays: number;
   /** Where it stood among the Warframes without a Prime at its release, oldest first; 1 = the oldest. */
@@ -88,7 +91,7 @@ function rankAt(data: PrimeData, frame: PrimeFrame, date: string): number {
 /** Every Prime Warframe in release order, with what was primed alongside it. */
 export function primeHistory(data: PrimeData): PrimeHistoryRow[] {
   return primedFrames(data).map((frame) => ({
-    frame: frame.name, sex: frame.sex, released: frame.date, primed: frame.prime.date, version: frame.prime.version, vaulted: frame.prime.vaulted,
+    frame: frame.name, sex: frame.sex, released: frame.date, primed: frame.prime.date, version: frame.prime.version, relics: frame.prime.relics,
     waitDays: daysBetween(frame.date, frame.prime.date), rank: rankAt(data, frame, frame.prime.date),
     with: data.items.filter((item) => item.prime !== undefined && (item.prime.version === frame.prime.version || item.prime.date === frame.prime.date))
       .map((item) => ({ name: item.name, kind: item.kind, signature: signatureOf(frame, item) })),
