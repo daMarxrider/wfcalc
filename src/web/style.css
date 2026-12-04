@@ -897,6 +897,71 @@ label[title] > span:first-child, label.stack[title], .toggles label[title] { tex
 .settings-panel { max-width: 820px; }
 .settings-panel .card h3 { margin-top: 0; }
 .pad { padding: 18px 20px; }
+
+/* ── Drops tab: drop table lookup and Baro Ki'Teer's forecast (drops.js) */
+.drops-panel .card h3 { margin-top: 0; }
+.drops-switch { align-self: flex-start; }
+.drops-view { display: flex; flex-direction: column; gap: 16px; }
+.drops-view[hidden], .drops-matches[hidden] { display: none; }
+.drops-search { margin-bottom: 8px; }
+.drops-matches { display: flex; flex-direction: column; max-height: 324px; overflow-y: auto; margin-bottom: 10px; border: var(--bw) solid var(--border); border-radius: 12px; }
+.drops-match {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 44px; padding: 8px 12px; border: 0;
+  border-bottom: 1px solid var(--border); background: 0; color: var(--text); font: inherit; text-align: left; cursor: pointer;
+}
+.drops-match:last-child { border-bottom: 0; }
+.drops-match:hover, .drops-match:focus-visible { background: var(--panel-2); }
+.drops-match:focus-visible, .linkish:focus-visible, button.chip:focus-visible, .baro-item:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+#drops-examples { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 0; max-width: none; }
+button.chip { font-family: inherit; cursor: pointer; transition: color .2s ease, border-color .2s ease; }
+button.chip:hover { color: var(--text); border-color: var(--border-strong); }
+.drops-result-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px 12px; margin-bottom: 4px; }
+.drops-result-head h3 { margin: 0; font-size: 16px; }
+.table-scroll { overflow-x: auto; }
+table.drops-table, table.baro-table { font-size: 13px; margin-top: 4px; }
+table.drops-table th, table.drops-table td, table.baro-table th, table.baro-table td { padding: 7px 8px; vertical-align: middle; }
+table.breakdown .num { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+table.drops-table .eff { font-weight: 600; }
+table.drops-table .where { min-width: 92px; }
+table.drops-table .where .sub { display: block; }
+table.drops-table .where .sub:empty { display: none; }
+.linkish {
+  padding: 0; border: 0; background: 0; color: var(--text); font: inherit; text-align: left; cursor: pointer;
+  text-decoration: underline; text-decoration-color: var(--border-strong); text-underline-offset: 3px;
+}
+.linkish:hover { color: var(--accent); text-decoration-color: currentColor; }
+.baro-facts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px 24px; margin-bottom: 12px; }
+.baro-facts span { display: block; color: var(--muted); font-size: 13px; }
+.baro-facts b { font-weight: 600; font-size: 14px; }
+.drops-panel .card > .hint:last-child { margin-bottom: 0; max-width: 75ch; }
+.baro-filters { display: grid; grid-template-columns: minmax(0, 1fr) 240px; gap: 4px 14px; align-items: end; }
+.baro-filters .baro-groups { grid-column: 1 / -1; flex-wrap: wrap; justify-self: start; margin-bottom: 10px; }
+.baro-item { cursor: pointer; }
+.baro-item:hover td { background: var(--panel-2); }
+.baro-item[aria-expanded="true"] td { background: rgb(var(--acc) / .08); }
+.baro-item .nm { display: block; font-weight: 550; }
+.baro-item .chance .bar { display: inline-block; width: 64px; margin-right: 8px; vertical-align: middle; }
+.baro-item .chance .bar i { background: var(--accent); }
+.baro-item .chance b { display: inline-block; min-width: 3.4em; font-weight: 600; }
+table.baro-table .baro-record td { padding: 10px 12px 14px; background: var(--panel); }
+.baro-record .hint { margin: 0; max-width: 75ch; }
+.gap-bars { display: flex; align-items: flex-end; gap: 3px; height: 56px; margin: 10px 0 8px; overflow-x: auto; }
+.gap-bars i { flex: 0 0 8px; height: var(--h); border-radius: 2px 2px 0 0; background: var(--muted); }
+.gap-bars i.now { background: rgb(var(--acc) / .25); outline: 1.5px solid var(--accent); outline-offset: -1.5px; }
+@media (max-width: 760px) {
+  /* The record under each row repeats what these columns hold. */
+  table.baro-table th:nth-child(n+5), table.baro-table .baro-item td:nth-child(n+5) { display: none; }
+  table.baro-table th.num { white-space: normal; }
+  table.baro-table th, table.baro-table td { padding: 7px 5px; }
+  .baro-item .chance .bar { display: none; }
+  .baro-item .chance b { min-width: 0; }
+  .baro-facts { grid-template-columns: 1fr; gap: 8px; }
+  .baro-filters { grid-template-columns: 1fr 1fr; }
+  /* Rarity and the share of the table give way to the chance per kill or roll. */
+  table.drops-table th:nth-child(3), table.drops-table td:nth-child(3), table.drops-table th:nth-child(4), table.drops-table td:nth-child(4) { display: none; }
+  table.drops-table th.num { white-space: normal; }
+  table.drops-table th, table.drops-table td { padding: 7px 5px; }
+}
 .ghost { background: transparent; }
 .actions button, .saved-actions button { min-height: 44px; }
 .progress-fill, .cap-bar i { border-radius: inherit; }
@@ -1166,6 +1231,9 @@ label[title] > span:first-child, label.stack[title], .toggles label[title] { tex
 }
 /* hover lift reads as noise on a flat desktop */
 :root[data-theme="xp"] :is(.slot, .lib-card, .theme-opt, .method):hover { transform: none; }
+/* A link in a table is a link, not a Luna button. */
+:root[data-theme="xp"] button.linkish { background: none; border: 0; border-radius: 0; color: #0046d5; text-decoration-color: currentColor; }
+:root[data-theme="xp"] button.linkish:hover:not(:disabled) { box-shadow: none; color: #d13b00; }
 
 .themes { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; margin: 6px 0 4px; }
 .theme-opt { position: relative; display: flex; flex-direction: column; gap: 8px; padding: 10px; border: 1px solid var(--border); border-radius: 12px; background: var(--panel); cursor: pointer; transition: border-color .2s, transform .3s var(--ease); }

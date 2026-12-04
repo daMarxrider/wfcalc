@@ -6,7 +6,7 @@
 <meta name="theme-color" content="#0b0b0d" />
 <title>wfcalc</title>
 <link rel="icon" href="data:," />
-<script>try{document.documentElement.dataset.theme=localStorage.getItem("wfcalc-theme")||"dark"}catch{}if(/Firefox\//.test(navigator.userAgent))document.documentElement.dataset.engine="firefox"</script>
+<script>try{document.documentElement.dataset.theme=new URLSearchParams(location.search).get("theme")||localStorage.getItem("wfcalc-theme")||"dark"}catch{}if(/Firefox\//.test(navigator.userAgent))document.documentElement.dataset.engine="firefox"</script>
 <link rel="stylesheet" href="style.css" />
 </head>
 <body>
@@ -44,6 +44,7 @@
     <button class="tab" data-tab="compare" role="tab"><svg class="i"><use href="#i-swap"/></svg>Compare</button>
     <button class="tab" data-tab="saved" role="tab"><svg class="i"><use href="#i-save"/></svg>Saved</button>
     <button class="tab" data-tab="riven" role="tab"><svg class="i"><use href="#i-gem"/></svg>Riven</button>
+    <button class="tab" data-tab="drops" role="tab"><svg class="i"><use href="#i-cube"/></svg>Drops</button>
     <span class="sp"></span>
     <button class="tab" data-tab="settings" role="tab"><svg class="i"><use href="#i-gear"/></svg>Settings</button>
 </nav>
@@ -667,6 +668,98 @@
   </section>
 </main>
 
+<main id="tab-drops" class="tab-panel">
+  <section class="panel wide find-panel drops-panel">
+    <div class="panel-head"><h2>Drops</h2></div>
+    <div class="segmented drops-switch" role="radiogroup" aria-label="What to look up">
+      <label><input type="radio" name="drops-view" value="tables" checked /><span>Drop tables</span></label>
+      <label><input type="radio" name="drops-view" value="baro" /><span>Baro Ki'Teer</span></label>
+    </div>
+
+    <!-- drop tables: search, then every line of the chosen item or source -->
+    <div id="drops-tables" class="drops-view">
+      <div class="card pad">
+        <label class="field drops-search"><span>Item, mission, relic, bounty or enemy</span>
+          <input id="drops-q" type="search" autocomplete="off" spellcheck="false" placeholder="Serration, Axi A1 Relic, Hydron…" /></label>
+        <div id="drops-matches" class="drops-matches" role="listbox" aria-label="Matches"></div>
+        <p class="hint" id="drops-examples">Try
+          <button type="button" class="chip" data-drop="Serration" data-kind="item">Serration</button>
+          <button type="button" class="chip" data-drop="Arcane Energize" data-kind="item">Arcane Energize</button>
+          <button type="button" class="chip" data-drop="Axi A1 Relic" data-kind="source">Axi A1 Relic</button>
+          <button type="button" class="chip" data-drop="Sedna/Hydron (Defense)" data-kind="source">Sedna/Hydron (Defense)</button>
+          <button type="button" class="chip" data-drop="Arbitrations" data-kind="source">Arbitrations</button>
+        </p>
+      </div>
+      <div class="card pad" id="drops-result" hidden>
+        <div class="drops-result-head"><h3 id="drops-name"></h3><span class="badge" id="drops-count"></span></div>
+        <div class="table-scroll">
+          <table class="breakdown drops-table">
+            <thead><tr><th id="drops-col-name">Source</th><th>Where</th><th>Rarity</th><th class="num">In its table</th><th class="num" title="For an enemy: the chance that it rolls the table, times the item's share of it">Per kill or roll</th></tr></thead>
+            <tbody id="drops-rows"></tbody>
+          </table>
+        </div>
+        <p class="hint" id="drops-more" hidden></p>
+      </div>
+      <p class="hint" id="drops-meta"></p>
+    </div>
+
+    <!-- Baro Ki'Teer: what the next visit is likely to hold, and each item's record -->
+    <div id="drops-baro" class="drops-view" hidden>
+      <div class="card pad">
+        <div class="baro-facts">
+          <div><span>Next visit</span><b id="baro-next"></b></div>
+          <div><span>Visits on record</span><b id="baro-visits"></b></div>
+          <div><span>Track record</span><b id="baro-track">replaying his last 60 visits…</b></div>
+        </div>
+        <p class="hint">The chance comes from how long an item has been away and how often it has returned, counted over his last 78
+          visits. Time is in visits: one every two weeks, weekly during some events. TennoCon relay visits are left out, since everything is on offer there.</p>
+      </div>
+      <div class="card pad">
+        <div class="baro-filters">
+          <div class="segmented small baro-groups" role="radiogroup" aria-label="Kind of item">
+            <label><input type="radio" name="baro-group" value="" checked /><span>All</span></label>
+            <label><input type="radio" name="baro-group" value="primed" /><span>Primed mods</span></label>
+            <label><input type="radio" name="baro-group" value="mod" /><span>Mods</span></label>
+            <label><input type="radio" name="baro-group" value="weapon" /><span>Weapons</span></label>
+            <label><input type="radio" name="baro-group" value="cosmetic" /><span>Cosmetics</span></label>
+            <label><input type="radio" name="baro-group" value="decoration" /><span>Decorations</span></label>
+            <label><input type="radio" name="baro-group" value="collectible" /><span>Glyphs &amp; sounds</span></label>
+            <label><input type="radio" name="baro-group" value="other" /><span>Other</span></label>
+          </div>
+          <label class="field"><span>Name</span><input id="baro-q" type="search" autocomplete="off" spellcheck="false" placeholder="Primed Continuity" /></label>
+          <label class="field"><span>Order</span>
+            <select id="baro-sort"><option value="chance">most likely next visit</option><option value="away">longest away</option><option value="wait">shortest expected wait</option><option value="name">name</option></select></label>
+        </div>
+        <div class="table-scroll">
+          <table class="breakdown baro-table">
+            <thead><tr><th>Item</th><th class="num">Next visit</th><th class="num" title="Visits since it was last offered">Away</th><th class="num" title="Half of such items are back within this many visits">Half back in</th><th class="num" title="Four in five are back within this many visits">4 in 5 back in</th><th class="num" title="Middle gap between two offerings, in visits">Usual gap</th><th class="num">Offered</th><th>Last offered</th></tr></thead>
+            <tbody id="baro-rows"></tbody>
+          </table>
+        </div>
+        <p class="hint" id="baro-empty" hidden>No item matches. Clear the name or pick another kind.</p>
+        <p class="hint" id="baro-meta"></p>
+      </div>
+    </div>
+
+    <template id="drops-match-row"><button type="button" class="drops-match" role="option"><span class="nm"></span><span class="badge"></span></button></template>
+    <template id="drops-row"><tr><td><button type="button" class="linkish"></button></td><td class="where"><span class="kind"></span><span class="sub badge"></span></td><td class="rarity"></td><td class="num share"></td><td class="num eff"></td></tr></template>
+    <template id="baro-row">
+      <tr class="baro-item" tabindex="0" aria-expanded="false">
+        <td><span class="nm"></span><span class="badge ty"></span></td>
+        <td class="num chance"><span class="bar"><i></i></span><b></b></td>
+        <td class="num away"></td><td class="num half"></td><td class="num most"></td><td class="num gap"></td><td class="num times"></td><td class="last"></td>
+      </tr>
+    </template>
+    <template id="baro-record">
+      <tr class="baro-record"><td colspan="8">
+        <p class="hint summary"></p>
+        <div class="gap-bars" role="img"></div>
+        <p class="hint cost"></p>
+      </td></tr>
+    </template>
+  </section>
+</main>
+
 <main id="tab-settings" class="tab-panel">
   <section class="panel wide find-panel settings-panel">
     <div class="panel-head"><h2>Settings</h2></div>
@@ -691,7 +784,9 @@
     </div>
     <div class="card pad"><h3>Data &amp; credits</h3>
     <p class="hint">Data: <a href="https://github.com/WFCD/warframe-items">WFCD/warframe-items</a> (MIT) and
-      <a href="https://wiki.warframe.com">wiki.warframe.com</a> (<a href="https://creativecommons.org/licenses/by-nc-sa/3.0/">CC BY-NC-SA 3.0</a>).
+      <a href="https://wiki.warframe.com">wiki.warframe.com</a> (<a href="https://creativecommons.org/licenses/by-nc-sa/3.0/">CC BY-NC-SA 3.0</a>),
+      which is also where Baro Ki'Teer's offering history comes from. Drop tables: Digital Extremes'
+      <a href="https://www.warframe.com/droptables">official drop tables</a>, copied when the data was last updated.
       Warframe and its artwork belong to Digital Extremes; this is an unofficial fan tool.
       Source: <a href="https://github.com/daMarxrider/wfcalc">github.com/daMarxrider/wfcalc</a> (GPL-3.0).</p>
     </div>
