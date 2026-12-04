@@ -461,7 +461,7 @@ export function rivenGpuModel(snapshot: Snapshot, request: RivenPickerRequest): 
     level: request.level ?? 150, eximus: Boolean(request.eximus), overguard: undefined, steelPath: Boolean(request.steelPath),
     simulate: true, objective: request.objective ?? 'ttk', kills: request.kills ?? DEFAULT_KILLS, requireStatus: [], capacity: 1e9, maxForma: null, freeSlots: 0,
   };
-  const model = vectorModel(snapshot, plan, items, 0, items.map(() => -1));
+  const model = vectorModel(snapshot, plan, items, { keep: 0, requires: items.map(() => -1) });
   const position = new Map(items.map((item, i) => [item.name, i]));
   const indexOf = (name: string): number => {
     const index = position.get(name);
