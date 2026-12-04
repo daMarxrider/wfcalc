@@ -4,6 +4,7 @@ import { findEnemy, loadSnapshot } from '../src/data.ts';
 import { resolveBuild } from '../src/engine/build.ts';
 import { hitEnemy } from '../src/engine/damage.ts';
 import { scaleEnemy } from '../src/engine/enemy.ts';
+import { defined } from './builders.ts';
 
 const snapshot = loadSnapshot();
 
@@ -16,14 +17,14 @@ void test('estimate follows the simulation through the build-up: Soma Prime vs B
     const resolved = resolveBuild(snapshot, build);
     const errors: number[] = [];
     for (let x = 0.5; x <= 2.001; x += 0.1) {
-      const scaled = scaleEnemy(snapshot, findEnemy(snapshot, 'Bombard').item!, 150, {});
+      const scaled = scaleEnemy(snapshot, defined(findEnemy(snapshot, 'Bombard').item), 150, {});
       scaled.health *= x;
       scaled.shield *= x;
       scaled.pools = scaled.pools.map((pool) => ({ ...pool, current: pool.current * x }));
-      const estimate = hitEnemy(snapshot, resolved, scaled, { steadyStatus: true }).timeToKill!;
-      errors.push(Math.abs(estimate / hitEnemy(snapshot, resolved, scaled, { simulate: true, input: build }).timeToKill! - 1));
+      const estimate = defined(hitEnemy(snapshot, resolved, scaled, { steadyStatus: true }).timeToKill);
+      errors.push(Math.abs(estimate / defined(hitEnemy(snapshot, resolved, scaled, { simulate: true, input: build }).timeToKill) - 1));
     }
-    return errors.reduce((a, b) => a + b) / errors.length;
+    return errors.reduce((a, b) => a + b, 0) / errors.length;
   };
   assert.ok(meanError(viral) < 0.0035, `Viral ${String(meanError(viral))}`);
 });

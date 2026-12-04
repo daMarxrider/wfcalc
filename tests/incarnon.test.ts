@@ -11,6 +11,7 @@ import { loadSnapshot } from '../src/data.ts';
 import { resolveBuild } from '../src/engine/build.ts';
 import { parseEvolutions, readSentence } from '../tools/fetch-incarnon.ts';
 import { lookup } from '../src/lookup.ts';
+import { defined } from './builders.ts';
 
 const snapshot = loadSnapshot();
 
@@ -162,7 +163,7 @@ const BRATON_TABLE = `===Evolutions===
 void test('Incarnon tables: every variant gets its own column, perks only from the perk cell', () => {
   const byVariant = parseEvolutions(BRATON_TABLE, 'Braton');
   assert.deepEqual(Object.keys(byVariant), ['Braton', 'Braton Prime']);
-  const grit = (variant: string) => byVariant[variant].find((option) => option.name === 'Munitions Grit')!;
+  const grit = (variant: string) => defined(byVariant[variant].find((option) => option.name === 'Munitions Grit'));
   assert.deepEqual(grit('Braton').effects.map((e) => [e.target, e.value, Boolean(e.flat)]), [['baseDamage', 14, true], ['multishot', 0.2, false]]);
   assert.deepEqual(grit('Braton Prime').effects.map((e) => [e.target, e.value]), [['baseDamage', 2], ['multishot', 0.2]]);
   // The note's "+100% damage" is an explanation, not a bonus.
@@ -172,7 +173,7 @@ void test('Incarnon tables: every variant gets its own column, perks only from t
 
 void test('Incarnon tables: header-line gates, base stats, crit gates, form scope and per-pellet duplicates', () => {
   const prime = parseEvolutions(BRATON_TABLE, 'Braton')['Braton Prime'];
-  const option = (name: string) => prime.find((entry) => entry.name === name)!;
+  const option = (name: string) => defined(prime.find((entry) => entry.name === name));
   // "On Equip From Primary:" on its own line gates the line below it; the plain name has no bold.
   assert.deepEqual(option('Deathtrap Trigger').effects.map((e) => [e.target, e.value, e.base, e.condition]),
     [['critChance', 0.5, true, 'on_equip_from_primary']]);
@@ -212,12 +213,12 @@ void test('Incarnon sentences: gates written after the stat, formulas and doubli
 
 void test('Braton Prime evolutions carry the Prime column and their gates (real data)', () => {
   const options = snapshot.incarnons['Braton Prime'];
-  const effects = (name: string) => options.find((option) => option.name === name)!.effects;
+  const effects = (name: string) => defined(options.find((option) => option.name === name)).effects;
   assert.deepEqual(effects('Munitions Grit').map((e) => [e.target, e.value]), [['baseDamage', 2], ['multishot', 0.2]]);
   assert.deepEqual(effects("Survivor's Edge").map((e) => [e.target, e.value, e.base]), [['critChance', 0.1, true], ['statusChance', 0.14, true]]);
   assert.equal(effects('Prelude of Might')[0].critChanceBelow, 0.5);
   // Lato's crit burst only lasts 4 s after switching from the primary.
-  assert.ok(snapshot.incarnons.Lato.find((option) => option.name === 'Deathtrap Trigger')!.effects.every((e) => e.condition));
+  assert.ok(defined(snapshot.incarnons.Lato.find((option) => option.name === 'Deathtrap Trigger')).effects.every((e) => e.condition));
   // No effect was read from an unfilled "+X".
   for (const [weapon, list] of Object.entries(snapshot.incarnons)) {
     for (const option of list) for (const effect of option.effects) assert.ok(!/\b[XYZ]\b/.test(effect.raw), `${weapon} ${option.name}: ${effect.raw}`);

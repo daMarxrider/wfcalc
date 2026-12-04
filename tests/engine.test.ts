@@ -23,7 +23,7 @@ import { enumerateRivens, rivenPicker } from '../src/engine/riven-picker.ts';
 import { loadSnapshot, modsForWeapon } from '../src/data.ts';
 import { viralMultiplier, corrosiveArmorMultiplier } from '../src/engine/dot.ts';
 import type { AbilityData, ArcaneData, EnemyData, ModData, Snapshot, WeaponData, WeaponStats } from '../src/types.ts';
-import { close, mod, snapshot, stats, weapon } from './builders.ts';
+import { close, mod, snapshot, stats, weapon, defined } from './builders.ts';
 
 /**
  * The golden values below pin each formula on its own, before the game's 1/32 quantization
@@ -432,12 +432,12 @@ void test('buff registry resolves the curated values from the dataset', () => {
       ability('Vex Armor', 'Chroma', 275, 'fury max damage bonus'),
     ],
   });
-  const roar = buffById('roar')!;
+  const roar = defined(buffById('roar'));
   close(buffEffects(snap, roar, 150)[0].value, 0.75);
   // Eclipse must pick the "damage bonus" stat, not the damage reduction one.
-  const eclipse = buffById('eclipse')!;
+  const eclipse = defined(buffById('eclipse'));
   close(buffEffects(snap, eclipse, 100)[0].value, 0.75);
-  const vex = buffById('vex-armor')!;
+  const vex = defined(buffById('vex-armor'));
   close(buffEffects(snap, vex, 100)[0].value, 2.75);
 });
 
@@ -732,8 +732,8 @@ void test('wiki DoT example: the seed is the whole modded base damage, not the t
   // 64 that includes Heat: (40 + 1) x 0.35 = 14.35.
   const snap = snapshot([weapon({ impact: 4, puncture: 30, slash: 6 })], [thermite], [dummy]);
   const hit = hitEnemy(snap, build(snap, ['Thermite Rounds']), scaleEnemy(snap, dummy, 1));
-  close(hit.dot.find((entry) => entry.type === 'heat')!.tickDamage, 32.8, 1e-3);
-  close(hit.dot.find((entry) => entry.type === 'slash')!.tickDamage, 14.35, 1e-3);
+  close(defined(hit.dot.find((entry) => entry.type === 'heat')).tickDamage, 32.8, 1e-3);
+  close(defined(hit.dot.find((entry) => entry.type === 'slash')).tickDamage, 14.35, 1e-3);
 });
 
 void test('innate elements go last, unless a mod of the same element places them (wiki: Elemental Damage)', () => {
@@ -761,7 +761,7 @@ void test('Kuva/Tenet/Coda weapons carry a bonus element, 60% Heat unless the pl
   assert.equal(at({ elementBonus: { type: 'heat', value: 0 } }).elementBonus, null);
   // It is base damage: Thermite's +60% Heat works on 160, and status ticks seed from 160.
   close(at({ mods: ['Thermite Rounds'] }).damage.perProjectile.heat ?? 0, 60 + 160 * 0.6);
-  const heatTick = hitEnemy(snap, at({}), scaleEnemy(snap, dummy, 1)).dot.find((entry) => entry.type === 'heat')!;
+  const heatTick = defined(hitEnemy(snap, at({}), scaleEnemy(snap, dummy, 1)).dot.find((entry) => entry.type === 'heat'));
   close(heatTick.tickDamage, (160 + 1) * 0.5, 1e-6);
   // Out-of-game picks only warn; ordinary weapons get no default.
   assert.ok(at({ elementBonus: { type: 'blast', value: 0.6 } }).warnings.some((line) => line.includes('not a bonus element')));
@@ -788,10 +788,10 @@ void test('Primary Debilitate adds base statuses on 10+ stacks of a combined one
   assert.equal(dotOf([]).some((entry) => entry.type === 'heat'), false);
   const withArcane = dotOf(['Primary Debilitate']);
   // Half of the 10 Gas procs a second turn into Heat, the other half into Toxin.
-  close(withArcane.find((entry) => entry.type === 'heat')!.procsPerSecond, 5, 1e-3);
-  close(withArcane.find((entry) => entry.type === 'toxin')!.procsPerSecond, 5, 1e-3);
+  close(defined(withArcane.find((entry) => entry.type === 'heat')).procsPerSecond, 5, 1e-3);
+  close(defined(withArcane.find((entry) => entry.type === 'toxin')).procsPerSecond, 5, 1e-3);
   // Seeded by the hit's base damage like any proc: (100 + 1) x 0.5.
-  close(withArcane.find((entry) => entry.type === 'heat')!.tickDamage, 50.5, 1e-3);
+  close(defined(withArcane.find((entry) => entry.type === 'heat')).tickDamage, 50.5, 1e-3);
   // At a low proc rate the stacks rarely reach 10: almost nothing extra.
   const slow = snapshot([weapon({ gas: 100, statusChance: 0.1, fireRate: 1 })], [], [dummy], { arcanes: [debilitate] });
   const sparse = hitEnemy(slow, build(slow, [], { arcanes: ['Primary Debilitate'] }), scaleEnemy(slow, dummy, 1)).dot;
@@ -805,7 +805,7 @@ void test('status procs per second count reloads; each proc keeps all its ticks'
   // 10 rounds at 10/s, then a 1 s reload: 5 pulls a second over the fight, not 10.
   const slashOf = (reloadTime: number) => {
     const snap = snapshot([weapon({ slash: 100, statusChance: 1, fireRate: 10, magazineSize: 10, reloadTime })], [], [dummy]);
-    return hitEnemy(snap, build(snap, []), scaleEnemy(snap, dummy, 1)).dot.find((entry) => entry.type === 'slash')!;
+    return defined(hitEnemy(snap, build(snap, []), scaleEnemy(snap, dummy, 1)).dot.find((entry) => entry.type === 'slash'));
   };
   const slash = slashOf(1);
   close(slash.procsPerSecond, 5, 1e-9);
@@ -826,10 +826,10 @@ void test('Arcane Pistoleer: Infinite Ammo uptime from the kill time, only on we
   // Body hits: no weak-point kill, no buff.
   assert.equal(kill({ hit: 'body', warframeArcanes: ['Arcane Pistoleer'] }).timeToKill, kill({ hit: 'body' }).timeToKill);
   const head = kill({ hit: 'head', warframeArcanes: ['Arcane Pistoleer'] });
-  assert.ok(head.timeToKill! < plain.timeToKill!);
+  assert.ok(defined(head.timeToKill) < defined(plain.timeToKill));
   // The reported uptime is the no-refresh renewal one, at the kill time it produced.
-  const uptime = 12 / (12 + head.timeToKill! / 0.6);
-  const note = head.warnings.find((line) => line.startsWith('Ammo:'))!;
+  const uptime = 12 / (12 + defined(head.timeToKill) / 0.6);
+  const note = defined(head.warnings.find((line) => line.startsWith('Ammo:')));
   assert.match(note, new RegExp(`Arcane Pistoleer Infinite Ammo up ${String(Math.round(uptime * 100))}%`));
   // Only secondary weapons: on a rifle it is inactive.
   const rifle = snapshot([weapon({ impact: 100, fireRate: 5, magazineSize: 10, reloadTime: 4 })], [], [target], { arcanes: [pistoleer] });
@@ -844,9 +844,9 @@ void test('Encumber, Cryogenic, Irradiate, Surge and Theorem Demulcent', () => {
   const snap = snapshot([pistol], [], [dummy], { arcanes: ['Secondary Encumber', 'Secondary Cryogenic', 'Secondary Irradiate', 'Secondary Surge'].map((n) => arcane(n, 'secondary')).concat(arcane('Theorem Demulcent', 'warframe')) });
   const dotOf = (arcanes: string[]) => hitEnemy(snap, build(snap, [], { arcanes }), scaleEnemy(snap, dummy, 1)).dot;
   // Encumber: 10 pulls/s x (24% x 50%) = 1.2 extra procs/s, spread over 13 statuses.
-  close(dotOf(['Secondary Encumber']).find((entry) => entry.type === 'slash')!.procsPerSecond, 1.2 / 13, 1e-9);
+  close(defined(dotOf(['Secondary Encumber']).find((entry) => entry.type === 'slash')).procsPerSecond, 1.2 / 13, 1e-9);
   // Cryogenic: 5 Puncture procs/s x 3 Cold stacks show up in the simulated fight's Cold.
-  const cold = (arcanes: string[]) => hitEnemy(snap, build(snap, [], { arcanes }), scaleEnemy(snap, dummy, 1), { simulate: true }).simulation!.atEnd.cold;
+  const cold = (arcanes: string[]) => defined(hitEnemy(snap, build(snap, [], { arcanes }), scaleEnemy(snap, dummy, 1), { simulate: true }).simulation).atEnd.cold;
   assert.equal(cold([]), 0);
   assert.ok(cold(['Secondary Cryogenic']) > 0);
   // Irradiate needs Radiation stacks: pure Puncture never qualifies, so no splash.
@@ -1060,7 +1060,7 @@ void test('Eximus Overguard is a separate layer, neutral except Void', () => {
   close(hit.overguard, 1000);
   close(hit.overguardDps, 250);
   // 1000 / 250 = 4 s of Overguard, then 1e6 health at 200/s.
-  close(hit.timeToKill!, 4 + 1_000_000 / 200);
+  close(defined(hit.timeToKill), 4 + 1_000_000 / 200);
   assert.ok(hit.warnings.some((line) => line.includes('Overguard')));
 });
 
@@ -1071,9 +1071,9 @@ void test('Archon attenuation caps damage per hit and per second', () => {
   const resolved = resolveBuild(snap, { weapon: 'Test Weapon', mods: [] });
   const plain = hitEnemy(snap, resolved, scaleEnemy(snap, dummy, 1));
   const capped = hitEnemy(snap, resolved, scaleEnemy(snap, dummy, 1), { attenuation: 'archon' });
-  close(plain.timeToKill!, 1);
+  close(defined(plain.timeToKill), 1);
   // Wiki per-hit formula: 1M x 460k / (1M + 460k) = 315,068; x 0.8 flat DR = 252,054.
-  close(capped.timeToKill!, 1_000_000 / ((1_000_000 * 460_000 / (1_000_000 + 460_000)) * 0.8));
+  close(defined(capped.timeToKill), 1_000_000 / ((1_000_000 * 460_000 / (1_000_000 + 460_000)) * 0.8));
   assert.equal(capped.attenuation?.id, 'archon');
   assert.ok(capped.warnings.some((line) => line.includes('attenuation archon')));
 });
@@ -1086,8 +1086,8 @@ void test('Eidolon attenuation is automatic and health-relative', () => {
   const resolved = resolveBuild(snap, { weapon: 'Test Weapon', mods: [] });
   const plain = hitEnemy(snap, resolved, scaleEnemy(snap, eidolon, 1), { attenuation: null });
   const capped = hitEnemy(snap, resolved, scaleEnemy(snap, eidolon, 1));
-  close(plain.timeToKill!, 0.2);
-  close(capped.timeToKill!, 1);
+  close(defined(plain.timeToKill), 0.2);
+  close(defined(capped.timeToKill), 1);
   assert.equal(capped.attenuation?.id, 'eidolon');
 });
 
@@ -1099,7 +1099,7 @@ void test('a chained Incarnon adds 75% links behind the primary target', () => {
   const resolved = resolveBuild(snap, { weapon: 'Test Weapon', mods: [], incarnon: ['form'] });
   const hit = hitEnemy(snap, resolved, scaleEnemy(snap, dummy, 1), { targets: 6 });
   close(hit.multiTargetFactor, 3.2880859375);
-  close(hit.multiTargetDps!, hit.totalDps * 3.2880859375);
+  close(defined(hit.multiTargetDps), hit.totalDps * 3.2880859375);
   const single = hitEnemy(snap, resolved, scaleEnemy(snap, dummy, 1), { targets: 1 });
   assert.equal(single.multiTargetDps, null);
   assert.equal(single.multiTargetFactor, 1);
@@ -1112,7 +1112,7 @@ void test('the per-hit attenuation formula accounts for multishot', () => {
   const resolved = resolveBuild(snap, { weapon: 'Test Weapon', mods: [] });
   const hit = hitEnemy(snap, resolved, scaleEnemy(snap, dummy, 1), { attenuation: 'archon' });
   const perPellet = 500_000 * 460_000 / (500_000 * 2 + 460_000);
-  close(hit.timeToKill!, 1_000_000 / (perPellet * 2 * 0.8));
+  close(defined(hit.timeToKill), 1_000_000 / (perPellet * 2 * 0.8));
 });
 
 // ------------------------------------------------------------- wiki checks added with bruteforce
@@ -1194,7 +1194,7 @@ void test('Steel Path multiplies health and shields by 2.5 and leaves armour alo
   close(steel.armor, normal.armor);
   assert.equal(steel.steelPath, true);
   // Pools follow, so the damage engine sees the larger health.
-  close(steel.pools.find((pool) => pool.category === 'health')!.current, normal.pools.find((pool) => pool.category === 'health')!.current * 2.5);
+  close(defined(steel.pools.find((pool) => pool.category === 'health')).current, defined(normal.pools.find((pool) => pool.category === 'health')).current * 2.5);
 });
 
 void test('Eximus units raise their base health before level scaling (wiki Enemy_Level_Scaling)', () => {
@@ -1302,7 +1302,7 @@ void test('simulation: Corrosive and Heat strip armour during the fight, Heat mu
   const snap = snapshot([corrosiveHeat], [], [bombard]);
   const scaled = scaleEnemy(snap, bombard, 200);
   const simulated = hitEnemy(snap, build(snap, []), scaled, { simulate: true });
-  const end = simulated.simulation!.atEnd;
+  const end = defined(simulated.simulation).atEnd;
   assert.ok(end.corrosive > 9.9);
   assert.ok(end.heatStrip > 0.45);
   close(end.armor, scaled.armor * 0.2 * (1 - end.heatStrip), 1e-6);
@@ -1312,7 +1312,7 @@ void test('simulation: under Overguard only Magnetic and Cold land, Cold at most
   const mixed = weapon({ viral: 50, magnetic: 30, cold: 20, statusChance: 3, fireRate: 10, magazineSize: 100 });
   const snap = snapshot([mixed], [], [bombard]);
   const scaled = scaleEnemy(snap, bombard, 50, { overguard: 1e9 });
-  const end = hitEnemy(snap, build(snap, []), scaled, { simulate: true }).simulation!.atEnd;
+  const end = defined(hitEnemy(snap, build(snap, []), scaled, { simulate: true }).simulation).atEnd;
   assert.equal(end.viral, 0);
   close(end.magnetic, 10);
   close(end.cold, 4);
@@ -1323,7 +1323,7 @@ void test('simulation: the 10th Cold stack freezes the target at +1.0 crit multi
   // hits at 3x there, more than the +0.5 the first 9 stacks allow.
   const fight = (critChance: number) => {
     const snap = snapshot([weapon({ cold: 100, statusChance: 1, fireRate: 10, magazineSize: 1000, critChance, critMultiplier: 2 })], [], [dummy]);
-    return hitEnemy(snap, build(snap, []), scaleEnemy(snap, dummy, 1), { simulate: true }).timeToKill!;
+    return defined(hitEnemy(snap, build(snap, []), scaleEnemy(snap, dummy, 1), { simulate: true }).timeToKill);
   };
   const ratio = fight(0) / fight(1);
   assert.ok(ratio > 2.7 && ratio <= 3, `crit gain ${String(ratio)}`);
@@ -1343,10 +1343,10 @@ void test('Treasurer-style shields: 99% damage reduction, Toxin and True do noth
   for (const mode of ['simulate', 'steadyStatus'] as const) {
     const toxin = fight(vault, { toxin: 50 }, mode);
     assert.ok(toxin === null || toxin > 3600, `${mode}: Toxin never breaks the shields (${String(toxin)})`);
-    assert.ok(fight(plain, { toxin: 50 }, mode)! < 10, `${mode}: ordinary shields take Toxin`);
+    assert.ok(defined(fight(plain, { toxin: 50 }, mode)) < 10, `${mode}: ordinary shields take Toxin`);
   }
   // Shields 1000 at 1% of 500 dps, then 100 health at 500 dps: 200.2 s, not 2.2 s.
-  close(fight(vault, { impact: 50 }, 'simulate')!, 200.2, 0.5);
+  close(defined(fight(vault, { impact: 50 }, 'simulate')), 200.2, 0.5);
 });
 
 void test('the ranking estimate amplifies shield damage with Magnetic stacks, like the simulation', () => {
@@ -1355,7 +1355,7 @@ void test('the ranking estimate amplifies shield damage with Magnetic stacks, li
     pools: [{ type: 'Shield', category: 'shield', amount: 200_000 }, { type: 'Flesh', category: 'health', amount: 1000 }],
   };
   const snap = snapshot([weapon({ magnetic: 100, statusChance: 1, fireRate: 10, magazineSize: 1000 })], [], [shielded]);
-  const fight = (mode: 'simulate' | 'steadyStatus') => hitEnemy(snap, build(snap, []), scaleEnemy(snap, shielded, 1), { [mode]: true }).timeToKill!;
+  const fight = (mode: 'simulate' | 'steadyStatus') => defined(hitEnemy(snap, build(snap, []), scaleEnemy(snap, shielded, 1), { [mode]: true }).timeToKill);
   // 10 Magnetic stacks: +325% to shields, so ~4.25x faster than the 200 s without them.
   assert.ok(fight('steadyStatus') < 60, `estimate ${String(fight('steadyStatus'))}`);
   assert.ok(Math.abs(fight('steadyStatus') / fight('simulate') - 1) < 0.05, `estimate ${String(fight('steadyStatus'))}, simulation ${String(fight('simulate'))}`);
@@ -1370,7 +1370,7 @@ void test('the ranking estimate spends each second on the layer that is up, not 
     shieldDamageReduction: 0.99,
   };
   const snap = snapshot([weapon({ magnetic: 20, impact: 20, statusChance: 0.3, fireRate: 5, magazineSize: 1000 })], [], [vault]);
-  const fight = (mode: 'simulate' | 'steadyStatus') => hitEnemy(snap, build(snap, []), scaleEnemy(snap, vault, 1), { [mode]: true }).timeToKill!;
+  const fight = (mode: 'simulate' | 'steadyStatus') => defined(hitEnemy(snap, build(snap, []), scaleEnemy(snap, vault, 1), { [mode]: true }).timeToKill);
   const ratio = fight('steadyStatus') / fight('simulate');
   assert.ok(Math.abs(ratio - 1) < 0.01, `estimate ${String(fight('steadyStatus'))}, simulation ${String(fight('simulate'))}`);
 });
@@ -1381,12 +1381,12 @@ void test('bosses take at most 4 Cold stacks and never freeze (wiki: Cold Damage
     const snap = snapshot([weapon({ cold: 100, statusChance: 1, fireRate: 10, magazineSize: 1000, critChance, critMultiplier: 2 })], [], [enemy]);
     return hitEnemy(snap, build(snap, []), scaleEnemy(snap, enemy, 1), { [mode]: true });
   };
-  close(fight(boss, 1, 'simulate').simulation!.atEnd.cold, 4);
+  close(defined(fight(boss, 1, 'simulate').simulation).atEnd.cold, 4);
   for (const mode of ['simulate', 'steadyStatus'] as const) {
     // 4 stacks: +0.25 on a 2x crit, so a full-crit build is 2.25x, not the ~2.9x the freeze gives.
-    const ratio = fight(boss, 0, mode).timeToKill! / fight(boss, 1, mode).timeToKill!;
+    const ratio = defined(fight(boss, 0, mode).timeToKill) / defined(fight(boss, 1, mode).timeToKill);
     assert.ok(Math.abs(ratio - 2.25) < 0.02, `${mode}: crit gain ${String(ratio)}`);
-    assert.ok(fight(dummy, 0, mode).timeToKill! / fight(dummy, 1, mode).timeToKill! > 2.7, `${mode}: a normal enemy freezes`);
+    assert.ok(defined(fight(dummy, 0, mode).timeToKill) / defined(fight(dummy, 1, mode).timeToKill) > 2.7, `${mode}: a normal enemy freezes`);
   }
 });
 
@@ -1394,7 +1394,7 @@ void test('the ranking estimate freezes on the 10th Cold stack too (wiki: Cold D
   // Same weapon as above: frozen 3 s of every 3.7 s cycle, +0.35 on average between freezes.
   const fight = (critChance: number) => {
     const snap = snapshot([weapon({ cold: 100, statusChance: 1, fireRate: 10, magazineSize: 1000, critChance, critMultiplier: 2 })], [], [dummy]);
-    return hitEnemy(snap, build(snap, []), scaleEnemy(snap, dummy, 1), { steadyStatus: true }).timeToKill!;
+    return defined(hitEnemy(snap, build(snap, []), scaleEnemy(snap, dummy, 1), { steadyStatus: true }).timeToKill);
   };
   const ratio = fight(0) / fight(1);
   assert.ok(ratio > 2.8 && ratio <= 3, `crit gain ${String(ratio)}`);
@@ -1407,8 +1407,8 @@ void test('the ranking estimate follows the simulation through a beam ramp, relo
   const snap = snapshot([beam], [], [dummy, bombard]);
   for (const [enemy, level] of [[dummy, 1], [dummy, 10], [bombard, 40]] as const) {
     const scaled = scaleEnemy(snap, enemy, level);
-    const estimate = hitEnemy(snap, build(snap, []), scaled, { steadyStatus: true }).timeToKill!;
-    const simulated = hitEnemy(snap, build(snap, []), scaled, { simulate: true }).timeToKill!;
+    const estimate = defined(hitEnemy(snap, build(snap, []), scaled, { steadyStatus: true }).timeToKill);
+    const simulated = defined(hitEnemy(snap, build(snap, []), scaled, { simulate: true }).timeToKill);
     assert.ok(Math.abs(estimate / simulated - 1) < 0.01, `${enemy.name} ${String(level)}: estimate ${String(estimate)}, simulation ${String(simulated)}`);
   }
 });
@@ -1419,8 +1419,8 @@ void test('simulation: the automatic time step is fine enough that a finer one c
   const resolved = build(snap, []);
   const scaled = scaleEnemy(snap, dummy, 1);
   const options = { factionMultiplier: 1, debuffs: {}, estimate: hitEnemy(snap, resolved, scaled, { simulate: false }).timeToKill };
-  const auto = simulateKill(snap, resolved, scaled, options).timeToKill!;
-  const fine = simulateKill(snap, resolved, scaled, { ...options, step: 0.001 }).timeToKill!;
+  const auto = defined(simulateKill(snap, resolved, scaled, options).timeToKill);
+  const fine = defined(simulateKill(snap, resolved, scaled, { ...options, step: 0.001 }).timeToKill);
   assert.ok(Math.abs(auto / fine - 1) < 5e-4, `auto ${String(auto)}, fine ${String(fine)}`);
 });
 
@@ -1434,7 +1434,7 @@ void test('simulation: Magnetic deals 3% of max shields per stack as Electricity
   };
   const snap = snapshot([weapon({ magnetic: 100, statusChance: 1, fireRate: 10, magazineSize: 1000 })], [], [shielded]);
   const scaled = scaleEnemy(snap, shielded, 1);
-  const simulated = hitEnemy(snap, build(snap, []), scaled, { simulate: true }).simulation!;
+  const simulated = defined(hitEnemy(snap, build(snap, []), scaled, { simulate: true }).simulation);
   // 10 Magnetic stacks when the shields break: 30% of the maximum, as Electricity, nothing else deals Electricity.
   assert.ok(Math.abs((simulated.damageBySource.electricity ?? 0) - 0.3 * scaled.shield) < 0.01 * scaled.shield,
     `electricity ${String(simulated.damageBySource.electricity)}`);
@@ -1455,7 +1455,7 @@ void test('simulation: Electricity ticks at 0-5 s, Slash at 1-6 s (wiki: Damage 
 void test('Gas: at most 10 stacks, merged into one tick with a single +1 (wiki: Damage over Time, Damage/Calculation)', () => {
   // 10 procs/s x 6 s = 60 stacks wanted, 10 kept: 10 x 100 x 0.5 + 1 x 0.5 per second.
   const snap = snapshot([weapon({ gas: 100, statusChance: 1, critChance: 0, fireRate: 10, magazineSize: 1000, reloadTime: 0 })], [], [dummy]);
-  const gas = hitEnemy(snap, build(snap, []), scaleEnemy(snap, dummy, 1)).dot.find((entry) => entry.type === 'gas')!;
+  const gas = defined(hitEnemy(snap, build(snap, []), scaleEnemy(snap, dummy, 1)).dot.find((entry) => entry.type === 'gas'));
   close(gas.dps, 500.5, 1e-6);
   // A single stack still shows the wiki's (seed + 1) x 0.5.
   close(gas.tickDamage, 50.5, 1e-6);
@@ -1471,8 +1471,8 @@ void test('status ticks hit shields too, Slash included (U27.2)', () => {
   const snap = snapshot([weapon({ slash: 100, statusChance: 1, critChance: 0, fireRate: 10, magazineSize: 1000, reloadTime: 0 })], [], [shielded]);
   const hit = hitEnemy(snap, build(snap, []), scaleEnemy(snap, shielded, 1), { simulate: false });
   // Direct 100 x 10 a second plus Bleed 10 procs x (100 + 1) x 0.35 x 6 ticks = 3121 a second on shields.
-  close(hit.dot.find((entry) => entry.type === 'slash')!.shieldDps, 2121, 1e-6);
-  close(hit.timeToKill!, 100_001 / 3121, 1e-3);
+  close(defined(hit.dot.find((entry) => entry.type === 'slash')).shieldDps, 2121, 1e-6);
+  close(defined(hit.timeToKill), 100_001 / 3121, 1e-3);
 });
 
 void test('base crit multiplier is stored in 32/4095 steps before mods (wiki: Critical Hit)', () => {
@@ -1535,13 +1535,13 @@ void test('Emerald shards raise the Corrosion cap and Toxin status damage', () =
   const scaled = scaleEnemy(snap, bombard, 200);
   const plain = hitEnemy(snap, build(snap, []), scaled, { simulate: true });
   const emerald = hitEnemy(snap, build(snap, [], { shards: [{ color: 'emerald', bonus: 'corrosionStacks' }] }), scaled, { simulate: true });
-  close(plain.simulation!.atEnd.corrosive, 10);
-  close(emerald.simulation!.atEnd.corrosive, 12);
+  close(defined(plain.simulation).atEnd.corrosive, 10);
+  close(defined(emerald.simulation).atEnd.corrosive, 12);
   close(corrosiveArmorMultiplier(12), 1 - 0.92);
   const toxin = snapshot([weapon({ toxin: 100, statusChance: 1 })], [], [bombard]);
   const base = hitEnemy(toxin, build(toxin, []), scaleEnemy(toxin, bombard, 50));
   const boosted = hitEnemy(toxin, build(toxin, [], { shards: [{ color: 'emerald', bonus: 'toxinStatusDamage' }] }), scaleEnemy(toxin, bombard, 50));
-  close(boosted.dot.find((e) => e.type === 'toxin')!.tickDamage, base.dot.find((e) => e.type === 'toxin')!.tickDamage * 1.3);
+  close(defined(boosted.dot.find((e) => e.type === 'toxin')).tickDamage, defined(base.dot.find((e) => e.type === 'toxin')).tickDamage * 1.3);
 });
 
 void test('Incarnon "Increase Base X" raises the base stat before mods; perks also work untransformed', () => {
@@ -1575,7 +1575,7 @@ void test('riven picker: 3 positives (at most one spliced) + 1 negative that may
   const rivens = enumerateRivens(snap, 'Test Weapon');
   // 10 positive triples: the 6 with Viral leave 2 negatives each, the 4 without leave 1.
   assert.equal(rivens.length, 6 * 2 + 4 * 1);
-  assert.ok(rivens.every((riven) => riven.malus !== 'viral' && !riven.stats.includes(riven.malus!)));
+  assert.ok(rivens.every((riven) => riven.malus !== 'viral' && !riven.stats.includes(defined(riven.malus))));
   assert.ok(rivens.every((riven) => riven.roll === 1.1 && riven.rank === 8));
 });
 
@@ -1625,8 +1625,8 @@ void test('the ranking estimate follows the simulation across reload cliffs (#62
       const resolved = resolveQuantized(real, input);
       const base = scaleEnemy(real, real.enemies[enemy], 150);
       const scaled = { ...base, overguard: base.overguard * scale, shield: base.shield * scale, health: base.health * scale };
-      const estimate = hitEnemy(real, resolved, scaled, { steadyStatus: true, input }).timeToKill!;
-      const simulated = hitEnemy(real, resolved, scaled, { simulate: true, input }).timeToKill!;
+      const estimate = defined(hitEnemy(real, resolved, scaled, { steadyStatus: true, input }).timeToKill);
+      const simulated = defined(hitEnemy(real, resolved, scaled, { simulate: true, input }).timeToKill);
       assert.ok(Math.abs(estimate / simulated - 1) < 0.01, `${weapon} x${String(scale)}: estimate ${String(estimate)}, simulation ${String(simulated)}`);
     }
   }
@@ -1641,7 +1641,7 @@ void test('the ranking estimate lets DoTs finish a kill in the last reload, like
   let worst = 1;
   for (let health = 60_000; health <= 90_000; health += 1_500) {
     const scaled = { ...base, health };
-    const ratio = hitEnemy(snap, resolved, scaled, { steadyStatus: true }).timeToKill! / hitEnemy(snap, resolved, scaled, { simulate: true }).timeToKill!;
+    const ratio = defined(hitEnemy(snap, resolved, scaled, { steadyStatus: true }).timeToKill) / defined(hitEnemy(snap, resolved, scaled, { simulate: true }).timeToKill);
     if (Math.abs(ratio - 1) > Math.abs(worst - 1)) worst = ratio;
   }
   assert.ok(Math.abs(worst - 1) < 0.02, `worst estimate / simulation ${String(worst)}`);
@@ -1684,21 +1684,21 @@ void test('Electricity ticks spread to the other enemies of a group and shorten 
   const alone = hitEnemy(snap, build(snap, []), scaled, { simulate: true });
   const group = hitEnemy(snap, build(snap, []), scaled, { simulate: true, targets: 3 });
   assert.equal(alone.groupTimeToKill, null);
-  assert.ok(group.simulation!.spreadDamage > 0);
+  assert.ok(defined(group.simulation).spreadDamage > 0);
   // Neighbours lose health while the first dies: faster than three separate kills.
-  assert.ok(group.groupTimeToKill! < 3 * group.timeToKill!);
-  assert.ok(group.multiTargetDps! > group.totalDps);
+  assert.ok(defined(group.groupTimeToKill) < 3 * defined(group.timeToKill));
+  assert.ok(defined(group.multiTargetDps) > group.totalDps);
 });
 
 void test('the steady estimate spreads Electricity too, and the group objective ranks by the clear time (#9)', () => {
   const snap = snapshot([weapon({ electricity: 100, statusChance: 0.5, fireRate: 5 })], [], [dummy]);
   const scaled = scaleEnemy(snap, dummy, 1);
   const group = hitEnemy(snap, build(snap, []), scaled, { targets: 3 });
-  assert.ok(group.groupTimeToKill! < 3 * group.timeToKill!);
+  assert.ok(defined(group.groupTimeToKill) < 3 * defined(group.timeToKill));
   const plain = snapshot([weapon({ impact: 100, statusChance: 0, fireRate: 5 })], [], [dummy]);
   const flat = hitEnemy(plain, build(plain, []), scaleEnemy(plain, dummy, 1), { targets: 3 });
-  close(flat.groupTimeToKill!, 3 * flat.timeToKill!, 1e-9);
-  assert.equal(objectiveScore({ ...group, killsPerMinute: 0 }, 'group'), -group.groupTimeToKill!);
+  close(defined(flat.groupTimeToKill), 3 * defined(flat.timeToKill), 1e-9);
+  assert.equal(objectiveScore({ ...group, killsPerMinute: 0 }, 'group'), -defined(group.groupTimeToKill));
 });
 
 void test('10 Blast stacks burst at 300% on the neighbours, in the simulation and the steady estimate (#84)', () => {
@@ -1706,7 +1706,7 @@ void test('10 Blast stacks burst at 300% on the neighbours, in the simulation an
   const scaled = scaleEnemy(snap, dummy, 1);
   const sim = hitEnemy(snap, build(snap, []), scaled, { simulate: true, targets: 3 });
   // Almost every stack leaves in a burst: about ten times what the holder takes from them.
-  assert.ok(sim.simulation!.spreadDamage > 5 * sim.simulation!.damageBySource.blast);
+  assert.ok(defined(sim.simulation).spreadDamage > 5 * defined(sim.simulation).damageBySource.blast);
   const steady = hitEnemy(snap, build(snap, []), scaled, { targets: 3 });
-  assert.ok(steady.groupTimeToKill! < 3 * steady.timeToKill!);
+  assert.ok(defined(steady.groupTimeToKill) < 3 * defined(steady.timeToKill));
 });

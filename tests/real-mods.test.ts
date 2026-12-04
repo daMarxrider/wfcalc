@@ -14,7 +14,7 @@ import { resolveBuild, type Build } from '../src/engine/build.ts';
 import { arcaneEffectsAt } from '../src/engine/arcanes.ts';
 import { parseModEffects } from '../src/mods/parse.ts';
 import type { Effect, ModData, Snapshot, WeaponData } from '../src/types.ts';
-import { close } from './builders.ts';
+import { close, defined } from './builders.ts';
 
 const snap = loadSnapshot();
 const modNamed = (name: string): ModData => {
@@ -355,7 +355,7 @@ function weaponFor(snapshot: Snapshot, modClass: string): WeaponData | undefined
 function conditionalWeaponMods(snapshot: Snapshot): { mod: ModData; weapon: WeaponData }[] {
   return Object.values(snapshot.mods)
     .filter((mod) => mod.effects.some((effect) => effect.condition) && !mod.classes.includes('Warframe'))
-    .map((mod) => ({ mod, weapon: mod.classes.map((modClass) => weaponFor(snapshot, modClass)).find(Boolean)! }))
+    .map((mod) => ({ mod, weapon: defined(mod.classes.map((modClass) => weaponFor(snapshot, modClass)).find(Boolean)) }))
     .filter((entry) => entry.weapon);
 }
 

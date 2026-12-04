@@ -9,6 +9,7 @@ import { loadSnapshot } from '../src/data.ts';
 import { hitEnemy } from '../src/engine/damage.ts';
 import { arcaneProcRates } from '../src/engine/dot.ts';
 import { scaleEnemy } from '../src/engine/enemy.ts';
+import { defined } from './builders.ts';
 
 const snapshot = loadSnapshot();
 const close = (actual: number, expected: number) => { assert.ok(Math.abs(actual - expected) < 1e-6 * Math.max(1, expected), `${String(actual)} != ${String(expected)}`); };
@@ -58,8 +59,8 @@ void test('Peacemaker ramps from the cast: the first burst +7.5%, full at the 20
   // A short fight is fought mostly unramped: the simulation is far slower than the ramped estimate.
   const regulators = shot({ weapon: 'Regulators', mods: [] });
   const target = scaleEnemy(snapshot, snapshot.enemies['Heavy Gunner'], 30);
-  const steady = hitEnemy(snapshot, regulators, target).timeToKill!;
-  const fight = hitEnemy(snapshot, regulators, target, { simulate: true }).timeToKill!;
+  const steady = defined(hitEnemy(snapshot, regulators, target).timeToKill);
+  const fight = defined(hitEnemy(snapshot, regulators, target, { simulate: true }).timeToKill);
   assert.ok(fight > steady * 1.5, `${String(fight)} vs ${String(steady)}`);
 });
 
@@ -105,11 +106,11 @@ void test('Dex Pixia: Archon Continuity strips armour with its Toxin procs, Arch
   const toxin = (frameMods: string[]) => hitEnemy(snapshot, shot({ weapon: 'Dex Pixia', mods: [{ name: 'Pathogen Rounds' }], frameMods }), target, { simulate: true });
   const plain = toxin([]);
   const continuity = toxin(['Archon Continuity']);
-  assert.equal(plain.simulation!.atEnd.corrosive, 0);
-  assert.ok(continuity.simulation!.atEnd.corrosive > 0);
-  assert.ok(continuity.timeToKill! < plain.timeToKill!, `${String(continuity.timeToKill)} vs ${String(plain.timeToKill)}`);
-  const heatProcs = (frameMods: string[]) => hitEnemy(snapshot, shot({ weapon: 'Dex Pixia', mods: [{ name: 'Heated Charge' }], frameMods }), target)
-    .dot.find((entry) => entry.type === 'heat')!.procsPerSecond;
+  assert.equal(defined(plain.simulation).atEnd.corrosive, 0);
+  assert.ok(defined(continuity.simulation).atEnd.corrosive > 0);
+  assert.ok(defined(continuity.timeToKill) < defined(plain.timeToKill), `${String(continuity.timeToKill)} vs ${String(plain.timeToKill)}`);
+  const heatProcs = (frameMods: string[]) => defined(hitEnemy(snapshot, shot({ weapon: 'Dex Pixia', mods: [{ name: 'Heated Charge' }], frameMods }), target)
+    .dot.find((entry) => entry.type === 'heat')).procsPerSecond;
   close(heatProcs(['Archon Vitality']), 2 * heatProcs([]));
 });
 

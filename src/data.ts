@@ -33,7 +33,7 @@ export function loadSnapshot(path: string = DEFAULT_PATH): Snapshot {
 export function normalizeName(name: string): string {
   return name
     .toLowerCase()
-    .replace(/[''`]/g, '')
+    .replace(/['`]/g, '')
     .replace(/[^a-z0-9]+/g, ' ')
     .trim();
 }
@@ -102,7 +102,6 @@ export function modsForWeapon(snap: Snapshot, weapon: WeaponData): ModData[] {
   // No wildcard for the bare "Mod" and "Antique" classes: those are fusion cores, transmute
   // cores and Operator focus arcanes, none of which can be equipped on a weapon. Letting them
   // through put 28 unmodellable entries in a rifle's candidate list.
-  const wildcards = new Set<string>();
   const categoryWildcards: Record<string, string[]> = {
     primary: ['primary'],
     secondary: ['secondary'],
@@ -118,7 +117,7 @@ export function modsForWeapon(snap: Snapshot, weapon: WeaponData): ModData[] {
     !mod.name.startsWith("Flawed ") &&
     mod.classes.some((c) => {
       const key = c.toLowerCase();
-      return classes.has(key) || wildcards.has(key) || extra.includes(key) || augmentFits(weapon, c);
+      return classes.has(key) || extra.includes(key) || augmentFits(weapon, c);
     }),
   );
 }

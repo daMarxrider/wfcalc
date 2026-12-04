@@ -17,6 +17,7 @@ import {
   type Oracle,
 } from '../tools/lib/oracle.ts';
 import { lookup } from '../src/lookup.ts';
+import { defined } from './builders.ts';
 
 interface PinnedBuild {
   id: number; weapon: string; mods: { name: string; rank: number }[];
@@ -40,7 +41,7 @@ function matches(entry: PinnedBuild): string[] {
     try {
       resolved = resolveBuild(snapshot, { weapon: entry.weapon, mods: entry.mods, arcanes: entry.arcanes, mode });
     } catch (error) {
-      best ??= [String((error as Error).message)];
+      best ??= [(error as Error).message];
       continue;
     }
     const diffs = diffOracle(entry.oracle, resolved)
@@ -56,7 +57,7 @@ function matches(entry: PinnedBuild): string[] {
 const skip = fixture ? false : 'local calibration battery not present; run npm run calibrate:refresh';
 
 void test('the pinned battery covers melee and secondary weapons', { skip }, () => {
-  const data = fixture!;
+  const data = defined(fixture);
   const category = (weapon: string) => lookup(snapshot.weapons, weapon)?.category;
   const melee = data.builds.filter((entry) => category(entry.weapon) === 'melee');
   const secondary = data.builds.filter((entry) => category(entry.weapon) === 'secondary');
@@ -65,7 +66,7 @@ void test('the pinned battery covers melee and secondary weapons', { skip }, () 
 });
 
 void test('every pinned melee and secondary build matches the external oracle', { skip }, () => {
-  const data = fixture!;
+  const data = defined(fixture);
   const category = (weapon: string) => lookup(snapshot.weapons, weapon)?.category;
   const relevant = data.builds.filter((entry) => ['melee', 'secondary'].includes(category(entry.weapon) ?? ''));
   for (const entry of relevant) {

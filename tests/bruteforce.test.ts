@@ -17,6 +17,7 @@ import { scaleEnemy } from '../src/engine/enemy.ts';
 import { parseModEffects } from '../src/mods/parse.ts';
 import type { EnemyData, ModData, Snapshot, WeaponData } from '../src/types.ts';
 import { lookup } from '../src/lookup.ts';
+import { defined } from './builders.ts';
 
 function mod(name: string, topRankStats: string[], overrides: Partial<ModData> = {}): ModData {
   const { effects } = parseModEffects([topRankStats]);
@@ -152,7 +153,7 @@ void test('progress counts pruned branches, so it ends exactly at the planned to
   const seen: [number, number][] = [];
   // 30 capacity, no Forma: many branches are pruned, which used to leave the count short.
   await bruteForce(snapshot, { weapon: 'Test Rifle', enemy: 'Heavy', capacity: 30, maxForma: 0, workers: 1, onProgress: (done, total) => seen.push([done, total]) });
-  const [done, total] = seen.at(-1)!;
+  const [done, total] = defined(seen.at(-1));
   assert.equal(done, total);
   assert.ok(seen.every(([d], i) => i === 0 || d >= seen[i - 1][0]));
 });
@@ -400,13 +401,13 @@ void test('the ranking estimate follows the simulated build-up: Acceltra Prime k
   // Stacks at their cap from the first shot ranked this Thermite build at 0.09 s; the fight takes 0.47 s.
   const mods = ['Primed Cryo Rounds', 'Infected Clip', 'Thermite Rounds', 'Critical Delay', 'Serration', 'Split Chamber', 'Vile Acceleration', 'Vital Sense', 'Vigilante Supplies'];
   const resolved = resolveBuild(snapshot, { ...base, weapon: 'Acceltra Prime', mods: mods.map((name) => ({ name })) });
-  const estimate = hitEnemy(snapshot, resolved, scaled, { steadyStatus: true }).timeToKill!;
-  const simulated = hitEnemy(snapshot, resolved, scaled, { simulate: true }).timeToKill!;
+  const estimate = defined(hitEnemy(snapshot, resolved, scaled, { steadyStatus: true }).timeToKill);
+  const simulated = defined(hitEnemy(snapshot, resolved, scaled, { simulate: true }).timeToKill);
   assert.ok(Math.abs(estimate / simulated - 1) < 0.1, `estimate ${String(estimate)} vs simulated ${String(simulated)}`);
 
   // A shortlist of 18 is enough: stacks at their cap from the first shot already chose the 0.47 s build there.
   const result = await bruteForce(snapshot, { weapon: 'Acceltra Prime', enemy: 'Bombard', level: 150, base, limit: 1, pool: 18 });
-  assert.ok(result.builds[0].timeToKill! < 0.32, `best ${String(result.builds[0].timeToKill)}`);
+  assert.ok(defined(result.builds[0].timeToKill) < 0.32, `best ${String(result.builds[0].timeToKill)}`);
 });
 
 void test('the ranking estimate sees Cold freeze inside each magazine: Soma Prime Gas + Cold within 0.5% of the simulation (#68)', () => {
@@ -417,8 +418,8 @@ void test('the ranking estimate sees Cold freeze inside each magazine: Soma Prim
   const scaled = { ...base, health: base.health * 10, shield: base.shield * 10, overguard: base.overguard * 10 };
   const mods = ['Serration', 'Split Chamber', 'Vital Sense', 'Point Strike', 'Hellfire', 'Infected Clip', 'Primed Cryo Rounds', 'Vile Acceleration'];
   const resolved = resolveBuild(snapshot, { weapon: 'Soma Prime', mods: mods.map((name) => ({ name })) });
-  const estimate = hitEnemy(snapshot, resolved, scaled, { steadyStatus: true }).timeToKill!;
-  const simulated = hitEnemy(snapshot, resolved, scaled, { simulate: true }).timeToKill!;
+  const estimate = defined(hitEnemy(snapshot, resolved, scaled, { steadyStatus: true }).timeToKill);
+  const simulated = defined(hitEnemy(snapshot, resolved, scaled, { simulate: true }).timeToKill);
   assert.ok(Math.abs(estimate / simulated - 1) < 0.005, `estimate ${String(estimate)} vs simulated ${String(simulated)}`);
 });
 
@@ -429,8 +430,8 @@ void test('Blast is 0.3 x the modded base damage, no +1, in the estimate and the
   // Heavy Caliber instead of Infected Clip: Hellfire + Primed Cryo Rounds make Blast.
   const mods = ['Serration', 'Split Chamber', 'Vital Sense', 'Point Strike', 'Hellfire', 'Heavy Caliber', 'Primed Cryo Rounds', 'Vile Acceleration'];
   const resolved = resolveBuild(snapshot, { weapon: 'Soma Prime', mods: mods.map((name) => ({ name })) });
-  const estimate = hitEnemy(snapshot, resolved, scaled, { steadyStatus: true, kills: 1 }).timeToKill!;
-  const simulated = hitEnemy(snapshot, resolved, scaled, { simulate: true, kills: 1 }).timeToKill!;
+  const estimate = defined(hitEnemy(snapshot, resolved, scaled, { steadyStatus: true, kills: 1 }).timeToKill);
+  const simulated = defined(hitEnemy(snapshot, resolved, scaled, { simulate: true, kills: 1 }).timeToKill);
   assert.ok(Math.abs(estimate / simulated - 1) < 0.005, `estimate ${String(estimate)} vs simulated ${String(simulated)}`);
 });
 
@@ -444,8 +445,8 @@ void test('a run of kills shares the reloads: no reload cliff between the estima
     let top = 0;
     for (let k = 0.9; k <= 1.1001; k += 0.02) {
       const scaled = { ...base, health: base.health * k, shield: base.shield * k, overguard: base.overguard * k };
-      const estimate = hitEnemy(snapshot, resolved, scaled, { steadyStatus: true, kills }).timeToKill!;
-      const simulated = hitEnemy(snapshot, resolved, scaled, { simulate: true, kills }).timeToKill!;
+      const estimate = defined(hitEnemy(snapshot, resolved, scaled, { steadyStatus: true, kills }).timeToKill);
+      const simulated = defined(hitEnemy(snapshot, resolved, scaled, { simulate: true, kills }).timeToKill);
       top = Math.max(top, Math.abs(estimate / simulated - 1));
     }
     return top;
@@ -461,12 +462,12 @@ void test('a run of kills is the mean time per kill, and one kill alone is uncha
   const scaled = scaleTarget(snapshot, {}, snapshot.enemies.Bombard, 150);
   const resolved = resolveBuild(snapshot, { weapon: 'Soma Prime', mods: ['Serration', 'Split Chamber', 'Vital Sense', 'Point Strike'].map((name) => ({ name })) });
   for (const mode of ['steadyStatus', 'simulate'] as const) {
-    const once = hitEnemy(snapshot, resolved, scaled, { [mode]: true }).timeToKill!;
+    const once = defined(hitEnemy(snapshot, resolved, scaled, { [mode]: true }).timeToKill);
     assert.equal(hitEnemy(snapshot, resolved, scaled, { [mode]: true, kills: 1 }).timeToKill, once);
     const run = hitEnemy(snapshot, resolved, scaled, { [mode]: true, kills: 10 });
     // Between the cheapest kill (a fresh magazine) and one that pays a whole reload on top of it.
-    assert.ok(run.timeToKill! > once * 0.5 && run.timeToKill! < once + resolved.reloadTime, `${mode}: ${String(run.timeToKill)} vs single ${String(once)}`);
-    assert.ok(Math.abs(run.killsPerMinute - 60 / run.timeToKill!) < 1e-6, `${mode}: ${String(run.killsPerMinute)} kills/min`);
+    assert.ok(defined(run.timeToKill) > once * 0.5 && defined(run.timeToKill) < once + resolved.reloadTime, `${mode}: ${String(run.timeToKill)} vs single ${String(once)}`);
+    assert.ok(Math.abs(run.killsPerMinute - 60 / defined(run.timeToKill)) < 1e-6, `${mode}: ${String(run.killsPerMinute)} kills/min`);
   }
 });
 

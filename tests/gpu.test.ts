@@ -4,6 +4,7 @@ import { loadSnapshot } from '../src/data.ts';
 import { bruteForce, bruteForceFromCombinations, gpuPlan, scoreCombinations } from '../src/engine/bruteforce.ts';
 import { gpuModel } from '../src/engine/gpu-model.ts';
 import { P, cpuSearch, proxyScore } from '../src/web/gpu-search.js';
+import { defined } from './builders.ts';
 
 const snapshot = loadSnapshot();
 
@@ -39,7 +40,7 @@ void test('GPU pre-filter blends Athodai Overdrive by uptime, like the exact pas
   assert.deepEqual(filtered.builds[0].mods.map((mod) => mod.name).sort(), exact.builds[0].mods.map((mod) => mod.name).sort());
   // Static mode uses the same formulas: within 3% (always-on Overdrive is ~7% fast here).
   const best = cpuSearch(model)[0];
-  const exactTtk = exact.builds[0].timeToKill!;
+  const exactTtk = defined(exact.builds[0].timeToKill);
   const ratio = 1 / proxyScore(model, best.combo) / exactTtk;
   assert.ok(ratio > 0.97 && ratio < 1.03, `proxy/exact kill time ${String(ratio)}`);
 });
@@ -133,7 +134,7 @@ for (const [name, extra] of mirrored) {
     const exact = new Map(scoreCombinations(snapshot, gpuPlan(snapshot, request), names, 20).top
       .map((build) => [build.mods.map((mod) => mod.name).filter((name) => !fixed.has(name)).sort().join(), build.score]));
     top.forEach(({ score }, i) => {
-      const ratio = score / exact.get([...names[i]].sort().join())!;
+      const ratio = score / defined(exact.get([...names[i]].sort().join()));
       assert.ok(ratio > 0.99 && ratio < 1.01, `proxy/exact ${String(ratio)}: ${names[i].join(', ')}`);
     });
   });
@@ -196,7 +197,7 @@ void test('GPU pre-filter orders builds by the run of kills like the exact ranki
     const top = cpuSearch(model, 150).filter(({ combo }: { combo: number[] }) => combo.every((i) => plan.candidates.includes(model.candidates[i])));
     const names = top.map(({ combo }: { combo: number[] }) => combo.map((i) => model.candidates[i]));
     const exact = new Map(scoreCombinations(snapshot, plan, names, 150).top.map((build) => [build.mods.map((mod) => mod.name).sort().join(), build.score]));
-    const pairs = top.map(({ score }: { score: number }, i: number): [number, number] => [score, exact.get([...names[i]].sort().join())!]).filter((pair) => pair[1] !== undefined);
+    const pairs = top.map(({ score }: { score: number }, i: number): [number, number] => [score, defined(exact.get([...names[i]].sort().join()))]).filter((pair) => pair[1] !== undefined);
     return spearman(pairs.map((pair) => pair[0]), pairs.map((pair) => pair[1]));
   };
   const run = agreement(10);

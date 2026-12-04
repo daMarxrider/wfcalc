@@ -10,6 +10,7 @@ import { hitEnemy } from '../src/engine/damage.ts';
 import { scaleEnemy } from '../src/engine/enemy.ts';
 import { DAMAGE_TARGETS, search } from '../src/engine/search.ts';
 import { lookup } from '../src/lookup.ts';
+import { defined } from './builders.ts';
 
 const snapshot = loadSnapshot();
 // every condition on; aiming is a played switch that "max" never assumes (Lasting Purity needs it)
@@ -26,7 +27,7 @@ void test('Gilded Truth: +80% fire rate on Burston Prime, more than Speed Trigge
   close(resolve('Burston Prime', ['Gilded Truth', 'Speed Trigger']).fireRate, base * 2.4, 'both');
 
   const enemy = scaleEnemy(snapshot, snapshot.enemies.Bombard, 100);
-  const ttk = (build: ResolvedBuild) => hitEnemy(snapshot, build, enemy).timeToKill!;
+  const ttk = (build: ResolvedBuild) => defined(hitEnemy(snapshot, build, enemy).timeToKill);
   assert.ok(ttk(gilded) < ttk(speed), `Gilded Truth ${String(ttk(gilded))} s should kill faster than Speed Trigger ${String(ttk(speed))} s`);
   assert.ok(gilded.sustainedDps > speed.sustainedDps);
 
@@ -63,10 +64,10 @@ void test('elemental augments add their element: Toxic Blight +100% Toxin on Mir
 });
 
 void test('every weapon-specific mod with a damage effect fits its weapon and changes the build', () => {
-  const numbers = (build: ResolvedBuild) => JSON.stringify(Object.entries(build).filter(([, value]) => typeof value === 'number').concat([['damage', build.damage.perProjectile as any]]));
+  const numbers = (build: ResolvedBuild) => JSON.stringify(Object.entries(build).filter(([, value]) => typeof value === 'number').concat([['damage', build.damage.perProjectile]] as [string, unknown][]));
   let checked = 0;
   for (const mod of Object.values(snapshot.mods)) {
-    if (mod.conclave || mod.classes.length !== 1 || !mod.effects.some((effect) => DAMAGE_TARGETS.has(String(effect.target)))) continue;
+    if (mod.conclave || mod.classes.length !== 1 || !mod.effects.some((effect) => DAMAGE_TARGETS.has(effect.target))) continue;
     const weapon = lookup(snapshot.weapons, mod.classes[0]);
     if (!weapon) continue;
     assert.ok(modsForWeapon(snapshot, weapon).includes(mod), `${mod.name} is not offered on ${weapon.name}`);

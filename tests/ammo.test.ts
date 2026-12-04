@@ -7,6 +7,7 @@ import { sustainedPulls } from '../src/engine/dot.ts';
 import { hitEnemy } from '../src/engine/damage.ts';
 import { scaleEnemy } from '../src/engine/enemy.ts';
 import { lookup } from '../src/lookup.ts';
+import { defined } from './builders.ts';
 
 const snapshot = loadSnapshot();
 const close = (actual: number, expected: number, tolerance = 1e-9) => { assert.ok(Math.abs(actual - expected) <= tolerance, `${String(actual)} != ${String(expected)}`); };
@@ -89,7 +90,7 @@ void test('Athodai Overdrive: fire rate and Infinite Ammo by uptime, 8 s per wai
   const athodai = resolve('Athodai', { stackMode: 'max', hit: 'head' });
   assert.equal(athodai.timedBuff?.seconds, 8);
   assert.equal(athodai.ammo.cost, 0);
-  const off = athodai.timedBuff.off!;
+  const off = defined(athodai.timedBuff.off);
   close(athodai.fireRate, 2 * off.fireRate);
   assert.equal(off.ammo.cost, 1);
   const scaled = scaleEnemy(snapshot, snapshot.enemies.Bombard, 100);
@@ -99,13 +100,13 @@ void test('Athodai Overdrive: fire rate and Infinite Ammo by uptime, 8 s per wai
   // Kills per minute count the reloads between kills: shots per kill at the sustained rate.
   close(plain.killsPerMinute, (60 * sustainedPulls(off)) / plain.shotsToKill);
   const uptime = 8 / (8 + 60 / plain.killsPerMinute);
-  close(1 / blended.timeToKill!, uptime / on.timeToKill! + (1 - uptime) / plain.timeToKill!, 1e-9);
+  close(1 / defined(blended.timeToKill), uptime / defined(on.timeToKill) + (1 - uptime) / defined(plain.timeToKill), 1e-9);
   close(blended.killsPerMinute, uptime * on.killsPerMinute + (1 - uptime) * plain.killsPerMinute);
   // Body shots never trigger it.
   assert.equal(resolve('Athodai', { stackMode: 'max' }).timedBuff, undefined);
   // Overdrive takes precedence over Arcane Pistoleer (wiki), on and off.
   const pistoleer = resolve('Athodai', { stackMode: 'max', hit: 'head', warframeArcanes: ['Arcane Pistoleer'] });
   assert.equal(pistoleer.ammo.buffs.length, 0);
-  assert.equal(pistoleer.timedBuff!.off!.ammo.buffs.length, 0);
+  assert.equal(defined(defined(pistoleer.timedBuff).off).ammo.buffs.length, 0);
   assert.equal(resolve('Lex', { stackMode: 'max', hit: 'head', warframeArcanes: ['Arcane Pistoleer'] }).ammo.buffs.length, 1);
 });

@@ -226,16 +226,16 @@ void test('attenuation is opt-in for Archons and automatic for Eidolons', () => 
   };
   assert.equal(plain.attenuation, null);
   assert.equal(capped.attenuation?.id, 'custom');
-  assert.equal(capped.attenuation?.mdpi, 1);
+  assert.equal(capped.attenuation.mdpi, 1);
   assert.ok((capped.timeToKill ?? 0) > (plain.timeToKill ?? 0));
 
   const archon = run(['calc', 'Haalvu', '--mod', 'Serration', '--enemy', 'Bombard', '--level', '150', '--attenuation', 'archon', '--json']) as {
     attenuation: { id: string; mdpi: number; mdps: number; flatDr: number; statusDr: number } | null;
   };
   assert.equal(archon.attenuation?.id, 'archon');
-  assert.equal(archon.attenuation?.mdpi, 460000);
-  assert.equal(archon.attenuation?.mdps, 935000);
-  assert.equal(archon.attenuation?.statusDr, 0.5);
+  assert.equal(archon.attenuation.mdpi, 460000);
+  assert.equal(archon.attenuation.mdps, 935000);
+  assert.equal(archon.attenuation.statusDr, 0.5);
 
   const eidolon = run(['calc', 'Rubico Prime', '--mod', 'Serration', '--enemy', 'Eidolon Teralyst', '--level', '30', '--json']) as {
     attenuation: { id: string } | null;

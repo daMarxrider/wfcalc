@@ -11,7 +11,7 @@ const resolve = (weapon: string, extra: Partial<Build> = {}) => resolveBuild(sna
 
 void test('every weapon named in the trait tables exists (a typo would silently drop its trait)', () => {
   const source = readFileSync(new URL('../src/engine/traits.ts', import.meta.url), 'utf8');
-  const names = new Set([...source.matchAll(/^\s+'([^']+)': (?:always|signature|both|\{ (?:start|trigger|hitsPerStep))/gm), ...source.matchAll(/^\s+([A-Z][A-Za-z]+): (?:always|\{ start)/gm)].map((match) => match[1]));
+  const names = new Set([...source.matchAll(/^ +'([^']+)': (?:always|signature|both|\{ (?:start|trigger|hitsPerStep))/gm), ...source.matchAll(/^ +([A-Z][A-Za-z]+): (?:always|\{ start)/gm)].map((match) => match[1]));
   for (const match of source.matchAll(/variants\(\[([^\]]+)\]/g)) for (const name of match[1].matchAll(/'([^']+)'/g)) names.add(name[1]);
   for (const name of [...Object.keys(NEXT_SHOT), ...Object.keys(COMBO)]) names.add(name);
   assert.ok(names.size > 40, `found ${String(names.size)} names`);
@@ -84,7 +84,7 @@ void test('melee combo exceptions: Venka Prime reaches 13x at 240 hits, Dex Nika
 void test('Coda Motovore: physical mods x6, the strongest picks the wheel', () => {
   const plain = resolve('Coda Motovore');
   const slash = resolve('Coda Motovore', { mods: ['Buzz Kill'] });
-  const base = snapshot.weapons['Coda Motovore'].stats.slash ?? 0;
+  const base = snapshot.weapons['Coda Motovore'].stats.slash;
   // Buzz Kill: +120% Slash, x6 = +720%.
   assert.ok((slash.damage.perProjectile.slash ?? 0) > base * 7, `${String(slash.damage.perProjectile.slash)} vs ${String(base)}`);
   close(slash.statusChance - plain.statusChance, snapshot.weapons['Coda Motovore'].stats.statusChance, 1e-6);

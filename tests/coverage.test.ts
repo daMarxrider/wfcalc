@@ -23,7 +23,7 @@ void test('bow and melee utility mods are not marked partial', () => {
   // a real conditional damage effect that still needs a flag.
   assert.equal(snapshot.mods['Strain Infection'].partial, true);
   const partials = (classes: string) => Object.values(snapshot.mods)
-    .filter((mod) => (mod.classes ?? []).includes(classes) && mod.partial).length;
+    .filter((mod) => mod.classes.includes(classes) && mod.partial).length;
   assert.equal(partials('Bow'), 0);
   assert.equal(partials('Melee'), 1);
 });

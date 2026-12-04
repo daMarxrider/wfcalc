@@ -14,6 +14,7 @@ import { armorDamageReduction, scaleEnemy } from '../src/engine/enemy.ts';
 import { resolveBuild } from '../src/engine/build.ts';
 import { hitEnemy } from '../src/engine/damage.ts';
 import { effectiveArmor } from '../src/engine/dot.ts';
+import { defined } from './builders.ts';
 
 const snapshot = loadSnapshot();
 
@@ -117,10 +118,10 @@ void test('a strip is worth more to the weapon than the ability itself', () => {
   };
   const bare = damage();
   const stripped = damage(1);
-  assert.ok(stripped.timeToKill! < bare.timeToKill!, 'full strip should kill faster');
+  assert.ok(defined(stripped.timeToKill) < defined(bare.timeToKill), 'full strip should kill faster');
   // The dps figure and the time to kill must agree, or an agent quoting both looks wrong.
-  assert.ok(Math.abs(scaled.health / stripped.totalDps - stripped.timeToKill!) < 1e-6);
-  assert.ok(Math.abs(scaled.health / bare.totalDps - bare.timeToKill!) < 1e-6);
+  assert.ok(Math.abs(scaled.health / stripped.totalDps - defined(stripped.timeToKill)) < 1e-6);
+  assert.ok(Math.abs(scaled.health / bare.totalDps - defined(bare.timeToKill)) < 1e-6);
 });
 
 void test('an ability that ticks is not priced as a single hit', () => {
@@ -150,9 +151,9 @@ void test('ticks make a damage ability kill in fewer casts', () => {
   const single = abilityCast(snapshot, 'Rhino Stomp', { enemy: 'Bombard', level: 150, strength: 200 });
   const ticking = abilityCast(snapshot, 'Inferno', { enemy: 'Bombard', level: 150, strength: 200 });
   assert.ok(ticking.target);
-  assert.ok(ticking.target.perCast > single.target!.perCast,
-    `Inferno (${String(ticking.target.perCast)}) should out-damage a single-hit nuke (${String(single.target!.perCast)})`);
-  assert.ok(ticking.target.castsToKill! < single.target!.castsToKill!);
+  assert.ok(ticking.target.perCast > defined(single.target).perCast,
+    `Inferno (${String(ticking.target.perCast)}) should out-damage a single-hit nuke (${String(defined(single.target).perCast)})`);
+  assert.ok(defined(ticking.target.castsToKill) < defined(defined(single.target).castsToKill));
 });
 
 void test('the strip resolver turns squad, weapon and ability inputs into one additive debuff', () => {
@@ -207,7 +208,7 @@ void test('Inferno guarantees a Heat proc seeded by half the meteorite damage', 
 
 void test('ability castsToKill counts shields before health', () => {
   const corpus = abilityCast(snapshot, 'Avalanche', { strength: 200, enemy: 'Corpus Tech', level: 150 });
-  const target = corpus.target!;
+  const target = defined(corpus.target);
   const scaled = scaleEnemy(snapshot, snapshot.enemies['Corpus Tech'], 150);
   assert.ok(target.shield > 0);
   assert.ok(target.shieldPerCast > 0);

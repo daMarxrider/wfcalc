@@ -12,6 +12,7 @@ import { resolveBuild } from '../src/engine/build.ts';
 import { hitEnemy } from '../src/engine/damage.ts';
 import { scaleEnemy } from '../src/engine/enemy.ts';
 import { lookup } from '../src/lookup.ts';
+import { defined } from './builders.ts';
 
 const snapshot = loadSnapshot();
 
@@ -188,7 +189,7 @@ void test('kills per minute is its own objective: Tigris Prime trades a slower f
   const fastest = search(snapshot, { ...request, objective: 'ttk' }).builds[0];
   const most = search(snapshot, { ...request, objective: 'kpm' }).builds[0];
   assert.ok(most.killsPerMinute > fastest.killsPerMinute, `${String(most.killsPerMinute)} <= ${String(fastest.killsPerMinute)}`);
-  assert.ok(most.timeToKill! >= fastest.timeToKill!);
+  assert.ok(defined(most.timeToKill) >= defined(fastest.timeToKill));
 });
 
 void test('quick search keeps the riven slot and pays its drain (#5)', () => {
@@ -208,7 +209,7 @@ void test('quick search keeps the riven slot and pays its drain (#5)', () => {
 
 void test('arcane auto fills both arch-gun slots, keeps a given arcane, and the shortlist matches the full pairing', () => {
   const request = { weapon: 'Fluctus', objective: 'ttk' as const, enemy: 'Bombard', level: 150, limit: 1, chooseArcane: true };
-  const slots = (names: string[]) => names.map((name) => lookup(snapshot.arcanes, name)?.slot).sort();
+  const slots = (names: string[]) => names.map((name) => lookup(snapshot.arcanes, name)?.slot ?? '').sort((a, b) => a.localeCompare(b));
   const picked = search(snapshot, request).builds[0].arcanes.map((arcane) => arcane.name);
   assert.deepEqual(slots(picked), ['primary', 'secondary'], picked.join(', '));
   assert.deepEqual(search(snapshot, request, Infinity).builds[0].arcanes.map((arcane) => arcane.name), picked);

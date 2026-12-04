@@ -9,6 +9,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { loadSnapshot } from '../src/data.ts';
 import { rivenAsMod, rivenEffects } from '../src/engine/riven.ts';
+import { defined } from './builders.ts';
 
 const snapshot = loadSnapshot();
 
@@ -38,8 +39,8 @@ void test('Scaldra and Techrot riven stats roll like the other factions and hit 
     assert.deepEqual(riven.warnings, []);
     // Spliced stats (Orokin, Scaldra, Techrot) share the faction base value (wiki: Riven Mods).
     assert.equal(riven.effects[0].value, rivenEffects(snapshot, weapon, { stats: ['faction-grineer', 'damage'] }).effects[0].value);
-    const time = (target: string, stats: string[]) => hitEnemy(snapshot, resolveBuild(snapshot, { weapon: 'Soma Prime', mods: [], riven: { stats } }),
-      scaleEnemy(snapshot, snapshot.enemies[target], 100)).timeToKill!;
+    const time = (target: string, stats: string[]) => defined(hitEnemy(snapshot, resolveBuild(snapshot, { weapon: 'Soma Prime', mods: [], riven: { stats } }),
+      scaleEnemy(snapshot, snapshot.enemies[target], 100)).timeToKill);
     assert.ok(time(enemy, [stat, 'damage']) < time(enemy, ['damage']), `${stat} speeds up the ${enemy} kill`);
     assert.equal(time('Lancer', [stat, 'damage']), time('Lancer', ['damage']), `${stat} does nothing to a Grineer`);
   }

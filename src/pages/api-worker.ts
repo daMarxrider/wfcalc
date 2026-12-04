@@ -5,12 +5,15 @@
 import { handleApi } from '../api.ts';
 
 // The worker scope, typed by hand: tsconfig has no DOM or WebWorker lib.
-const scope = globalThis as unknown as { onmessage: (event: { data: any }) => void; postMessage: (message: object) => void };
+const scope = globalThis as unknown as { onmessage: (event: { data: WorkerMessage }) => void; postMessage: (message: object) => void };
+
+/** From pages.js: a request, or the stop for one still running. */
+type WorkerMessage = { id: number; abort: true } | { id: number; abort?: undefined; method: string; url: string; body: string };
 const running = new Map<number, AbortController>();
 
-scope.onmessage = async ({ data }) => {
-  if (data.abort) return running.get(data.id)?.abort(new Error('stopped by the client'));
-  const { id, method, url, body } = data as { id: number; method: string; url: string; body: string };
+async function answer(data: WorkerMessage): Promise<void> {
+  if (data.abort) { running.get(data.id)?.abort(new Error('stopped by the client')); return; }
+  const { id, method, url, body } = data;
   const post = (message: object): void => { scope.postMessage({ id, ...message }); };
   let parsed: unknown = {};
   try {
@@ -21,12 +24,14 @@ scope.onmessage = async ({ data }) => {
   const stopped = new AbortController();
   running.set(id, stopped);
   try {
-    const answer = await handleApi(method, new URL(url), parsed, { signal: stopped.signal, progress: (line) => { post({ line }); } });
-    post({ reply: answer ?? { status: 404, body: { error: 'not found' } } });
+    const reply = await handleApi(method, new URL(url), parsed, { signal: stopped.signal, progress: (line) => { post({ line }); } });
+    post({ reply: reply ?? { status: 404, body: { error: 'not found' } } });
   } catch (error) {
     console.error(error);
     post({ reply: { status: 500, body: { error: String(error) } } });
   } finally {
     running.delete(id);
   }
-};
+}
+
+scope.onmessage = ({ data }) => { void answer(data); };

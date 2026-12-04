@@ -45,10 +45,10 @@ if (verbose) {
   const lines = readFileSync(join(ROOT, 'docs/unmatched-mods.txt'), 'utf8').split('\n').filter(Boolean);
   const counts = new Map<string, number>();
   for (const line of lines) {
-    const [mod, text] = line.split(' | ');
+    const [mod, text = ''] = line.split(' | ');
     const entry = lookup(snapshot.mods, mod);
     if (!entry || !usesWeaponStats(entry)) continue;
-    const pattern = (text ?? '').replace(/[-+]?\d[\d.,]*/g, '#');
+    const pattern = text.replace(/[-+]?\d[\d.,]*/g, '#');
     counts.set(pattern, (counts.get(pattern) ?? 0) + 1);
   }
   console.log('\n-- most common unmapped lines in weapon mods --');

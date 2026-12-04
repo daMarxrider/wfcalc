@@ -8,6 +8,12 @@ import type { AbilityData, ArcaneData, EnemyData, ModData, Snapshot, WeaponData,
 
 export const close = (actual: number, expected: number, tolerance = 1e-6) => { assert.ok(Math.abs(actual - expected) <= tolerance * Math.max(1, Math.abs(expected)), `${String(actual)} != ${String(expected)}`); };
 
+/** The value, or a failed assertion naming what was missing. */
+export function defined<T>(value: T | null | undefined, what = 'value'): T {
+  assert.ok(value !== null && value !== undefined, `${what} is missing`);
+  return value;
+}
+
 export function stats(overrides: Partial<WeaponStats> = {}): WeaponStats {
   const base: WeaponStats = {
     impact: 0, puncture: 0, slash: 0, heat: 0, cold: 0, electricity: 0, toxin: 0,

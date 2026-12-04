@@ -24,6 +24,7 @@ import { armorDamageReduction, scaleEnemy } from '../src/engine/enemy.ts';
 import { hitEnemy } from '../src/engine/damage.ts';
 import { DAMAGE_TYPES, type WeaponData } from '../src/types.ts';
 import { lookup } from '../src/lookup.ts';
+import { isPositive } from '../src/numbers.ts';
 
 const verbose = process.argv.includes('--verbose');
 const snapshot = loadSnapshot();
@@ -73,7 +74,7 @@ for (const weapon of weapons) {
     ['multishot positive', bare.multishot, bare.multishot > 0],
     ['fireRate positive', bare.fireRate, bare.fireRate > 0],
     ['sustainedDps finite', bare.sustainedDps, finite(bare.sustainedDps)],
-    ['no negative damage types', 0, Object.values(bare.damage.perProjectile).every((amount) => (amount ?? 0) >= 0)],
+    ['no negative damage types', 0, Object.values(bare.damage.perProjectile).every((amount) => amount >= 0)],
   ];
   for (const [check, value, ok] of checks) if (!ok) fail(check, weapon.name, String(value));
 
@@ -94,7 +95,7 @@ for (const weapon of weapons) {
   const weaponHasDamage = Object.values(weapon.stats).some((value) => typeof value === 'number' && value > 0);
   for (const fireMode of weapon.modes) {
     const modeTotal = DAMAGE_TYPES.reduce((sum, type) => sum + (lookup(fireMode.stats, type) ?? 0), 0);
-    if (weaponHasDamage && !(modeTotal > 0)) fail('fire mode damage', `${weapon.name} / ${fireMode.name}`, 'zero damage');
+    if (weaponHasDamage && !isPositive(modeTotal)) fail('fire mode damage', `${weapon.name} / ${fireMode.name}`, 'zero damage');
   }
 }
 

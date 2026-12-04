@@ -5,6 +5,7 @@ import { resolveBuild, type Build } from '../src/engine/build.ts';
 import { partSearch } from '../src/engine/part-search.ts';
 import { handleApi } from '../src/api.ts';
 import { search } from '../src/engine/search.ts';
+import { defined } from './builders.ts';
 
 const snapshot = loadSnapshot();
 const close = (actual: number, expected: number, tolerance = 1e-6) => { assert.ok(Math.abs(actual - expected) <= tolerance, `${String(actual)} != ${String(expected)}`); };
@@ -79,14 +80,14 @@ void test('part search ranks owned parts and picks the amp scaffold by its own a
 });
 
 void test('GET /api/modular and POST /api/part-search', async () => {
-  const parts = (await handleApi('GET', new URL('http://x/api/modular'), null))!.body as Record<string, string[][]>;
+  const parts = defined((await handleApi('GET', new URL('http://x/api/modular'), null))).body as Record<string, string[][]>;
   assert.equal(parts.zaw[0].length, 11);
-  const reply = (await handleApi('POST', new URL('http://x/api/part-search'), {
+  const reply = defined((await handleApi('POST', new URL('http://x/api/part-search'), {
     kind: 'kitgun-secondary', parts: [['Catchmoon'], ['Gibber', 'Haymaker'], ['Bashrack']], top: 1, simulate: false,
-  }))!;
+  })));
   assert.equal(reply.status, 200);
   assert.match((reply.body as any).results[0].weapon, /^Catchmoon \/ (Gibber|Haymaker) \/ Bashrack$/);
-  const bad = (await handleApi('POST', new URL('http://x/api/part-search'), { kind: 'sword' }))!;
+  const bad = defined((await handleApi('POST', new URL('http://x/api/part-search'), { kind: 'sword' })));
   assert.equal(bad.status, 400);
 });
 

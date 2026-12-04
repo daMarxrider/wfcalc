@@ -14,6 +14,7 @@ import { join } from 'node:path';
 import { loadSnapshot } from '../src/data.ts';
 import { bruteForce } from '../src/engine/bruteforce.ts';
 import { rivenPicker } from '../src/engine/riven-picker.ts';
+import { defined } from './builders.ts';
 
 // Chrome before Chromium: on GitHub's Ubuntu runners `chromium` never opened its debug port (likely the snap).
 const browser = [process.env.WFCALC_BROWSER, 'brave', 'google-chrome-stable', 'google-chrome', 'chromium']
@@ -84,7 +85,7 @@ void test('GPU mode (WGSL in a browser + exact pass) finds the CPU brute force\'
   const debugPort = appPort + 1;
   const profile = mkdtempSync(join(tmpdir(), 'wfcalc-gpu-test-'));
   const server = spawn(process.execPath, ['src/server.ts', '--port', String(appPort)], { stdio: ['ignore', 'pipe', 'inherit'] });
-  const chrome = spawn(browser!, ['--headless=new', `--remote-debugging-port=${String(debugPort)}`, `--user-data-dir=${profile}`,
+  const chrome = spawn(defined(browser), ['--headless=new', `--remote-debugging-port=${String(debugPort)}`, `--user-data-dir=${profile}`,
     '--enable-unsafe-webgpu', '--no-first-run', 'about:blank'], { stdio: 'ignore' });
   try {
     await started(server, /wfcalc web UI/);
@@ -105,7 +106,7 @@ void test('GPU mode (WGSL in a browser + exact pass) finds the CPU brute force\'
       // The shader and the JS model agree to float32 precision.
       assert.ok(gpu.drift < 1e-4, `shader drift ${String(gpu.drift)}`);
       assert.deepEqual(gpu.build.mods.map((mod: { name: string }) => mod.name).sort(), cpu.builds[0].mods.map((mod) => mod.name).sort(), request.weapon);
-      assert.ok(Math.abs(gpu.build.timeToKill - cpu.builds[0].timeToKill!) < 1e-9, request.weapon);
+      assert.ok(Math.abs(gpu.build.timeToKill - defined(cpu.builds[0].timeToKill)) < 1e-9, request.weapon);
     }
     // Riven picker: the riven shader on every riven x slot, then the exact pass, against the CPU picker.
     const riven = { weapon: 'Soma Prime', form: 'normal', mods: [{ name: 'Serration' }, { name: 'Split Chamber' }, { name: 'Point Strike' }], enemy: 'Bombard', level: 150, stats: [], limit: 1 };

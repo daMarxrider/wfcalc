@@ -13,6 +13,7 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { extname, join, normalize } from 'node:path';
 import { handleApi } from '../src/api.ts';
+import { defined } from './builders.ts';
 
 // Chrome before Chromium: on GitHub's Ubuntu runners `chromium` never opened its debug port (likely the snap).
 const browser = [process.env.WFCALC_BROWSER, 'brave', 'google-chrome-stable', 'google-chrome', 'chromium']
@@ -90,7 +91,7 @@ void test('GitHub Pages build answers every API kind from the Web Worker like th
   await new Promise<void>((resolve) => site.listen(0, '127.0.0.1', resolve));
   const sitePort = (site.address() as { port: number }).port;
   const debugPort = 40_000 + Math.floor(Math.random() * 20_000);
-  const chrome = spawn(browser!, ['--headless=new', `--remote-debugging-port=${String(debugPort)}`, `--user-data-dir=${profile}`,
+  const chrome = spawn(defined(browser), ['--headless=new', `--remote-debugging-port=${String(debugPort)}`, `--user-data-dir=${profile}`,
     '--enable-unsafe-webgpu', '--no-first-run', 'about:blank'], { stdio: 'ignore' });
   try {
     const page = await evaluate(debugPort, `http://127.0.0.1:${String(sitePort)}/wfcalc/`, `(async () => {
