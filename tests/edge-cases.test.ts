@@ -4,13 +4,14 @@
  * The test rifle: 100 Impact, 20% crit, 2x crit multiplier, 10% status, 2 shots/s, 10 rounds,
  * 1 s reload, multishot 1. Quantization is off so the formulas show unrounded.
  *
- * The negative values are real: a riven's negative stat reaches -148.5% Critical Chance, -163.4%
- * Damage, -89.1% Multishot and -59.4% Fire Rate, doubled on bows (wiki: Riven Mods).
+ * The negative values are real: a rifle riven's negative stat reaches -148.5% Critical Chance, -163.4%
+ * Damage, -89.1% Multishot and -59.4% Fire Rate, doubled on bows (wiki: Riven Mods, rifle table).
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { resolveBuild as resolveQuantized, type Build } from '../src/engine/build.ts';
 import { hitEnemy, statusProcs } from '../src/engine/damage.ts';
+import { impactHitRatio } from '../src/engine/dot.ts';
 import { scaleEnemy } from '../src/engine/enemy.ts';
 import { abilityCast } from '../src/engine/ability.ts';
 import { findRivenAttribute, rivenClass, rivenEffects } from '../src/engine/riven.ts';
@@ -62,9 +63,9 @@ void test('Hunter Munitions with critical chance below zero: no Slash procs at a
   assert.equal(dot.find((entry) => entry.type === 'slash')?.procsPerSecond ?? 0, 0);
 });
 
-void test('a critical multiplier pushed below 1 never makes a critical hit weaker than a normal one', () => {
+void test('a critical multiplier below zero: every hit crits and deals nothing, not negative damage', () => {
   const resolved = resolve([weapon({ impact: 100, critChance: 1 })], [mod('Riven Malus', 5, ['-150% Critical Damage'])]);
-  close(resolved.averageShotDamage, 100);
+  assert.equal(resolved.averageShotDamage, 0);
 });
 
 // ------------------------------------------------------------- crit tiers (wiki: Damage/Calculation)
@@ -223,6 +224,38 @@ void test('negative Status Duration removes ticks, and a proc never has a negati
   }
 });
 
+// ------------------------------------------------------------- critical multiplier below 1x
+
+// The test rifle crits 20% of the time at 2x. A rifle riven's negative Critical Damage reaches
+// -118.8% (wiki: Riven Mods); under 1x a crit deals less than a plain hit, from 0 down nothing
+// (wiki: Riven Mods/Patch History, Update 25.0.4).
+const critOf = (line: string) => {
+  const mods = [mod('Riven Malus', 5, [line])];
+  const snap = snapshot([rifle()], mods, [dummy]);
+  const resolved = resolveQuantized(snap, { weapon: 'Test Weapon', mods: ['Riven Malus'], quantize: false });
+  return { resolved, hit: hitEnemy(snap, resolved, scaleEnemy(snap, dummy, 1)) };
+};
+
+void test('-75% Critical Damage: a crit deals half a plain hit (2 x 0.25 = 0.5x), so the average is 0.9x', () => {
+  const { resolved } = critOf('-75% Critical Damage');
+  close(resolved.critMultiplier, 0.5);
+  close(resolved.averageShotDamage, 100 * (0.8 + 0.2 * 0.5));
+});
+
+void test('-118.8% Critical Damage (the worst rifle riven): crits deal nothing, plain hits are untouched', () => {
+  const { resolved } = critOf('-118.8% Critical Damage');
+  assert.equal(resolved.critMultiplier, 0);
+  close(resolved.averageShotDamage, 100 * 0.8);
+});
+
+void test('a critical multiplier under 1x lowers the damage on the enemy too, not only the arsenal figure', () => {
+  const plain = critOf('-50% Critical Damage').hit;
+  const halved = critOf('-75% Critical Damage').hit;
+  const none = critOf('-118.8% Critical Damage').hit;
+  close(halved.totalDps / plain.totalDps, 0.9, 1e-9);
+  close(none.totalDps / plain.totalDps, 0.8, 1e-9);
+});
+
 // ------------------------------------------------------------- Internal Bleeding and several Impact procs
 
 const internalBleeding = () => mod('Internal Bleeding', 5, ['Impact Status Effects have 35% chance to apply a Slash Status Effect (x2 when Fire Rate is below 2.5)']);
@@ -243,11 +276,47 @@ void test('Internal Bleeding at 0% status chance never triggers: no Impact proc,
   assert.equal(dotOf(inert, [internalBleeding()]).find((entry) => entry.type === 'slash')?.procsPerSecond ?? 0, 0);
 });
 
-// Wiki (Internal Bleeding, notes): "Multiple impact procs in one instance do not raise the chance or
-// give extra procs". At 150% status chance the engine counts 1.5 Impact procs a pellet x 70%, where
-// the game rolls once per pellet: 1.0 x 70%. The GPU pre-filter (gpu-search.js) makes the same
-// simplification, so the three must change together.
-void test.todo('Internal Bleeding above 100% status chance: one roll per hit, not one per Impact proc');
+// Wiki (Internal Bleeding, notes): "Proccing impact more than once in a single instance of damage will
+// not allow this mod to proc more than once, nor will it increase the chance of the mod proccing".
+void test('Internal Bleeding at 150% status chance, all Impact: one roll per hit, not one per Impact proc', () => {
+  const sure = weapon({ impact: 100, statusChance: 1.5, critChance: 0, magazineSize: 1_000_000 });
+  // 2 shots/s, every hit lands an Impact proc (1.5 on average): 2 x 70%, not 2 x 1.5 x 70%.
+  close(dotOf(sure, [internalBleeding()]).find((entry) => entry.type === 'slash')?.procsPerSecond ?? 0, 1.4, 1e-4);
+});
+
+void test('Internal Bleeding at 150% status chance, half Impact: the hits with at least one Impact proc', () => {
+  const mixed = weapon({ impact: 50, puncture: 50, statusChance: 1.5, critChance: 0, magazineSize: 1_000_000 });
+  // The sure proc misses Impact half the time, the 50% one three times in four: 1 - 0.5 x 0.75 = 62.5% of hits.
+  close(dotOf(mixed, [internalBleeding()]).find((entry) => entry.type === 'slash')?.procsPerSecond ?? 0, 2 * 0.625 * 0.7, 1e-4);
+});
+
+void test('Internal Bleeding at 100% status chance or less is unchanged: one Impact proc at most a hit', () => {
+  const plain = weapon({ impact: 50, puncture: 50, statusChance: 0.8, critChance: 0, magazineSize: 1_000_000 });
+  close(dotOf(plain, [internalBleeding()]).find((entry) => entry.type === 'slash')?.procsPerSecond ?? 0, 2 * 0.4 * 0.7, 1e-4);
+});
+
+void test('Internal Bleeding in the simulated fight: 150% status chance bleeds no more than 100% on a pure Impact rifle', () => {
+  const small: EnemyData = { ...dummy, health: 3000, pools: [{ type: 'Neutral Flesh', category: 'health', amount: 3000 }] };
+  const kill = (statusChance: number, mods: ModData[]): number => {
+    const snap = snapshot([weapon({ impact: 100, statusChance, critChance: 0, magazineSize: 1_000_000 })], [internalBleeding()], [small]);
+    const resolved = resolveQuantized(snap, { weapon: 'Test Weapon', mods: mods.map((entry) => entry.name), quantize: false });
+    return hitEnemy(snap, resolved, scaleEnemy(snap, small, 1), { simulate: true }).timeToKill ?? Infinity;
+  };
+  // Every hit lands an Impact proc either way, so the same hits roll for Slash.
+  close(kill(1.5, [internalBleeding()]), kill(1, [internalBleeding()]), 1e-6);
+  assert.ok(kill(1.5, [internalBleeding()]) < kill(1.5, []), 'the Slash procs still shorten the fight');
+});
+
+void test('impactHitRatio: hits with an Impact proc per Impact proc', () => {
+  assert.equal(impactHitRatio(0.8, 0.5), 1);
+  assert.equal(impactHitRatio(0, 1), 1);
+  close(impactHitRatio(1.5, 1), 1 / 1.5, 1e-12);
+  close(impactHitRatio(2, 0.5), 0.75 / 1, 1e-12);
+  // A guaranteed forced Impact proc: every hit has one, whatever the status roll adds.
+  close(impactHitRatio(0.5, 1, [1]), 1 / 1.5, 1e-12);
+  // A second guaranteed proc is the explosion's own hit (Kuva Chakkhurr): two rolls for 2.5 procs.
+  close(impactHitRatio(0.5, 1, [1, 1]), 2 / 2.5, 1e-12);
+});
 
 // ------------------------------------------------------------- lookups that find nothing
 

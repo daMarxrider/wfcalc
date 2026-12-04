@@ -50,7 +50,7 @@
 import { DAMAGE_TYPES, type DamageType, type Snapshot } from '../types.ts';
 import type { ResolvedBuild } from './build.ts';
 import { armorDamageReduction, type ScaledEnemy } from './enemy.ts';
-import { atLeastTen, COMBINED_DURATION, COMBINED_PARTS, dotTicks, effectiveArmor, ENCUMBER_TYPES, GAS_CAP, healthModifier, MERGED_TICKS, shieldTakes, TICK_COEFFICIENT, TICK_DAMAGE_TYPE, type DotContext } from './dot.ts';
+import { atLeastTen, COMBINED_DURATION, COMBINED_PARTS, dotTicks, effectiveArmor, ENCUMBER_TYPES, GAS_CAP, healthModifier, impactHitRatio, MERGED_TICKS, shieldTakes, TICK_COEFFICIENT, TICK_DAMAGE_TYPE, type DotContext } from './dot.ts';
 import { critAverages, hitProfile } from './hit.ts';
 import type { BuildUpSource } from './arcanes.ts';
 import { isPeacemaker, peacemakerDamageShare, peacemakerRateShare } from './exalted.ts';
@@ -475,7 +475,7 @@ export function simulateKill(snapshot: Snapshot, initial: ResolvedBuild, scaled:
 
     // Crit with Cold and Puncture, additive after mods; critical headshots double the multiplier.
     const critChance = hit.critChance + punctureCritBonus(puncture);
-    const critDamage = Math.max(1, build.critMultiplier + (frozen ? COLD_FROZEN_BONUS : coldCritBonus(cold)));
+    const critDamage = Math.max(0, build.critMultiplier + (frozen ? COLD_FROZEN_BONUS : coldCritBonus(cold)));
     const { averageCrit, critOnCrit } = critAverages(build, critChance, critDamage, hit.critHeadshot);
     const pCrit = Math.min(1, critChance);
 
@@ -555,6 +555,8 @@ export function simulateKill(snapshot: Snapshot, initial: ResolvedBuild, scaled:
       }
       for (const proc of build.forcedProcs ?? []) procHit(proc.type, pellets * proc.chance * (proc.requiresCrit ? pCrit : 1));
       for (const proc of forced) add(proc, pellets * proc.chance * (proc.requiresCrit ? pCrit : 1), (proc.requiresCrit ? critOnCrit : averageCrit) * ramp);
+      // The weapon's own Impact procs so far; what the arcanes add below counts as hits of its own.
+      const ownImpactProcs = impactProcs;
       // Secondary Encumber: at most one extra random status per pull (dot.ts arcaneProcRates).
       if (encumber > 0 && statusChance > 0) {
         const procs = (pulls * (1 - Math.pow(1 - encumber * Math.min(1, statusChance), Math.max(1, build.multishot)))) / ENCUMBER_TYPES.length;
@@ -588,11 +590,14 @@ export function simulateKill(snapshot: Snapshot, initial: ResolvedBuild, scaled:
         add(procTargets('heat'), procs, heatWeight / procs);
         procHit('heat', procs);
       }
-      // Internal Bleeding / Hemorrhage / Magnetic Welt (dot.ts arcaneProcRates): a proc per Impact proc, with that hit's crit.
-      if (impactProcs > 0) {
-        for (const [type, chance] of Object.entries(build.impactProcs ?? {}) as Array<[DamageType, number]>) {
-          add(procTargets(type), impactProcs * chance, impactWeight / impactProcs);
-          procHit(type, impactProcs * chance);
+      // Internal Bleeding / Hemorrhage / Magnetic Welt (dot.ts arcaneProcRates): one roll per hit with an Impact proc, with that hit's crit.
+      const impactAdds = Object.entries(build.impactProcs ?? {}) as Array<[DamageType, number]>;
+      if (impactProcs > 0 && impactAdds.length) {
+        const forcedImpact = forced.filter((proc) => proc.type === 'impact').map((proc) => proc.chance * (proc.requiresCrit ? pCrit : 1));
+        const hits = ownImpactProcs * impactHitRatio(statusChance, shares[types.indexOf('impact')] ?? 0, forcedImpact) + (impactProcs - ownImpactProcs);
+        for (const [type, chance] of impactAdds) {
+          add(procTargets(type), hits * chance, impactWeight / impactProcs);
+          procHit(type, hits * chance);
         }
       }
     } else combinedProcs.fill(0);

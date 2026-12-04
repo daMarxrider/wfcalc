@@ -1208,6 +1208,8 @@ function resolveOnce(snapshot: Snapshot, build: Build): ResolvedBuild {
   // The Incarnon forms fire from their own charges, not the shell tube.
   const shells = incarnonFormActive ? null : shellReload(weapon.name, stats.reloadTime ?? 0, stats.magazineSize ?? 1);
   const reloadDelay = shells ? 0 : stats.reloadDelay ?? 0;
+  // Not floored (wiki: Reload gives time / (1 + bonus) and no limit): the worst real sum is -97.5%, a
+  // rifle riven's -49.5% with Tainted Mag and Maximum Capacity; at -100% the formula has no answer.
   const reloadTime = reloadDelay + ((shells ? shells.delay + shells.perShell * magazineSize : stats.reloadTime ?? 0) - reloadDelay) / (1 + bonus('reloadSpeed'));
   // Primary Plated Round (wiki): a full reload adds 15 x sqrt(5 x magazine) % base damage for the
   // buff's duration; averaged over the shots, only those fired before it runs out get it.
@@ -1215,8 +1217,11 @@ function resolveOnce(snapshot: Snapshot, build: Build): ResolvedBuild {
   const platedRound = platedDuration > 0
     ? 0.15 * Math.sqrt(5 * magazineSize) * Math.min(1, (platedDuration * fireRate) / magazineSize)
     : 0;
-  // Not below zero: a riven's negative Damage reaches -163% (wiki: Riven Mods). The wiki does not say
-  // what the game does below -100%; zero damage is an assumption, not a measurement.
+  // Not below zero: a riven's negative Damage reaches -163.4% on a rifle and -217.4% on a pistol (wiki:
+  // Riven Mods). Below -100% the hit deals nothing (wiki: Riven Mods/Patch History, Update 19.5.4:
+  // "Fixed negative Damage Rivens healing enemies"; 25.0.4: enemies "properly take 0 Damage from a
+  // negative Critical Multiplier weapon"). The 19.5.4 note does not say what replaced the healing; zero
+  // is read from the 25.0.4 one, and is not measured in game.
   const damageBonus = Math.max(0, 1 + bonus('baseDamage') + platedRound + compressionAdd) * compressionMultiplier;
   // Flat base damage (Incarnon perks: "Increase Base Damage by +51") is spread over the
   // weapon's existing damage distribution, like any other base damage.
@@ -1366,7 +1371,7 @@ function resolveOnce(snapshot: Snapshot, build: Build): ResolvedBuild {
   const vigilante = setValue('Vigilante Set');
   // Wiki (Multishot): "When affected by a Multishot curse, Multishot can no longer go below 1". The
   // same sentence lists beam weapons among those a curse still affects, read here as: a held beam
-  // has no floor of 1 (its multishot scales the beam), only the floor of 0.
+  // has no floor of 1 (its multishot scales the beam), only the floor of 0. Unconfirmed: #129.
   const multishotFloor = weapon.trigger === 'Held' ? 0 : Math.min(1, stats.multishot ?? 1);
   const baseMultishot = Math.max(multishotFloor, (stats.multishot ?? 1) * (1 + bonus('multishot')));
   const enervateResets = bonus('enervateResets');
@@ -1383,7 +1388,8 @@ function resolveOnce(snapshot: Snapshot, build: Build): ResolvedBuild {
   const blend = (raw: number, stat: 'critChance' | 'statusChance'): number => (nextShot?.sets === stat ? (1 - nextShare) * raw + nextShare * nextShot.value : raw);
   // Not below zero: a riven's negative reaches -148.5% Critical Chance (wiki: Riven Mods), and at
   // 0% or less "No hit can crit" (wiki: Critical Hit, tier table). The wiki states no floor for
-  // status chance; 0 is an assumption there.
+  // status chance: a riven's worst is -89.1% and no mod lowers it, so the real data never gets there;
+  // the 0 only keeps the proc counts from turning negative.
   const critChance = Math.max(0, blend(critChanceRaw, 'critChance'));
   const statusChance = Math.max(0, blend(statusChanceRaw, 'statusChance'));
   // Venato Prime (wiki): every hit that applies a status also applies Tau.
@@ -1412,14 +1418,19 @@ function resolveOnce(snapshot: Snapshot, build: Build): ResolvedBuild {
   const yellowCrit = critChance < 1 ? critChance : Math.max(0, 2 - critChance);
   const multishot = baseMultishot * (1 + Math.min(1, bonus('duplicateChance')) * yellowCrit);
 
-  const crit = Math.max(1, critMultiplier);
+  // Not below zero, and not held at 1: a riven's negative Critical Damage reaches -118.8% on a rifle
+  // (wiki: Riven Mods). Under 1x a critical hit deals less than a plain one (wiki: Critical Hit, the
+  // tier formula 1 + tier x (multiplier - 1) has no minimum), and from 0 down it deals nothing (wiki:
+  // Riven Mods/Patch History, Update 25.0.4: enemies "properly take 0 Damage from a negative Critical
+  // Multiplier weapon"). Not measured in game.
+  const crit = Math.max(0, critMultiplier);
   // Expectation over the two cases. "Non-critical hits deal +240%" (Cull the Weak) weights
   // the non-crit branch. Vigilante (wiki: Critical Hit) raises a critical hit's tier by 1 at
   // 5% per piece, so it adds `vigilante` tiers on the share of hits that crit, red crits included.
   const nonCritBonus = bonus('nonCritDamage');
   const averageCritMultiplier = critChance >= 1
-    ? 1 + (critChance + vigilante) * (crit - 1)
-    : (1 - critChance) * (1 + nonCritBonus) + critChance * (crit + vigilante * (crit - 1));
+    ? Math.max(0, 1 + (critChance + vigilante) * (crit - 1))
+    : (1 - critChance) * (1 + nonCritBonus) + critChance * Math.max(0, crit + vigilante * (crit - 1));
   // Hit location (wiki: Enemy Body Parts). The arsenal figure assumes the usual 3x head; the
   // target's own faction multiplier is applied in hit.ts.
   const hitZone = hitZoneOf(build);
@@ -1434,7 +1445,7 @@ function resolveOnce(snapshot: Snapshot, build: Build): ResolvedBuild {
   const shotDamage = projectileTotal * multishot * headshotMultiplier * heavyMultiplier;
   // Head crits double the critical multiplier (wiki: Critical Headshots), weak point crit chance included.
   const shownCritMultiplier = hitZone === 'head'
-    ? 1 + (critChance + weakPointCritChance) * (2 * crit - 1) + (1 - Math.min(1, critChance + weakPointCritChance)) * nonCritBonus
+    ? Math.max(1 - Math.min(1, critChance + weakPointCritChance), 1 + (critChance + weakPointCritChance) * (2 * crit - 1)) + (1 - Math.min(1, critChance + weakPointCritChance)) * nonCritBonus
     : averageCritMultiplier;
   const averageShotDamage = shotDamage * shownCritMultiplier;
 

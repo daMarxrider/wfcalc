@@ -59,16 +59,32 @@ formula above is what every calculator shows as "average damage".
 
 ### Floors
 
-Negative bonuses are real: a riven's negative stat reaches -148.5% Critical Chance, -163.4% Damage,
--89.1% Multishot and -59.4% Fire Rate, doubled on bows (wiki `Riven Mods`). So after the sums:
+Negative bonuses are real: a rifle riven's negative stat reaches -148.5% Critical Chance, -163.4%
+Damage (a pistol's: -217.4%), -89.1% Multishot (a shotgun's or pistol's: -118.5%) and -59.4% Fire
+Rate, doubled on bows (wiki `Riven Mods`, the table of each weapon class). So after the sums:
 
 - critical chance stops at 0 (wiki `Critical Hit`, tier table: "x ≤ 0%: No hit can crit");
+- the critical multiplier stops at 0, not at 1: a rifle riven's negative Critical Damage reaches
+  -118.8%. Under 1x a critical hit deals less than a plain one (wiki `Critical Hit`: the tier formula
+  `1 + tier × (multiplier − 1)` states no minimum), and from 0 down it deals nothing (wiki `Riven
+  Mods/Patch History`, Update 25.0.4: enemies "properly take 0 Damage from a negative Critical
+  Multiplier weapon"). Above 100% crit chance the engine averages the tiers before that floor rather
+  than flooring each tier. Not measured in game;
 - fire rate stops at 0.05 shots a second (wiki `Fire Rate`: "cannot drop below 0.05 rounds per second");
 - multishot stops at 1 (wiki `Multishot`: "When affected by a Multishot curse, Multishot can no
   longer go below 1"). The same sentence names beam weapons among those a curse still affects; the
-  engine reads that as no floor of 1 for a held beam, which is an interpretation, not a wiki statement;
-- status chance and the damage bonus bucket stop at 0. The wiki states no floor for either: this is
-  an assumption (no negative proc counts, no negative damage), not measured in game.
+  engine reads that as no floor of 1 for a held beam, which is an interpretation, not a wiki statement,
+  and not measured in game (#129);
+- the damage bonus bucket stops at 0: at -100% or worse the hit deals nothing, and the GPU pre-filter
+  scores such a build 0. Wiki `Riven Mods/Patch History`: Update 19.5.4 "Fixed negative Damage Rivens
+  healing enemies", and 25.0.4 has enemies "properly take 0 Damage from a negative Critical Multiplier
+  weapon, the same way regular enemies do". Zero is read from the second note; not measured in game;
+- status chance stops at 0. The wiki states no floor, and the real data never needs one: a riven's
+  worst is -89.1% and no mod lowers status chance. The 0 only keeps proc counts from turning negative;
+- reload speed has no floor: the wiki's `time / (1 + bonus)` has no answer at -100%, and the worst real
+  sum is -97.5% (a rifle riven's -49.5%, Tainted Mag, Maximum Capacity);
+- status duration counts as -90% at worst (0.6 s, one tick). A riven reaches -99.0%; the wiki's
+  section on negative duration is flagged outdated, so what the game does below -90% is not confirmed;
 - a magazine holds at least one round.
 
 ### Mod ranks
@@ -587,6 +603,12 @@ modes and conditions apply to them:
 - **Guaranteed procs** per attack from the wiki's `ForcedProcs` (`tools/fetch-forced-procs.ts`,
   `snapshot.forcedProcs`): one proc of that type per hit, on top of the status rolls (Daikyu Impact,
   Epitaph Impact + Cold, Hystrix per quill...). The default profile is the first attack and its AoE.
+- **Impact-triggered procs** (Internal Bleeding, Hemorrhage, Magnetic Welt): one roll per hit that
+  landed an Impact proc, however many it landed (wiki `Internal Bleeding`: "Proccing impact more than
+  once in a single instance of damage will not allow this mod to proc more than once, nor will it
+  increase the chance"). With status chance `s = n + f` and Impact share `w`, a hit has one with
+  `1 − (1 − w)^n × (1 − f × w)`; a guaranteed Impact proc makes that 1, and a second one (Kuva
+  Chakkhurr's explosion) is a hit of its own. The engine's reading for the explosion, not a wiki statement.
 - **Signature** bonuses with `--frame`: Alternox (Gyre) +20% multishot, Epitaph (Sevagoth) +20%
   headshot damage, Tekko (Atlas) +6% base status, Phantasma (Revenant) +4 magazine, Knell (Harrow)
   +1 magazine, Acceltra/Akarius sprint reload (doubled with Gauss).
