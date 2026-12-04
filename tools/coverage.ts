@@ -10,6 +10,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { ModData, Snapshot } from '../src/types.ts';
+import { lookup } from '../src/lookup.ts';
 
 const ROOT = new URL('..', import.meta.url).pathname;
 const snapshot = JSON.parse(readFileSync(join(ROOT, 'data/snapshot.json'), 'utf8')) as Snapshot;
@@ -45,7 +46,7 @@ if (verbose) {
   const counts = new Map<string, number>();
   for (const line of lines) {
     const [mod, text] = line.split(' | ');
-    const entry = snapshot.mods[mod];
+    const entry = lookup(snapshot.mods, mod);
     if (!entry || !usesWeaponStats(entry)) continue;
     const pattern = (text ?? '').replace(/[-+]?\d[\d.,]*/g, '#');
     counts.set(pattern, (counts.get(pattern) ?? 0) + 1);

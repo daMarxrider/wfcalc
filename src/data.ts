@@ -10,6 +10,7 @@ import { join } from 'node:path';
 import { addModularWeapons } from './engine/modular.ts';
 import { necrophagicVigor } from './engine/traits.ts';
 import type { EnemyData, ModData, Snapshot, WarframeData, WeaponData } from './types.ts';
+import { lookup } from './lookup.ts';
 
 const DEFAULT_PATH = new URL('../data/snapshot.json', import.meta.url).pathname;
 
@@ -22,7 +23,7 @@ export function loadSnapshot(path: string = DEFAULT_PATH): Snapshot {
   // The card text has no flat stat, so the parser finds none (engine/traits.ts). Search and the GPU
   // path read mod.effects: give them the max-rank bonus for a 300 Health frame; resolveBuild
   // swaps in the equipped rank and the real frame's health.
-  const vigor = snapshot.mods['Necrophagic Vigor'];
+  const vigor = lookup(snapshot.mods, 'Necrophagic Vigor');
   if (vigor) { vigor.effects = necrophagicVigor(vigor.maxRank, 300); vigor.partial = false; }
   if (path === DEFAULT_PATH) cached = snapshot;
   return snapshot;
@@ -44,7 +45,7 @@ interface LookupOptions {
 
 /** The exact or normalised name only, no partial match: for builds, where a typo must not pick another item. */
 export function byExactName<T extends { name: string }>(items: Record<string, T>, name: string): T | undefined {
-  if (items[name]) return items[name];
+  if (lookup(items, name)) return items[name];
   const wanted = normalizeName(name);
   return wanted ? Object.values(items).find((item) => normalizeName(item.name) === wanted) : undefined;
 }

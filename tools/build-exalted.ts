@@ -13,6 +13,7 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { parseLuaModule } from './parse-lua.ts';
 import { DAMAGE_TYPES, type DamageType, type Snapshot, type WeaponData, type WeaponMode, type WeaponStats } from '../src/types.ts';
+import { lookup } from '../src/lookup.ts';
 
 const ROOT = new URL('..', import.meta.url).pathname;
 const SNAPSHOT = join(ROOT, 'data/snapshot.json');
@@ -112,7 +113,7 @@ function main(): void {
   if (check) return;
   const snapshot = JSON.parse(readFileSync(SNAPSHOT, 'utf8')) as Snapshot;
   for (const name of names) {
-    if (snapshot.weapons[name] && !snapshot.weapons[name].exalted) throw new Error(`${name} is already a regular weapon in the snapshot`);
+    if (lookup(snapshot.weapons, name) && !snapshot.weapons[name].exalted) throw new Error(`${name} is already a regular weapon in the snapshot`);
     snapshot.weapons[name] = exalted[name];
   }
   writeFileSync(SNAPSHOT, JSON.stringify(snapshot));

@@ -41,6 +41,7 @@ import { hitProfile } from './hit.ts';
 import { InputError } from '../errors.ts';
 import { overloadMultiplies } from './overload.ts';
 import { EXALTED, exaltedDefaultMode, exaltedSetup, type ChromaticElement } from './exalted.ts';
+import { lookup } from '../lookup.ts';
 
 export interface BuildMod {
   name: string;
@@ -421,8 +422,8 @@ function summedRadial(weapon: WeaponData): WeaponMode | null {
   const [direct, ...rest] = weapon.modes;
   const radial = rest.find((candidate) => candidate.trigger === 'AoE' && candidate.falloff);
   if (!direct || !radial || direct.trigger === 'AoE') return null;
-  const total = DAMAGE_TYPES.reduce((sum, type) => sum + (weapon.stats[type] ?? 0), 0);
-  return DAMAGE_TYPES.every((type) => Math.abs((weapon.stats[type] ?? 0) - (direct.stats[type] ?? 0) - (radial.stats[type] ?? 0)) <= 0.01 * total + 0.01)
+  const total = DAMAGE_TYPES.reduce((sum, type) => sum + (lookup(weapon.stats, type) ?? 0), 0);
+  return DAMAGE_TYPES.every((type) => Math.abs((lookup(weapon.stats, type) ?? 0) - (lookup(direct.stats, type) ?? 0) - (lookup(radial.stats, type) ?? 0)) <= 0.01 * total + 0.01)
     ? radial
     : null;
 }
@@ -467,7 +468,7 @@ export const ARCANE_SLOTS: Record<string, string[]> = {
 /** Arcane slots of a weapon: zaws and kitguns add a slot of their own (wiki: Arcane Enhancement). */
 export function arcaneSlotsOf(weapon: WeaponData): string[] {
   // Exalted weapons take no arcanes (wiki: Exalted Weapon), except Regulators.
-  if (weapon.exalted && !EXALTED[weapon.exalted.family]?.arcanes) return [];
+  if (weapon.exalted && !lookup(EXALTED, weapon.exalted.family)?.arcanes) return [];
   // The Arquebex is an Archgun without Arcane Enhancement slots (wiki: Arquebex).
   if (weapon.name === 'Arquebex') return [];
   const own = ARCANE_SLOTS[weapon.category] ?? [];
@@ -578,7 +579,7 @@ function resolveGated(snapshot: Snapshot, build: Build): ResolvedBuild {
   const never = (condition: string): string | null => {
     if (condition === 'on_critical_hit') return hitProfile(first, null).critChance > 0 ? null : 'this build never crits';
     const match = /^on_(?:(\w+)_)?status_effect$/.exec(condition);
-    return match !== null && !procs(match[1]) ? `this build never procs ${match[1] ?? 'a status'}` : null;
+    return match !== null && !procs(match[1]) ? `this build never procs ${lookup(match, 1) ?? 'a status'}` : null;
   };
   const idle = new Map(first.conditionalSources.filter((source) => source.stacks > 0 && build.sourceStacks?.[source.name] === undefined)
     .map((source) => [source.name, source.conditions.map(never).find(Boolean)] as const)
@@ -604,7 +605,7 @@ function resolveCounted(snapshot: Snapshot, build: Build): ResolvedBuild {
 }
 
 function resolveOnce(snapshot: Snapshot, build: Build): ResolvedBuild {
-  const weapon = snapshot.weapons[build.weapon];
+  const weapon = lookup(snapshot.weapons, build.weapon);
   if (!weapon) throw new InputError(`unknown weapon: ${build.weapon}`, 'unknown_weapon');
 
   // The game equips one copy of a mod, so a repeated name is a bad request and not a build
@@ -651,7 +652,7 @@ function resolveOnce(snapshot: Snapshot, build: Build): ResolvedBuild {
       for (const [type, value] of Object.entries(extra.damage)) {
         const key = type.toLowerCase() as DamageType;
         if (!(key in stats) || typeof value !== 'number') continue;
-        stats[key] = (stats[key] ?? 0) + value * factor;
+        stats[key] = (lookup(stats, key) ?? 0) + value * factor;
       }
       incarnonLines.push(`${extra.name} included${build.aoeDistance !== undefined ? ` at ${String(build.aoeDistance)} m` : ' at the blast centre'}`);
     }
@@ -670,8 +671,8 @@ function resolveOnce(snapshot: Snapshot, build: Build): ResolvedBuild {
   }
   if (elementBonus) {
     const { type, value } = elementBonus;
-    const rawTotal = DAMAGE_TYPES.reduce((sum, candidate) => sum + (stats[candidate] ?? 0), 0);
-    stats = { ...stats, [type]: (stats[type] ?? 0) + rawTotal * value };
+    const rawTotal = DAMAGE_TYPES.reduce((sum, candidate) => sum + (lookup(stats, candidate) ?? 0), 0);
+    stats = { ...stats, [type]: (lookup(stats, type) ?? 0) + rawTotal * value };
   }
 
   // AoE: the arsenal block counts the radial hit at the blast centre. Swap that portion
@@ -687,9 +688,9 @@ function resolveOnce(snapshot: Snapshot, build: Build): ResolvedBuild {
       const factor = radialFactor;
       const adjusted: WeaponStats = { ...stats };
       for (const type of DAMAGE_TYPES) {
-        const component = radial.stats[type] ?? 0;
+        const component = lookup(radial.stats, type) ?? 0;
         if (component === 0) continue;
-        adjusted[type] = (stats[type] ?? 0) - component + component * factor;
+        adjusted[type] = (lookup(stats, type) ?? 0) - component + component * factor;
       }
       stats = adjusted;
     } else {
@@ -700,7 +701,7 @@ function resolveOnce(snapshot: Snapshot, build: Build): ResolvedBuild {
   // Direct-only multipliers (Condition Overload, Galvanized Aptitude) must not scale the
   // radial hit (wiki: "never worked on AoE"). They are linear, so scaling the bonus by the
   // direct share of base damage gives the exact total.
-  const baseSum = (block: WeaponStats): number => DAMAGE_TYPES.reduce((sum, type) => sum + (block[type] ?? 0), 0);
+  const baseSum = (block: WeaponStats): number => DAMAGE_TYPES.reduce((sum, type) => sum + (lookup(block, type) ?? 0), 0);
   const radialLeft = radial ? baseSum(radial.stats) * radialFactor : 0;
   const directPart = radial ? Math.max(0, baseSum(resolvedMode.stats) - baseSum(radial.stats)) : 0;
   const directShare = incarnonForm
@@ -906,10 +907,10 @@ function resolveOnce(snapshot: Snapshot, build: Build): ResolvedBuild {
     collected.warnings.push(...exalted.warnings);
     for (const source of exalted.sources) sources.push({ ...source, maxRank: 0, partial: false, incompatible: [], kind: 'buff' });
     if (weapon.exalted?.fixedRate) sources.push({ name: weapon.name, maxRank: 0, effects: [{ target: 'fireRateLock', op: 'add', value: 1, raw: 'Attack speed cannot be modified' }], partial: false, incompatible: [], kind: 'weapon' });
-    if (exalted.scale !== 1) stats = { ...stats, ...Object.fromEntries(DAMAGE_TYPES.map((type) => [type, (stats[type] ?? 0) * exalted.scale])) };
+    if (exalted.scale !== 1) stats = { ...stats, ...Object.fromEntries(DAMAGE_TYPES.map((type) => [type, (lookup(stats, type) ?? 0) * exalted.scale])) };
     if (exalted.element) {
-      const physical = PHYSICAL_TYPES.reduce((sum, type) => sum + (stats[type] ?? 0), 0);
-      stats = { ...stats, impact: 0, puncture: 0, slash: 0, [exalted.element]: (stats[exalted.element] ?? 0) + physical };
+      const physical = PHYSICAL_TYPES.reduce((sum, type) => sum + (lookup(stats, type) ?? 0), 0);
+      stats = { ...stats, impact: 0, puncture: 0, slash: 0, [exalted.element]: (lookup(stats, exalted.element) ?? 0) + physical };
     }
   }
   if (shards.effects.length) {
@@ -963,7 +964,7 @@ function resolveOnce(snapshot: Snapshot, build: Build): ResolvedBuild {
       continue;
     }
     // Helminth: a buff is only available if the frame has it natively or can subsume it.
-    const ability = snapshot.abilities[definition.ability];
+    const ability = lookup(snapshot.abilities, definition.ability);
     if (build.frame && ability && normalizeName(ability.frame) !== normalizeName(build.frame) && !ability.subsumable && !definition.augment) {
       collected.warnings.push(
         `${definition.ability} belongs to ${ability.frame} and is not subsumable; ${build.frame} cannot use it`,
@@ -988,14 +989,14 @@ function resolveOnce(snapshot: Snapshot, build: Build): ResolvedBuild {
   }
   const amplifyFor = (set: string | null | undefined, modName: string): number => {
     if (!set) return 0;
-    const bonus = snapshot.setBonuses[set];
+    const bonus = lookup(snapshot.setBonuses, set);
     const pieces = setPieces.get(set) ?? 0;
     if (bonus?.kind !== 'amplify' || pieces < 2) return 0;
     // Highest threshold that the equipped count reaches.
     const thresholds = Object.keys(bonus.amplify ?? {}).map(Number).filter((value) => value <= pieces).sort((a, b) => b - a);
     if (!thresholds.length) return 0;
     const targets = bonus.amplify?.[String(thresholds[0])] ?? {};
-    return targets[modName] ?? targets['*'] ?? 0;
+    return lookup(targets, modName) ?? targets['*'] ?? 0;
   };
 
   const conditional = new Map<string, { name: string; kind: string; cap: number; stacks: number; conditions: Set<string> }>();
@@ -1157,7 +1158,7 @@ function resolveOnce(snapshot: Snapshot, build: Build): ResolvedBuild {
   }
   // Base-stat bonuses (Incarnon) go into the profile the mods then multiply.
   for (const add of collected.baseAdds) {
-    const key = BASE_STAT[add.target];
+    const key = lookup(BASE_STAT, add.target);
     if (!add.base || add.critChanceBelow !== undefined || !key) continue;
     stats = { ...stats, [key]: (stats[key] ?? 0) + add.value };
   }
@@ -1165,7 +1166,7 @@ function resolveOnce(snapshot: Snapshot, build: Build): ResolvedBuild {
 
 
   // ---------------------------------------------------------------- base damage
-  const baseTotal = DAMAGE_TYPES.reduce((sum, type) => sum + (stats[type] ?? 0), 0);
+  const baseTotal = DAMAGE_TYPES.reduce((sum, type) => sum + (lookup(stats, type) ?? 0), 0);
   // Primary Compression (wiki): while aiming the explosion radius shrinks to 20%, and every
   // metre lost adds +50% damage, +10% per rank (+100% at rank 5). The radius is the modded one
   // (Firestorm), read through the wiki's per-attack table; on most weapons the bonus multiplies
@@ -1230,7 +1231,7 @@ function resolveOnce(snapshot: Snapshot, build: Build): ResolvedBuild {
   // Physical types keep their distribution and get their own bonuses.
   const damage: Partial<Record<DamageType, number>> = {};
   for (const type of PHYSICAL_TYPES) {
-    const base = stats[type] ?? 0;
+    const base = lookup(stats, type) ?? 0;
     if (base <= 0) continue;
     damage[type] = base * (1 + bonus(type)) * damageBonus;
   }
@@ -1246,7 +1247,7 @@ function resolveOnce(snapshot: Snapshot, build: Build): ResolvedBuild {
   // plus mods that grant such a type outright ("+90% Radiation" on a weapon without it).
   const innateCombined: DamageType[] = ['blast', 'corrosive', 'gas', 'magnetic', 'radiation', 'viral', 'true', 'void', 'tau'];
   for (const type of innateCombined) {
-    const base = stats[type] ?? 0;
+    const base = lookup(stats, type) ?? 0;
     const added = baseTotal * bonus(`element:${type}`) * damageBonus;
     if (base > 0 || added > 0) damage[type] = base * damageBonus + added;
   }
@@ -1270,7 +1271,7 @@ function resolveOnce(snapshot: Snapshot, build: Build): ResolvedBuild {
   for (const element of BASE_ELEMENTS) {
     // Violet shard Electricity is added like an innate element: last in the hierarchy, HCET order.
     const fromShards = element === 'electricity' ? baseTotal * shards.electricity : 0;
-    const innate = (stats[element] ?? 0) * (1 - convertedShare) + fromShards;
+    const innate = (lookup(stats, element) ?? 0) * (1 - convertedShare) + fromShards;
     if (innate > 0) innateContributions.push({ element, amount: innate * damageBonus });
   }
   for (const conversion of conversions) {
@@ -1293,7 +1294,7 @@ function resolveOnce(snapshot: Snapshot, build: Build): ResolvedBuild {
   }
   for (let index = 0; index < hierarchy.length; index += 2) {
     const first = hierarchy[index];
-    const second = hierarchy[index + 1];
+    const second = lookup(hierarchy, index + 1);
     if (!second) {
       damage[first] = (damage[first] ?? 0) + (elementTotals.get(first) ?? 0);
       continue;
@@ -1361,7 +1362,7 @@ function resolveOnce(snapshot: Snapshot, build: Build): ResolvedBuild {
   // Table-style set bonuses. Gladiator adds crit chance per combo step (like Blood Rush);
   // Vigilante rolls a chance to upgrade a hit to the next crit tier.
   const setValue = (set: string): number => {
-    const bonus = snapshot.setBonuses[set];
+    const bonus = lookup(snapshot.setBonuses, set);
     const pieces = setPieces.get(set) ?? 0;
     if (bonus?.kind !== 'table' || pieces < 1 || !bonus.table) return 0;
     const thresholds = Object.keys(bonus.table).map(Number).filter((value) => value <= pieces).sort((a, b) => b - a);
@@ -1383,7 +1384,7 @@ function resolveOnce(snapshot: Snapshot, build: Build): ResolvedBuild {
   // a chance of another. Clamping threw that information away.
   const statusChanceRaw = (stats.statusChance ?? 0) * (1 + bonus('statusChance')) + bonus('statusChanceFlat');
   // "Next shot" traits (traits.ts): after a crit or a status, a share of shots gets a set value.
-  const nextShot = NEXT_SHOT[weapon.name];
+  const nextShot = lookup(NEXT_SHOT, weapon.name);
   const nextShare = nextShot ? nextShot.chance * Math.min(1, nextShot.trigger === 'crit' ? critChanceRaw : statusChanceRaw) : 0;
   const blend = (raw: number, stat: 'critChance' | 'statusChance'): number => (nextShot?.sets === stat ? (1 - nextShare) * raw + nextShare * nextShot.value : raw);
   // Not below zero: a riven's negative reaches -148.5% Critical Chance (wiki: Riven Mods), and at

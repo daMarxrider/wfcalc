@@ -35,6 +35,7 @@ import { InputError } from '../errors.ts';
 import { rivenAsMod } from './riven.ts';
 import { byExactName, loadSnapshot, modsForWeapon } from '../data.ts';
 import { BASE_ELEMENTS, DAMAGE_TYPES, ELEMENT_COMBINATIONS, type BaseElement, type DamageType, type ModData, type Snapshot, type WeaponData } from '../types.ts';
+import { lookup } from '../lookup.ts';
 
 /** The eight standard mod slots. */
 const STANDARD_SLOTS = 8;
@@ -236,7 +237,7 @@ export function modElement(mod: ModData | undefined): BaseElement | null {
 function innateElements(weapon: WeaponData, base: Partial<Build>): BaseElement[] {
   const stats = incarnonFormOn(weapon, base) && weapon.incarnonForm ? weapon.incarnonForm : statsForMode(weapon, base.mode).stats;
   const bonus = weaponElementBonus(weapon, base.elementBonus);
-  return BASE_ELEMENTS.filter((element) => (stats[element] ?? 0) > 0 || bonus?.type === element);
+  return BASE_ELEMENTS.filter((element) => (lookup(stats, element) ?? 0) > 0 || bonus?.type === element);
 }
 
 /** Which damage types a hierarchy produces: the key for "these two orders are the same build". */
@@ -244,7 +245,7 @@ function pairingSignature(hierarchy: BaseElement[]): string {
   const result: string[] = [];
   for (let index = 0; index < hierarchy.length; index += 2) {
     const first = hierarchy[index];
-    const second = hierarchy[index + 1];
+    const second = lookup(hierarchy, index + 1);
     if (!second) { result.push(first); continue; }
     const combined = Object.entries(ELEMENT_COMBINATIONS).find(([, pair]) => pair.includes(first) && pair.includes(second));
     result.push(combined ? combined[0] : `${first}+${second}`);
@@ -295,10 +296,10 @@ export function elementalOrders(mods: BuildMod[], elementOf: (name: string) => B
  * greedy seed is most likely to get wrong.
  */
 export function planBruteForce(snapshot: Snapshot, request: BruteForceRequest): BruteForcePlan {
-  const weapon = snapshot.weapons[request.weapon];
+  const weapon = lookup(snapshot.weapons, request.weapon);
   if (!weapon) throw new InputError(`unknown weapon: ${request.weapon}`, 'unknown_weapon');
   const enemyName = request.enemy ?? 'Bombard';
-  const enemy = snapshot.enemies[enemyName];
+  const enemy = lookup(snapshot.enemies, enemyName);
   if (!enemy) throw new InputError(`unknown enemy: ${enemyName}`, 'unknown_enemy');
 
   const objective = request.objective ?? 'ttk';
@@ -538,7 +539,7 @@ export function scaleTarget(
 function tiePenalty(snapshot: Snapshot, mods: BuildMod[]): number {
   let penalty = 0;
   for (const { name } of mods) {
-    const mod = snapshot.mods[name];
+    const mod = lookup(snapshot.mods, name);
     if (!mod) continue;
     penalty += (mod.baseDrain ?? 0) + mod.maxRank;
     penalty += 100 * mod.effects.filter(isDrawback).length;

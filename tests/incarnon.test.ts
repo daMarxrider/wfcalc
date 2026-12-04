@@ -10,6 +10,7 @@ import assert from 'node:assert/strict';
 import { loadSnapshot } from '../src/data.ts';
 import { resolveBuild } from '../src/engine/build.ts';
 import { parseEvolutions, readSentence } from '../tools/fetch-incarnon.ts';
+import { lookup } from '../src/lookup.ts';
 
 const snapshot = loadSnapshot();
 
@@ -24,7 +25,7 @@ void test('the five melee Incarnon forms carry the wiki spectral stats', () => {
     'Okina Prime': { impact: 27.6, puncture: 64.4, slash: 92, critChance: 0.3, fireRate: 1.17 },
   };
   for (const [name, want] of Object.entries(expected)) {
-    const form = snapshot.weapons[name]?.incarnonForm;
+    const form = lookup(snapshot.weapons, name)?.incarnonForm;
     assert.ok(form, `${name} should carry an Incarnon profile`);
     assert.equal(form.impact, want.impact);
     assert.equal(form.puncture, want.puncture);

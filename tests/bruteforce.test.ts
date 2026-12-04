@@ -16,6 +16,7 @@ import { hitEnemy } from '../src/engine/damage.ts';
 import { scaleEnemy } from '../src/engine/enemy.ts';
 import { parseModEffects } from '../src/mods/parse.ts';
 import type { EnemyData, ModData, Snapshot, WeaponData } from '../src/types.ts';
+import { lookup } from '../src/lookup.ts';
 
 function mod(name: string, topRankStats: string[], overrides: Partial<ModData> = {}): ModData {
   const { effects } = parseModEffects([topRankStats]);
@@ -489,7 +490,7 @@ void test('blast radius mods are searched: they feed Primary Compression', () =>
 void test('real weapon: arcanes brute forced with the mods fill both arch-gun slots and keep a given one', async () => {
   // One kill at a time: this tests the arcane slots, not the run of kills (which costs ten simulated fights a build).
   const request = { weapon: 'Fluctus', enemy: 'Bombard', level: 150, maxEvaluations: 5_000, limit: 1, workers: 2, chooseArcane: true, kills: 1 };
-  const slots = (arcanes: { name: string }[]) => arcanes.map((arcane) => snapshot.arcanes[arcane.name]?.slot).sort();
+  const slots = (arcanes: { name: string }[]) => arcanes.map((arcane) => lookup(snapshot.arcanes, arcane.name)?.slot).sort();
   const result = await bruteForce(snapshot, request);
   assert.deepEqual(slots(result.builds[0].arcanes), ['primary', 'secondary'], JSON.stringify(result.builds[0].arcanes));
   assert.match(result.notes[0], /^Arcanes chosen with the mods/);

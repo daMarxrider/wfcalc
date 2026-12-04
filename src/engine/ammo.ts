@@ -17,6 +17,7 @@
  * arcanes.ts, Energized Munitions and Void Fuel (Focus) in buffs.ts, rivens in riven.ts.
  */
 import type { AmmoBuffSpec, Effect, WeaponData } from '../types.ts';
+import { lookup } from '../lookup.ts';
 
 export const AMMO_EFFICIENCY_CAP = 0.75;
 
@@ -68,7 +69,7 @@ const WEAPONS: Record<string, Effect[]> = {
 const PROTEA = /^Protea( Prime)?$/i;
 
 export function modAmmoEffects(name: string, rank: number, maxRank: number): Effect[] {
-  return MODS[name]?.(Math.max(0, Math.min(maxRank, rank))) ?? [];
+  return lookup(MODS, name)?.(Math.max(0, Math.min(maxRank, rank))) ?? [];
 }
 
 export function incarnonAmmoEffects(weapon: WeaponData, perk: string): Effect[] {

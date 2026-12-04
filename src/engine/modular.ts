@@ -26,6 +26,7 @@
  * wiki never uses them), amp energy regeneration while firing.
  */
 import type { DamageType, ModularKind, ModularSource, Snapshot, WeaponData, WeaponMode, WeaponStats, WikiTable } from '../types.ts';
+import { lookup } from '../lookup.ts';
 
 /** Amp braces (wiki: Amp, and each brace's page). Crit/status are flat additions. */
 export const AMP_BRACES: Record<string, { pool?: number; delay?: number; rate?: number; crit?: number; status?: number }> = {
@@ -139,7 +140,7 @@ export function assembleKitgun(source: ModularSource, slot: 'primary' | 'seconda
   const direct: WeaponMode = { name: 'Normal Attack', stats: own, trigger: chamber.ShotType ?? null, ...(falloff ? { falloff } : {}) };
   const modes: WeaponMode[] = [direct];
   let total = own;
-  if (slot === 'primary' && chamberName === 'Tombfinger' && TOMBFINGER_AOE[gripName]) {
+  if (slot === 'primary' && chamberName === 'Tombfinger' && lookup(TOMBFINGER_AOE, gripName)) {
     const [quick, charged] = TOMBFINGER_AOE[gripName];
     // Crit and status are the chamber's (assumed for the explosion). A charged shot fires once per
     // charge time (assumed); the direct hit and explosion roll status separately.
@@ -271,7 +272,7 @@ export function addModularWeapons(snapshot: Snapshot): void {
     }
   }
   for (const name of Object.keys(source.Amp)) {
-    if (/ (?:Prism|Scaffold)$/.test(name) || snapshot.weapons[name]) continue;
+    if (/ (?:Prism|Scaffold)$/.test(name) || lookup(snapshot.weapons, name)) continue;
     snapshot.weapons[name] = { ...assembleAmp(source, name), modular: undefined };
   }
 }

@@ -12,6 +12,7 @@
 import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import type { CompressionEntry, Snapshot } from '../src/types.ts';
+import { lookup } from '../src/lookup.ts';
 
 const ROOT = new URL('..', import.meta.url).pathname;
 const SNAPSHOT = join(ROOT, 'data/snapshot.json');
@@ -61,7 +62,7 @@ async function main(): Promise<void> {
   writeFileSync(join(ROOT, 'data/raw/wiki-primary-compression.wiki'), text);
   const table = parseCompressionTable(text);
   const snapshot = JSON.parse(readFileSync(SNAPSHOT, 'utf8')) as Snapshot;
-  const unknown = Object.keys(table).filter((name) => !snapshot.weapons[name]);
+  const unknown = Object.keys(table).filter((name) => !lookup(snapshot.weapons, name));
   console.log(`Primary Compression: ${String(Object.keys(table).length)} weapons, ${String(Object.values(table).flat().length)} attacks`);
   if (unknown.length) console.log(`not in the snapshot under that name: ${unknown.join(', ')}`);
   if (check) return;

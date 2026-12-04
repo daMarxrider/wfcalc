@@ -26,6 +26,7 @@ import { vectorModel, type GpuModel, type ModelItem, type ModelPlan } from './gp
 import { InputError } from '../errors.ts';
 import { availableParallelism } from 'node:os';
 import { loadSnapshot } from '../data.ts';
+import { lookup } from '../lookup.ts';
 
 export interface RivenPickerRequest {
   weapon: string;
@@ -200,7 +201,7 @@ export function rivenShard(snapshot: Snapshot, job: RivenShardJob): RivenShardRe
         const element = modElement(snapshot.mods[out.name]);
         if (!element || !parts.includes(element)) continue;
         for (const candidate of pool) {
-          if (snapshot.mods[candidate]?.incompatible.some((name) => kept.some((mod) => mod.name === name))) continue;
+          if (lookup(snapshot.mods, candidate)?.incompatible.some((name) => kept.some((mod) => mod.name === name))) continue;
           const score = placed(kept.map((mod) => (mod === out ? { name: candidate } : mod)));
           if (score > (swap?.score ?? best.score)) swap = { out: out.name, in: candidate, score, timeToKill: ttkOf(score) };
         }
@@ -215,10 +216,10 @@ export function rivenShard(snapshot: Snapshot, job: RivenShardJob): RivenShardRe
 /** Plans, scores every effect group on the warm worker threads, and reports the best rivens. */
 export async function rivenPicker(snapshot: Snapshot, request: RivenPickerRequest): Promise<RivenPickerResult> {
   const started = performance.now();
-  const weapon = snapshot.weapons[request.weapon];
+  const weapon = lookup(snapshot.weapons, request.weapon);
   if (!weapon) throw new InputError(`unknown weapon: ${request.weapon}`, 'unknown_weapon');
   const enemyName = request.enemy ?? 'Bombard';
-  const enemy = snapshot.enemies[enemyName];
+  const enemy = lookup(snapshot.enemies, enemyName);
   if (!enemy) throw new InputError(`unknown enemy: ${enemyName}`, 'unknown_enemy');
   const { mods, fixed } = splitMods(snapshot, request);
   const objective = request.objective ?? 'ttk';
@@ -306,7 +307,7 @@ export async function rivenPicker(snapshot: Snapshot, request: RivenPickerReques
 /** Value of a riven stat at its best (bonus) or worst (malus), in the units a riven card shows. */
 function cardValue(snapshot: Snapshot, weaponName: string, id: string, negative: boolean): number {
   const attribute = RIVEN_ATTRIBUTES.find((entry) => entry.id === id)!;
-  const base = snapshot.rivenStats[rivenClass(snapshot.weapons[weaponName])]?.[attribute.label] ?? 0;
+  const base = lookup(snapshot.rivenStats, rivenClass(snapshot.weapons[weaponName]))?.[attribute.label] ?? 0;
   const value = base * 1.2 * (negative ? 0.75 : 0.9375) * 1.1;
   return attribute.faction ? (negative ? 1 - value : 1 + value) : attribute.flat ? value : value * 100;
 }
@@ -324,10 +325,10 @@ export interface RivenGpuModel extends GpuModel {
  * best, negative at its worst), so a riven is the sum of four vectors (see src/web/gpu-search.js).
  */
 export function rivenGpuModel(snapshot: Snapshot, request: RivenPickerRequest): RivenGpuModel {
-  const weapon = snapshot.weapons[request.weapon];
+  const weapon = lookup(snapshot.weapons, request.weapon);
   if (!weapon) throw new InputError(`unknown weapon: ${request.weapon}`, 'unknown_weapon');
   const enemyName = request.enemy ?? 'Bombard';
-  if (!snapshot.enemies[enemyName]) throw new InputError(`unknown enemy: ${enemyName}`, 'unknown_enemy');
+  if (!lookup(snapshot.enemies, enemyName)) throw new InputError(`unknown enemy: ${enemyName}`, 'unknown_enemy');
   const { mods, fixed } = splitMods(snapshot, request);
   const rivens = enumerateRivens(snapshot, weapon.name);
   const ids = [...new Set(rivens.flatMap((riven) => riven.stats))];

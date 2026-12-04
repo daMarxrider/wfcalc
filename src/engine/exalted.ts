@@ -12,6 +12,7 @@
  */
 import { normalizeName } from '../data.ts';
 import type { DamageType, Effect, WeaponData } from '../types.ts';
+import { lookup } from '../lookup.ts';
 
 type StrengthRule = 'linear' | { perStrength: number; offset: number };
 
@@ -129,7 +130,7 @@ export function exaltedSetup(
   options: { strength: number; frameMods?: FrameMod[]; frame?: string; modeName?: string | null; chromaticElement?: ChromaticElement; stackMode?: string },
 ): ExaltedSetup | null {
   if (!weapon.exalted) return null;
-  const rule = EXALTED[weapon.exalted.family];
+  const rule = lookup(EXALTED, weapon.exalted.family);
   const setup: ExaltedSetup = { scale: 1, sources: [], element: null, continuity: false, vitality: false, lines: [], warnings: [] };
   // Archon mods (wiki notes): "All Exalted Weapons when modded with Toxin" (Continuity) / "with
   // Heat" (Vitality). Every exalted weapon is one; the effect does not scale with mod rank.

@@ -12,6 +12,7 @@
  * instead of silently pretending the mod does nothing.
  */
 import { type DamageType, type Effect, type Faction } from '../types.ts';
+import { lookup } from '../lookup.ts';
 
 /** Removes wiki markup tags such as `<DT_ELECTRICITY_COLOR>` and normalises whitespace. */
 export function cleanStatText(text: string): string {
@@ -144,36 +145,36 @@ export function mapTarget(rest: string): Mapped | null {
   const forced = /^chance to apply(?: (?:a |an )?(\w+?)(?: status(?: effect)?)?)?(?: on (?:critical|crit))?$/.exec(text);
   if (forced) {
     // Unnamed forced procs are Slash (Hunter Munitions wording).
-    const element = ELEMENT_BY_NAME[forced[1] ?? 'slash'] ?? 'slash';
+    const element = ELEMENT_BY_NAME[lookup(forced, 1) ?? 'slash'] ?? 'slash';
     return { target: 'forcedProc', element, op: 'add' };
   }
 
   const converted = /(?:of )?damage converted into (\w+)/i.exec(rest);
   if (converted) {
-    const element = ELEMENT_BY_NAME[converted[1].toLowerCase()];
+    const element = lookup(ELEMENT_BY_NAME, converted[1].toLowerCase());
     if (element) return { target: 'convertedDamage', op: 'convert', convertsTo: element };
   }
   // Claw augments: "Convert all base Physical Damage to Slash Damage".
   const physicalConversion = /^convert all base physical damage to (\w+) damage$/i.exec(text);
   if (physicalConversion) {
-    const element = ELEMENT_BY_NAME[physicalConversion[1].toLowerCase()];
+    const element = lookup(ELEMENT_BY_NAME, physicalConversion[1].toLowerCase());
     if (element) return { target: 'convertedPhysical', op: 'convert', convertsTo: element };
   }
 
   const faction = /damage to (?:the )?(\w+)/i.exec(rest);
   if (faction) {
-    const key = FACTION_BY_NAME[faction[1].toLowerCase()];
+    const key = lookup(FACTION_BY_NAME, faction[1].toLowerCase());
     if (key) return { target: 'factionDamage', faction: key, op: 'add' };
   }
 
   // Internal Bleeding, Hemorrhage (Slash), Magnetic Welt (Magnetic): each Impact proc may add another proc.
   // Doubling below 2.5 fire rate is in the engine.
   const impactProc = /^impact procs add a (\w+) proc$/.exec(text);
-  if (impactProc && ELEMENT_BY_NAME[impactProc[1]]) return { target: 'impactProc', element: ELEMENT_BY_NAME[impactProc[1]], op: 'add' };
+  if (impactProc && lookup(ELEMENT_BY_NAME, impactProc[1])) return { target: 'impactProc', element: ELEMENT_BY_NAME[impactProc[1]], op: 'add' };
 
   // Bare element names, and "<Element> Damage" phrasings.
   const elementName = /^(\w+)(?: damage)?$/.exec(text);
-  if (elementName && ELEMENT_BY_NAME[elementName[1]]) {
+  if (elementName && lookup(ELEMENT_BY_NAME, elementName[1])) {
     return { target: 'element', element: ELEMENT_BY_NAME[elementName[1]], op: 'add' };
   }
 
@@ -224,7 +225,7 @@ export function readNumber(text: string): NumberMatch | null {
   const m = /^(x?)\s*([+-]?\d+(?:[.,]\d+)?)\s*(%|x|s|m)?\s+(.+)$/i.exec(text);
   if (!m) return null;
   const explicit = m[1].toLowerCase() === 'x';
-  const raw = m[3]?.toLowerCase();
+  const raw = lookup(m, 3)?.toLowerCase();
   // `s` and `m` are units ("12s Combo Duration", "6m Enemy Radar"), not multipliers.
   const unit = explicit ? 'x' : raw === '%' || raw === 'x' ? (raw) : null;
   return { value: Number(m[2].replace(',', '.')), unit, rest: m[4].trim() };
@@ -465,7 +466,7 @@ export function parseModEffects(ranks: string[][]): ParsedStats {
     // A header condition wins; otherwise look for a condition inside the line itself.
     // Both can apply: "On Kill:\n+120% Critical Damage when Aiming" needs both toggles.
     const inline = /\bwhen (aiming|sliding|holstered)\b|\bwhile (aiming|sliding)\b/i.exec(num.rest);
-    const inlineKey = inline ? (inline[1] ?? inline[2] ?? '').toLowerCase() : undefined;
+    const inlineKey = inline ? (lookup(inline, 1) ?? inline[2] ?? '').toLowerCase() : undefined;
     let condition = headerHere?.key;
     if (inlineKey) condition = condition ? `${condition}+${inlineKey}` : inlineKey;
     if (!condition && /^damage on first shot/i.test(num.rest)) condition = 'firstShot';

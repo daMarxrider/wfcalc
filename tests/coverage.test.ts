@@ -8,12 +8,13 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { loadSnapshot } from '../src/data.ts';
+import { lookup } from '../src/lookup.ts';
 
 const snapshot = loadSnapshot();
 
 void test('bow and melee utility mods are not marked partial', () => {
   for (const name of ['Split Flights', 'Plan B', 'Spring-Loaded Blade', 'Stand Ground', 'Tek Gravity', 'Shattering Impact', "Truth's Flame"]) {
-    assert.equal(snapshot.mods[name]?.partial, false, `${name} should be fully understood`);
+    assert.equal(lookup(snapshot.mods, name)?.partial, false, `${name} should be fully understood`);
   }
   // Split Flights' multishot is the reason it matters, and it is applied.
   const split = snapshot.mods['Split Flights'];

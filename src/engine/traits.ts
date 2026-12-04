@@ -22,6 +22,7 @@
  * Silva & Aegis, Sigma & Octantis, Ack & Brunt) and the Kohm family's pellet and ammo spool.
  */
 import type { Effect, WeaponData } from '../types.ts';
+import { lookup } from '../lookup.ts';
 
 export interface TraitContext {
   frame?: string;
@@ -132,7 +133,7 @@ const TRAITS: Record<string, (context: TraitContext) => Effect[]> = {
 };
 
 export function weaponTraitEffects(weapon: WeaponData, context: TraitContext): Effect[] {
-  return TRAITS[weapon.name]?.(context) ?? [];
+  return lookup(TRAITS, weapon.name)?.(context) ?? [];
 }
 
 /**
@@ -160,7 +161,7 @@ const SPOOL: Record<string, { start: number; step: number }> = {
   'Coda Bubonico': { start: 0.3, step: 0.1167 },
 };
 export function spoolSeconds(weaponName: string, magazine: number, fireRate: number): number {
-  const spool = SPOOL[weaponName];
+  const spool = lookup(SPOOL, weaponName);
   if (!spool || !(fireRate > 0)) return 0;
   let extra = 0;
   for (let shot = 0; shot < magazine; shot++) {

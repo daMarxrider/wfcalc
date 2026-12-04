@@ -9,6 +9,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { normalizeName } from '../../src/data.ts';
 import type { Snapshot } from '../../src/types.ts';
+import { lookup } from '../../src/lookup.ts';
 
 const ROOT = new URL('../..', import.meta.url).pathname;
 export const DB_FILE = join(ROOT, 'data/raw/overframe-db.json');
@@ -47,7 +48,7 @@ export async function listBuilds(page = 1, limit = 100): Promise<{ results: any[
 
 /** Case- and punctuation-insensitive weapon lookup, since URLs are slugs. */
 export function findWeaponName(snapshot: Snapshot, name: string): string | null {
-  if (snapshot.weapons[name]) return name;
+  if (lookup(snapshot.weapons, name)) return name;
   const wanted = normalizeName(name);
   for (const candidate of Object.keys(snapshot.weapons)) {
     if (normalizeName(candidate) === wanted) return candidate;
@@ -123,13 +124,13 @@ export function resolveBuildInput(build: any, db: OverframeDb, snapshot: Snapsho
 
     const modName = db.mods[id];
     if (modName) {
-      if (!snapshot.mods[modName]) unknown.push(`mod ${id}=${modName}`);
+      if (!lookup(snapshot.mods, modName)) unknown.push(`mod ${id}=${modName}`);
       else mods.push({ name: modName, rank });
       continue;
     }
     const arcaneName = db.arcanes[id];
     if (arcaneName) {
-      if (!snapshot.arcanes[arcaneName]) unknown.push(`arcane ${id}=${arcaneName}`);
+      if (!lookup(snapshot.arcanes, arcaneName)) unknown.push(`arcane ${id}=${arcaneName}`);
       else arcanes.push({ name: arcaneName, rank });
       continue;
     }
@@ -171,7 +172,7 @@ export function nonApplicableFields(resolved: ReturnType<typeof import('../../sr
  * the charged one.
  */
 export function bestModeFor(snapshot: Snapshot, weaponName: string, oracle: Oracle): string | undefined {
-  const weapon = snapshot.weapons[weaponName];
+  const weapon = lookup(snapshot.weapons, weaponName);
   if (!weapon?.modes.length) return undefined;
   let best: { name: string; score: number } | null = null;
   for (const mode of weapon.modes) {

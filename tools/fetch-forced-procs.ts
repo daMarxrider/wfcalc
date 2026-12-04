@@ -13,6 +13,7 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { parseLuaModule } from './parse-lua.ts';
 import { DAMAGE_TYPES, type DamageType, type Snapshot } from '../src/types.ts';
+import { lookup } from '../src/lookup.ts';
 
 const ROOT = new URL('..', import.meta.url).pathname;
 const SNAPSHOT = join(ROOT, 'data/snapshot.json');
@@ -56,9 +57,9 @@ export function forcedProcsFromModules(modules: Loose[]): Record<string, Record<
 const modules = FILES.map((file) => parseLuaModule(readFileSync(join(ROOT, 'data/raw', file), 'utf8')) as Loose);
 const table = forcedProcsFromModules(modules);
 const snapshot = JSON.parse(readFileSync(SNAPSHOT, 'utf8')) as Snapshot;
-const unknown = Object.keys(table).filter((name) => !snapshot.weapons[name]);
+const unknown = Object.keys(table).filter((name) => !lookup(snapshot.weapons, name));
 for (const name of unknown) delete table[name];
-const withDefault = Object.values(table).filter((entry) => entry['']).length;
+const withDefault = Object.values(table).filter((entry) => lookup(entry, '')).length;
 console.log(`${String(Object.keys(table).length)} weapons with forced damage procs (${String(withDefault)} on the default profile); ${String(unknown.length)} not in the snapshot`);
 if (!check) {
   snapshot.forcedProcs = table;

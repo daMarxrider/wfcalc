@@ -19,6 +19,7 @@
 import { writeFile, mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import vm from 'node:vm';
+import { lookup } from '../src/lookup.ts';
 
 const ROOT = new URL('..', import.meta.url).pathname;
 const RAW = join(ROOT, 'data/raw');
@@ -122,7 +123,7 @@ async function main(): Promise<void> {
   console.log(`\nmods ${String(Object.keys(out.mods).length)}, arcanes ${String(Object.keys(out.arcanes).length)}, items ${String(Object.keys(out.items).length)} -> data/raw/overframe-db.json`);
   // Sanity anchors, so a silent schema change is noticed.
   const check = (map: Record<string, string>, id: string, expected: string) => {
-    const actual = map[id];
+    const actual = lookup(map, id);
     console.log(`  ${actual === expected ? 'ok  ' : 'WARN'} ${id} = ${actual ?? 'missing'} (expected ${expected})`);
   };
   check(out.mods, '626', 'Serration');

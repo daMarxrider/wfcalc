@@ -12,6 +12,7 @@
 import type { ArcaneData, DamageType, Effect, Snapshot, WeaponData } from '../types.ts';
 import type { Build, ResolvedBuild } from './build.ts';
 import { normalizeName } from '../data.ts';
+import { lookup } from '../lookup.ts';
 
 /** Operator energy at or below this counts as depleted (wiki: Eternal Onslaught). */
 const ENERGY_DEPLETED_AT = 25;
@@ -81,7 +82,7 @@ export const isDualPistols = (weapon: WeaponData): boolean => weapon.category ==
 
 /** Which weapons a Warframe arcane buffs, or null when it buffs this one. */
 export function arcaneScopeMiss(name: string, weapon: WeaponData): string | null {
-  const scope = WEAPON_SCOPE[name];
+  const scope = lookup(WEAPON_SCOPE, name);
   return scope && !scope.fits(weapon) ? scope.label : null;
 }
 
@@ -221,7 +222,7 @@ export function arcaneRankScale(arcane: ArcaneData, line: Effect, rank: number):
 /** An arcane's effects at the equipped rank (default max), values already scaled. */
 export function arcaneEffectsAt(arcane: ArcaneData, rank: number | undefined, context: ArcaneContext = { heavyAttack: false }): Effect[] {
   const at = Math.max(0, Math.min(arcane.maxRank, rank ?? arcane.maxRank));
-  const curated = CURATED[arcane.name];
+  const curated = lookup(CURATED, arcane.name);
   if (curated) return curated(at, context);
   return arcane.effects
     .map((line) => ({ ...line, value: line.value * arcaneRankScale(arcane, line, at) }))
@@ -307,7 +308,7 @@ export function arcaneBuildUp(snapshot: Snapshot, build: Build, resolved: Resolv
     if (!/arcane/i.test(source.kind) || source.stacks <= 0 || build.sourceStacks?.[source.name] !== undefined) continue;
     if (source.conditions.length !== 1) continue;
     const rule = TRIGGERS.map(([re, make]) => { const match = re.exec(source.conditions[0]); return match && make(match); }).find(Boolean);
-    const arcane = snapshot.arcanes[source.name];
+    const arcane = lookup(snapshot.arcanes, source.name);
     if (!rule || !arcane) continue;
     const rank = Math.max(0, Math.min(arcane.maxRank, equipped.find((entry) => normalizeName(entry.name) === normalizeName(source.name))?.rank ?? arcane.maxRank));
     const text = clean(arcane.levels?.[rank] ?? arcane.description);

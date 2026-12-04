@@ -28,6 +28,7 @@ import { type DamageType, type EnemyData, type Snapshot } from '../types.ts';
 import type { ResolvedBuild } from './build.ts';
 import { armorDamageReduction, type ScaledEnemy } from './enemy.ts';
 import { hitProfile } from './hit.ts';
+import { lookup } from '../lookup.ts';
 
 /** Damage types that produce a damage-over-time effect from weapon hits. */
 export const DOT_TYPES = ['slash', 'heat', 'toxin', 'electricity', 'gas', 'blast'] as const;
@@ -94,7 +95,7 @@ export interface DotEntry {
 }
 
 export const healthModifier = (snapshot: Snapshot, type: DamageType, healthType: string): number =>
-  (snapshot.modifiers[type]?.[healthType] ?? 0) / 100;
+  (lookup(snapshot.modifiers, type)?.[healthType] ?? 0) / 100;
 
 export interface DotContext {
   /** Viral stacks on the target: +100% damage to health at 1 stack, +25% each more. */

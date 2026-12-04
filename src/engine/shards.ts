@@ -13,6 +13,7 @@
  *   Emerald  Toxin status effects deal +30% | Corrosion max stacks +2 (Tauforged +3)
  */
 import type { Effect } from '../types.ts';
+import { lookup } from '../lookup.ts';
 
 export type ShardColor = 'crimson' | 'amber' | 'azure' | 'violet' | 'topaz' | 'emerald';
 
@@ -84,7 +85,7 @@ export function shardEffects(shards: ShardSpec[] | undefined, weaponCategory: st
 
   for (const shard of used) {
     const k = shard.tauforged ? 1.5 : 1;
-    const known = SHARD_BONUSES[shard.color];
+    const known = lookup(SHARD_BONUSES, shard.color);
     if (!known || !(shard.bonus in known)) {
       result.warnings.push(`unknown ${shard.color} shard bonus: ${shard.bonus}`);
       continue;

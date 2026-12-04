@@ -42,6 +42,7 @@ import { BUFFS, availableBuffs } from './engine/buffs.ts';
 import { RIVEN_ATTRIBUTES, type RivenSpec } from './engine/riven.ts';
 import { SHARD_BONUSES, type ShardColor, type ShardSpec } from './engine/shards.ts';
 import type { ModularKind, Snapshot } from './types.ts';
+import { lookup } from './lookup.ts';
 
 interface Args {
   command: string;
@@ -165,7 +166,7 @@ function parseShards(args: Args): ShardSpec[] | undefined {
   return entries.map((entry) => {
     const [color, bonus = 'other', tau] = entry.split(':').map((part) => part.trim());
     const colour = color.toLowerCase() as ShardColor;
-    const known = SHARD_BONUSES[colour];
+    const known = lookup(SHARD_BONUSES, colour);
     if (!known) throw new CliError(`unknown shard colour: ${color} (${Object.keys(SHARD_BONUSES).join(', ')})`, 'invalid_argument');
     if (!(bonus in known)) throw new CliError(`unknown ${colour} shard bonus: ${bonus} (${Object.keys(known).join(', ')})`, 'invalid_argument');
     return { color: colour, bonus, tauforged: /^(tau|tauforged)$/i.test(tau ?? '') };
@@ -185,7 +186,7 @@ function parseHitZone(args: Args): HitZone {
 function parseConditions(args: Args): Record<string, number> {
   const conditions: Record<string, number> = {};
   for (const entry of flagAll(args, 'stacks')) {
-    if (STACK_MODES[entry.trim().toLowerCase()]) continue;
+    if (lookup(STACK_MODES, entry.trim().toLowerCase())) continue;
     for (const pair of entry.split(',')) {
       const [key, value] = pair.split('=');
       conditions[key.trim()] = value ? Number(value) : 1;
@@ -795,7 +796,7 @@ async function main(): Promise<void> {
       if (wantsJson(args)) {
         emitJson(availableBuffs(snapshot).map((buff) => {
           const definition = BUFFS.find((b) => b.id === buff.id)!;
-          const ability = snapshot.abilities[definition.ability];
+          const ability = lookup(snapshot.abilities, definition.ability);
           return {
             id: buff.id, frame: buff.frame, ability: definition.ability,
             abilityBaseValue: ability?.value ?? null, kind: definition.kind,
@@ -808,7 +809,7 @@ async function main(): Promise<void> {
       }
       for (const buff of availableBuffs(snapshot)) {
         const definition = BUFFS.find((b) => b.id === buff.id)!;
-        const ability = snapshot.abilities[definition.ability];
+        const ability = lookup(snapshot.abilities, definition.ability);
         console.log(
           `${buff.id.padEnd(18)} ${buff.frame.padEnd(10)} ${String(ability?.value ?? definition.fixed?.value ?? '-').padStart(5)}  ` +
             `${definition.kind.padEnd(18)}${buff.augments ? '(augment)' : buff.subsumable ? '(subsumable)' : ''}  ${definition.note ?? ''}`,
@@ -818,7 +819,7 @@ async function main(): Promise<void> {
       break;
     }
     case 'arcanes': {
-      const query = (args.positional[1] ?? args.positional[0] ?? '').toLowerCase();
+      const query = (lookup(args.positional, 1) ?? args.positional[0] ?? '').toLowerCase();
       const list = Object.values(snapshot.arcanes).filter((a) => a.slot && a.slot !== 'warframe' && a.name.toLowerCase().includes(query));
       const sortedArcanes = list.sort((a, b) => a.name.localeCompare(b.name));
       if (wantsJson(args)) {

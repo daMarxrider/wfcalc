@@ -20,6 +20,7 @@ import { readFileSync, writeFileSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { loadSnapshot } from '../src/data.ts';
 import { resolveBuild } from '../src/engine/build.ts';
+import { lookup } from '../src/lookup.ts';
 
 const ROOT = new URL('..', import.meta.url).pathname;
 const MAP_FILE = join(ROOT, 'data/raw/overframe-mods.json');
@@ -112,7 +113,7 @@ const resolved = resolveBuild(snapshot, {
 function solveMapping(): Record<string, string> | null {
   if (weaponSlots.length !== mods.length) return null;
   const fits = (modName: string, slot: any): boolean => {
-    const mod = snapshot.mods[modName];
+    const mod = lookup(snapshot.mods, modName);
     if (!mod || slot.rank > mod.maxRank) return false;
     const base = mod.baseDrain + slot.rank;
     return slot.polarity_match === 2 ? Math.floor(base / 2) === slot.drain : base === slot.drain;

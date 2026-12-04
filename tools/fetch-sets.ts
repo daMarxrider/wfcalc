@@ -16,6 +16,7 @@
  */
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { lookup } from '../src/lookup.ts';
 
 const ROOT = new URL('..', import.meta.url).pathname;
 const OUT_DIR = join(ROOT, 'data/raw/sets');
@@ -67,7 +68,7 @@ function parseSetPage(set: string, wikitext: string): SetBonus | null {
       // "With 2 equipped", "when both are equipped", "with all 3 equipped".
       const piecesMatch = /with (\d+) equipped|when (?:both|all \d*) are equipped|with all (\d+) equipped/i.exec(bullet);
       if (!piecesMatch) continue;
-      const pieces = piecesMatch[1] ?? piecesMatch[2] ?? (/both/i.test(bullet) ? '2' : '');
+      const pieces = lookup(piecesMatch, 1) ?? piecesMatch[2] ?? (/both/i.test(bullet) ? '2' : '');
       const targets: Record<string, number> = {};
       // "increases the effects of A and B by 30%, and C by 25%"
       for (const chunk of clean(bullet).split(/,\s*and\s*|\s+and\s+/)) {

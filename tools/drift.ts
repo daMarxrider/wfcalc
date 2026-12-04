@@ -22,6 +22,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { loadSnapshot } from '../src/data.ts';
 import { loadOverframeChunks } from './lib/oracle-chunks.ts';
+import { lookup } from '../src/lookup.ts';
 
 const ROOT = new URL('..', import.meta.url).pathname;
 const RAW = join(ROOT, 'data/raw');
@@ -100,7 +101,7 @@ async function main(): Promise<void> {
       continue;
     }
     for (const weapon of weapons) {
-      const ours = snapshot.weapons[weapon.name];
+      const ours = lookup(snapshot.weapons, weapon.name);
       const theirs = chunks.itemsByPath[weapon.uniqueName];
       if (!ours || !theirs) {
         missing++;

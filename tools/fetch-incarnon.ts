@@ -13,6 +13,7 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { loadSnapshot } from '../src/data.ts';
 import { mapTarget, readConditionHeader, readNumber } from '../src/mods/parse.ts';
+import { lookup } from '../src/lookup.ts';
 
 const ROOT = new URL('..', import.meta.url).pathname;
 const OUT_DIR = join(ROOT, 'data/raw/incarnon');
@@ -125,7 +126,7 @@ export function readSentence(sentence: string, gate: { condition?: string; critC
   const byMatch = /^(.*?)\s+by\s+([+-]?\d+(?:[.,]\d+)?)\s*(%|x)?/i.exec(body);
   const read = byMatch ? null : readNumber(body);
   const number = byMatch
-    ? { value: Number(byMatch[2].replace(',', '.')), unit: (byMatch[3]?.toLowerCase() as '%' | 'x' | undefined) ?? null, rest: byMatch[1], signed: /^[+-]/.test(byMatch[2]) }
+    ? { value: Number(byMatch[2].replace(',', '.')), unit: (lookup(byMatch, 3)?.toLowerCase() as '%' | 'x' | undefined) ?? null, rest: byMatch[1], signed: /^[+-]/.test(byMatch[2]) }
     : read ? { ...read, signed: /^[+-]/.test(body) } : null;
   if (!number) return null;
   // "by 25% of current Status Chance, up to 35%" is a formula, not a flat bonus.
@@ -375,7 +376,7 @@ async function main(): Promise<void> {
     }
 
     const byVariant = parseEvolutions(wikitext, weapon);
-    const options = byVariant[weapon] ?? Object.values(byVariant)[0] ?? [];
+    const options = lookup(byVariant, weapon) ?? Object.values(byVariant)[0] ?? [];
     if (options.length) {
       // Every variant column of the page (Braton, Mk1-Braton, Braton Vandal, Braton Prime) has its own values.
       for (const [variant, variantOptions] of Object.entries(byVariant)) if (variantOptions.length) out[variant] = variantOptions;

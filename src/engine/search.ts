@@ -21,6 +21,7 @@ import { LOWER_IS_BETTER } from '../types.ts';
 import { byExactName, modsForWeapon } from '../data.ts';
 import { rivenAsMod } from './riven.ts';
 import { InputError } from '../errors.ts';
+import { lookup } from '../lookup.ts';
 
 /** Effect axes that can change damage, and so are worth searching over. */
 export const DAMAGE_TARGETS = new Set([
@@ -288,7 +289,7 @@ function bestElementOrder(
 
 function searchOnce(snapshot: Snapshot, request: SearchRequest): SearchResult {
   const started = performance.now();
-  const weapon = snapshot.weapons[request.weapon];
+  const weapon = lookup(snapshot.weapons, request.weapon);
   if (!weapon) throw new Error(`weapon not found: ${request.weapon}`);
 
   const objective = request.objective ?? 'ttk';
@@ -314,13 +315,13 @@ function searchOnce(snapshot: Snapshot, request: SearchRequest): SearchResult {
 
   const pool = new Map(fitsWeapon.map((mod) => [mod.name, mod]));
   for (const name of mustInclude) {
-    const mod = snapshot.mods[name];
+    const mod = lookup(snapshot.mods, name);
     if (mod) pool.set(name, mod);
   }
 
   // The target does not change during the search, so it is scaled once.
   const enemyName = request.enemy ?? 'Bombard';
-  const enemy = snapshot.enemies[enemyName];
+  const enemy = lookup(snapshot.enemies, enemyName);
   if (!enemy) throw new Error(`enemy not found: ${enemyName}`);
   const scaled = scaleEnemy(snapshot, enemy, level, { eximus: request.eximus, overguard: request.overguard, steelPath: request.steelPath });
   const attenuation = resolveAttenuation(
@@ -533,7 +534,7 @@ function searchOnce(snapshot: Snapshot, request: SearchRequest): SearchResult {
   // on iteration order. When two choices score the same, prefer the one without an unmodelled
   // accuracy penalty; a real DPS loss is never traded for this.
   const hasAccuracyPenalty = (name: string): boolean =>
-    (snapshot.mods[name]?.effects ?? []).some((effect) => effect.target === 'accuracy' && effect.value < 0);
+    (lookup(snapshot.mods, name)?.effects ?? []).some((effect) => effect.target === 'accuracy' && effect.value < 0);
   const burden = (names: string[]): number => names.filter(hasAccuracyPenalty).length;
   for (let index = 0; index < current.length; index++) {
     if (!hasAccuracyPenalty(current[index])) continue;
@@ -584,14 +585,14 @@ function searchOnce(snapshot: Snapshot, request: SearchRequest): SearchResult {
       multishot: scored.resolved.multishot,
       warnings: [...scored.resolved.warnings, ...scored.hit.warnings],
       arcanes: (base.arcanes ?? []).map((entry) => (typeof entry === 'string' ? { name: entry } : { name: entry.name, rank: entry.rank })),
-      conditionalMods: names.filter((name) => (snapshot.mods[name]?.effects ?? []).some((effect) => effect.condition)),
+      conditionalMods: names.filter((name) => (lookup(snapshot.mods, name)?.effects ?? []).some((effect) => effect.condition)),
       incarnon: [...incarnonSelection],
       incarnonNames: [...incarnonSelection].map((selection) => {
         const [tier, index] = selection.split(':');
         const options = (snapshot.incarnons[weapon.name] ?? []).filter((option) => option.tier === tier);
         return `${tier} ${options[Number(index)]?.name ?? selection}`;
       }),
-      partialMods: names.filter((name) => snapshot.mods[name]?.partial),
+      partialMods: names.filter((name) => lookup(snapshot.mods, name)?.partial),
     };
   };
 
@@ -731,7 +732,7 @@ export function objectiveScore(build: { totalDps: number; timeToKill: number | n
  * what `search` returns; the brute force (bruteforce.ts) runs its mod search for the best few.
  */
 export function rankArcaneSets(snapshot: Snapshot, request: SearchRequest, shortlist = 3): { arcanes: { name: string; rank?: number }[]; score: number; result: SearchResult }[] {
-  const weapon = snapshot.weapons[request.weapon];
+  const weapon = lookup(snapshot.weapons, request.weapon);
   if (!weapon) throw new Error(`weapon not found: ${request.weapon}`);
   const plain: SearchRequest = { ...request, chooseArcane: false };
   const given = (request.base?.arcanes ?? []).map((entry) => (typeof entry === 'string' ? { name: entry } : entry));

@@ -15,6 +15,7 @@ import type { AbilityData, DamageType, Effect, Snapshot } from '../types.ts';
 import type { Conditions } from './build.ts';
 import { arcaneEffectsAt } from './arcanes.ts';
 import { byExactName } from '../data.ts';
+import { lookup } from '../lookup.ts';
 
 /** Extra context a buff needs: buff stacks plus whether the shot is a weak-point hit. */
 export interface BuffContext {
@@ -158,7 +159,7 @@ export function buffEffects(
   if (definition.fixed && definition.kind === 'maduraiPhysical') {
     return [{ target: 'maduraiPhysical', op: 'add', value: definition.fixed.value, raw: `${definition.ability}: +${String(definition.fixed.value * 100)}% of base damage as physical` }];
   }
-  const ability = snapshot.abilities[definition.ability];
+  const ability = lookup(snapshot.abilities, definition.ability);
   if (!ability) return [];
   const base = definition.pick ? definition.pick(ability) : ability.value;
   if (base === null || base === undefined) return [];
@@ -273,6 +274,6 @@ export function availableBuffs(
     frame: buff.fixed?.frame ?? snapshot.abilities[buff.ability].frame,
     augments: Boolean(buff.augment),
     // Helminth: a subsumable ability can be carried by any frame.
-    subsumable: Boolean(buff.fixed?.frame === 'Helminth' || snapshot.abilities[buff.ability]?.subsumable),
+    subsumable: Boolean(buff.fixed?.frame === 'Helminth' || lookup(snapshot.abilities, buff.ability)?.subsumable),
   }));
 }

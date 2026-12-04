@@ -9,6 +9,7 @@ import { resolveBuild, type ResolvedBuild } from '../src/engine/build.ts';
 import { hitEnemy } from '../src/engine/damage.ts';
 import { scaleEnemy } from '../src/engine/enemy.ts';
 import { DAMAGE_TARGETS, search } from '../src/engine/search.ts';
+import { lookup } from '../src/lookup.ts';
 
 const snapshot = loadSnapshot();
 // every condition on; aiming is a played switch that "max" never assumes (Lasting Purity needs it)
@@ -66,7 +67,7 @@ void test('every weapon-specific mod with a damage effect fits its weapon and ch
   let checked = 0;
   for (const mod of Object.values(snapshot.mods)) {
     if (mod.conclave || mod.classes.length !== 1 || !mod.effects.some((effect) => DAMAGE_TARGETS.has(String(effect.target)))) continue;
-    const weapon = snapshot.weapons[mod.classes[0]];
+    const weapon = lookup(snapshot.weapons, mod.classes[0]);
     if (!weapon) continue;
     assert.ok(modsForWeapon(snapshot, weapon).includes(mod), `${mod.name} is not offered on ${weapon.name}`);
     assert.notEqual(numbers(resolve(weapon.name, [mod.name])), numbers(resolve(weapon.name, [])), `${mod.name} does nothing on ${weapon.name}`);

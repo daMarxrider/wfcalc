@@ -17,6 +17,7 @@ import { beamStart } from './simulate.ts';
 import { spoolSeconds } from './traits.ts';
 import { BASE_ELEMENTS, DAMAGE_TYPES, type Snapshot } from '../types.ts';
 import { AMMO_FIELDS, AMMO_SLOTS, CH, CHANNELS, P, STRIDE, binomial } from '../web/gpu-search.js';
+import { lookup } from '../lookup.ts';
 
 export interface GpuModel {
   candidates: string[];
@@ -82,10 +83,10 @@ export function vectorModel(snapshot: Snapshot, plan: ModelPlan, items: ModelIte
     for (const element of BASE_ELEMENTS) out[CH[`type:${element}`]] += resolved.elementBonuses[element] ?? 0;
     out[CH.faction] = (resolved.factionBonus[faction] ?? 0) + (resolved.factionBonus.all ?? 0);
     for (const proc of resolved.forcedProcs) out[CH[`${proc.requiresCrit ? 'forcedCrit' : 'forced'}:${proc.type}`]] += proc.chance;
-    out[CH.vigilante] = mods.filter((mod) => snapshot.mods[mod.name]?.set === SETS.vigilante).length;
+    out[CH.vigilante] = mods.filter((mod) => lookup(snapshot.mods, mod.name)?.set === SETS.vigilante).length;
     out[CH['impactProc:slash']] = totals['impactProc:slash'] ?? 0;
     out[CH['impactProc:magnetic']] = totals['impactProc:magnetic'] ?? 0;
-    out[CH.gladiator] = mods.filter((mod) => snapshot.mods[mod.name]?.set === SETS.gladiator).length;
+    out[CH.gladiator] = mods.filter((mod) => lookup(snapshot.mods, mod.name)?.set === SETS.gladiator).length;
     return out;
   };
 
@@ -125,7 +126,7 @@ export function vectorModel(snapshot: Snapshot, plan: ModelPlan, items: ModelIte
     clash[word] = (clash[word] | (1 << (j % 32))) >>> 0;
   };
   names.forEach((name, i) => {
-    for (const other of snapshot.mods[name]?.incompatible ?? []) {
+    for (const other of lookup(snapshot.mods, name)?.incompatible ?? []) {
       const j = index.get(other);
       if (j !== undefined) { mark(i, j); mark(j, i); }
     }
@@ -136,10 +137,10 @@ export function vectorModel(snapshot: Snapshot, plan: ModelPlan, items: ModelIte
   const scaled = scaleEnemy(snapshot, enemy, plan.level, { eximus: plan.eximus, overguard: plan.overguard, steelPath: plan.steelPath });
   const armorPool = scaled.pools.find((pool) => pool.category === 'armor');
   const hasShield = scaled.pools.some((pool) => pool.category === 'shield');
-  const modifier = (type: string, healthClass: string): number => (snapshot.modifiers[type]?.[healthClass] ?? 0) / 100;
+  const modifier = (type: string, healthClass: string): number => (lookup(snapshot.modifiers, type)?.[healthClass] ?? 0) / 100;
   const params = new Array<number>(P.size).fill(0);
   DAMAGE_TYPES.forEach((type, t) => {
-    params[P.stats + t] = stats[type] ?? 0;
+    params[P.stats + t] = lookup(stats, type) ?? 0;
     params[P.healthMod + t] = modifier(type, enemy.healthClass);
     params[P.overguardMod + t] = modifier(type, 'Overguard');
     params[P.shieldTakes + t] = shieldTakes(enemy, type);
@@ -217,7 +218,7 @@ export function vectorModel(snapshot: Snapshot, plan: ModelPlan, items: ModelIte
     return element ? mask | (1 << BASE_ELEMENTS.indexOf(element)) : mask;
   }, 0);
   for (const [key, set] of Object.entries(SETS)) {
-    const table = snapshot.setBonuses[set]?.table ?? {};
+    const table = lookup(snapshot.setBonuses, set)?.table ?? {};
     for (let count = 0; count < 8; count++) {
       const reached = Object.keys(table).map(Number).filter((pieces) => pieces <= count).sort((a, b) => b - a)[0];
       params[P[key] + count] = reached !== undefined ? table[String(reached)] ?? 0 : 0;

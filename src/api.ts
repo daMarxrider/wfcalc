@@ -23,12 +23,13 @@ import { InputError } from './errors.ts';
 import { capacityOf } from './engine/capacity.ts';
 import { exaltedInfo } from './engine/exalted.ts';
 import { handleDropsApi } from './drops/api.ts';
+import { lookup } from './lookup.ts';
 
 export const snapshot = loadSnapshot();
 
 /** Artwork the snapshot lacks, filled in by server.ts from the raw exports when they are present. */
 export const art = { mod: new Map<string, string>(), weapon: new Map<string, string>(), stance: new Map<string, string>() };
-const imageNameOf = (modName: string): string | null => snapshot.mods[modName]?.image ?? art.mod.get(modName) ?? null;
+const imageNameOf = (modName: string): string | null => lookup(snapshot.mods, modName)?.image ?? art.mod.get(modName) ?? null;
 
 export interface ApiReply {
   status: number;
@@ -190,7 +191,7 @@ function contributionsOf(build: Build, resolved: Resolved) {
     const delta = resolved.burstDps - without.burstDps;
     // A mod whose only effects are conditional is worth 0 until its condition is active;
     // flagging it avoids it looking like a bug.
-    const conditional = snapshot.mods[name]?.effects.every((effect) => effect.condition) ?? false;
+    const conditional = lookup(snapshot.mods, name)?.effects.every((effect) => effect.condition) ?? false;
     return {
       name,
       deltaDps: delta,

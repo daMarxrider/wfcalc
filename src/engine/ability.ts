@@ -13,6 +13,7 @@
 import { armorDamageReduction, scaleEnemy, type ScaledEnemy } from './enemy.ts';
 import { corrosiveArmorMultiplier, statusProcDamage, viralMultiplier } from './dot.ts';
 import type { DamageType, Snapshot } from '../types.ts';
+import { lookup } from '../lookup.ts';
 
 export interface AbilityCastOptions {
   /** Ability Strength as a percentage, 100 being unmodded. */
@@ -103,7 +104,7 @@ export interface AbilityCast {
 }
 
 const healthModifier = (snapshot: Snapshot, type: DamageType, healthType: string): number =>
-  (snapshot.modifiers[type]?.[healthType] ?? 0) / 100;
+  (lookup(snapshot.modifiers, type)?.[healthType] ?? 0) / 100;
 
 export function abilityCast(snapshot: Snapshot, abilityName: string, options: AbilityCastOptions = {}): AbilityCast {
   const wanted = abilityName.trim().toLowerCase();
@@ -115,7 +116,7 @@ export function abilityCast(snapshot: Snapshot, abilityName: string, options: Ab
     throw new Error(`ability not found: ${abilityName}${known.length ? ` (known: ${known.slice(0, 8).join(', ')}...)` : ''}`);
   }
 
-  if (options.mode && entry.modes && !entry.modes[options.mode]) {
+  if (options.mode && entry.modes && !lookup(entry.modes, options.mode)) {
     throw new Error(`unknown mode for ${entry.ability}: ${options.mode} (known: ${Object.keys(entry.modes).join(', ')})`);
   }
   const active = options.mode && entry.modes?.[options.mode]
@@ -179,7 +180,7 @@ export function abilityCast(snapshot: Snapshot, abilityName: string, options: Ab
 
   let target: AbilityCast['target'] = null;
   if (options.enemy) {
-    const enemy = snapshot.enemies[options.enemy];
+    const enemy = lookup(snapshot.enemies, options.enemy);
     if (!enemy) throw new Error(`enemy not found: ${options.enemy}`);
     const level = options.level ?? 30;
     const scaled: ScaledEnemy = scaleEnemy(snapshot, enemy, level, {

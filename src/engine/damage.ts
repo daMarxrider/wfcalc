@@ -18,6 +18,7 @@ import { automaticAttenuation, resolveAttenuation, type AttenuationProfile, type
 import { hitProfile, type HitProfile } from './hit.ts';
 import { AMMO_EFFICIENCY_CAP, ammoBuffUptime, expectedAmmoCost } from './ammo.ts';
 import { BEAM_DECAY_DELAY, BEAM_DECAY_TIME, BEAM_RAMP_TIME, beamStart, simulateKill, type SimulationResult } from './simulate.ts';
+import { lookup } from '../lookup.ts';
 
 /** Targets in the run the entry points (search, brute force, calc) score a kill time over unless asked otherwise. */
 /** Enemies in range of each other for the `group` objective. */
@@ -177,7 +178,7 @@ function spendLayers(pools: Layers, seconds: number, rates: LayerDps): number | 
 }
 
 const healthModifier = (snapshot: Snapshot, type: DamageType, healthType: string): number =>
-  (snapshot.modifiers[type]?.[healthType] ?? 0) / 100;
+  (lookup(snapshot.modifiers, type)?.[healthType] ?? 0) / 100;
 
 /**
  * Timed ammo buffs (engine/ammo.ts): Infinite Ammo or extra Ammo Efficiency for a while after an

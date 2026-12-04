@@ -11,6 +11,7 @@ import { search } from '../src/engine/search.ts';
 import { resolveBuild } from '../src/engine/build.ts';
 import { hitEnemy } from '../src/engine/damage.ts';
 import { scaleEnemy } from '../src/engine/enemy.ts';
+import { lookup } from '../src/lookup.ts';
 
 const snapshot = loadSnapshot();
 
@@ -207,7 +208,7 @@ void test('quick search keeps the riven slot and pays its drain (#5)', () => {
 
 void test('arcane auto fills both arch-gun slots, keeps a given arcane, and the shortlist matches the full pairing', () => {
   const request = { weapon: 'Fluctus', objective: 'ttk' as const, enemy: 'Bombard', level: 150, limit: 1, chooseArcane: true };
-  const slots = (names: string[]) => names.map((name) => snapshot.arcanes[name]?.slot).sort();
+  const slots = (names: string[]) => names.map((name) => lookup(snapshot.arcanes, name)?.slot).sort();
   const picked = search(snapshot, request).builds[0].arcanes.map((arcane) => arcane.name);
   assert.deepEqual(slots(picked), ['primary', 'secondary'], picked.join(', '));
   assert.deepEqual(search(snapshot, request, Infinity).builds[0].arcanes.map((arcane) => arcane.name), picked);

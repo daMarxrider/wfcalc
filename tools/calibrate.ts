@@ -28,6 +28,7 @@ import {
   type Oracle,
   type ResolvedBuildInput,
 } from './lib/oracle.ts';
+import { lookup } from '../src/lookup.ts';
 
 const ROOT = new URL('..', import.meta.url).pathname;
 const REPORT = join(ROOT, 'docs/calibration-results.md');
@@ -90,7 +91,7 @@ async function collect(count: number): Promise<any[]> {
  * shot while Overframe reports the charged one).
  */
 function pickMode(input: NonNullable<ReturnType<typeof resolveBuildInput>>, oracle: NonNullable<ReturnType<typeof oracleOf>>) {
-  const weapon = snapshot.weapons[input.weapon];
+  const weapon = lookup(snapshot.weapons, input.weapon);
   const variants: (string | undefined)[] = [undefined, ...(weapon?.modes ?? []).map((mode) => mode.name)];
   let best: { mode?: string; resolved: ReturnType<typeof resolveBuild>; diffs: ReturnType<typeof diffOracle> } | null = null;
   for (const mode of variants) {
@@ -103,7 +104,7 @@ function pickMode(input: NonNullable<ReturnType<typeof resolveBuildInput>>, orac
     const diffs = diffOracle(oracle, resolved)
       .filter((diff) => !nonApplicableFields(resolved).has(diff.field))
       // Skip fields where the oracle is wrong and our data is verified in game.
-      .filter((diff) => !exceptions[input.weapon]?.[diff.field]);
+      .filter((diff) => !lookup(exceptions, input.weapon)?.[diff.field]);
     if (!best || diffs.length < best.diffs.length) best = { mode, resolved, diffs };
     if (best.diffs.length === 0) break;
   }
@@ -249,7 +250,7 @@ let matched = 0;
 let skipped = 0;
 
 for (const entry of builds) {
-  const category = snapshot.weapons[entry.weapon]?.category ?? 'other';
+  const category = lookup(snapshot.weapons, entry.weapon)?.category ?? 'other';
   const bucket = byCategory.get(category) ?? { total: 0, matched: 0 };
   bucket.total++;
   byCategory.set(category, bucket);

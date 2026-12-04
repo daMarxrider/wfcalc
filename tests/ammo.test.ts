@@ -6,6 +6,7 @@ import { ammoBuffUptime, ammoCost, expectedAmmoCost } from '../src/engine/ammo.t
 import { sustainedPulls } from '../src/engine/dot.ts';
 import { hitEnemy } from '../src/engine/damage.ts';
 import { scaleEnemy } from '../src/engine/enemy.ts';
+import { lookup } from '../src/lookup.ts';
 
 const snapshot = loadSnapshot();
 const close = (actual: number, expected: number, tolerance = 1e-9) => { assert.ok(Math.abs(actual - expected) <= tolerance, `${String(actual)} != ${String(expected)}`); };
@@ -60,7 +61,7 @@ void test('dual pistols are found by type or by name (the data types Akstiletto 
   const { isDualPistols } = await import('../src/engine/arcanes.ts');
   const duals = ['Akstiletto Prime', 'Twin Rogga', 'Dual Toxocyst', 'Aklex', 'Kuva Twin Stubbas', 'Prisma Twin Gremlins', 'Telos Akbolto', 'Afuris'];
   for (const name of duals) assert.ok(isDualPistols(snapshot.weapons[name]), name);
-  for (const name of ['Lex', 'Akuba', 'Atomos', 'Kuva Kraken']) if (snapshot.weapons[name]) assert.ok(!isDualPistols(snapshot.weapons[name]), name);
+  for (const name of ['Lex', 'Akuba', 'Atomos', 'Kuva Kraken']) if (lookup(snapshot.weapons, name)) assert.ok(!isDualPistols(snapshot.weapons[name]), name);
 });
 
 void test('Primary Compression: +5.5% Ammo Efficiency per metre of radius lost while aiming', () => {

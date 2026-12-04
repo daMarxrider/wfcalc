@@ -17,6 +17,7 @@ import { DEFAULT_KILLS } from './damage.ts';
 import { scaleEnemy } from './enemy.ts';
 import { combinations, modularParts } from './modular.ts';
 import { search, type SearchBuild, type SearchRequest } from './search.ts';
+import { lookup } from '../lookup.ts';
 
 export interface PartSearchRequest extends Omit<SearchRequest, 'weapon' | 'limit'> {
   kind: ModularKind;
@@ -51,7 +52,7 @@ export function partSearch(snapshot: Snapshot, request: PartSearchRequest): Part
   const started = performance.now();
   if (!snapshot.modular) throw new Error('no modular weapon data in the snapshot (run node tools/fetch-modular.ts)');
   const objective = request.objective ?? 'ttk';
-  const all = modularParts(snapshot.modular)[request.kind];
+  const all = lookup(modularParts(snapshot.modular), request.kind);
   if (!all) throw new InputError(`unknown modular kind: ${request.kind}`, 'invalid_argument');
   const lists = all.map((names, index) => {
     const allowed = request.parts?.[index]?.filter(Boolean) ?? [];
@@ -60,7 +61,7 @@ export function partSearch(snapshot: Snapshot, request: PartSearchRequest): Part
   if (lists.some((list) => !list.length)) throw new InputError('none of the allowed parts exist for one of the positions', 'invalid_argument');
 
   const enemyName = request.enemy ?? 'Bombard';
-  const enemy = snapshot.enemies[enemyName];
+  const enemy = lookup(snapshot.enemies, enemyName);
   if (!enemy) throw new InputError(`enemy not found: ${enemyName}`, 'enemy_not_found');
   const scaled = scaleEnemy(snapshot, enemy, request.level ?? 150, { eximus: request.eximus, overguard: request.overguard, steelPath: request.steelPath });
   // search() assumes a 12x melee combo unless told otherwise; the scores here have to match.

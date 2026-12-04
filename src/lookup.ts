@@ -3,4 +3,8 @@
  * snapshot.weapons...) are typed as always holding every key, so a plain `record[key]` hides
  * the missing case; this says it, and costs nothing over the index.
  */
-export const lookup = <K extends PropertyKey, T>(container: Readonly<Record<K, T>>, key: K): T | undefined => container[key];
+export function lookup<T>(list: readonly T[], index: number): T | undefined;
+export function lookup<C extends object, K extends keyof C>(record: C, key: K): C[K] | undefined;
+export function lookup(container: object, key: PropertyKey): unknown {
+  return (container as Record<PropertyKey, unknown>)[key];
+}

@@ -4,6 +4,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { loadSnapshot } from '../src/data.ts';
 import { parseRivenStats } from '../tools/lib/riven-stats.ts';
 import { compareSnapshots } from '../tools/guard-snapshot.ts';
+import { lookup } from '../src/lookup.ts';
 
 const RAW = new URL('../data/raw/wiki-riven-mods.wiki', import.meta.url).pathname;
 
@@ -14,7 +15,7 @@ void test('the riven parser reproduces the snapshot\'s riven tables', { skip: !e
   const stored = loadSnapshot().rivenStats;
   for (const klass of Object.keys(stored)) {
     for (const [label, value] of Object.entries(stored[klass])) {
-      assert.ok(Math.abs((parsed[klass]?.[label] ?? NaN) - value) <= 2e-3 * Math.max(1, Math.abs(value)), `${klass} ${label}: ${String(parsed[klass]?.[label])} vs ${String(value)}`);
+      assert.ok(Math.abs((lookup(parsed, klass)?.[label] ?? NaN) - value) <= 2e-3 * Math.max(1, Math.abs(value)), `${klass} ${label}: ${String(lookup(parsed, klass)?.[label])} vs ${String(value)}`);
     }
   }
 });

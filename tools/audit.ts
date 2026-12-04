@@ -30,6 +30,7 @@ import {
   sleep,
   weaponNameFromUrl,
 } from './lib/oracle.ts';
+import { lookup } from '../src/lookup.ts';
 
 const ROOT = new URL('..', import.meta.url).pathname;
 const args = process.argv.slice(2);
@@ -74,7 +75,7 @@ const statsFor = (resolved: ReturnType<typeof resolveBuild>, field: string): num
 
 /** Tries every fire mode and keeps the best agreement, so mode choice is not mistaken for an error. */
 function bestMatch(input: NonNullable<ReturnType<typeof resolveBuildInput>>, oracle: NonNullable<ReturnType<typeof oracleOf>>) {
-  const weapon = snapshot.weapons[input.weapon];
+  const weapon = lookup(snapshot.weapons, input.weapon);
   const variants: (string | undefined)[] = [undefined, ...(weapon?.modes ?? []).map((mode) => mode.name)];
   let best: { resolved: ReturnType<typeof resolveBuild>; diffs: ReturnType<typeof diffOracle> } | null = null;
   for (const mode of variants) {
@@ -88,7 +89,7 @@ function bestMatch(input: NonNullable<ReturnType<typeof resolveBuildInput>>, ora
     const diffs = diffOracle(oracle, resolved)
       .filter((diff) => !nonApplicableFields(resolved).has(diff.field))
       // Skip fields where the oracle is wrong and our data is verified in game.
-      .filter((diff) => !exceptions[input.weapon]?.[diff.field]);
+      .filter((diff) => !lookup(exceptions, input.weapon)?.[diff.field]);
     if (!best || diffs.length < best.diffs.length) best = { resolved, diffs };
     if (best.diffs.length === 0) break;
   }

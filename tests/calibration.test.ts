@@ -16,6 +16,7 @@ import {
   nonApplicableFields,
   type Oracle,
 } from '../tools/lib/oracle.ts';
+import { lookup } from '../src/lookup.ts';
 
 interface PinnedBuild {
   id: number; weapon: string; mods: { name: string; rank: number }[];
@@ -31,7 +32,7 @@ const exceptions = loadOracleExceptions();
 
 /** Same choice the calibration tool makes: the fire mode with the fewest diffs. */
 function matches(entry: PinnedBuild): string[] {
-  const weapon = snapshot.weapons[entry.weapon];
+  const weapon = lookup(snapshot.weapons, entry.weapon);
   const variants: (string | undefined)[] = [undefined, ...(weapon?.modes ?? []).map((mode) => mode.name)];
   let best: string[] | null = null;
   for (const mode of variants) {
@@ -44,7 +45,7 @@ function matches(entry: PinnedBuild): string[] {
     }
     const diffs = diffOracle(entry.oracle, resolved)
       .filter((diff) => !nonApplicableFields(resolved).has(diff.field))
-      .filter((diff) => !exceptions[entry.weapon]?.[diff.field])
+      .filter((diff) => !lookup(exceptions, entry.weapon)?.[diff.field])
       .map((diff) => `${diff.field} ${diff.actual.toFixed(3)} vs ${diff.expected.toFixed(3)}`);
     if (!diffs.length) return [];
     if (!best || diffs.length < best.length) best = diffs;
@@ -56,7 +57,7 @@ const skip = fixture ? false : 'local calibration battery not present; run npm r
 
 void test('the pinned battery covers melee and secondary weapons', { skip }, () => {
   const data = fixture!;
-  const category = (weapon: string) => snapshot.weapons[weapon]?.category;
+  const category = (weapon: string) => lookup(snapshot.weapons, weapon)?.category;
   const melee = data.builds.filter((entry) => category(entry.weapon) === 'melee');
   const secondary = data.builds.filter((entry) => category(entry.weapon) === 'secondary');
   assert.ok(melee.length >= 5, `only ${String(melee.length)} melee builds in the battery`);
@@ -65,7 +66,7 @@ void test('the pinned battery covers melee and secondary weapons', { skip }, () 
 
 void test('every pinned melee and secondary build matches the external oracle', { skip }, () => {
   const data = fixture!;
-  const category = (weapon: string) => snapshot.weapons[weapon]?.category;
+  const category = (weapon: string) => lookup(snapshot.weapons, weapon)?.category;
   const relevant = data.builds.filter((entry) => ['melee', 'secondary'].includes(category(entry.weapon) ?? ''));
   for (const entry of relevant) {
     const diffs = matches(entry);

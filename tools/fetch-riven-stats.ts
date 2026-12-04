@@ -18,6 +18,7 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Snapshot } from '../src/types.ts';
 import { parseRivenStats, RIVEN_CLASSES as CLASSES } from './lib/riven-stats.ts';
+import { lookup } from '../src/lookup.ts';
 
 const ROOT = new URL('..', import.meta.url).pathname;
 const SNAPSHOT = join(ROOT, 'data/snapshot.json');
@@ -39,8 +40,8 @@ const snapshot = JSON.parse(readFileSync(SNAPSHOT, 'utf8')) as Snapshot;
 let differences = 0;
 for (const klass of CLASSES) {
   for (const key of new Set([...Object.keys(parsed[klass] ?? {}), ...Object.keys(snapshot.rivenStats[klass] ?? {})])) {
-    const before = snapshot.rivenStats[klass]?.[key];
-    const after = parsed[klass]?.[key];
+    const before = lookup(snapshot.rivenStats, klass)?.[key];
+    const after = lookup(parsed, klass)?.[key];
     if (before === undefined || after === undefined || Math.abs(before - after) > 2e-3 * Math.max(1, Math.abs(before))) {
       differences++;
       console.log(`${klass} ${key}: ${String(before ?? '(none)')} -> ${String(after ?? '(kept)')}`);

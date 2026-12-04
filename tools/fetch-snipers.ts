@@ -14,6 +14,7 @@ import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { parseModEffects } from '../src/mods/parse.ts';
 import type { SniperData, Snapshot } from '../src/types.ts';
+import { lookup } from '../src/lookup.ts';
 
 const ROOT = new URL('..', import.meta.url).pathname;
 const SNAPSHOT = join(ROOT, 'data/snapshot.json');
@@ -67,7 +68,7 @@ async function main(): Promise<void> {
   writeFileSync(join(ROOT, 'data/raw/wiki-sniper-rifle.wiki'), text);
   const table = parseSniperTable(text);
   const snapshot = JSON.parse(readFileSync(SNAPSHOT, 'utf8')) as Snapshot;
-  const unknown = Object.keys(table).filter((name) => !snapshot.weapons[name]);
+  const unknown = Object.keys(table).filter((name) => !lookup(snapshot.weapons, name));
   const unparsed = Object.entries(table).flatMap(([name, data]) => data.zooms.filter((zoom) => !zoom.effects.length).map((zoom) => `${name} ${String(zoom.zoom)}x: ${zoom.text}`));
   console.log(`snipers: ${String(Object.keys(table).length)}, zoom levels: ${String(Object.values(table).reduce((sum, data) => sum + data.zooms.length, 0))}`);
   if (unknown.length) console.log(`not in the snapshot under that name: ${unknown.join(', ')}`);

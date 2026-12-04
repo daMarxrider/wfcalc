@@ -23,6 +23,7 @@ import { resolveBuild, type Build } from '../src/engine/build.ts';
 import { armorDamageReduction, scaleEnemy } from '../src/engine/enemy.ts';
 import { hitEnemy } from '../src/engine/damage.ts';
 import { DAMAGE_TYPES, type WeaponData } from '../src/types.ts';
+import { lookup } from '../src/lookup.ts';
 
 const verbose = process.argv.includes('--verbose');
 const snapshot = loadSnapshot();
@@ -92,7 +93,7 @@ for (const weapon of weapons) {
 for (const weapon of weapons) {
   const weaponHasDamage = Object.values(weapon.stats).some((value) => typeof value === 'number' && value > 0);
   for (const fireMode of weapon.modes) {
-    const modeTotal = DAMAGE_TYPES.reduce((sum, type) => sum + (fireMode.stats[type] ?? 0), 0);
+    const modeTotal = DAMAGE_TYPES.reduce((sum, type) => sum + (lookup(fireMode.stats, type) ?? 0), 0);
     if (weaponHasDamage && !(modeTotal > 0)) fail('fire mode damage', `${weapon.name} / ${fireMode.name}`, 'zero damage');
   }
 }
@@ -102,7 +103,7 @@ for (const weapon of weapons) {
   // Doubling every damage type must exactly double the per-projectile damage
   // when no conditional/crit-dependent effect is in play.
   const doubled: WeaponData = { ...weapon, stats: { ...weapon.stats } };
-  for (const type of DAMAGE_TYPES) doubled.stats[type] = (weapon.stats[type] ?? 0) * 2;
+  for (const type of DAMAGE_TYPES) doubled.stats[type] = (lookup(weapon.stats, type) ?? 0) * 2;
   const snapshot2 = { ...snapshot, weapons: { ...snapshot.weapons, [weapon.name]: doubled } };
   const one = resolveBuild(snapshot, { weapon: weapon.name, mods: [] });
   const two = resolveBuild(snapshot2, { weapon: weapon.name, mods: [] });
@@ -119,7 +120,7 @@ for (const [weaponName, mods] of sampleMods) {
     // A damage/rElement/crit mod must never lower the average shot.
     // Some "beneficial" mods carry a damage malus (Anemic Agility), so require the mod's
     // net effect on the axis to be positive before demanding monotonicity.
-    const effects = snapshot.mods[mod]?.effects ?? [];
+    const effects = lookup(snapshot.mods, mod)?.effects ?? [];
     const sum = (target: string) => effects.filter((e) => e.target === target).reduce((total, e) => total + e.value, 0);
     const netPositive =
       sum('baseDamage') > 0 || sum('element') > 0 || sum('critChance') > 0 || sum('critDamage') > 0 || sum('multishot') > 0;
