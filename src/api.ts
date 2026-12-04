@@ -6,6 +6,7 @@
 import { findEnemy, findWeapon, loadSnapshot, modsForWeapon } from './data.ts';
 import { arcaneSlotsOf, hasBonusElement, resolveBuild, type Build, type BuildMod } from './engine/build.ts';
 import { scaleEnemy } from './engine/enemy.ts';
+import type { AttenuationProfile } from './engine/attenuation.ts';
 import { DEFAULT_KILLS, hitEnemy, statusProcs } from './engine/damage.ts';
 import { availableBuffs } from './engine/buffs.ts';
 import { search, type SearchRequest } from './engine/search.ts';
@@ -49,20 +50,33 @@ const GONE: ApiReply = { status: 0, body: null };
 const pick = <T extends object, K extends keyof T>(value: T, keys: K[]): Pick<T, K> => Object.fromEntries(keys.map((key) => [key, value[key]])) as Pick<T, K>;
 const objectiveOf = (value: unknown): 'ttk' | 'dps' | 'kpm' | 'group' => (value === 'dps' || value === 'kpm' || value === 'group' ? value : 'ttk');
 
-const asList = (value: unknown): string[] =>
-  Array.isArray(value) ? value.map(String) : typeof value === 'string' ? value.split(',').map((v) => v.trim()).filter(Boolean) : [];
+/** A list field: a JSON list, or a comma-separated string. */
+function asList(value: unknown): string[] {
+  if (isList(value)) return value.map(String);
+  return typeof value === 'string' ? value.split(',').map((v) => v.trim()).filter(Boolean) : [];
+}
 
 const numberOr = <T>(value: unknown, fallback: T): number | T => (value !== undefined ? Number(value) : fallback);
 const isObject = (value: unknown): value is object => Boolean(value) && typeof value === 'object';
 /** A Build's fields: under `base` when the body has one, else the body itself (the shape /api/calc accepts). */
 const baseSourceOf = (body: JsonBody): unknown => (isObject(body.base) ? body.base : body);
-const messageOf = (error: unknown): string => String((error as Error).message);
-const incarnonFormRequired = (weapon: WeaponData): InputError =>
-  new InputError(`${weapon.name} has an Incarnon form: send form "normal" or "incarnon"`, 'choose_form');
+const messageOf = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 
-/** Boss attenuation: the body's own, or a custom profile from its mdpt/mdps fields. */
-function attenuationFrom(body: JsonBody): SearchRequest['attenuation'] {
-  if (body.attenuation !== undefined) return body.attenuation as SearchRequest['attenuation'];
+/**
+ * The player's Incarnon perks with the form switch the body asks for. The form is never chosen
+ * for the player: a weapon that has one needs form "normal" or "incarnon" in the request.
+ */
+function incarnonWithForm(weapon: WeaponData, body: JsonBody, perks: string[]): string[] {
+  const picks = perks.filter((choice) => choice.toLowerCase() !== 'form');
+  if (!weapon.incarnonForm) return picks;
+  if (body.form !== 'normal' && body.form !== 'incarnon') {
+    throw new InputError(`${weapon.name} has an Incarnon form: send form "normal" or "incarnon"`, 'choose_form');
+  }
+  return body.form === 'incarnon' ? [...picks, 'form'] : picks;
+}
+
+/** A custom attenuation profile from the body's mdpt/mdps fields, when it has either. */
+function customAttenuation(body: JsonBody): AttenuationProfile | undefined {
   if (body.mdpt === undefined && body.mdps === undefined) return undefined;
   const percent = (value: unknown): number | undefined => (value !== undefined ? Number(value) / 100 : undefined);
   return {
@@ -73,6 +87,10 @@ function attenuationFrom(body: JsonBody): SearchRequest['attenuation'] {
     statusDr: percent(body.statusDr),
   };
 }
+
+/** Boss attenuation: the body's own, or a custom profile from its mdpt/mdps fields. */
+const attenuationFrom = (body: JsonBody): SearchRequest['attenuation'] =>
+  (body.attenuation !== undefined ? (body.attenuation as SearchRequest['attenuation']) : customAttenuation(body));
 
 /** The target a request describes, read the same way by Calc, Search, Find and Riven. */
 function enemyFrom(body: JsonBody) {
@@ -86,7 +104,7 @@ function enemyFrom(body: JsonBody) {
   };
 }
 
-type NotFound = { error: string; suggestions: string[] };
+interface NotFound { error: string; suggestions: string[] }
 
 /** A brute-force request from a JSON body (the Find tab's shape), or the weapon-not-found reply. */
 function bruteForceRequestFrom(body: JsonBody): BruteForceRequest | NotFound {
@@ -97,13 +115,7 @@ function bruteForceRequestFrom(body: JsonBody): BruteForceRequest | NotFound {
   const fixed = isList(body.fixed)
     ? body.fixed.map((entry) => (typeof entry === 'string' ? { name: entry } : entry)) as BuildMod[]
     : asList(body.fixed).map((name) => ({ name }));
-  // The Incarnon form is never chosen for the player: a weapon that has one needs form "normal"
-  // or "incarnon" in the request.
-  if (weapon.incarnonForm) {
-    if (body.form !== 'normal' && body.form !== 'incarnon') throw incarnonFormRequired(weapon);
-    const picks = (base.incarnon ?? []).filter((choice) => choice.toLowerCase() !== 'form');
-    base.incarnon = body.form === 'incarnon' ? [...picks, 'form'] : picks;
-  }
+  if (weapon.incarnonForm) base.incarnon = incarnonWithForm(weapon, body, base.incarnon ?? []);
   return {
     weapon: weapon.name,
     objective: objectiveOf(body.objective),
@@ -134,12 +146,7 @@ function rivenRequestFrom(body: JsonBody): RivenPickerRequest | NotFound {
   const { item: weapon, suggestions } = findWeapon(snapshot, text(body.weapon));
   if (!weapon) return { error: `weapon not found: ${text(body.weapon)}`, suggestions };
   const build = buildFromJson(snapshot, body, weapon.name);
-  const incarnon = (build.incarnon ?? []).filter((choice) => choice.toLowerCase() !== 'form');
-  // The Incarnon form is never chosen for the player.
-  if (weapon.incarnonForm) {
-    if (body.form !== 'normal' && body.form !== 'incarnon') throw incarnonFormRequired(weapon);
-    if (body.form === 'incarnon') incarnon.push('form');
-  }
+  const incarnon = incarnonWithForm(weapon, body, build.incarnon ?? []);
   return {
     weapon: weapon.name,
     mods: build.mods.map((mod) => (typeof mod === 'string' ? { name: mod } : mod)).filter((mod) => mod.name && mod.name !== 'Riven'),
@@ -323,7 +330,7 @@ type Route = (request: ApiRequest) => ApiReply | null | Promise<ApiReply | null>
 
 /** A route that only answers POST; other methods fall through to "not an endpoint". */
 const post = (route: Route): Route => (request) => (request.method === 'POST' ? route(request) : null);
-const sortedByName = <T extends { name: string }>(list: T[]): T[] => list.sort((a, b) => a.name.localeCompare(b.name));
+const sortedByName = <T extends { name: string }>(list: T[]): T[] => list.toSorted((a, b) => a.name.localeCompare(b.name));
 const weaponParam = (url: URL) => {
   const name = url.searchParams.get('weapon') ?? '';
   return { name, weapon: findWeapon(snapshot, name).item };
@@ -432,8 +439,7 @@ async function rivenPickerRoute({ url, body }: ApiRequest): Promise<ApiReply> {
   if (url.pathname === '/api/riven-picker/gpu-model') {
     warmExactPool();
     // The browser rebuilds a riven from its four indices and the vector names ("+viral", "-zoom").
-    const { rivenSpecs: _specs, ...model } = rivenGpuModel(snapshot, request);
-    return reply(200, model);
+    return reply(200, { ...rivenGpuModel(snapshot, request), rivenSpecs: undefined });
   }
   if (url.pathname === '/api/riven-picker/gpu-finish') {
     if (!isList(body.rivens) || body.rivens.length > 20_000) {
