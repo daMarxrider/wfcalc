@@ -432,10 +432,13 @@ function conditionOf(num: NumberMatch, header: ConditionInfo | null): string | u
   return condition;
 }
 
-/** "Stacks up to 240%" is a cap on the total, "Stacks up to 5x" is a stack count. */
-function maxStacksOf(num: NumberMatch): number | undefined {
+/**
+ * The line's own stack cap, else its header's. "Stacks up to 240%" is a cap on the total,
+ * "Stacks up to 5x" is a stack count.
+ */
+function maxStacksOf(num: NumberMatch, header: ConditionInfo | null): number | undefined {
   const stacks = /stacks? up to (\d+) ?([x%])?/i.exec(num.rest);
-  if (!stacks) return undefined;
+  if (!stacks) return header?.maxStacks ? header.maxStacks : undefined;
   if (stacks[2] === '%' && num.unit === '%' && num.value > 0) return Math.max(1, Math.round(Number(stacks[1]) / num.value));
   return Number(stacks[1]);
 }
@@ -457,8 +460,7 @@ function lineEffect(line: string, header: ConditionInfo | null): Effect | null {
   const effect: Effect = { ...mapped, value: valueOf(num), raw: line };
   const condition = conditionOf(num, header);
   if (condition) effect.condition = condition;
-  if (header?.maxStacks) effect.maxStacks = header.maxStacks;
-  const maxStacks = maxStacksOf(num);
+  const maxStacks = maxStacksOf(num, header);
   if (maxStacks !== undefined) effect.maxStacks = maxStacks;
   addFlags(effect, num);
   if (mapped.op === 'convert') effect.value = Math.abs(effect.value);
