@@ -4,15 +4,61 @@
  * The HTTP API, `wfcalc batch` and any future front end share this: one definition of the
  * field names means a payload that works over HTTP works in a batch file, and vice versa.
  */
-import type { Build } from './engine/build.ts';
+import type { Build, BuildMod } from './engine/build.ts';
 import { RESIDUAL_ELEMENTS } from './engine/arcanes.ts';
 import { CHROMATIC_ELEMENTS } from './engine/exalted.ts';
-import { resolveStrip } from './engine/strip.ts';
+import { resolveStrip, type StripOptions } from './engine/strip.ts';
 import type { Snapshot } from './types.ts';
 
-const list = (value: unknown): string[] => (Array.isArray(value) ? value.map(String) : []);
+/** A parsed JSON request body: every field is untrusted until it is read. */
+export type JsonBody = Record<string, unknown>;
 
-export function buildFromJson(snapshot: Snapshot, body: any, weaponName: string): Build {
+/** The body as an object of fields; anything else (null, a list, a string) has no fields. */
+export const asBody = (value: unknown): JsonBody =>
+  value !== null && typeof value === 'object' && !Array.isArray(value) ? (value as JsonBody) : {};
+
+export const isList = (value: unknown): value is unknown[] => Array.isArray(value);
+
+const list = (value: unknown): string[] => (isList(value) ? value.map(String) : []);
+const listOf = <T>(value: unknown): T[] => (isList(value) ? (value as T[]) : []);
+
+/** A string, number or boolean as text; `fallback` for anything else (missing, null, an object). */
+export const text = (value: unknown, fallback = ''): string =>
+  typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean' ? String(value) : fallback;
+/** A set field as a number; an empty one (0, "", null, missing) is not set. */
+const setNumber = (value: unknown): number | undefined => (value ? Number(value) : undefined);
+/** A number where only null and missing mean "not set": 0 is a value. */
+const givenNumber = (value: unknown): number | undefined => (value === null || value === undefined ? undefined : Number(value));
+const setText = (value: unknown): string | undefined => (value ? text(value) || undefined : undefined);
+const oneOf = <T extends string>(options: readonly T[], value: unknown): T | undefined => options.find((option) => option === value);
+
+function elementBonusFrom(value: unknown): Build['elementBonus'] {
+  if (!value) return undefined;
+  const bonus = asBody(value);
+  const type = bonus.type as NonNullable<Build['elementBonus']>['type'];
+  if (bonus.type === 'none') return { type, value: 0 };
+  const percent = Number(bonus.value ?? 60);
+  return { type, value: percent > 1 ? percent / 100 : Number(bonus.value) };
+}
+
+function shardsFrom(value: unknown): Build['shards'] {
+  if (!isList(value)) return undefined;
+  return value.filter((shard) => shard && typeof asBody(shard).color === 'string').slice(0, 5)
+    .map((shard) => {
+      const { color, bonus, tauforged } = asBody(shard);
+      return { color: String(color).toLowerCase() as NonNullable<Build['shards']>[number]['color'], bonus: text(bonus, 'other'), tauforged: Boolean(tauforged) };
+    });
+}
+
+function sourceStacksFrom(value: unknown): Build['sourceStacks'] {
+  if (!value || typeof value !== 'object') return undefined;
+  // null or "" is "not set" (as everywhere else here), not 0 stacks that switch the source off.
+  return Object.fromEntries(Object.entries(value).filter(([, stacks]) => stacks !== null && stacks !== '')
+    .map(([name, stacks]): [string, number] => [name, Number(stacks)]).filter(([, stacks]) => Number.isFinite(stacks)));
+}
+
+export function buildFromJson(snapshot: Snapshot, input: unknown, weaponName: string): Build {
+  const body = asBody(input);
   // `strength` is the flag name; `abilityStrength` is the API field. Accept both so a batch
   // record can mirror the CLI without a translation table.
   const strength = body.abilityStrength ?? body.strength;
@@ -23,53 +69,40 @@ export function buildFromJson(snapshot: Snapshot, body: any, weaponName: string)
     armorStripPercent: body.armorStripPercent,
     stripFrom: body.stripFrom,
     shatteringImpactHits: body.shatteringImpactHits,
-    strength: strength ? Number(strength) : undefined,
-  });
+    strength: setNumber(strength),
+  } as StripOptions);
   return {
     weapon: weaponName,
-    mods: Array.isArray(body.mods) ? body.mods : [],
+    mods: listOf(body.mods),
     // "auto" is a search instruction, not an arcane name: the server strips it before the
     // search chooses the arcane itself.
-    arcanes: Array.isArray(body.arcanes) ? body.arcanes.filter((entry: unknown) => String(entry).toLowerCase() !== 'auto') : [],
+    arcanes: listOf<string | BuildMod>(body.arcanes).filter((entry) => typeof entry !== 'string' || entry.toLowerCase() !== 'auto'),
     buffs: list(body.buffs),
-    abilityStrength: strength ? Number(strength) : undefined,
-    frameMods: Array.isArray(body.frameMods) ? body.frameMods : [],
-    frame: body.frame || undefined,
-    augments: Array.isArray(body.augments) ? body.augments : [],
-    chromaticElement: CHROMATIC_ELEMENTS.find((element) => element === body.chromaticElement),
-    warframeArcanes: Array.isArray(body.warframeArcanes) ? body.warframeArcanes : [],
-    incarnon: Array.isArray(body.incarnon) ? body.incarnon.map(String) : [],
+    abilityStrength: setNumber(strength),
+    frameMods: listOf(body.frameMods),
+    frame: setText(body.frame),
+    augments: listOf(body.augments),
+    chromaticElement: oneOf(CHROMATIC_ELEMENTS, body.chromaticElement),
+    warframeArcanes: listOf(body.warframeArcanes),
+    incarnon: list(body.incarnon),
     // Kuva/Tenet/Coda element: null means "not set" (60% Heat on such a weapon); "none" or 0 means none.
-    elementBonus: body.elementBonus
-      ? {
-          type: body.elementBonus.type,
-          value: body.elementBonus.type === 'none' ? 0
-            : Number(body.elementBonus.value ?? 60) > 1 ? Number(body.elementBonus.value ?? 60) / 100 : Number(body.elementBonus.value),
-        }
-      : undefined,
+    elementBonus: elementBonusFrom(body.elementBonus),
     // null means "not set" (the UI's default), not a distance of 0 m.
-    aoeDistance: body.aoeDistance != null ? Number(body.aoeDistance) : undefined,
-    comboHits: body.comboHits ? Number(body.comboHits) : undefined,
+    aoeDistance: givenNumber(body.aoeDistance),
+    comboHits: setNumber(body.comboHits),
     heavyAttack: Boolean(body.heavyAttack),
-    residualElement: RESIDUAL_ELEMENTS.find((element) => element === body.residualElement),
-    riven: body.riven ?? undefined,
+    residualElement: oneOf(RESIDUAL_ELEMENTS, body.residualElement),
+    riven: (body.riven ?? undefined) as Build['riven'],
     debuffs: { ...(body.debuffs ?? {}), ...strip },
-    mode: body.mode || undefined,
-    conditions: body.conditions ?? {},
+    mode: setText(body.mode),
+    conditions: (body.conditions ?? {}) as Build['conditions'],
     headshot: Boolean(body.headshot),
-    hit: body.hit === 'head' || body.hit === 'body' ? body.hit : undefined,
-    stackMode: body.stackMode === 'none' || body.stackMode === 'max' || body.stackMode === 'custom' ? body.stackMode : undefined,
-    zoom: body.zoom !== undefined && body.zoom !== null ? Number(body.zoom) : undefined,
-    extraStatusTypes: body.extraStatusTypes ? Number(body.extraStatusTypes) : undefined,
-    sniperCombo: body.sniperCombo ? Number(body.sniperCombo) : undefined,
-    shards: Array.isArray(body.shards)
-      ? body.shards.filter((shard: any) => shard && typeof shard.color === 'string').slice(0, 5)
-        .map((shard: any) => ({ color: String(shard.color).toLowerCase(), bonus: String(shard.bonus ?? 'other'), tauforged: Boolean(shard.tauforged) }))
-      : undefined,
-    sourceStacks: body.sourceStacks && typeof body.sourceStacks === 'object'
-      // null or "" is "not set" (as everywhere else here), not 0 stacks that switch the source off.
-      ? Object.fromEntries(Object.entries(body.sourceStacks).filter(([, value]) => value !== null && value !== '')
-        .map(([name, value]) => [name, Number(value)]).filter(([, value]) => Number.isFinite(value as number)))
-      : undefined,
+    hit: oneOf(['head', 'body'], body.hit),
+    stackMode: oneOf(['none', 'max', 'custom'], body.stackMode),
+    zoom: givenNumber(body.zoom),
+    extraStatusTypes: setNumber(body.extraStatusTypes),
+    sniperCombo: setNumber(body.sniperCombo),
+    shards: shardsFrom(body.shards),
+    sourceStacks: sourceStacksFrom(body.sourceStacks),
   };
 }

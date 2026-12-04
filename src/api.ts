@@ -4,7 +4,7 @@
  * two cannot drift apart. See docs/api.md for the endpoints.
  */
 import { findEnemy, findWeapon, loadSnapshot, modsForWeapon } from './data.ts';
-import { arcaneSlotsOf, hasBonusElement, resolveBuild, type Build } from './engine/build.ts';
+import { arcaneSlotsOf, hasBonusElement, resolveBuild, type Build, type BuildMod } from './engine/build.ts';
 import { scaleEnemy } from './engine/enemy.ts';
 import { DEFAULT_KILLS, hitEnemy, statusProcs } from './engine/damage.ts';
 import { availableBuffs } from './engine/buffs.ts';
@@ -18,7 +18,7 @@ import { rivenGpuModel, rivenPicker, type RivenPickerRequest } from './engine/ri
 import { SHARD_BONUSES } from './engine/shards.ts';
 import { RIVEN_ATTRIBUTES } from './engine/riven.ts';
 import { abilityCast } from './engine/ability.ts';
-import { buildFromJson } from './request.ts';
+import { asBody, buildFromJson, isList, text, type JsonBody } from './request.ts';
 import { InputError } from './errors.ts';
 import { capacityOf } from './engine/capacity.ts';
 import { exaltedInfo } from './engine/exalted.ts';
@@ -51,54 +51,64 @@ const objectiveOf = (value: unknown): 'ttk' | 'dps' | 'kpm' | 'group' => (value 
 const asList = (value: unknown): string[] =>
   Array.isArray(value) ? value.map(String) : typeof value === 'string' ? value.split(',').map((v) => v.trim()).filter(Boolean) : [];
 
-/** The target a request describes, read the same way by Calc, Search, Find and Riven. */
-function enemyFrom(body: any) {
-  const attenuation = body.attenuation !== undefined
-    ? body.attenuation
-    : (body.mdpt !== undefined || body.mdps !== undefined
-      ? {
-          id: 'custom',
-          mdpi: body.mdpt !== undefined ? Number(body.mdpt) : undefined,
-          mdps: body.mdps !== undefined ? Number(body.mdps) : undefined,
-          flatDr: body.flatDr !== undefined ? Number(body.flatDr) / 100 : undefined,
-          statusDr: body.statusDr !== undefined ? Number(body.statusDr) / 100 : undefined,
-        }
-      : undefined);
+const numberOr = <T>(value: unknown, fallback: T): number | T => (value !== undefined ? Number(value) : fallback);
+const isObject = (value: unknown): value is object => Boolean(value) && typeof value === 'object';
+/** A Build's fields: under `base` when the body has one, else the body itself (the shape /api/calc accepts). */
+const baseSourceOf = (body: JsonBody): unknown => (isObject(body.base) ? body.base : body);
+const messageOf = (error: unknown): string => String((error as Error).message);
+const incarnonFormRequired = (weapon: WeaponData): InputError =>
+  new InputError(`${weapon.name} has an Incarnon form: send form "normal" or "incarnon"`, 'choose_form');
+
+/** Boss attenuation: the body's own, or a custom profile from its mdpt/mdps fields. */
+function attenuationFrom(body: JsonBody): SearchRequest['attenuation'] {
+  if (body.attenuation !== undefined) return body.attenuation as SearchRequest['attenuation'];
+  if (body.mdpt === undefined && body.mdps === undefined) return undefined;
+  const percent = (value: unknown): number | undefined => (value !== undefined ? Number(value) / 100 : undefined);
   return {
-    enemy: body.enemy ?? 'Bombard',
-    level: body.level !== undefined ? Number(body.level) : 150,
-    steelPath: Boolean(body.steelPath),
-    eximus: Boolean(body.eximus),
-    overguard: body.overguard !== undefined ? Number(body.overguard) : undefined,
-    attenuation,
+    id: 'custom',
+    mdpi: numberOr(body.mdpt, undefined),
+    mdps: numberOr(body.mdps, undefined),
+    flatDr: percent(body.flatDr),
+    statusDr: percent(body.statusDr),
   };
 }
 
+/** The target a request describes, read the same way by Calc, Search, Find and Riven. */
+function enemyFrom(body: JsonBody) {
+  return {
+    enemy: (body.enemy ?? 'Bombard') as string,
+    level: numberOr(body.level, 150),
+    steelPath: Boolean(body.steelPath),
+    eximus: Boolean(body.eximus),
+    overguard: numberOr(body.overguard, undefined),
+    attenuation: attenuationFrom(body),
+  };
+}
+
+type NotFound = { error: string; suggestions: string[] };
+
 /** A brute-force request from a JSON body (the Find tab's shape), or the weapon-not-found reply. */
-function bruteForceRequestFrom(body: any): BruteForceRequest | { error: string; suggestions: string[] } {
-  const { item: weapon, suggestions } = findWeapon(snapshot, body.weapon ?? '');
-  if (!weapon) return { error: `weapon not found: ${String(body.weapon ?? '')}`, suggestions };
+function bruteForceRequestFrom(body: JsonBody): BruteForceRequest | NotFound {
+  const { item: weapon, suggestions } = findWeapon(snapshot, text(body.weapon));
+  if (!weapon) return { error: `weapon not found: ${text(body.weapon)}`, suggestions };
   // Mods are searched; everything else (buffs, Incarnon, arcanes, riven) is the player's input.
-  const baseSource = body.base && typeof body.base === 'object' ? body.base : body;
-  const base = { ...buildFromJson(snapshot, baseSource, weapon.name), mods: [] };
-  const fixed = Array.isArray(body.fixed)
-    ? body.fixed.map((entry: unknown) => (typeof entry === 'string' ? { name: entry } : entry))
+  const base = { ...buildFromJson(snapshot, baseSourceOf(body), weapon.name), mods: [] };
+  const fixed = isList(body.fixed)
+    ? body.fixed.map((entry) => (typeof entry === 'string' ? { name: entry } : entry)) as BuildMod[]
     : asList(body.fixed).map((name) => ({ name }));
   // The Incarnon form is never chosen for the player: a weapon that has one needs form "normal"
   // or "incarnon" in the request.
   if (weapon.incarnonForm) {
-    if (body.form !== 'normal' && body.form !== 'incarnon') {
-      throw new InputError(`${weapon.name} has an Incarnon form: send form "normal" or "incarnon"`, 'choose_form');
-    }
-    const picks = (base.incarnon ?? []).filter((choice: string) => choice.toLowerCase() !== 'form');
+    if (body.form !== 'normal' && body.form !== 'incarnon') throw incarnonFormRequired(weapon);
+    const picks = (base.incarnon ?? []).filter((choice) => choice.toLowerCase() !== 'form');
     base.incarnon = body.form === 'incarnon' ? [...picks, 'form'] : picks;
   }
   return {
     weapon: weapon.name,
     objective: objectiveOf(body.objective),
     ...enemyFrom(body),
-    capacity: body.capacity !== undefined ? Number(body.capacity) : 60,
-    maxForma: body.maxForma === null || body.maxForma === undefined ? null : Number(body.maxForma),
+    capacity: numberOr(body.capacity, 60),
+    maxForma: body.maxForma === null ? null : numberOr(body.maxForma, null),
     fixed,
     exclude: asList(body.exclude),
     requireStatus: asList(body.requireStatus),
@@ -106,35 +116,38 @@ function bruteForceRequestFrom(body: any): BruteForceRequest | { error: string; 
     maxEvaluations: clamp(body.maxEvaluations, 1, 50_000_000),
     allCombinations: body.allCombinations === true,
     simulate: body.simulate !== false,
-    kills: body.kills !== undefined ? Number(body.kills) : undefined,
+    kills: numberOr(body.kills, undefined),
     limit: clamp(body.limit, 1, 1000) ?? 5,
     chooseArcane: body.chooseArcane === true,
     base,
   };
 }
 
+/** The mods a riven may not replace, as sent by the Riven tab: entries with a name. */
+const fixedModsFrom = (value: unknown): BuildMod[] =>
+  (isList(value) ? value : []).map(asBody).filter((mod) => typeof mod.name === 'string')
+    .map((mod) => ({ name: mod.name as string, rank: mod.rank as number | undefined }));
+
 /** A riven-picker request from the Riven tab's body (the Build tab's state), or the weapon-not-found reply. */
-function rivenRequestFrom(body: any): RivenPickerRequest | { error: string; suggestions: string[] } {
-  const { item: weapon, suggestions } = findWeapon(snapshot, body.weapon ?? '');
-  if (!weapon) return { error: `weapon not found: ${String(body.weapon ?? '')}`, suggestions };
+function rivenRequestFrom(body: JsonBody): RivenPickerRequest | NotFound {
+  const { item: weapon, suggestions } = findWeapon(snapshot, text(body.weapon));
+  if (!weapon) return { error: `weapon not found: ${text(body.weapon)}`, suggestions };
   const build = buildFromJson(snapshot, body, weapon.name);
   const incarnon = (build.incarnon ?? []).filter((choice) => choice.toLowerCase() !== 'form');
   // The Incarnon form is never chosen for the player.
   if (weapon.incarnonForm) {
-    if (body.form !== 'normal' && body.form !== 'incarnon') {
-      throw new InputError(`${weapon.name} has an Incarnon form: send form "normal" or "incarnon"`, 'choose_form');
-    }
+    if (body.form !== 'normal' && body.form !== 'incarnon') throw incarnonFormRequired(weapon);
     if (body.form === 'incarnon') incarnon.push('form');
   }
   return {
     weapon: weapon.name,
-    mods: (build.mods ?? []).map((mod) => (typeof mod === 'string' ? { name: mod } : mod)).filter((mod) => mod.name && mod.name !== 'Riven'),
-    fixed: Array.isArray(body.fixed) ? body.fixed.filter((mod: any) => typeof mod?.name === 'string').map((mod: any) => ({ name: mod.name, rank: mod.rank })) : [],
+    mods: build.mods.map((mod) => (typeof mod === 'string' ? { name: mod } : mod)).filter((mod) => mod.name && mod.name !== 'Riven'),
+    fixed: fixedModsFrom(body.fixed),
     base: { ...build, incarnon, mods: [] },
     ...pick(enemyFrom(body), ['enemy', 'level', 'steelPath', 'eximus']),
     objective: objectiveOf(body.objective),
     limit: body.limit !== undefined ? Math.max(1, Math.min(1000, Number(body.limit))) : 200,
-    stats: Array.isArray(body.stats) ? body.stats.map(String).slice(0, 3) : undefined,
+    stats: isList(body.stats) ? body.stats.map(String).slice(0, 3) : undefined,
     malus: typeof body.malus === 'string' && body.malus ? body.malus : undefined,
   };
 }
@@ -146,68 +159,74 @@ function clamp(value: unknown, min: number, max: number): number | undefined {
   return Number.isFinite(number) ? Math.max(min, Math.min(max, Math.floor(number))) : undefined;
 }
 
-/** Runs a build and returns everything the UI needs to render a report. */
-function calculate(body: any) {
-  const weaponQuery: string = body.weapon ?? '';
-  const { item: weapon, suggestions } = findWeapon(snapshot, weaponQuery);
-  if (!weapon) return { error: `weapon not found: ${weaponQuery}`, suggestions };
+type Resolved = ReturnType<typeof resolveBuild>;
 
+/** The build against the body's enemy: null without one, the enemy-not-found reply for an unknown one. */
+function targetOf(body: JsonBody, build: Build, resolved: Resolved) {
+  if (!body.enemy) return { target: null, warnings: [] };
+  const { item: enemy, suggestions } = findEnemy(snapshot, body.enemy as string);
+  if (!enemy) return { error: `enemy not found: ${text(body.enemy)}`, suggestions };
+  const { level, eximus, overguard, steelPath, attenuation } = enemyFrom(body);
+  const scaled = scaleEnemy(snapshot, enemy, level, { eximus, overguard, steelPath });
+  const hit = hitEnemy(snapshot, resolved, scaled, {
+    attenuation,
+    targets: numberOr(body.targets, undefined),
+    simulate: body.simulate !== false,
+    input: build,
+    kills: numberOr(body.kills, DEFAULT_KILLS),
+  });
+  return { target: { name: enemy.name, faction: enemy.faction, pools: scaled.pools, ...hit }, warnings: hit.warnings };
+}
+
+/** What each mod actually contributes: resolve without it and measure the drop. */
+function contributionsOf(build: Build, resolved: Resolved) {
+  const mods = build.mods;
+  return mods.map((entry, index) => {
+    const name = typeof entry === 'string' ? entry : entry.name;
+    const without = resolveBuild(snapshot, {
+      ...build,
+      mods: mods.filter((_, position) => position !== index),
+    });
+    const delta = resolved.burstDps - without.burstDps;
+    // A mod whose only effects are conditional is worth 0 until its condition is active;
+    // flagging it avoids it looking like a bug.
+    const conditional = snapshot.mods[name]?.effects.every((effect) => effect.condition) ?? false;
+    return {
+      name,
+      deltaDps: delta,
+      deltaPct: resolved.burstDps > 0 ? delta / resolved.burstDps : 0,
+      conditional,
+    };
+  });
+}
+
+/** The build, resolved, as the input error reply on bad input. */
+function resolveFromBody(body: JsonBody, weapon: WeaponData): { build: Build; resolved: Resolved } | { error: string; code?: string } {
   let build: Build;
   try {
     build = buildFromJson(snapshot, body, weapon.name);
   } catch (error) {
-    return { error: String((error as Error).message) };
+    return { error: messageOf(error) };
   }
-  let resolved: ReturnType<typeof resolveBuild>;
   try {
-    resolved = resolveBuild(snapshot, build);
+    return { build, resolved: resolveBuild(snapshot, build) };
   } catch (error) {
     const code = error instanceof InputError ? error.code : undefined;
-    return { error: String((error as Error).message), ...(code ? { code } : {}) };
+    return { error: messageOf(error), ...(code ? { code } : {}) };
   }
-  const capacity = capacityOf(snapshot, weapon, build.mods, body.capacity !== undefined ? Number(body.capacity) : 60, build.riven);
+}
 
-  let target = null;
-  let hitWarnings: string[] = [];
-  if (body.enemy) {
-    const { item: enemy, suggestions: enemySuggestions } = findEnemy(snapshot, body.enemy);
-    if (!enemy) return { error: `enemy not found: ${String(body.enemy)}`, suggestions: enemySuggestions };
-    const { level, eximus, overguard, steelPath, attenuation } = enemyFrom(body);
-    const scaled = scaleEnemy(snapshot, enemy, level, { eximus, overguard, steelPath });
-    const hit = hitEnemy(snapshot, resolved, scaled, {
-      attenuation,
-      targets: body.targets !== undefined ? Number(body.targets) : undefined,
-      simulate: body.simulate !== false,
-      input: build,
-      kills: body.kills !== undefined ? Number(body.kills) : DEFAULT_KILLS,
-    });
-    hitWarnings = hit.warnings;
-    target = { name: enemy.name, faction: enemy.faction, pools: scaled.pools, ...hit };
-  }
-
-  // What each mod actually contributes: resolve without it and measure the drop.
-  let contributions: { name: string; deltaDps: number; deltaPct: number }[] | null = null;
-  if (body.contributions) {
-    const mods = Array.isArray(build.mods) ? build.mods : [];
-    contributions = mods.map((entry, index) => {
-      const name = typeof entry === 'string' ? entry : entry?.name;
-      const without = resolveBuild(snapshot, {
-        ...build,
-        mods: mods.filter((_, position) => position !== index),
-      });
-      const delta = resolved.burstDps - without.burstDps;
-      // A mod whose only effects are conditional is worth 0 until its condition is active;
-      // flagging it avoids it looking like a bug.
-      const conditional =
-        snapshot.mods[name ?? '']?.effects.every((effect) => effect.condition) ?? false;
-      return {
-        name: name ?? '?',
-        deltaDps: delta,
-        deltaPct: resolved.burstDps > 0 ? delta / resolved.burstDps : 0,
-        conditional,
-      };
-    });
-  }
+/** Runs a build and returns everything the UI needs to render a report. */
+function calculate(body: JsonBody) {
+  const weaponQuery = text(body.weapon);
+  const { item: weapon, suggestions } = findWeapon(snapshot, weaponQuery);
+  if (!weapon) return { error: `weapon not found: ${weaponQuery}`, suggestions };
+  const built = resolveFromBody(body, weapon);
+  if ('error' in built) return built;
+  const { build, resolved } = built;
+  const capacity = capacityOf(snapshot, weapon, build.mods, numberOr(body.capacity, 60), build.riven);
+  const against = targetOf(body, build, resolved);
+  if ('error' in against) return against;
 
   return {
     weapon: {
@@ -251,13 +270,13 @@ function calculate(body: any) {
     fits: capacity.fits,
     elements: resolved.elements,
     procs: statusProcs(resolved),
-    contributions,
-    warnings: [...resolved.warnings, ...hitWarnings],
+    contributions: body.contributions ? contributionsOf(build, resolved) : null,
+    warnings: [...resolved.warnings, ...against.warnings],
     unsupportedMods: resolved.unsupportedMods,
     inactiveConditions: resolved.inactiveConditions,
     conditionalSources: resolved.conditionalSources,
     hitZone: resolved.hitZone,
-    target,
+    target: against.target,
   };
 }
 
@@ -278,13 +297,13 @@ const weaponSummary = (w: WeaponData) => ({
 });
 
 /** Everything of a /api/search body except the weapon; /api/part-search takes the same. */
-function searchOptions(body: any, base: Build): Omit<SearchRequest, 'weapon'> {
+function searchOptions(body: JsonBody, base: Build): Omit<SearchRequest, 'weapon'> {
   const chooseIncarnon = Boolean(body.chooseIncarnon) || body.incarnon === 'auto';
   return {
     objective: objectiveOf(body.objective),
     ...enemyFrom(body),
-    capacity: body.capacity !== undefined ? Number(body.capacity) : 60,
-    maxForma: body.maxForma === null ? null : body.maxForma !== undefined ? Number(body.maxForma) : undefined,
+    capacity: numberOr(body.capacity, 60),
+    maxForma: body.maxForma === null ? null : numberOr(body.maxForma, undefined),
     exclude: asList(body.exclude),
     mustInclude: asList(body.mustInclude ?? body.must),
     limit: clamp(body.limit, 1, 1000) ?? 3,
@@ -292,260 +311,283 @@ function searchOptions(body: any, base: Build): Omit<SearchRequest, 'weapon'> {
     chooseIncarnon,
     chooseArcane: Boolean(body.chooseArcane) || body.arcane === 'auto',
     simulate: body.simulate !== false,
-    kills: body.kills !== undefined ? Number(body.kills) : undefined,
+    kills: numberOr(body.kills, undefined),
     // Choosing perks keeps the player's form switch.
     base: chooseIncarnon ? { ...base, incarnon: (base.incarnon ?? []).filter((choice) => choice.toLowerCase() === 'form') } : base,
   };
 }
 
+interface ApiRequest { method: string; url: URL; body: JsonBody; io: ApiIo }
+type Route = (request: ApiRequest) => ApiReply | null | Promise<ApiReply | null>;
+
+/** A route that only answers POST; other methods fall through to "not an endpoint". */
+const post = (route: Route): Route => (request) => (request.method === 'POST' ? route(request) : null);
+const sortedByName = <T extends { name: string }>(list: T[]): T[] => list.sort((a, b) => a.name.localeCompare(b.name));
+const weaponParam = (url: URL) => {
+  const name = url.searchParams.get('weapon') ?? '';
+  return { name, weapon: findWeapon(snapshot, name).item };
+};
+
+function modsRoute({ url }: ApiRequest): ApiReply {
+  const { name, weapon } = weaponParam(url);
+  if (!weapon) return reply(404, { error: `weapon not found: ${name}` });
+  return reply(200, sortedByName(modsForWeapon(snapshot, weapon)
+    .filter((m) => !m.conclave)
+    .map((m) => ({
+      name: m.name,
+      maxRank: m.maxRank,
+      polarity: m.polarity,
+      description: m.description,
+      levels: m.levels,
+      partial: m.partial,
+      baseDrain: m.baseDrain,
+      isExilus: Boolean(m.isExilus),
+      rarity: m.rarity,
+      set: m.set,
+      classes: m.classes,
+      conclave: m.conclave,
+      image: imageNameOf(m.name),
+      card: m.cardImage,
+    }))));
+}
+
+function arcanesRoute({ url }: ApiRequest): ApiReply {
+  const { weapon } = weaponParam(url);
+  const allowed = weapon ? arcaneSlotsOf(weapon) : ['primary', 'secondary', 'melee', 'bow', 'shotgun'];
+  return reply(200, sortedByName(Object.values(snapshot.arcanes)
+    .filter((arcane) => arcane.slot && allowed.includes(arcane.slot))
+    .map((arcane) => ({ name: arcane.name, slot: arcane.slot, maxRank: arcane.maxRank, description: arcane.description }))));
+}
+
+function searchRoute({ body }: ApiRequest): ApiReply {
+  const query = text(body.weapon);
+  const { item: weapon, suggestions } = findWeapon(snapshot, query);
+  if (!weapon) return reply(404, { error: `weapon not found: ${query}`, suggestions });
+  // The search picks the mods; everything else about the build can still be fixed, either
+  // under `base` or at the top level (the shape /api/calc accepts).
+  let base: Build;
+  try {
+    base = { ...buildFromJson(snapshot, baseSourceOf(body), weapon.name), mods: [] };
+  } catch (error) {
+    return reply(400, { error: messageOf(error) });
+  }
+  return reply(200, search(snapshot, { weapon: weapon.name, ...searchOptions(body, base) }));
+}
+
+function partSearchRoute({ body }: ApiRequest): ApiReply {
+  const kind = body.kind as ModularKind;
+  const lists = snapshot.modular ? (modularParts(snapshot.modular)[kind] as string[][] | undefined) : undefined;
+  if (!lists) return reply(400, { error: `kind must be one of zaw, kitgun-primary, kitgun-secondary, amp` });
+  const parts = isList(body.parts) ? body.parts.slice(0, 3).map((list) => (isList(list) ? list.map(String) : null)) : undefined;
+  // Any combination of the kind stands in for buildFromJson's weapon checks (arcane slots...).
+  const base = { ...buildFromJson(snapshot, baseSourceOf(body), lists.map((list) => list[0]).join(' / ')), mods: [] };
+  const top = body.top !== undefined ? Math.max(1, Math.min(20, Number(body.top) || 5)) : undefined;
+  return reply(200, partSearch(snapshot, { ...searchOptions(body, base), kind, parts, top }));
+}
+
+/** Runs `route` on the body's brute-force request, or answers weapon-not-found. */
+const withBruteForce = (route: (request: BruteForceRequest, api: ApiRequest) => ApiReply | Promise<ApiReply>): Route => post((api) => {
+  const request = bruteForceRequestFrom(api.body);
+  return 'error' in request ? reply(404, request) : route(request, api);
+});
+
+const isCombinationList = (value: unknown): value is string[][] =>
+  isList(value) && value.length <= 100_000
+  && value.every((combo) => isList(combo) && combo.every((name) => typeof name === 'string'));
+
+/** The browser's GPU run summary in a finish request. */
+const gpuRunOf = (body: JsonBody) => {
+  const gpu = asBody(body.gpu);
+  return { gpu, elapsedMs: Number(gpu.elapsedMs) || 0, adapter: typeof gpu.adapter === 'string' ? gpu.adapter.slice(0, 80) : undefined };
+};
+
+async function gpuFinishRoute(api: ApiRequest): Promise<ApiReply> {
+  const { body } = api;
+  if (!isCombinationList(body.combinations)) {
+    return reply(400, { error: 'combinations: a list of up to 100,000 lists of mod names', code: 'invalid_argument' });
+  }
+  const request = bruteForceRequestFrom(body);
+  if ('error' in request) return reply(404, request);
+  const { gpu, elapsedMs, adapter } = gpuRunOf(body);
+  return reply(200, await bruteForceFromCombinations(snapshot, request, body.combinations, {
+    combinations: Number(gpu.combinations) || 0,
+    elapsedMs,
+    adapter,
+    drift: numberOr(gpu.drift, undefined),
+  }));
+}
+
+/** The rivens the GPU found best, as { stats, malus }. */
+const rivensFrom = (list: unknown[]) => list.map(asBody).map((riven) => ({
+  stats: isList(riven.stats) ? riven.stats.map(String) : [],
+  malus: text(riven.malus),
+}));
+
+/** Riven tab: which build mod each possible riven should replace. The GPU variant fetches a model,
+ * scores every riven in the browser, and sends the best back for the exact pass. */
+async function rivenPickerRoute({ url, body }: ApiRequest): Promise<ApiReply> {
+  const request = rivenRequestFrom(body);
+  if ('error' in request) return reply(404, request);
+  if (url.pathname === '/api/riven-picker/gpu-model') {
+    warmExactPool();
+    // The browser rebuilds a riven from its four indices and the vector names ("+viral", "-zoom").
+    const { rivenSpecs: _specs, ...model } = rivenGpuModel(snapshot, request);
+    return reply(200, model);
+  }
+  if (url.pathname === '/api/riven-picker/gpu-finish') {
+    if (!isList(body.rivens) || body.rivens.length > 20_000) {
+      return reply(400, { error: 'rivens: a list of up to 20,000 { stats, malus }', code: 'invalid_argument' });
+    }
+    const { gpu, elapsedMs, adapter } = gpuRunOf(body);
+    return reply(200, await rivenPicker(snapshot, {
+      ...request,
+      rivens: rivensFrom(body.rivens),
+      gpu: {
+        rivens: Number(gpu.rivens) || 0,
+        elapsedMs,
+        adapter,
+        replacedCounts: Object.fromEntries(Object.entries(asBody(gpu.replacedCounts)).map(([name, count]) => [name, Number(count) || 0])),
+      },
+    }));
+  }
+  if (url.pathname !== '/api/riven-picker') return reply(404, { error: 'not found' });
+  return reply(200, await rivenPicker(snapshot, request));
+}
+
+/** Brute force progress for `stream: true`: at most every 200 ms, and the final count once. */
+function progressReporter(io: ApiIo) {
+  let lastSent = 0;
+  return (done: number, total: number): void => {
+    const now = Date.now();
+    const finished = done >= total;
+    if (finished ? lastSent === Infinity : now - lastSent < 200) return;
+    lastSent = finished ? Infinity : now;
+    io.progress?.({ progress: done, total });
+  };
+}
+
+/** `stream: true`: {"progress","total"} lines through io.progress while the leaves are walked,
+ * then {"result"} or {"error"} as the last line. */
+async function bruteForceRoute(request: BruteForceRequest, { body, io }: ApiRequest): Promise<ApiReply> {
+  const stream = body.stream === true;
+  try {
+    const result = await bruteForce(snapshot, {
+      ...request,
+      // The Find tab's stop button drops the request: stop the worker threads with it.
+      signal: io.signal,
+      onProgress: stream ? progressReporter(io) : undefined,
+    });
+    return stream ? { status: 200, body: { result }, stream } : reply(200, result);
+  } catch (error) {
+    if (io.signal?.aborted) return GONE;
+    if (!stream) throw error;
+    return { status: 200, body: { error: messageOf(error), ...(error instanceof InputError ? { code: error.code } : {}) }, stream };
+  }
+}
+
+/** Everything the ability tab and the strip picker need in one list. */
+const abilitiesRoute = (): ApiReply => reply(200, Object.values(snapshot.damageAbilities ?? {})
+  .map((ability) => ({
+    ability: ability.ability,
+    frame: ability.frame,
+    damageType: ability.damageType,
+    baseDamage: ability.baseDamage,
+    perSecond: Boolean(ability.perSecond),
+    durationSeconds: ability.durationSeconds ?? null,
+    radius: ability.radius,
+    armorStrip: ability.armorStrip ?? null,
+  }))
+  .sort((a, b) => a.frame.localeCompare(b.frame) || a.ability.localeCompare(b.ability)));
+
+function abilityRoute({ url }: ApiRequest): ApiReply {
+  const param = (key: string) => url.searchParams.get(key);
+  const numberParam = (key: string) => (param(key) ? Number(param(key)) : undefined);
+  const flag = (key: string) => ['1', 'true'].includes(param(key) ?? '');
+  const name = param('name') ?? '';
+  if (!name) return reply(400, { error: 'name is required, e.g. /api/ability?name=Miasma' });
+  try {
+    return reply(200, abilityCast(snapshot, name, {
+      strength: numberParam('strength'),
+      enemy: param('enemy') ?? undefined,
+      level: numberParam('level'),
+      eximus: flag('eximus'),
+      overguard: numberParam('overguard'),
+      steelPath: flag('steelPath'),
+      viralStacks: numberParam('viral'),
+      targets: numberParam('targets'),
+      mode: param('mode') ?? undefined,
+      distance: numberParam('distance'),
+    }));
+  } catch (error) {
+    return reply(404, { error: messageOf(error) });
+  }
+}
+
+function calcRoute({ body }: ApiRequest): ApiReply {
+  const result = calculate(body);
+  if (!('error' in result)) return reply(200, result);
+  return reply('code' in result && result.code ? 400 : 404, result);
+}
+
+const ROUTES: Record<string, Route> = {
+  '/api/weapons': () => reply(200, sortedByName(Object.values(snapshot.weapons).map(weaponSummary))),
+  // One weapon, modular ones included (they are not in /api/weapons: ~3,300 combinations).
+  '/api/weapon': ({ url }) => {
+    const query = url.searchParams.get('name') ?? '';
+    const { item, suggestions } = findWeapon(snapshot, query);
+    return item ? reply(200, weaponSummary(item)) : reply(404, { error: `weapon not found: ${query}`, suggestions });
+  },
+  '/api/enemies': () => reply(200, sortedByName(Object.values(snapshot.enemies)
+    .map((e) => ({ name: e.name, faction: e.faction, health: e.health, shield: e.shield, armor: e.armor })))),
+  '/api/mods': modsRoute,
+  '/api/incarnons': ({ url }) => {
+    const { name, weapon } = weaponParam(url);
+    return weapon ? reply(200, snapshot.incarnons[weapon.name] ?? []) : reply(404, { error: `weapon not found: ${name}` });
+  },
+  '/api/warframes': () => reply(200, sortedByName(Object.values(snapshot.warframes).map((frame) => ({ name: frame.name })))),
+  '/api/buffs': () => reply(200, availableBuffs(snapshot)),
+  '/api/arcanes': arcanesRoute,
+  '/api/search': post(searchRoute),
+  '/api/modular': () => reply(200, snapshot.modular ? modularParts(snapshot.modular) : {}),
+  '/api/part-search': post(partSearchRoute),
+  '/api/shards': () => reply(200, SHARD_BONUSES),
+  // The frame-mods field only counts Ability Strength, so only those mods are worth suggesting.
+  '/api/frame-mods': () => reply(200, Object.values(snapshot.mods)
+    .filter((mod) => mod.effects.some((effect) => effect.target === 'abilityStrength'))
+    .map((mod) => mod.name).sort((a, b) => (a < b ? -1 : Number(a > b)))),
+  '/api/riven-stats': () => reply(200, RIVEN_ATTRIBUTES.map(({ id, label }) => ({ id, label }))),
+  '/api/snipers': () => reply(200, Object.fromEntries(Object.entries(snapshot.snipers ?? {}).map(([name, data]) => [name, {
+    minimumCombo: data.minimumCombo,
+    zooms: data.zooms.map((zoom) => ({ zoom: zoom.zoom, text: zoom.text })),
+  }]))),
+  // Arcanes chosen with the mods: the sets the Find tab runs one brute force each for (CPU or GPU).
+  '/api/bruteforce/arcane-sets': withBruteForce((request) => reply(200, { sets: arcaneSetsFor(snapshot, request) })),
+  // GPU brute force: the model for the browser's pre-filter, then the exact pass on its shortlist.
+  '/api/bruteforce/gpu-model': withBruteForce((request, { body }) => {
+    // The exact pass follows in a few seconds: load its threads while the GPU works.
+    warmExactPool();
+    return reply(200, gpuModel(snapshot, request, body.keep !== undefined ? Math.max(1, Math.min(100_000, Number(body.keep))) : undefined));
+  }),
+  '/api/bruteforce/gpu-finish': post(gpuFinishRoute),
+  '/api/bruteforce': withBruteForce(bruteForceRoute),
+  '/api/abilities': abilitiesRoute,
+  '/api/ability': abilityRoute,
+  '/api/calc': post(calcRoute),
+};
+
+/** The route for a path: an exact match, or the riven picker for anything under /api/riven-picker. */
+function routeFor(pathname: string): Route | null {
+  if (pathname.startsWith('/api/riven-picker')) return post(rivenPickerRoute);
+  return Object.hasOwn(ROUTES, pathname) ? ROUTES[pathname] : null;
+}
+
 /** Answers one API request; null when `url` is not an API endpoint (or not for this method). */
-export async function handleApi(method: string, url: URL, body: any, io: ApiIo = {}): Promise<ApiReply | null> {
+export async function handleApi(method: string, url: URL, body: unknown, io: ApiIo = {}): Promise<ApiReply | null> {
   try {
     const drops = handleDropsApi(url);
     if (drops) return drops;
-    if (url.pathname === '/api/weapons') {
-      const list = Object.values(snapshot.weapons).map(weaponSummary).sort((a, b) => a.name.localeCompare(b.name));
-      return reply(200, list);
-    }
-    // One weapon, modular ones included (they are not in /api/weapons: ~3,300 combinations).
-    if (url.pathname === '/api/weapon') {
-      const query = url.searchParams.get('name') ?? '';
-      const { item, suggestions } = findWeapon(snapshot, query);
-      return item ? reply(200, weaponSummary(item)) : reply(404, { error: `weapon not found: ${query}`, suggestions });
-    }
-    if (url.pathname === '/api/enemies') {
-      const list = Object.values(snapshot.enemies)
-        .map((e) => ({ name: e.name, faction: e.faction, health: e.health, shield: e.shield, armor: e.armor }))
-        .sort((a, b) => a.name.localeCompare(b.name));
-      return reply(200, list);
-    }
-    if (url.pathname === '/api/mods') {
-      const weaponName = url.searchParams.get('weapon') ?? '';
-      const { item } = findWeapon(snapshot, weaponName);
-      if (!item) return reply(404, { error: `weapon not found: ${weaponName}` });
-      const list = modsForWeapon(snapshot, item)
-        .filter((m) => !m.conclave)
-        .map((m) => ({
-          name: m.name,
-          maxRank: m.maxRank,
-          polarity: m.polarity,
-          description: m.description,
-          levels: m.levels,
-          partial: m.partial,
-          baseDrain: m.baseDrain,
-          isExilus: Boolean(m.isExilus),
-          rarity: m.rarity,
-          set: m.set,
-          classes: m.classes,
-          conclave: m.conclave,
-          image: imageNameOf(m.name),
-          card: m.cardImage,
-        }))
-        .sort((a, b) => a.name.localeCompare(b.name));
-      return reply(200, list);
-    }
-    if (url.pathname === '/api/incarnons') {
-      const weaponName = url.searchParams.get('weapon') ?? '';
-      const { item } = findWeapon(snapshot, weaponName);
-      if (!item) return reply(404, { error: `weapon not found: ${weaponName}` });
-      return reply(200, snapshot.incarnons[item.name] ?? []);
-    }
-    if (url.pathname === '/api/warframes') {
-      const list = Object.values(snapshot.warframes)
-        .map((frame) => ({ name: frame.name }))
-        .sort((a, b) => a.name.localeCompare(b.name));
-      return reply(200, list);
-    }
-    if (url.pathname === '/api/buffs') {
-      return reply(200, availableBuffs(snapshot));
-    }
-    if (url.pathname === '/api/arcanes') {
-      const weaponName = url.searchParams.get('weapon') ?? '';
-      const { item } = findWeapon(snapshot, weaponName);
-      const allowed = item ? arcaneSlotsOf(item) : ['primary', 'secondary', 'melee', 'bow', 'shotgun'];
-      const list = Object.values(snapshot.arcanes)
-        .filter((arcane) => arcane.slot && allowed.includes(arcane.slot))
-        .map((arcane) => ({ name: arcane.name, slot: arcane.slot, maxRank: arcane.maxRank, description: arcane.description }))
-        .sort((a, b) => a.name.localeCompare(b.name));
-      return reply(200, list);
-    }
-    if (url.pathname === '/api/search' && method === 'POST') {
-      const query: string = body.weapon ?? '';
-      const { item: weapon, suggestions } = findWeapon(snapshot, query);
-      if (!weapon) return reply(404, { error: `weapon not found: ${query}`, suggestions });
-      // The search picks the mods; everything else about the build can still be fixed, either
-      // under `base` or at the top level (the shape /api/calc accepts).
-      const baseSource = body.base && typeof body.base === 'object' ? body.base : body;
-      let base: Build;
-      try {
-        base = { ...buildFromJson(snapshot, baseSource, weapon.name), mods: [] };
-      } catch (error) {
-        return reply(400, { error: String((error as Error).message) });
-      }
-      const result = search(snapshot, { weapon: weapon.name, ...searchOptions(body, base) });
-      return reply(200, result);
-    }
-    if (url.pathname === '/api/modular') {
-      return reply(200, snapshot.modular ? modularParts(snapshot.modular) : {});
-    }
-    if (url.pathname === '/api/part-search' && method === 'POST') {
-      const lists = snapshot.modular ? modularParts(snapshot.modular)[body.kind as ModularKind] : undefined;
-      if (!lists) return reply(400, { error: `kind must be one of zaw, kitgun-primary, kitgun-secondary, amp` });
-      const parts = Array.isArray(body.parts) ? body.parts.slice(0, 3).map((list: unknown) => (Array.isArray(list) ? list.map(String) : null)) : undefined;
-      const baseSource = body.base && typeof body.base === 'object' ? body.base : body;
-      // Any combination of the kind stands in for buildFromJson's weapon checks (arcane slots...).
-      const base = { ...buildFromJson(snapshot, baseSource, lists.map((list) => list[0]).join(' / ')), mods: [] };
-      const top = body.top !== undefined ? Math.max(1, Math.min(20, Number(body.top) || 5)) : undefined;
-      return reply(200, partSearch(snapshot, { ...searchOptions(body, base), kind: body.kind, parts, top }));
-    }
-    if (url.pathname === '/api/shards') return reply(200, SHARD_BONUSES);
-    if (url.pathname === '/api/frame-mods') {
-      // The frame-mods field only counts Ability Strength, so only those mods are worth suggesting.
-      return reply(200, Object.values(snapshot.mods)
-        .filter((mod) => mod.effects.some((effect) => effect.target === 'abilityStrength'))
-        .map((mod) => mod.name).sort());
-    }
-    if (url.pathname === '/api/riven-stats') return reply(200, RIVEN_ATTRIBUTES.map(({ id, label }) => ({ id, label })));
-    if (url.pathname === '/api/snipers') {
-      return reply(200, Object.fromEntries(Object.entries(snapshot.snipers ?? {}).map(([name, data]) => [name, {
-        minimumCombo: data.minimumCombo,
-        zooms: data.zooms.map((zoom) => ({ zoom: zoom.zoom, text: zoom.text })),
-      }])));
-    }
-    // Arcanes chosen with the mods: the sets the Find tab runs one brute force each for (CPU or GPU).
-    if (url.pathname === '/api/bruteforce/arcane-sets' && method === 'POST') {
-      const request = bruteForceRequestFrom(body);
-      if ('error' in request) return reply(404, request);
-      return reply(200, { sets: arcaneSetsFor(snapshot, request) });
-    }
-    // GPU brute force: the model for the browser's pre-filter, then the exact pass on its shortlist.
-    if (url.pathname === '/api/bruteforce/gpu-model' && method === 'POST') {
-      const request = bruteForceRequestFrom(body);
-      if ('error' in request) return reply(404, request);
-      // The exact pass follows in a few seconds: load its threads while the GPU works.
-      warmExactPool();
-      return reply(200, gpuModel(snapshot, request, body.keep !== undefined ? Math.max(1, Math.min(100_000, Number(body.keep))) : undefined));
-    }
-    if (url.pathname === '/api/bruteforce/gpu-finish' && method === 'POST') {
-      if (!Array.isArray(body.combinations) || body.combinations.length > 100_000
-        || !body.combinations.every((combo: unknown) => Array.isArray(combo) && combo.every((name) => typeof name === 'string'))) {
-        return reply(400, { error: 'combinations: a list of up to 100,000 lists of mod names', code: 'invalid_argument' });
-      }
-      const request = bruteForceRequestFrom(body);
-      if ('error' in request) return reply(404, request);
-      const gpu = body.gpu ?? {};
-      return reply(200, await bruteForceFromCombinations(snapshot, request, body.combinations, {
-        combinations: Number(gpu.combinations) || 0,
-        elapsedMs: Number(gpu.elapsedMs) || 0,
-        adapter: typeof gpu.adapter === 'string' ? gpu.adapter.slice(0, 80) : undefined,
-        drift: gpu.drift !== undefined ? Number(gpu.drift) : undefined,
-      }));
-    }
-    // Riven tab: which build mod each possible riven should replace. The GPU variant fetches a model,
-    // scores every riven in the browser, and sends the best back for the exact pass.
-    if (url.pathname.startsWith('/api/riven-picker') && method === 'POST') {
-      const request = rivenRequestFrom(body);
-      if ('error' in request) return reply(404, request);
-      if (url.pathname === '/api/riven-picker/gpu-model') {
-        warmExactPool();
-        // The browser rebuilds a riven from its four indices and the vector names ("+viral", "-zoom").
-        const { rivenSpecs: _specs, ...model } = rivenGpuModel(snapshot, request);
-        return reply(200, model);
-      }
-      if (url.pathname === '/api/riven-picker/gpu-finish') {
-        if (!Array.isArray(body.rivens) || body.rivens.length > 20_000) {
-          return reply(400, { error: 'rivens: a list of up to 20,000 { stats, malus }', code: 'invalid_argument' });
-        }
-        const gpu = body.gpu ?? {};
-        return reply(200, await rivenPicker(snapshot, {
-          ...request,
-          rivens: body.rivens.map((riven: any) => ({ stats: Array.isArray(riven?.stats) ? riven.stats.map(String) : [], malus: String(riven?.malus ?? '') })),
-          gpu: {
-            rivens: Number(gpu.rivens) || 0,
-            elapsedMs: Number(gpu.elapsedMs) || 0,
-            adapter: typeof gpu.adapter === 'string' ? gpu.adapter.slice(0, 80) : undefined,
-            replacedCounts: Object.fromEntries(Object.entries(gpu.replacedCounts ?? {}).map(([name, count]) => [name, Number(count) || 0])),
-          },
-        }));
-      }
-      if (url.pathname !== '/api/riven-picker') return reply(404, { error: 'not found' });
-      return reply(200, await rivenPicker(snapshot, request));
-    }
-    if (url.pathname === '/api/bruteforce' && method === 'POST') {
-      const request = bruteForceRequestFrom(body);
-      if ('error' in request) return reply(404, request);
-      // `stream: true`: {"progress","total"} lines through io.progress while the leaves are walked
-      // (at most every 200 ms), then {"result"} or {"error"} as the last line.
-      const stream = body.stream === true;
-      let lastSent = 0;
-      try {
-        const result = await bruteForce(snapshot, {
-          ...request,
-          // The Find tab's stop button drops the request: stop the worker threads with it.
-          signal: io.signal,
-          onProgress: stream
-            ? (done, total) => {
-                const now = Date.now();
-                const finished = done >= total;
-                if (finished ? lastSent === Infinity : now - lastSent < 200) return;
-                lastSent = finished ? Infinity : now;
-                io.progress?.({ progress: done, total });
-              }
-            : undefined,
-        });
-        return stream ? { status: 200, body: { result }, stream } : reply(200, result);
-      } catch (error) {
-        if (io.signal?.aborted) return GONE;
-        if (!stream) throw error;
-        return { status: 200, body: { error: String((error as Error).message), ...(error instanceof InputError ? { code: error.code } : {}) }, stream };
-      }
-    }
-    if (url.pathname === '/api/abilities') {
-      // Everything the ability tab and the strip picker need in one list.
-      const list = Object.values(snapshot.damageAbilities ?? {})
-        .map((ability) => ({
-          ability: ability.ability,
-          frame: ability.frame,
-          damageType: ability.damageType,
-          baseDamage: ability.baseDamage,
-          perSecond: Boolean(ability.perSecond),
-          durationSeconds: ability.durationSeconds ?? null,
-          radius: ability.radius,
-          armorStrip: ability.armorStrip ?? null,
-        }))
-        .sort((a, b) => a.frame.localeCompare(b.frame) || a.ability.localeCompare(b.ability));
-      return reply(200, list);
-    }
-    if (url.pathname === '/api/ability') {
-      const name = url.searchParams.get('name') ?? '';
-      if (!name) return reply(400, { error: 'name is required, e.g. /api/ability?name=Miasma' });
-      const strength = url.searchParams.get('strength');
-      const level = url.searchParams.get('level');
-      try {
-        const overguard = url.searchParams.get('overguard');
-        const eximus = url.searchParams.get('eximus');
-        const result = abilityCast(snapshot, name, {
-          strength: strength ? Number(strength) : undefined,
-          enemy: url.searchParams.get('enemy') ?? undefined,
-          level: level ? Number(level) : undefined,
-          eximus: eximus === '1' || eximus === 'true',
-          overguard: overguard ? Number(overguard) : undefined,
-          steelPath: ['1', 'true'].includes(url.searchParams.get('steelPath') ?? ''),
-          viralStacks: url.searchParams.get('viral') ? Number(url.searchParams.get('viral')) : undefined,
-          targets: url.searchParams.get('targets') ? Number(url.searchParams.get('targets')) : undefined,
-          mode: url.searchParams.get('mode') ?? undefined,
-          distance: url.searchParams.get('distance') ? Number(url.searchParams.get('distance')) : undefined,
-        });
-        return reply(200, result);
-      } catch (error) {
-        return reply(404, { error: String((error as Error).message) });
-      }
-    }
-    if (url.pathname === '/api/calc' && method === 'POST') {
-      const result = calculate(body);
-      return reply(result.error ? ('code' in result && result.code ? 400 : 404) : 200, result);
-    }
-    return null;
+    const route = routeFor(url.pathname);
+    return route ? await route({ method, url, body: asBody(body), io }) : null;
   } catch (error) {
     // Bad input from any route (a level of "abc") is the caller's mistake, not a server fault.
     if (error instanceof InputError) return reply(400, { error: error.message, code: error.code });
