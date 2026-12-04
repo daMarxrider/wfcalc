@@ -10,11 +10,11 @@
  * do is stated in `notes` rather than hidden: the stance slot and Exilus slot are not searched,
  * and a mod marked `partial` makes the result a lower bound.
  */
-import type { Build, BuildMod } from './build.ts';
+import type { Build, ResolvedBuild } from './build.ts';
 import { arcaneGroupOf, arcaneSlotsOf, COMPRESSION_NOT_AIMING, needsAiming, resolveBuild } from './build.ts';
 import { arcaneEffectsAt, RESIDUAL_ARCANE_ELEMENT } from './arcanes.ts';
-import { DEFAULT_KILLS, GROUP_SIZE, hitEnemy } from './damage.ts';
-import { scaleEnemy } from './enemy.ts';
+import { DEFAULT_KILLS, GROUP_SIZE, hitEnemy, type EnemyHit, type HitOptions } from './damage.ts';
+import { scaleEnemy, type ScaledEnemy } from './enemy.ts';
 import { automaticAttenuation, resolveAttenuation, type AttenuationProfile, type ResolvedAttenuation } from './attenuation.ts';
 import type { ModData, Snapshot, WeaponData } from '../types.ts';
 import { LOWER_IS_BETTER } from '../types.ts';
@@ -22,6 +22,7 @@ import { byExactName, modsForWeapon } from '../data.ts';
 import { rivenAsMod } from './riven.ts';
 import { InputError } from '../errors.ts';
 import { lookup } from '../lookup.ts';
+import { byCodeUnit } from '../sort.ts';
 
 /** Effect axes that can change damage, and so are worth searching over. */
 export const DAMAGE_TARGETS = new Set([
@@ -43,8 +44,12 @@ export const isDrawback = (effect: { value: number; target: unknown }): boolean 
 export function drawbackTwins(mods: ModData[]): Map<string, string> {
   const useful = (mod: ModData): string => JSON.stringify(mod.effects
     .filter((effect) => !isDrawback(effect))
-    .map(({ raw: _raw, ...rest }) => JSON.stringify({ ...rest, value: Math.round(rest.value * 1e6) / 1e6 }, Object.keys(rest).sort()))
-    .sort());
+    .map((effect) => {
+      const rest: Omit<typeof effect, 'raw'> & { raw?: string } = { ...effect };
+      delete rest.raw;
+      return JSON.stringify({ ...rest, value: Math.round(rest.value * 1e6) / 1e6 }, Object.keys(rest).sort(byCodeUnit));
+    })
+    .sort(byCodeUnit));
   const clean = new Map<string, string>();
   for (const mod of mods) {
     if (mod.effects.length && !mod.effects.some(isDrawback) && !clean.has(useful(mod))) clean.set(useful(mod), mod.name);
@@ -182,11 +187,6 @@ export function searchableMods(snapshot: Snapshot, weapon: WeaponData, excluded 
   });
 }
 
-/** One slot's polarity in the game's own terms. */
-function slotPolarity(weapon: WeaponData, index: number): string | null {
-  return weapon.polarities[index] ?? null;
-}
-
 /**
  * Minimum Forma needed for a set of mods to fit, and the drain once spent.
  *
@@ -287,198 +287,310 @@ function bestElementOrder(
   return best;
 }
 
-function searchOnce(snapshot: Snapshot, request: SearchRequest): SearchResult {
-  const started = performance.now();
+type Objective = NonNullable<SearchRequest['objective']>;
+
+/** A scored build, cached by its mods and Incarnon selection. */
+interface Scored { score: number; build: Build; resolved: ResolvedBuild; hit: EnemyHit }
+
+type Fit = ReturnType<typeof fitMods> & { ok: boolean };
+
+/** A running best during the local search. */
+interface Best { score: number; names: string[] }
+
+/** The request checked against the snapshot, with every default filled in. */
+interface SearchSetup {
+  weapon: WeaponData;
+  objective: Objective;
+  level: number;
+  capacity: number;
+  maxForma: number | null;
+  limit: number;
+  budget: number;
+  mustInclude: string[];
+  /** A melee search assumes a 12x combo when the request left it open. */
+  assumedCombo: boolean;
+  base: Partial<Build>;
+  /** A riven takes one of the eight slots and its card drain, as in brute force. */
+  rivenMod: ModData | null;
+  slots: number;
+  /** Mods the search may use, plus the ones the player fixed. */
+  pool: Map<string, ModData>;
+  enemy: Snapshot['enemies'][string];
+  /** The target does not change during the search, so it is scaled once. */
+  scaled: ScaledEnemy;
+  attenuation: ResolvedAttenuation | null;
+}
+
+/** The request's numbers with their defaults. */
+function searchDefaults(request: SearchRequest): Pick<SearchSetup, 'objective' | 'level' | 'capacity' | 'maxForma' | 'limit' | 'budget' | 'mustInclude'> {
+  return {
+    objective: request.objective ?? 'ttk',
+    level: request.level ?? 150,
+    capacity: request.capacity ?? 60,
+    maxForma: request.maxForma ?? null,
+    limit: request.limit ?? 3,
+    budget: request.budget ?? 12000,
+    mustInclude: (request.mustInclude ?? []).filter(Boolean),
+  };
+}
+
+/**
+ * Blood Rush and Weeping Wounds scale with the melee combo multiplier and are worth nothing at
+ * 1x, so a melee search assumes the 12x a player actually fights at unless told otherwise. An
+ * explicit --combo-hits 0 means "no combo", and is respected.
+ */
+function searchBase(weapon: WeaponData, request: SearchRequest): { assumedCombo: boolean; base: Partial<Build> } {
+  const assumedCombo = weapon.category === 'melee' && request.base?.comboHits === undefined;
+  const base = request.base ?? {};
+  return { assumedCombo, base: assumedCombo ? { ...base, comboHits: 220 } : base };
+}
+
+function searchTarget(snapshot: Snapshot, request: SearchRequest, level: number): Pick<SearchSetup, 'enemy' | 'scaled' | 'attenuation'> {
+  const enemyName = request.enemy ?? 'Bombard';
+  const enemy = lookup(snapshot.enemies, enemyName);
+  if (!enemy) throw new Error(`enemy not found: ${enemyName}`);
+  const scaled = scaleEnemy(snapshot, enemy, level, { eximus: request.eximus, overguard: request.overguard, steelPath: request.steelPath });
+  const profile = request.attenuation === undefined ? automaticAttenuation(enemy) : request.attenuation;
+  return { enemy, scaled, attenuation: resolveAttenuation(profile, scaled.health) };
+}
+
+function searchSetup(snapshot: Snapshot, request: SearchRequest): SearchSetup {
   const weapon = lookup(snapshot.weapons, request.weapon);
   if (!weapon) throw new Error(`weapon not found: ${request.weapon}`);
-
-  const objective = request.objective ?? 'ttk';
-  const level = request.level ?? 150;
-  const capacity = request.capacity ?? 60;
-  const maxForma = request.maxForma ?? null;
-  const limit = request.limit ?? 3;
-  const budget = request.budget ?? 12000;
-
+  const defaults = searchDefaults(request);
+  const { mustInclude } = defaults;
   const excluded = new Set((request.exclude ?? []).map((n) => n.toLowerCase()));
-  const mustInclude = (request.mustInclude ?? []).filter(Boolean);
-  // Blood Rush and Weeping Wounds scale with the melee combo multiplier and are worth nothing
-  // at 1x, so a melee search assumes the 12x a player actually fights at unless told otherwise.
-  // An explicit --combo-hits 0 means "no combo", and is respected.
-  const assumedCombo = weapon.category === 'melee' && request.base?.comboHits === undefined;
-  const base = assumedCombo ? { ...(request.base ?? {}), comboHits: 220 } : (request.base ?? {});
-
+  const { assumedCombo, base } = searchBase(weapon, request);
   const fitsWeapon = searchableMods(snapshot, weapon, excluded);
-  // A riven takes one of the eight slots and its card drain, as in brute force.
   const rivenMod = base.riven ? rivenAsMod(base.riven) : null;
-  const slots = SEARCH_SLOTS - (rivenMod ? 1 : 0);
-  if (mustInclude.length > slots) throw new InputError(`too many fixed mods: ${String(mustInclude.length)} (+${String(rivenMod ? 1 : 0)} riven) for ${String(SEARCH_SLOTS)} slots`, 'too_many_mods');
-
+  const rivenSlots = rivenMod ? 1 : 0;
+  const slots = SEARCH_SLOTS - rivenSlots;
+  if (mustInclude.length > slots) throw new InputError(`too many fixed mods: ${String(mustInclude.length)} (+${String(rivenSlots)} riven) for ${String(SEARCH_SLOTS)} slots`, 'too_many_mods');
   const pool = new Map(fitsWeapon.map((mod) => [mod.name, mod]));
   for (const name of mustInclude) {
     const mod = lookup(snapshot.mods, name);
     if (mod) pool.set(name, mod);
   }
+  return { weapon, ...defaults, assumedCombo, base, rivenMod, slots, pool, ...searchTarget(snapshot, request, defaults.level) };
+}
 
-  // The target does not change during the search, so it is scaled once.
-  const enemyName = request.enemy ?? 'Bombard';
-  const enemy = lookup(snapshot.enemies, enemyName);
-  if (!enemy) throw new Error(`enemy not found: ${enemyName}`);
-  const scaled = scaleEnemy(snapshot, enemy, level, { eximus: request.eximus, overguard: request.overguard, steelPath: request.steelPath });
-  const attenuation = resolveAttenuation(
-    request.attenuation !== undefined ? request.attenuation : automaticAttenuation(enemy),
-    scaled.health,
-  );
+/** The objective's score for one hit, higher is better. */
+function hitScore(objective: Objective, hit: EnemyHit): number {
+  if (objective === 'group') return hit.groupTimeToKill ? 1 / hit.groupTimeToKill : -1;
+  if (objective === 'kpm') return hit.killsPerMinute || -1;
+  if (objective === 'ttk') {
+    if (hit.timeToKill === null) return -1;
+    return (1 / Math.max(hit.timeToKill, 1e-6)) * (1 + 1e-4 * Math.min(1, Math.log10(1 + hit.damagePerShotHealth) / 10));
+  }
+  // totalDps is the damage against this target including status procs. sustainedDps alone
+  // ignores them, which made the dps objective blind to Weeping Wounds and to every slash or
+  // heat build: identical score for 33.6k and 17.9k real damage.
+  return hit.totalDps;
+}
 
-  let evaluated = 0;
-  const scoreCache = new Map<string, { score: number; build: Build; resolved: ReturnType<typeof resolveBuild>; hit: ReturnType<typeof hitEnemy> }>();
+/** The Incarnon perks the parser could turn into numbers (only those change a score), per tier. */
+function incarnonTiersOf(snapshot: Snapshot, weaponName: string): { tier: string; options: { index: number; selection: string }[] }[] {
+  const all = lookup(snapshot.incarnons, weaponName) ?? [];
+  const tiers: { tier: string; options: { index: number; selection: string }[] }[] = [];
+  for (const option of all.filter((entry) => entry.effects.length)) {
+    const tierIndex = all.filter((entry) => entry.tier === option.tier).indexOf(option);
+    const entry = { index: tierIndex, selection: `${option.tier}:${String(tierIndex)}` };
+    const existing = tiers.find((tier) => tier.tier === option.tier);
+    if (existing) existing.options.push(entry);
+    else tiers.push({ tier: option.tier, options: [entry] });
+  }
+  return tiers;
+}
 
-  // Incarnon evolutions are part of the build: the same mods score differently depending on
-  // which perks are installed, so the selection is part of the cache key.
-  let incarnonSelection: string[] = base.incarnon ?? [];
-  const keyOf = (names: string[]): string =>
-    `${incarnonSelection.join('+')}#${names.join('|')}`;
+/** Every combination of one perk per tier, each led by the form switch the player set. */
+function incarnonCombinations(tiers: { options: { selection: string }[] }[], form: string[]): string[][] {
+  let combinations: string[][] = [[]];
+  for (const tier of tiers) {
+    combinations = combinations.flatMap((prefix) => tier.options.map((option) => [...prefix, option.selection]));
+  }
+  return combinations.map((combination) => [...form, ...combination]);
+}
 
-  const evaluateOrder = (names: string[], quick = false): number => {
+/** Builds by the objective, best first. */
+function compareBuilds(objective: Objective): (a: SearchBuild, b: SearchBuild) => number {
+  if (objective === 'ttk') return (a, b) => (a.timeToKill ?? Infinity) - (b.timeToKill ?? Infinity);
+  if (objective === 'group') return (a, b) => (a.groupTimeToKill ?? Infinity) - (b.groupTimeToKill ?? Infinity);
+  if (objective === 'kpm') return (a, b) => b.killsPerMinute - a.killsPerMinute;
+  return (a, b) => b.totalDps - a.totalDps;
+}
+
+const modNamesKey = (names: string[]): string => names.toSorted(byCodeUnit).join('|');
+
+/**
+ * One search: greedy fill plus local search over the mods, the Incarnon perks when asked, the
+ * element order, then alternative builds. Holds what the steps share: the evaluation count
+ * against the budget, the score cache and the current Incarnon selection.
+ */
+class ModSearch {
+  evaluated = 0;
+  readonly scoreCache = new Map<string, Scored>();
+  /**
+   * Incarnon evolutions are part of the build: the same mods score differently depending on
+   * which perks are installed, so the selection is part of the cache key.
+   */
+  incarnonSelection: string[];
+  readonly candidates: { mod: ModData; rank: number }[];
+  /** A mod that is another plus drawbacks (Heavy Caliber) only joins a build that has the other one. */
+  readonly twins: Map<string, string>;
+
+  readonly snapshot: Snapshot;
+  readonly request: SearchRequest;
+  readonly setup: SearchSetup;
+
+  constructor(snapshot: Snapshot, request: SearchRequest, setup: SearchSetup) {
+    this.snapshot = snapshot;
+    this.request = request;
+    this.setup = setup;
+    this.incarnonSelection = setup.base.incarnon ?? [];
+    this.candidates = [...setup.pool.values()]
+      .filter((mod) => !setup.mustInclude.includes(mod.name))
+      .map((mod) => ({ mod, rank: mod.maxRank }));
+    this.twins = drawbackTwins([...setup.pool.values()]);
+  }
+
+  overBudget(): boolean {
+    return this.evaluated >= this.setup.budget;
+  }
+
+  keyOf(names: string[]): string {
+    return `${this.incarnonSelection.join('+')}#${names.join('|')}`;
+  }
+
+  hitOptions(): HitOptions {
+    return { attenuation: this.request.attenuation, kills: this.request.kills ?? DEFAULT_KILLS, targets: this.setup.objective === 'group' ? GROUP_SIZE : undefined };
+  }
+
+  evaluateOrder(names: string[], quick = false): number {
     // The empty build is scored too: an amp takes no mods, and its result is the build itself.
     if (!names.length && quick) return -1;
-    const key = keyOf(names);
-    const cached = scoreCache.get(key);
+    const key = this.keyOf(names);
+    const cached = this.scoreCache.get(key);
     if (cached) return cached.score;
     const build: Build = {
-      ...base,
-      weapon: weapon.name,
+      ...this.setup.base,
+      weapon: this.setup.weapon.name,
       mods: names.map((name) => ({ name })),
-      incarnon: incarnonSelection.length ? incarnonSelection : undefined,
+      incarnon: this.incarnonSelection.length ? this.incarnonSelection : undefined,
     };
-    evaluated++;
-    let score: number;
-    let resolved: ReturnType<typeof resolveBuild>;
-    let hit: ReturnType<typeof hitEnemy>;
+    this.evaluated++;
+    let scored: Scored;
     try {
-      resolved = resolveBuild(snapshot, build);
-      hit = hitEnemy(snapshot, resolved, scaled, { attenuation: request.attenuation, steadyStatus: request.simulate, kills: request.kills ?? DEFAULT_KILLS, targets: objective === 'group' ? GROUP_SIZE : undefined });
-      score = objective === 'group' ? (hit.groupTimeToKill ? 1 / hit.groupTimeToKill : -1)
-        : objective === 'kpm' ? hit.killsPerMinute || -1
-        : objective === 'ttk'
-        ? (hit.timeToKill === null ? -1 : (1 / Math.max(hit.timeToKill, 1e-6)) * (1 + 1e-4 * Math.min(1, Math.log10(1 + hit.damagePerShotHealth) / 10)))
-        // totalDps is the damage against this target including status procs. sustainedDps
-        // alone ignores them, which made the dps objective blind to Weeping Wounds and to
-        // every slash or heat build: identical score for 33.6k and 17.9k real damage.
-        : hit.totalDps;
+      const resolved = resolveBuild(this.snapshot, build);
+      const hit = hitEnemy(this.snapshot, resolved, this.setup.scaled, { ...this.hitOptions(), steadyStatus: this.request.simulate });
+      scored = { score: hitScore(this.setup.objective, hit), build, resolved, hit };
     } catch {
       return -1;
     }
-    scoreCache.set(key, { score, build, resolved, hit });
-    return score;
-  };
+    this.scoreCache.set(key, scored);
+    return scored.score;
+  }
 
-  const candidates = [...pool.values()]
-    .filter((mod) => !mustInclude.includes(mod.name))
-    .map((mod) => ({ mod, rank: mod.maxRank }));
+  twinsOk(names: string[]): boolean {
+    return names.every((name) => {
+      const clean = this.twins.get(name);
+      return !clean || this.setup.mustInclude.includes(name) || names.includes(clean);
+    });
+  }
 
-  // A mod that is another plus drawbacks (Heavy Caliber) only joins a build that has the other one.
-  const twins = drawbackTwins([...pool.values()]);
-  const twinsOk = (names: string[]): boolean => names.every((name) => {
-    const clean = twins.get(name);
-    return !clean || mustInclude.includes(name) || names.includes(clean);
-  });
-
-  // Feasibility: the build must fit, spending no more Forma than allowed.
-  const fits = (names: string[]): { ok: boolean; drain: number; formaNeeded: number; entries: SearchBuild['mods'] } => {
+  /** Feasibility: the build must fit, spending no more Forma than allowed. */
+  fits(names: string[]): Fit {
+    const { pool, rivenMod, weapon, capacity, maxForma } = this.setup;
     const mods = names
-      .map((name) => ({ mod: pool.get(name) ?? snapshot.mods[name], rank: (pool.get(name) ?? snapshot.mods[name])?.maxRank ?? 0 }))
-      .filter((entry): entry is { mod: ModData; rank: number } => Boolean(entry.mod));
+      .map((name) => pool.get(name) ?? lookup(this.snapshot.mods, name))
+      .filter((mod): mod is ModData => Boolean(mod))
+      .map((mod) => ({ mod, rank: mod.maxRank }));
     const fitted = fitMods(rivenMod ? [...mods, { mod: rivenMod, rank: 0 }] : mods, weapon, capacity);
-    const result = { ...fitted, entries: fitted.entries.filter((entry) => !rivenMod || entry.name !== rivenMod.name) };
+    const result = { ...fitted, entries: fitted.entries.filter((entry) => entry.name !== rivenMod?.name) };
     // Two mods of the same family cannot be equipped together: Pressure Point and Primed
     // Pressure Point are the classic pair, and the data carries the incompatibility list.
     const chosen = new Set(names);
     const conflict = mods.some((entry) => entry.mod.incompatible.some((other) => chosen.has(other)));
-    const ok = !conflict && twinsOk(names) && result.drain <= capacity && (maxForma === null || result.formaNeeded <= maxForma);
+    const ok = !conflict && this.twinsOk(names) && result.drain <= capacity && (maxForma === null || result.formaNeeded <= maxForma);
     return { ok, ...result };
-  };
+  }
 
-  /** Greedy fill plus local search for the current Incarnon selection. */
-  const optimizeMods = (seed: string[]): { names: string[]; score: number } => {
-    let names = [...seed];
-    let score = evaluateOrder(names);
-    const inUse = new Set(names);
-
-    while (names.length < slots && evaluated < budget) {
-      let bestName: string | null = null;
-      let bestScore = score;
-      for (const { mod } of candidates) {
-        if (inUse.has(mod.name)) continue;
-        if (evaluated >= budget) break;
-        const trial = [...names, mod.name];
-        if (!fits(trial).ok) continue;
-        const trialScore = evaluateOrder(trial, true);
-        if (trialScore > bestScore + 1e-9) { bestScore = trialScore; bestName = mod.name; }
-      }
-      if (!bestName) break;
-      names = [...names, bestName];
-      inUse.add(bestName);
-      score = bestScore;
+  /** The candidate that improves most on `floor` when added to `names`, if any. */
+  bestAddition(names: string[], skip: (name: string) => boolean, floor: number, respectBudget: boolean): { name: string | null; score: number } {
+    let best: { name: string | null; score: number } = { name: null, score: floor };
+    for (const { mod } of this.candidates) {
+      if (skip(mod.name)) continue;
+      if (respectBudget && this.overBudget()) break;
+      const trial = [...names, mod.name];
+      if (!this.fits(trial).ok) continue;
+      const score = this.evaluateOrder(trial, true);
+      if (score > best.score + 1e-9) best = { name: mod.name, score };
     }
+    return best;
+  }
 
-    let improved = true;
-    while (improved && evaluated < budget) {
-      improved = false;
-      let bestScore = score;
-      let bestNames = names;
-      for (let slot = 0; slot < slots; slot++) {
-        // A mod the player already has equipped is not the search's to remove.
-        if (mustInclude.includes(names[slot] ?? '')) continue;
-        for (const { mod } of candidates) {
-          if (evaluated >= budget) break;
-          if (names[slot] === mod.name) continue;
-          if (inUse.has(mod.name) && !names.includes(mod.name)) continue;
-          const trial = [...names];
-          if (slot < trial.length) trial[slot] = mod.name;
-          else trial.push(mod.name);
-          const unique = new Set(trial);
-          if (unique.size !== trial.length) continue;
-          if (!fits(trial).ok) continue;
-          const trialScore = evaluateOrder(trial, true);
-          if (trialScore > bestScore + 1e-9) { bestScore = trialScore; bestNames = trial; }
-        }
-        // Removing a mod is allowed too: sometimes seven mods beat eight.
-        if (slot < names.length && evaluated < budget) {
-          const trial = names.filter((_, index) => index !== slot);
-          if (!twinsOk(trial)) continue;
-          const trialScore = evaluateOrder(trial, true);
-          if (trialScore > bestScore + 1e-9) { bestScore = trialScore; bestNames = trial; }
-        }
-      }
-      if (bestNames !== names) {
-        names = bestNames;
-        score = bestScore;
-        inUse.clear();
-        for (const name of names) inUse.add(name);
-        improved = true;
-      }
+  greedyFill(seed: string[]): Best {
+    let names = [...seed];
+    let score = this.evaluateOrder(names);
+    while (names.length < this.setup.slots && !this.overBudget()) {
+      const taken = new Set(names);
+      const best = this.bestAddition(names, (name) => taken.has(name), score, true);
+      if (!best.name) break;
+      names = [...names, best.name];
+      score = best.score;
     }
     return { names, score };
-  };
+  }
 
-  // Incarnon perks are chosen per tier, greedily, and re-chosen once the mods are known: the
-  // best crit perk and the best base-damage perk swap places depending on the rest of the build.
-  const incarnonTiers = (snapshot.incarnons[weapon.name] ?? []).reduce<{ tier: string; options: { index: number; selection: string }[] }[]>(
-    (tiers, option, index) => {
-      const existing = tiers.find((entry) => entry.tier === option.tier);
-      // Only perks the parser could turn into numbers can change a damage score.
-      if (!option.effects.length) return tiers;
-      const tierIndex = (snapshot.incarnons[weapon.name] ?? [])
-        .filter((entry) => entry.tier === option.tier)
-        .indexOf(option);
-      index;
-      const selection = `${option.tier}:${String(tierIndex)}`;
-      if (existing) existing.options.push({ index: tierIndex, selection });
-      else tiers.push({ tier: option.tier, options: [{ index: tierIndex, selection }] });
-      return tiers;
-    },
-    [],
-  );
+  /** `names` with `name` in `slot` (or added, past the end), when that is a valid build. */
+  replaced(names: string[], slot: number, name: string): string[] | null {
+    if (names[slot] === name || names.includes(name)) return null;
+    const trial = [...names];
+    if (slot < trial.length) trial[slot] = name;
+    else trial.push(name);
+    return this.fits(trial).ok ? trial : null;
+  }
+
+  /** Every candidate in `slot`, and the slot emptied: the best of those and `best`. */
+  improveSlot(names: string[], slot: number, best: Best): Best {
+    let result = best;
+    const consider = (trial: string[]): void => {
+      const score = this.evaluateOrder(trial, true);
+      if (score > result.score + 1e-9) result = { score, names: trial };
+    };
+    for (const { mod } of this.candidates) {
+      if (this.overBudget()) break;
+      const trial = this.replaced(names, slot, mod.name);
+      if (trial) consider(trial);
+    }
+    // Removing a mod is allowed too: sometimes seven mods beat eight.
+    if (slot < names.length && !this.overBudget()) {
+      const trial = names.filter((_, index) => index !== slot);
+      if (this.twinsOk(trial)) consider(trial);
+    }
+    return result;
+  }
+
+  /** Swaps one mod at a time, keeping the best swap of each round, until none helps. */
+  localSearch(start: Best): Best {
+    let current = start;
+    let improved = true;
+    while (improved && !this.overBudget()) {
+      let best = current;
+      for (let slot = 0; slot < this.setup.slots; slot++) {
+        // A mod the player already has equipped is not the search's to remove.
+        if (this.setup.mustInclude.includes(current.names[slot] ?? '')) continue;
+        best = this.improveSlot(current.names, slot, best);
+      }
+      improved = best.names !== current.names;
+      current = best;
+    }
+    return current;
+  }
+
+  /** Greedy fill plus local search for the current Incarnon selection. */
+  optimizeMods(seed: string[]): string[] {
+    return this.localSearch(this.greedyFill(seed)).names;
+  }
 
   /**
    * Tries every combination of perks and keeps the best. A greedy tier-by-tier walk is not
@@ -486,192 +598,229 @@ function searchOnce(snapshot: Snapshot, request: SearchRequest): SearchResult {
    * weapon, and only the full set overtakes it). Trees are small — the largest is 18
    * combinations — so exhausting them is both affordable and exact.
    */
-  const chooseIncarnon = (): void => {
+  chooseIncarnon(tiers: ReturnType<typeof incarnonTiersOf>, mods: string[]): void {
     // The form is the player's choice (base.incarnon carries "form"), never the search's.
-    const combinations: string[][] = [[]];
-    for (const tier of incarnonTiers) {
-      const grown: string[][] = [];
-      for (const prefix of combinations) {
-        for (const option of tier.options) grown.push([...prefix, option.selection]);
-      }
-      combinations.length = 0;
-      combinations.push(...grown);
-    }
-    // The form switch the player set stays as it is.
-    const form = incarnonSelection.filter((choice) => choice.toLowerCase() === 'form');
-    for (const combination of combinations) combination.unshift(...form);
-    let best = incarnonSelection;
+    const form = this.incarnonSelection.filter((choice) => choice.toLowerCase() === 'form');
+    let best = this.incarnonSelection;
     let bestScore = -Infinity;
-    for (const combination of combinations) {
-      if (evaluated >= budget) break;
-      incarnonSelection = combination;
-      const score = evaluateOrder(currentMods, true);
+    for (const combination of incarnonCombinations(tiers, form)) {
+      if (this.overBudget()) break;
+      this.incarnonSelection = combination;
+      const score = this.evaluateOrder(mods, true);
       if (score > bestScore + 1e-9) { bestScore = score; best = combination; }
     }
-    incarnonSelection = best;
-  };
-
-  let currentMods = [...mustInclude];
-  const firstPass = optimizeMods(currentMods);
-  let current = firstPass.names;
-  currentMods = current;
-
-  if (incarnonTiers.length && request.chooseIncarnon && (base.incarnon ?? []).every((choice) => choice.toLowerCase() === 'form')) {
-    const beforeChoice = incarnonSelection.join('+');
-    chooseIncarnon();
-    // A different set of perks can favour different mods, so the mods are searched again.
-    if (incarnonSelection.join('+') !== beforeChoice) {
-      const secondPass = optimizeMods(current);
-      current = secondPass.names;
-      currentMods = current;
-    }
+    this.incarnonSelection = best;
   }
 
-  // Element order is free to change without touching capacity.
-  current = bestElementOrder(current, (order) => evaluateOrder(order, true));
+  hasAccuracyPenalty(name: string): boolean {
+    return (lookup(this.snapshot.mods, name)?.effects ?? []).some((effect) => effect.target === 'accuracy' && effect.value < 0);
+  }
 
-  // Accuracy is not priced by the damage model, so Heavy Caliber can tie with Serration and win
-  // on iteration order. When two choices score the same, prefer the one without an unmodelled
-  // accuracy penalty; a real DPS loss is never traded for this.
-  const hasAccuracyPenalty = (name: string): boolean =>
-    (lookup(snapshot.mods, name)?.effects ?? []).some((effect) => effect.target === 'accuracy' && effect.value < 0);
-  const burden = (names: string[]): number => names.filter(hasAccuracyPenalty).length;
-  for (let index = 0; index < current.length; index++) {
-    if (!hasAccuracyPenalty(current[index])) continue;
-    const baseline = evaluateOrder(current, true);
-    let bestNames = current;
-    let bestBurden = burden(current);
-    for (const { mod: candidate } of candidates) {
+  burden(names: string[]): number {
+    return names.filter((name) => this.hasAccuracyPenalty(name)).length;
+  }
+
+  /** The mod at `index` swapped for one with less accuracy penalty that scores as well, if any. */
+  lessBurdened(current: string[], index: number): string[] {
+    const baseline = this.evaluateOrder(current, true);
+    let best = { names: current, burden: this.burden(current) };
+    for (const { mod: candidate } of this.candidates) {
       if (current.includes(candidate.name)) continue;
       const trial = [...current];
       trial[index] = candidate.name;
-      if (!fits(trial).ok) continue;
-      const score = evaluateOrder(trial, true);
-      const trialBurden = burden(trial);
-      if (trialBurden < bestBurden && score >= baseline - 1e-9) {
-        bestNames = trial;
-        bestBurden = trialBurden;
-      }
+      if (!this.fits(trial).ok) continue;
+      const score = this.evaluateOrder(trial, true);
+      const burden = this.burden(trial);
+      if (burden < best.burden && score >= baseline - 1e-9) best = { names: trial, burden };
     }
-    current = bestNames;
+    return best.names;
   }
 
-  const buildFrom = (names: string[]): SearchBuild => {
-    if (!scoreCache.get(keyOf(names))) evaluateOrder(names);
-    const cached = scoreCache.get(keyOf(names))!;
+  /**
+   * Accuracy is not priced by the damage model, so Heavy Caliber can tie with Serration and win
+   * on iteration order. When two choices score the same, prefer the one without an unmodelled
+   * accuracy penalty; a real DPS loss is never traded for this.
+   */
+  preferAccurate(names: string[]): string[] {
+    let current = names;
+    for (let index = 0; index < current.length; index++) {
+      if (this.hasAccuracyPenalty(current[index])) current = this.lessBurdened(current, index);
+    }
+    return current;
+  }
+
+  scored(names: string[]): Scored {
+    if (!this.scoreCache.get(this.keyOf(names))) this.evaluateOrder(names);
+    const cached = this.scoreCache.get(this.keyOf(names));
+    if (!cached) throw new Error(`build could not be scored: ${names.join(', ')}`);
     // What is reported comes from the fight simulation when asked for; the search itself ran on
     // the fast build-up estimate.
-    const scored = request.simulate
-      ? { ...cached, hit: hitEnemy(snapshot, cached.resolved, scaled, { attenuation: request.attenuation, simulate: true, input: cached.build, kills: request.kills ?? DEFAULT_KILLS, targets: objective === 'group' ? GROUP_SIZE : undefined }) }
-      : cached;
-    const fit = fits(names);
+    if (!this.request.simulate) return cached;
+    return { ...cached, hit: hitEnemy(this.snapshot, cached.resolved, this.setup.scaled, { ...this.hitOptions(), simulate: true, input: cached.build }) };
+  }
+
+  incarnonNames(): string[] {
+    const all = lookup(this.snapshot.incarnons, this.setup.weapon.name) ?? [];
+    return this.incarnonSelection.map((selection) => {
+      const [tier, index] = selection.split(':');
+      const option = lookup(all.filter((entry) => entry.tier === tier), Number(index));
+      return `${tier} ${option?.name ?? selection}`;
+    });
+  }
+
+  buildFrom(names: string[]): SearchBuild {
+    const { resolved, hit } = this.scored(names);
+    const fit = this.fits(names);
+    const modOf = (name: string): ModData | undefined => lookup(this.snapshot.mods, name);
     return {
       mods: fit.entries,
       capacityUsed: fit.drain,
-      capacity,
+      capacity: this.setup.capacity,
       formaNeeded: fit.formaNeeded,
       fits: fit.ok,
-      damagePerShot: scored.resolved.averageShotDamage,
-      burstDps: scored.resolved.burstDps,
-      sustainedDps: scored.resolved.sustainedDps,
-      totalDps: scored.hit.totalDps,
-      timeToKill: scored.hit.timeToKill,
-      shotsToKill: scored.hit.shotsToKill,
-      killsPerMinute: scored.hit.killsPerMinute,
-      groupTimeToKill: scored.hit.groupTimeToKill,
-      critChance: scored.resolved.critChance,
-      critMultiplier: scored.resolved.critMultiplier,
-      statusChance: scored.resolved.statusChance,
-      multishot: scored.resolved.multishot,
-      warnings: [...scored.resolved.warnings, ...scored.hit.warnings],
-      arcanes: (base.arcanes ?? []).map((entry) => (typeof entry === 'string' ? { name: entry } : { name: entry.name, rank: entry.rank })),
-      conditionalMods: names.filter((name) => (lookup(snapshot.mods, name)?.effects ?? []).some((effect) => effect.condition)),
-      incarnon: [...incarnonSelection],
-      incarnonNames: [...incarnonSelection].map((selection) => {
-        const [tier, index] = selection.split(':');
-        const options = (snapshot.incarnons[weapon.name] ?? []).filter((option) => option.tier === tier);
-        return `${tier} ${options[Number(index)]?.name ?? selection}`;
-      }),
-      partialMods: names.filter((name) => lookup(snapshot.mods, name)?.partial),
+      damagePerShot: resolved.averageShotDamage,
+      burstDps: resolved.burstDps,
+      sustainedDps: resolved.sustainedDps,
+      totalDps: hit.totalDps,
+      timeToKill: hit.timeToKill,
+      shotsToKill: hit.shotsToKill,
+      killsPerMinute: hit.killsPerMinute,
+      groupTimeToKill: hit.groupTimeToKill,
+      critChance: resolved.critChance,
+      critMultiplier: resolved.critMultiplier,
+      statusChance: resolved.statusChance,
+      multishot: resolved.multishot,
+      warnings: [...resolved.warnings, ...hit.warnings],
+      arcanes: (this.setup.base.arcanes ?? []).map((entry) => (typeof entry === 'string' ? { name: entry } : { name: entry.name, rank: entry.rank })),
+      conditionalMods: names.filter((name) => (modOf(name)?.effects ?? []).some((effect) => effect.condition)),
+      incarnon: [...this.incarnonSelection],
+      incarnonNames: this.incarnonNames(),
+      partialMods: names.filter((name) => modOf(name)?.partial),
     };
-  };
+  }
 
-  // Alternative builds: force each of the strongest few mods out and re-optimise, and keep the
-  // results that are genuinely different, so the player sees a real choice rather than clones.
-  const builds: SearchBuild[] = [buildFrom(current)];
-  const leaders = [...candidates]
-    .map(({ mod }) => ({ name: mod.name, score: evaluateOrder([...current.slice(0, slots - 1), mod.name], true) }))
-    .sort((a, b) => b.score - a.score)
-    .slice(0, 4);
-
-  for (const banned of leaders) {
-    if (builds.length >= limit) break;
-    if (evaluated >= budget) break;
-    const without = current.filter((name) => name !== banned.name);
-    const seen = new Set(without);
-    let variant = without;
-    let variantScore = evaluateOrder(variant, true);
-    for (let round = 0; round < 2; round++) {
-      let bestName: string | null = null;
-      let bestScore = variantScore;
-      for (const { mod } of candidates) {
-        if (variant.length >= slots) break;
-        if (seen.has(mod.name) || mod.name === banned.name) continue;
-        const trial = [...variant, mod.name];
-        if (!fits(trial).ok) continue;
-        const score = evaluateOrder(trial, true);
-        if (score > bestScore + 1e-9) { bestScore = score; bestName = mod.name; }
-      }
-      if (!bestName) break;
-      variant = [...variant, bestName];
-      seen.add(bestName);
-      variantScore = bestScore;
+  /** The build without `banned`, refilled for two rounds from the other candidates. */
+  variantWithout(current: string[], banned: string): string[] {
+    let variant = current.filter((name) => name !== banned);
+    const seen = new Set(variant);
+    let score = this.evaluateOrder(variant, true);
+    for (let round = 0; round < 2 && variant.length < this.setup.slots; round++) {
+      const best = this.bestAddition(variant, (name) => seen.has(name) || name === banned, score, false);
+      if (!best.name) break;
+      variant = [...variant, best.name];
+      seen.add(best.name);
+      score = best.score;
     }
-    variant = bestElementOrder(variant, (order) => evaluateOrder(order, true));
-    const signature = [...variant].sort().join('|');
-    if (builds.some((existing) => existing.mods.map((m) => m.name).sort().join('|') === signature)) continue;
-    builds.push(buildFrom(variant));
+    return bestElementOrder(variant, (order) => this.evaluateOrder(order, true));
   }
 
-  builds.sort((a, b) => (objective === 'ttk'
-    ? (a.timeToKill ?? Infinity) - (b.timeToKill ?? Infinity)
-    : objective === 'group' ? (a.groupTimeToKill ?? Infinity) - (b.groupTimeToKill ?? Infinity)
-    : objective === 'kpm' ? b.killsPerMinute - a.killsPerMinute : b.totalDps - a.totalDps));
+  /**
+   * Alternative builds: force each of the strongest few mods out and re-optimise, and keep the
+   * results that are genuinely different, so the player sees a real choice rather than clones.
+   */
+  alternatives(current: string[]): SearchBuild[] {
+    const builds: SearchBuild[] = [this.buildFrom(current)];
+    const leaders = this.candidates
+      .map(({ mod }) => ({ name: mod.name, score: this.evaluateOrder([...current.slice(0, this.setup.slots - 1), mod.name], true) }))
+      .sort((a, b) => b.score - a.score)
+      .slice(0, 4);
+    for (const banned of leaders) {
+      if (builds.length >= this.setup.limit || this.overBudget()) break;
+      const variant = this.variantWithout(current, banned.name);
+      const signature = modNamesKey(variant);
+      if (builds.some((existing) => modNamesKey(existing.mods.map((m) => m.name)) === signature)) continue;
+      builds.push(this.buildFrom(variant));
+    }
+    return builds.sort(compareBuilds(this.setup.objective));
+  }
 
-  const assumptions: string[] = [
-    `All mods at max rank, ${String(capacity)} capacity${capacity === 60 ? ' (Orokin Catalyst)' : ''}`,
-    {
-      ttk: `Objective: kill ${enemy.name} at level ${String(level)} in the fewest shots`,
-      dps: `Objective: highest damage per second against ${enemy.name} at level ${String(level)}, status damage included`,
-      group: `Objective: fastest clear of ${String(GROUP_SIZE)} ${enemy.name} at level ${String(level)} in range of each other (Electricity, Gas and Blast spread to the others)`,
-      kpm: `Objective: most kills per minute of ${enemy.name} at level ${String(level)}, one after the other (reloads between kills count)`,
-    }[objective],
-  ];
+  /** The mods, with the Incarnon perks chosen (and the mods searched again) when asked for. */
+  bestMods(tiers: ReturnType<typeof incarnonTiersOf>): string[] {
+    let current = this.optimizeMods([...this.setup.mustInclude]);
+    const formOnly = (this.setup.base.incarnon ?? []).every((choice) => choice.toLowerCase() === 'form');
+    if (tiers.length && this.request.chooseIncarnon && formOnly) {
+      const beforeChoice = this.incarnonSelection.join('+');
+      this.chooseIncarnon(tiers, current);
+      // A different set of perks can favour different mods, so the mods are searched again.
+      if (this.incarnonSelection.join('+') !== beforeChoice) current = this.optimizeMods(current);
+    }
+    // Element order is free to change without touching capacity.
+    current = bestElementOrder(current, (order) => this.evaluateOrder(order, true));
+    return this.preferAccurate(current);
+  }
+}
+
+/** "name" or "name R3" for each arcane of the build. */
+function arcaneLabels(arcanes: NonNullable<Build['arcanes']>): string {
+  return arcanes.map((entry) => {
+    if (typeof entry === 'string') return entry;
+    const rank = entry.rank === undefined ? '' : ` R${String(entry.rank)}`;
+    return `${entry.name}${rank}`;
+  }).join(', ');
+}
+
+function objectiveAssumption(setup: SearchSetup): string {
+  const { enemy, level } = setup;
+  return {
+    ttk: `Objective: kill ${enemy.name} at level ${String(level)} in the fewest shots`,
+    dps: `Objective: highest damage per second against ${enemy.name} at level ${String(level)}, status damage included`,
+    group: `Objective: fastest clear of ${String(GROUP_SIZE)} ${enemy.name} at level ${String(level)} in range of each other (Electricity, Gas and Blast spread to the others)`,
+    kpm: `Objective: most kills per minute of ${enemy.name} at level ${String(level)}, one after the other (reloads between kills count)`,
+  }[setup.objective];
+}
+
+/** What the build itself brings: conditions, combo, arcanes. */
+function buildAssumptions(setup: SearchSetup): string[] {
+  const { base } = setup;
+  const assumptions: string[] = [];
   if (base.conditions && Object.keys(base.conditions).length) {
-    assumptions.push(`Conditions: ${Object.entries(base.conditions).map(([k, v]) => `${k}=${String(v)}`).join(', ')}`);
+    const conditions = Object.entries(base.conditions).map(([k, v]) => `${k}=${String(v)}`).join(', ');
+    assumptions.push(`Conditions: ${conditions}`);
   }
-  if (assumedCombo) assumptions.push('Melee combo assumed at 12x (220 hits)');
+  if (setup.assumedCombo) assumptions.push('Melee combo assumed at 12x (220 hits)');
   if (base.arcanes?.length) {
-    assumptions.push(`Arcane: ${base.arcanes.map((entry) => (typeof entry === 'string' ? entry : `${entry.name}${entry.rank !== undefined ? ` R${String(entry.rank)}` : ''}`)).join(', ')}`);
+    assumptions.push(`Arcane: ${arcaneLabels(base.arcanes)}`);
     if (needsAiming(base)) assumptions.push(COMPRESSION_NOT_AIMING);
   }
+  return assumptions;
+}
+
+/** The target and the buffs around the build. */
+function contextAssumptions(setup: SearchSetup, request: SearchRequest, strength: number | undefined): string[] {
+  const { base, scaled, attenuation } = setup;
+  const assumptions: string[] = [];
   if (request.steelPath) assumptions.push('Steel Path: target health and shields x2.5');
   if (scaled.overguard > 0) assumptions.push(`Target Overguard: ${String(Math.round(scaled.overguard))}`);
   if (attenuation) assumptions.push(`Damage attenuation: ${attenuation.id} (${String(Math.round(attenuation.mdpi))} per hit, ${String(Math.round(attenuation.mdps))} per second)`);
   if (base.buffs?.length) assumptions.push(`Buffs: ${base.buffs.join(', ')}`);
   if (base.frame) assumptions.push(`Warframe: ${base.frame}`);
-  // Ability Strength decides how much a Roar or Eclipse is worth, so it is stated, not implied.
-  const strength = scoreCache.get(current.join('|'))?.resolved.abilityStrength;
-  if (base.buffs?.length && typeof strength === 'number') {
-    assumptions.push(`Ability Strength: ${strength.toFixed(0)}%${base.frameMods?.length ? ' (from the frame mods)' : ''}`);
-  }
+  return [...assumptions, ...strengthAssumption(base, strength)];
+}
 
+/** Ability Strength decides how much a Roar or Eclipse is worth, so it is stated, not implied. */
+function strengthAssumption(base: Partial<Build>, strength: number | undefined): string[] {
+  if (!base.buffs?.length || typeof strength !== 'number') return [];
+  return [`Ability Strength: ${strength.toFixed(0)}%${base.frameMods?.length ? ' (from the frame mods)' : ''}`];
+}
+
+function searchAssumptions(setup: SearchSetup, request: SearchRequest, strength: number | undefined): string[] {
+  const { capacity } = setup;
+  return [
+    `All mods at max rank, ${String(capacity)} capacity${capacity === 60 ? ' (Orokin Catalyst)' : ''}`,
+    objectiveAssumption(setup),
+    ...buildAssumptions(setup),
+    ...contextAssumptions(setup, request, strength),
+  ];
+}
+
+function searchNotes(search: ModSearch, tiers: number, builds: SearchBuild[]): string[] {
+  const { weapon, base, maxForma } = search.setup;
   const notes: string[] = [
     'The Exilus and stance slots are not searched; an Exilus mod is never worth a standard slot.',
   ];
-  if (incarnonTiers.length && base.incarnon === undefined) {
+  if (tiers && base.incarnon === undefined) {
     notes.push(
-      `Incarnon evolutions are not assumed: ${weapon.name} has ${String(incarnonTiers.length)} tier(s) of perks, `
+      `Incarnon evolutions are not assumed: ${weapon.name} has ${String(tiers)} tier(s) of perks, `
       + 'and the transformed profile plus those perks is modelled. Ask for them with --incarnon auto, '
       + 'or pick them with --incarnon "EVO2:0".',
     );
@@ -679,7 +828,7 @@ function searchOnce(snapshot: Snapshot, request: SearchRequest): SearchResult {
   if (weapon.category === 'melee') {
     notes.push('Melee stance is not searched, so its extra capacity is not counted.');
   }
-  const burdened = [...new Set(builds.flatMap((build) => build.mods.map((mod) => mod.name)).filter(hasAccuracyPenalty))];
+  const burdened = [...new Set(builds.flatMap((build) => build.mods.map((mod) => mod.name)).filter((name) => search.hasAccuracyPenalty(name)))];
   if (burdened.length) {
     notes.push(`Unmodelled accuracy penalty: ${burdened.join(', ')}; the search prefers an equal alternative when one fits.`);
   }
@@ -688,23 +837,35 @@ function searchOnce(snapshot: Snapshot, request: SearchRequest): SearchResult {
     notes.push(`Lower bound: ${names.join(', ')} have lines this calculator does not model.`);
   }
   if (maxForma !== null) notes.push(`At most ${String(maxForma)} Forma assumed.`);
-
-  return {
-    weapon: weapon.name,
-    objective,
-    enemy: enemy.name,
-    level,
-    capacity,
-    evaluated,
-    elapsedMs: Math.round(performance.now() - started),
-    overguard: scaled.overguard,
-    attenuation,
-    builds: builds.slice(0, limit),
-    assumptions,
-    notes,
-  };
+  return notes;
 }
 
+function searchOnce(snapshot: Snapshot, request: SearchRequest): SearchResult {
+  const started = performance.now();
+  const setup = searchSetup(snapshot, request);
+  const search = new ModSearch(snapshot, request, setup);
+  // Incarnon perks are chosen per tier, greedily, and re-chosen once the mods are known: the
+  // best crit perk and the best base-damage perk swap places depending on the rest of the build.
+  const tiers = incarnonTiersOf(snapshot, setup.weapon.name);
+  const current = search.bestMods(tiers);
+  const builds = search.alternatives(current);
+  // Looked up by the bare mod list, which is not how the cache is keyed (see keyOf).
+  const strength = search.scoreCache.get(current.join('|'))?.resolved.abilityStrength;
+  return {
+    weapon: setup.weapon.name,
+    objective: setup.objective,
+    enemy: setup.enemy.name,
+    level: setup.level,
+    capacity: setup.capacity,
+    evaluated: search.evaluated,
+    elapsedMs: Math.round(performance.now() - started),
+    overguard: setup.scaled.overguard,
+    attenuation: setup.attenuation,
+    builds: builds.slice(0, setup.limit),
+    assumptions: searchAssumptions(setup, request, strength),
+    notes: searchNotes(search, tiers.length, builds),
+  };
+}
 
 /**
  * Search with or without an automatic arcane choice.
@@ -724,20 +885,29 @@ export function objectiveScore(build: { totalDps: number; timeToKill: number | n
   if (!build) return -Infinity;
   if (objective === 'kpm') return build.killsPerMinute || -Infinity;
   if (objective === 'group') return build.groupTimeToKill ? -build.groupTimeToKill : -Infinity;
-  return objective === 'dps' ? build.totalDps : (build.timeToKill === null ? -Infinity : -build.timeToKill);
+  if (objective === 'dps') return build.totalDps;
+  return build.timeToKill === null ? -Infinity : -build.timeToKill;
 }
 
-/**
- * The arcane sets `search` tried, best first, each with its search result. The first entry is
- * what `search` returns; the brute force (bruteforce.ts) runs its mod search for the best few.
- */
-export function rankArcaneSets(snapshot: Snapshot, request: SearchRequest, shortlist = 3): { arcanes: { name: string; rank?: number }[]; score: number; result: SearchResult }[] {
-  const weapon = lookup(snapshot.weapons, request.weapon);
-  if (!weapon) throw new Error(`weapon not found: ${request.weapon}`);
-  const plain: SearchRequest = { ...request, chooseArcane: false };
-  const given = (request.base?.arcanes ?? []).map((entry) => (typeof entry === 'string' ? { name: entry } : entry));
+type ArcaneData = Snapshot['arcanes'][string];
+interface ArcaneTrial { arcanes: { name: string; rank?: number }[]; score: number; result: SearchResult }
 
-  // Free places per slot group, after the arcanes the player chose.
+/** Arcane effects that can change damage. */
+const RELEVANT_ARCANE_TARGETS = new Set([
+  'baseDamage', 'multishot', 'critChance', 'critDamage', 'statusChance', 'fireRate',
+  'element', 'directDamage', 'factionDamage', 'headshotMultiplier', 'reloadSpeed',
+  'statusDamage', 'weakPointOverride', 'weakPointCritChance', 'damageMultiplier', 'doughty', 'duplicateChance',
+  'elementMultiplier', 'platedRound', 'enervateResets', 'overguardDamage', 'procDamage', 'debilitate', 'encumber', 'cryogenic', 'exodiaForce',
+]);
+
+/** The slot group of an arcane that fits the weapon. */
+function arcaneGroup(weapon: WeaponData, arcane: ArcaneData): string {
+  if (!arcane.slot) throw new Error(`arcane without a slot: ${arcane.name}`);
+  return arcaneGroupOf(weapon, arcane.slot).group;
+}
+
+/** Free places per slot group, after the arcanes the player chose. */
+function freeArcanePlaces(snapshot: Snapshot, weapon: WeaponData, given: { name: string }[]): Map<string, number> {
   const free = new Map<string, number>();
   for (const slot of arcaneSlotsOf(weapon)) {
     const { group, size } = arcaneGroupOf(weapon, slot);
@@ -747,78 +917,136 @@ export function rankArcaneSets(snapshot: Snapshot, request: SearchRequest, short
     const slot = byExactName(snapshot.arcanes, entry.name)?.slot;
     if (!slot) continue;
     const { group } = arcaneGroupOf(weapon, slot);
-    if (free.has(group)) free.set(group, Math.max(0, free.get(group)! - 1));
+    const places = free.get(group);
+    if (places !== undefined) free.set(group, Math.max(0, places - 1));
   }
+  return free;
+}
 
+/** Arcanes that fit a free slot and can change damage. */
+function arcaneCandidates(snapshot: Snapshot, request: SearchRequest, { weapon, free, given }: { weapon: WeaponData; free: Map<string, number>; given: { name: string }[] }): ArcaneData[] {
   const allowed = arcaneSlotsOf(weapon);
-  const relevant = new Set([
-    'baseDamage', 'multishot', 'critChance', 'critDamage', 'statusChance', 'fireRate',
-    'element', 'directDamage', 'factionDamage', 'headshotMultiplier', 'reloadSpeed',
-    'statusDamage', 'weakPointOverride', 'weakPointCritChance', 'damageMultiplier', 'doughty', 'duplicateChance',
-    'elementMultiplier', 'platedRound', 'enervateResets', 'overguardDamage', 'procDamage', 'debilitate', 'encumber', 'cryogenic', 'exodiaForce',
-  ]);
   // A Residual arcane only matters through the Theorem Demulcent it feeds; its zone sets the element.
   const theorem = (request.base?.warframeArcanes ?? []).some((entry) => (typeof entry === 'string' ? entry : entry.name) === 'Theorem Demulcent')
     && request.base?.residualElement === undefined;
   const givenNames = new Set(given.map((entry) => entry.name));
-  const candidates = Object.values(snapshot.arcanes).filter(
+  const heavyAttack = Boolean(request.base?.heavyAttack);
+  const useful = (arcane: ArcaneData): boolean => (arcane.name in RESIDUAL_ARCANE_ELEMENT
+    ? theorem
+    : arcaneEffectsAt(arcane, arcane.maxRank, { heavyAttack }).some((effect) => RELEVANT_ARCANE_TARGETS.has(String(effect.target))));
+  return Object.values(snapshot.arcanes).filter(
     (arcane) => arcane.slot && allowed.includes(arcane.slot) && !givenNames.has(arcane.name)
-      && (free.get(arcaneGroupOf(weapon, arcane.slot).group) ?? 0) > 0
-      && (arcane.name in RESIDUAL_ARCANE_ELEMENT ? theorem
-        : arcaneEffectsAt(arcane, arcane.maxRank, { heavyAttack: Boolean(request.base?.heavyAttack) }).some((effect) => relevant.has(String(effect.target)))),
+      && (free.get(arcaneGroupOf(weapon, arcane.slot).group) ?? 0) > 0 && useful(arcane),
   );
-  const tried: { arcanes: { name: string; rank?: number }[]; score: number; result: SearchResult }[] = [];
-  const run = (picked: (typeof candidates)[number][]): number => {
-    const arcanes = [...given, ...picked.map((arcane) => ({ name: arcane.name, rank: arcane.maxRank }))];
-    const result = searchOnce(snapshot, { ...plain, base: { ...(request.base ?? {}), arcanes } });
-    tried.push({ arcanes, score: objectiveScore(result.builds[0], request.objective), result });
-    return tried.at(-1)!.score;
-  };
+}
+
+/** Every way to take `size` items of the list, in order. */
+function subsets<T>(items: T[], size: number): T[][] {
+  if (size === 0) return [[]];
+  return items.flatMap((item, index) => subsets(items.slice(index + 1), size - 1).map((rest) => [item, ...rest]));
+}
+
+/** Runs searches with arcane sets added to the build and records each one. */
+class ArcaneTrials {
+  readonly tried: ArcaneTrial[] = [];
+  readonly snapshot: Snapshot;
+  readonly request: SearchRequest;
+  readonly given: { name: string; rank?: number }[];
+  readonly weapon: WeaponData;
+  readonly free: Map<string, number>;
+
+  constructor(snapshot: Snapshot, request: SearchRequest, { given, weapon, free }: { given: { name: string; rank?: number }[]; weapon: WeaponData; free: Map<string, number> }) {
+    this.snapshot = snapshot;
+    this.request = request;
+    this.given = given;
+    this.weapon = weapon;
+    this.free = free;
+  }
+
+  run(picked: ArcaneData[]): number {
+    const arcanes = [...this.given, ...picked.map((arcane) => ({ name: arcane.name, rank: arcane.maxRank }))];
+    const result = searchOnce(this.snapshot, { ...this.request, chooseArcane: false, base: { ...(this.request.base ?? {}), arcanes } });
+    const trial = { arcanes, score: objectiveScore(result.builds[0], this.request.objective), result };
+    this.tried.push(trial);
+    return trial.score;
+  }
+
+  placesIn(group: string): number {
+    return this.free.get(group) ?? 0;
+  }
+
+  /** The best arcane added to `set` that fits a free place, when it beats `score`. */
+  bestAddition(set: ArcaneData[], candidates: ArcaneData[], score: number): { set: ArcaneData[] | null; score: number } {
+    const used = (group: string): number => set.filter((arcane) => arcaneGroup(this.weapon, arcane) === group).length;
+    let best: { set: ArcaneData[] | null; score: number } = { set: null, score };
+    for (const arcane of candidates) {
+      const group = arcaneGroup(this.weapon, arcane);
+      if (set.includes(arcane) || used(group) >= this.placesIn(group)) continue;
+      const trial = this.run([...set, arcane]);
+      if (trial > best.score + 1e-9) best = { set: [...set, arcane], score: trial };
+    }
+    return best;
+  }
+
+  /** Every arcane alone, ranked per slot group; only those that beat the baseline go on (`idle`: the rest). */
+  rankSingles(candidates: ArcaneData[], baseline: number): { idle: ArcaneData[]; ranked: Map<string, { arcane: ArcaneData; score: number }[]> } {
+    const idle: ArcaneData[] = [];
+    const ranked = new Map<string, { arcane: ArcaneData; score: number }[]>();
+    for (const arcane of candidates) {
+      const score = this.run([arcane]);
+      if (score <= baseline + 1e-9) { idle.push(arcane); continue; }
+      const group = arcaneGroup(this.weapon, arcane);
+      ranked.set(group, [...(ranked.get(group) ?? []), { arcane, score }]);
+    }
+    return { idle, ranked };
+  }
+
+  /** The best few per group combined: each group fills all its free places from its shortlist. */
+  combinations(ranked: Map<string, { arcane: ArcaneData; score: number }[]>, shortlist: number): ArcaneData[][] {
+    let combos: ArcaneData[][] = [[]];
+    for (const [group, list] of ranked) {
+      const top = list.toSorted((a, b) => b.score - a.score).slice(0, shortlist).map((entry) => entry.arcane);
+      const options = subsets(top, Math.min(this.placesIn(group), top.length));
+      combos = combos.flatMap((combo) => options.map((option) => [...combo, ...option]));
+    }
+    return combos;
+  }
+
+  /** Grows a set from `seed`, adding the best arcane that fits every round. */
+  grow(seed: ArcaneData, candidates: ArcaneData[], baseline: number): void {
+    let current = { set: [seed], score: baseline };
+    for (;;) {
+      const next = this.bestAddition(current.set, candidates, current.score);
+      if (!next.set) break;
+      current = { set: next.set, score: next.score };
+    }
+  }
+}
+
+/**
+ * The arcane sets `search` tried, best first, each with its search result. The first entry is
+ * what `search` returns; the brute force (bruteforce.ts) runs its mod search for the best few.
+ */
+export function rankArcaneSets(snapshot: Snapshot, request: SearchRequest, shortlist = 3): ArcaneTrial[] {
+  const weapon = lookup(snapshot.weapons, request.weapon);
+  if (!weapon) throw new Error(`weapon not found: ${request.weapon}`);
+  const given = (request.base?.arcanes ?? []).map((entry) => (typeof entry === 'string' ? { name: entry } : entry));
+  const free = freeArcanePlaces(snapshot, weapon, given);
+  const candidates = arcaneCandidates(snapshot, request, { weapon, free, given });
+  const trials = new ArcaneTrials(snapshot, request, { given, weapon, free });
   // A baseline with no new arcane first: an arcane whose conditions are not active must not win a
   // tie just because it was iterated first (Fractalized Reset with no --stacks onAbilityCast).
-  const baseline = run([]);
-  if (!candidates.length) return tried;
+  const baseline = trials.run([]);
+  if (!candidates.length) return trials.tried;
 
-  // Every arcane alone, ranked per slot group; only those that beat the baseline go on.
-  const idle: (typeof candidates)[number][] = [];
-  const ranked = new Map<string, { arcane: (typeof candidates)[number]; score: number }[]>();
-  for (const arcane of candidates) {
-    const score = run([arcane]);
-    if (score <= baseline + 1e-9) { idle.push(arcane); continue; }
-    const { group } = arcaneGroupOf(weapon, arcane.slot!);
-    ranked.set(group, [...(ranked.get(group) ?? []), { arcane, score }]);
-  }
-
-  // Combine the best few per group: each group fills all its free places from its shortlist.
-  const subsets = <T>(items: T[], size: number): T[][] => (size === 0 ? [[]]
-    : items.flatMap((item, index) => subsets(items.slice(index + 1), size - 1).map((rest) => [item, ...rest])));
-  let combos: (typeof candidates)[number][][] = [[]];
-  for (const [group, list] of ranked) {
-    const top = list.sort((a, b) => b.score - a.score).slice(0, shortlist).map((entry) => entry.arcane);
-    const options = subsets(top, Math.min(free.get(group)!, top.length));
-    combos = combos.flatMap((combo) => options.map((option) => [...combo, ...option]));
-  }
+  const { idle, ranked } = trials.rankSingles(candidates, baseline);
   // Singles were searched above.
-  for (const combo of combos.filter((combo) => combo.length > 1)) run(combo);
+  for (const combo of trials.combinations(ranked, shortlist).filter((entry) => entry.length > 1)) trials.run(combo);
   // An arcane that multiplies another's effect does nothing alone (Magus Melt needs the Heat of
   // Virtuos Forge). Grow a set from each such arcane, adding the best arcane that fits every round.
   // shortcut: amps only (the one weapon with a two-arcane group); on arch-guns and kitguns it costs 8x the time and found nothing.
   const growable = arcaneSlotsOf(weapon).some((slot) => arcaneGroupOf(weapon, slot).size > 1);
-  for (const seed of growable ? idle : []) {
-    let set = [seed];
-    for (let score = baseline; ;) {
-      const used = (group: string): number => set.filter((arcane) => arcaneGroupOf(weapon, arcane.slot!).group === group).length;
-      let best: typeof set | null = null;
-      for (const arcane of candidates) {
-        const { group } = arcaneGroupOf(weapon, arcane.slot!);
-        if (set.includes(arcane) || used(group) >= free.get(group)!) continue;
-        const trial = run([...set, arcane]);
-        if (trial > score + 1e-9) { score = trial; best = [...set, arcane]; }
-      }
-      if (!best) break;
-      set = best;
-    }
-  }
+  for (const seed of growable ? idle : []) trials.grow(seed, candidates, baseline);
   // Stable: on a tie the earlier (fewer arcanes, baseline first) stays ahead.
-  return tried.sort((a, b) => (a.score === b.score || Math.abs(b.score - a.score) <= 1e-9 ? 0 : b.score - a.score));
+  return trials.tried.sort((a, b) => (a.score === b.score || Math.abs(b.score - a.score) <= 1e-9 ? 0 : b.score - a.score));
 }
