@@ -94,7 +94,7 @@ export function vectorModel(snapshot: Snapshot, plan: ModelPlan, items: ModelIte
   const baseB = channels(baseMods, 2).map((value, c) => value - baseA[c]);
   const halfCost = (name: string): number => {
     const mod = snapshot.mods[name];
-    return Math.ceil(((mod.baseDrain ?? 0) + mod.maxRank) / 2);
+    return Math.ceil(((mod.baseDrain) + mod.maxRank) / 2);
   };
   const vectors: number[] = [];
   for (const item of items) {
@@ -145,22 +145,22 @@ export function vectorModel(snapshot: Snapshot, plan: ModelPlan, items: ModelIte
     params[P.overguardMod + t] = modifier(type, 'Overguard');
     params[P.shieldTakes + t] = shieldTakes(enemy, type);
   });
-  params[P.critChance] = stats.critChance ?? 0;
+  params[P.critChance] = stats.critChance;
   // The exact pass quantizes damage and the base crit multiplier unless told not to (build.ts).
   const quantize = plan.base.quantize !== false;
-  params[P.critMultiplier] = quantize ? quantizeCritBase(stats.critMultiplier ?? 1) : stats.critMultiplier ?? 1;
+  params[P.critMultiplier] = quantize ? quantizeCritBase(stats.critMultiplier) : stats.critMultiplier;
   params[P.quantize] = quantize ? 1 : 0;
   // Spool-up seconds x fire rate, so each combination divides by its own rate (traits.ts spoolSeconds).
   // shortcut: summed over the fixed build's magazine; only a magazine shorter than the ramp (a few shots) differs.
-  params[P.spoolSum] = spoolSeconds(weapon.name, Math.max(1, stats.magazineSize ?? 1), 1);
-  params[P.statusChance] = stats.statusChance ?? 0;
-  params[P.multishot] = stats.multishot ?? 1;
-  params[P.fireRate] = stats.fireRate ?? 1;
+  params[P.spoolSum] = spoolSeconds(weapon.name, Math.max(1, stats.magazineSize), 1);
+  params[P.statusChance] = stats.statusChance;
+  params[P.multishot] = stats.multishot;
+  params[P.fireRate] = stats.fireRate;
   // Shell-by-shell reloads (traits.ts): the delay here, the per-shell part scales with the capacity.
   params[P.reloadFixed] = zero.shellReload ? 0 : stats.reloadDelay ?? 0;
-  params[P.reloadTime] = (zero.shellReload ? zero.shellReload.delay : stats.reloadTime ?? 0) - params[P.reloadFixed];
+  params[P.reloadTime] = (zero.shellReload ? zero.shellReload.delay : stats.reloadTime) - params[P.reloadFixed];
   params[P.reloadPerShell] = zero.shellReload?.perShell ?? 0;
-  params[P.shellMagazine] = stats.magazineSize ?? 1;
+  params[P.shellMagazine] = stats.magazineSize;
   // A timed trait buff (Athodai's Overdrive) is in the fixed part: the shader blends it by uptime.
   const plain = zero.timedBuff?.off;
   params[P.timedSeconds] = plain ? zero.timedBuff!.seconds : 0;
@@ -184,10 +184,10 @@ export function vectorModel(snapshot: Snapshot, plan: ModelPlan, items: ModelIte
     params[at + 5] = buff.trigger === 'weakPointKill' ? 1 : 0;
   });
   params[P.killBuffs] = ammoSlots.some((buff) => buff.trigger === 'weakPointKill') ? 1 : 0;
-  params[P.cryogenic] = zero.cryogenicStacks ?? 0;
-  params[P.encumber] = zero.encumberChance ?? 0;
+  params[P.cryogenic] = zero.cryogenicStacks;
+  params[P.encumber] = zero.encumberChance;
   params[P.boss] = enemy.boss ? 1 : 0;
-  params[P.debilitate] = zero.debilitateChance ?? 0;
+  params[P.debilitate] = zero.debilitateChance;
   params[P.continuity] = zero.archonContinuity ? 1 : 0;
   params[P.vitality] = zero.archonVitality ? 1 : 0;
   // A held beam's starting share of full damage (simulate.ts), 0 for anything else.
@@ -207,9 +207,9 @@ export function vectorModel(snapshot: Snapshot, plan: ModelPlan, items: ModelIte
   params[P.weakPointOverride] = zero.weakPointOverride;
   params[P.viralFloor] = zero.debuffs.viralStacks ?? 0;
   params[P.corrosiveFloor] = zero.debuffs.corrosiveStacks ?? 0;
-  params[P.corrosiveCap] = 10 + (zero.corrosiveCapBonus ?? 0);
-  params[P.toxinStatusBonus] = zero.toxinStatusDamageBonus ?? 0;
-  params[P.overguardMultiplier] = zero.overguardDamageMultiplier ?? 1;
+  params[P.corrosiveCap] = 10 + (zero.corrosiveCapBonus);
+  params[P.toxinStatusBonus] = zero.toxinStatusDamageBonus;
+  params[P.overguardMultiplier] = zero.overguardDamageMultiplier;
   params[P.fixedStatusTypes] = plan.base.conditions?.statusTypes !== undefined ? Number(plan.base.conditions.statusTypes) : -1;
   params[P.extraStatusTypes] = Math.max(0, Number(plan.base.extraStatusTypes ?? 0));
   params[P.requireMask] = plan.requireStatus.reduce((mask, type) => mask | (1 << DAMAGE_TYPES.indexOf(type)), 0);
@@ -229,14 +229,14 @@ export function vectorModel(snapshot: Snapshot, plan: ModelPlan, items: ModelIte
   const rivenMod = plan.base.riven ? rivenAsMod(plan.base.riven) : null;
   const fixedHalf = [
     ...plan.fixed.map((mod) => (snapshot.mods[mod.name].baseDrain ?? 0) + (mod.rank ?? 0)),
-    ...(rivenMod ? [rivenMod.baseDrain ?? 0] : []),
+    ...(rivenMod ? [rivenMod.baseDrain] : []),
   ].reduce((sum, full) => sum + Math.ceil(full / 2), 0);
   const exilusDrain = exilusCost(snapshot, weapon, plan.exilus, plan.maxForma).drain;
   params[P.capacityHalf] = plan.capacity - exilusDrain - fixedHalf;
   // The exact ranking estimates the status build-up only when the fight is simulated.
   params[P.steady] = plan.simulate ? 1 : 0;
   params[P.kpm] = plan.objective === 'kpm' ? 1 : 0;
-  params[P.kills] = Math.min(MAX_KILLS, Math.max(1, Math.floor(plan.kills ?? 1)));
+  params[P.kills] = Math.min(MAX_KILLS, Math.max(1, Math.floor(plan.kills)));
 
   const slots = Math.min(plan.freeSlots, items.length);
   return {

@@ -524,9 +524,9 @@ function ownStatusTypes(resolved: ResolvedBuild): number {
   const types = new Set(resolved.statusChance > 0
     ? Object.entries(resolved.damage.perProjectile).filter(([type, amount]) => amount > 0 && type !== 'true').map(([type]) => type)
     : []);
-  for (const proc of resolved.forcedProcs ?? []) types.add(proc.type);
+  for (const proc of resolved.forcedProcs) types.add(proc.type);
   // Arcane procs (Debilitate, Encumber, Cryogenic) count once they are up more often than not.
-  const durationScale = 1 + Math.max(-0.9, resolved.statusDurationBonus ?? 0);
+  const durationScale = 1 + Math.max(-0.9, resolved.statusDurationBonus);
   for (const [type, extra] of Object.entries(arcaneExtraProcs(resolved))) {
     if (1 - Math.exp(-(extra ?? 0) * 6 * durationScale) >= 0.5) types.add(type);
   }
@@ -612,8 +612,8 @@ function resolveOnce(snapshot: Snapshot, build: Build): ResolvedBuild {
   // with double Serration. Compare on the resolved name so "serration" and an under-ranked
   // copy of the same mod collide too.
   const named = new Set<string>();
-  for (const entry of build.mods ?? []) {
-    const wanted = String(typeof entry === 'string' ? entry : entry.name ?? '').trim();
+  for (const entry of build.mods) {
+    const wanted = String(typeof entry === 'string' ? entry : entry.name).trim();
     if (!wanted) continue;
     const mod = byExactName(snapshot.mods, wanted);
     const key = mod?.name ?? normalizeName(wanted);
@@ -1020,7 +1020,7 @@ function resolveOnce(snapshot: Snapshot, build: Build): ResolvedBuild {
         * (/\bonReload(Empty)?\b/.test(effect.condition ?? '') ? (effect.target === 'platedRound' ? Math.sign(reloadConditionUptime(stats, '')) : reloadConditionUptime(stats, effect.raw)) : 1)
         // Primed Chamber: only the first shot of each magazine gets it, so a shot averages 1/magazine of the bonus.
         // shortcut: unmodded magazine, magazine mods over-credit it slightly; read the modded one if a sniper build ever cares.
-        * (effect.condition === 'firstShot' ? 1 / Math.max(1, stats.magazineSize ?? 1) : 1);
+        * (effect.condition === 'firstShot' ? 1 / Math.max(1, stats.magazineSize) : 1);
       if (effect.condition) {
         const entry = conditional.get(source.name)!;
         entry.stacks = Math.max(entry.stacks, effect.perStatusType ? stacks / Math.max(1, Number(conditions.statusTypes ?? 1)) : stacks);
@@ -1162,7 +1162,7 @@ function resolveOnce(snapshot: Snapshot, build: Build): ResolvedBuild {
     if (!add.base || add.critChanceBelow !== undefined || !key) continue;
     stats = { ...stats, [key]: (stats[key] ?? 0) + add.value };
   }
-  if (build.quantize !== false) stats = { ...stats, critMultiplier: quantizeCritBase(stats.critMultiplier ?? 1) };
+  if (build.quantize !== false) stats = { ...stats, critMultiplier: quantizeCritBase(stats.critMultiplier) };
 
 
   // ---------------------------------------------------------------- base damage
@@ -1202,16 +1202,16 @@ function resolveOnce(snapshot: Snapshot, build: Build): ResolvedBuild {
   // Multiplicative fire rate traits (Dual Toxocyst's Frenzy) apply on top of the additive bucket.
   // Floor (wiki: Fire Rate): "cannot drop below 0.05 rounds per second". A riven's negative on a
   // bow (doubled) passes -100%, which would otherwise turn the rate and every DPS figure negative.
-  const fireRate = fireRateLocked ? stats.fireRate ?? 1
-    : Math.max(MIN_FIRE_RATE, (stats.fireRate ?? 1) * (1 + bonus('fireRate')) * (collected.byTarget.get('fireRateMult') ?? 1));
+  const fireRate = fireRateLocked ? stats.fireRate
+    : Math.max(MIN_FIRE_RATE, (stats.fireRate) * (1 + bonus('fireRate')) * (collected.byTarget.get('fireRateMult') ?? 1));
   // Magazine is an integer in game: 6 x 2.1 shows as 13, not 12.6.
-  const magazineSize = Math.max(1, Math.round((stats.magazineSize ?? 1) * (1 + bonus('magazine'))));
+  const magazineSize = Math.max(1, Math.round((stats.magazineSize) * (1 + bonus('magazine'))));
   // The Incarnon forms fire from their own charges, not the shell tube.
-  const shells = incarnonFormActive ? null : shellReload(weapon.name, stats.reloadTime ?? 0, stats.magazineSize ?? 1);
+  const shells = incarnonFormActive ? null : shellReload(weapon.name, stats.reloadTime, stats.magazineSize);
   const reloadDelay = shells ? 0 : stats.reloadDelay ?? 0;
   // Not floored (wiki: Reload gives time / (1 + bonus) and no limit): the worst real sum is -97.5%, a
   // rifle riven's -49.5% with Tainted Mag and Maximum Capacity; at -100% the formula has no answer.
-  const reloadTime = reloadDelay + ((shells ? shells.delay + shells.perShell * magazineSize : stats.reloadTime ?? 0) - reloadDelay) / (1 + bonus('reloadSpeed'));
+  const reloadTime = reloadDelay + ((shells ? shells.delay + shells.perShell * magazineSize : stats.reloadTime) - reloadDelay) / (1 + bonus('reloadSpeed'));
   // Primary Plated Round (wiki): a full reload adds 15 x sqrt(5 x magazine) % base damage for the
   // buff's duration; averaged over the shots, only those fired before it runs out get it.
   const platedDuration = weapon.type === 'Bow' ? 0 : bonus('platedRound');
@@ -1357,7 +1357,7 @@ function resolveOnce(snapshot: Snapshot, build: Build): ResolvedBuild {
   const projectileTotal = Object.values(damage).reduce((sum, value) => sum + (value ?? 0), 0);
 
   // ------------------------------------------------------------------- crit etc.
-  const baseCritChance = (stats.critChance ?? 0) * (1 + bonus('critChance')) + bonus('critChanceFlat');
+  const baseCritChance = (stats.critChance) * (1 + bonus('critChance')) + bonus('critChanceFlat');
 
   // Table-style set bonuses. Gladiator adds crit chance per combo step (like Blood Rush);
   // Vigilante rolls a chance to upgrade a hit to the next crit tier.
@@ -1373,8 +1373,8 @@ function resolveOnce(snapshot: Snapshot, build: Build): ResolvedBuild {
   // Wiki (Multishot): "When affected by a Multishot curse, Multishot can no longer go below 1". The
   // same sentence lists beam weapons among those a curse still affects, read here as: a held beam
   // has no floor of 1 (its multishot scales the beam), only the floor of 0. Unconfirmed: #129.
-  const multishotFloor = weapon.trigger === 'Held' ? 0 : Math.min(1, stats.multishot ?? 1);
-  const baseMultishot = Math.max(multishotFloor, (stats.multishot ?? 1) * (1 + bonus('multishot')));
+  const multishotFloor = weapon.trigger === 'Held' ? 0 : Math.min(1, stats.multishot);
+  const baseMultishot = Math.max(multishotFloor, (stats.multishot) * (1 + bonus('multishot')));
   const enervateResets = bonus('enervateResets');
   const critChanceRaw = enervateResets > 0
     ? enervateCritChance(baseCritChance + gladiatorCrit, enervateResets, baseMultishot,
@@ -1382,7 +1382,7 @@ function resolveOnce(snapshot: Snapshot, build: Build): ResolvedBuild {
     : baseCritChance + gladiatorCrit;
   // Not clamped to 1: the game allows above-100% status, which means a guaranteed proc plus
   // a chance of another. Clamping threw that information away.
-  const statusChanceRaw = (stats.statusChance ?? 0) * (1 + bonus('statusChance')) + bonus('statusChanceFlat');
+  const statusChanceRaw = (stats.statusChance) * (1 + bonus('statusChance')) + bonus('statusChanceFlat');
   // "Next shot" traits (traits.ts): after a crit or a status, a share of shots gets a set value.
   const nextShot = lookup(NEXT_SHOT, weapon.name);
   const nextShare = nextShot ? nextShot.chance * Math.min(1, nextShot.trigger === 'crit' ? critChanceRaw : statusChanceRaw) : 0;
@@ -1412,7 +1412,7 @@ function resolveOnce(snapshot: Snapshot, build: Build): ResolvedBuild {
     if (add.base) gatedCritBase += add.value;
     else gatedCritBonus += add.value;
   }
-  const critBase = (stats.critMultiplier ?? 1) + gatedCritBase;
+  const critBase = (stats.critMultiplier) + gatedCritBase;
   const critMultiplier = (build.quantize !== false ? quantizeCritBase(critBase) : critBase) * (1 + bonus('critDamage') + gatedCritBonus) + bonus('critDamageFlat') + doughty;
   // Melee Duplicate (wiki): a base (yellow, tier 1) crit strikes again, rerolling crit and status,
   // which is one more pellet on that share of hits.
@@ -1436,7 +1436,7 @@ function resolveOnce(snapshot: Snapshot, build: Build): ResolvedBuild {
   // target's own faction multiplier is applied in hit.ts.
   const hitZone = hitZoneOf(build);
   const weakPointOverride = collected.byTarget.get('weakPointOverride') ?? 0;
-  const weakPointCritChance = (stats.critChance ?? 0) * bonus('weakPointCritChance');
+  const weakPointCritChance = (stats.critChance) * bonus('weakPointCritChance');
   const headshotMultiplier = hitZone === 'head'
     ? ((weakPointOverride || 3) + 1.5 * bonus('weakPointDamage')) * (1 + bonus('headshotMultiplier'))
     : Math.max(0, 1 + bonus('bodyshotMultiplier'));

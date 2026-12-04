@@ -224,7 +224,7 @@ export function simulateKill(snapshot: Snapshot, initial: ResolvedBuild, scaled:
   // moved kill times by up to 1.6% (Soma Prime vs Bombard: 0.6 s steps 126.37 s, 0.65 s 127.27 s,
   // 10 ms and finer 126.51 s); at 10 ms the error is under 0.05%.
   const dt = options.step ?? Math.min(0.01, Math.max(0.001, estimate / 20000));
-  const durationScale = 1 + Math.max(-0.9, build.statusDurationBonus ?? 0);
+  const durationScale = 1 + Math.max(-0.9, build.statusDurationBonus);
   const slots = (seconds: number): number => Math.max(1, Math.round((seconds * durationScale) / dt));
 
   const healthClass = scaled.enemy.healthClass;
@@ -252,16 +252,16 @@ export function simulateKill(snapshot: Snapshot, initial: ResolvedBuild, scaled:
   // Attacker-side seed of one tick, before crit (wiki DoT formula, as in dot.ts): the hit's
   // modded base damage, whatever the type. Merged stacks (Heat, Gas) leave the +1 to the tick.
   const tickScale = (type: string, coefficient: number): number =>
-    coefficient * (1 + elementBonus(type)) * statusDamage * (type === 'toxin' ? 1 + (build.toxinStatusDamageBonus ?? 0) : 1) * faction * hit.location;
+    coefficient * (1 + elementBonus(type)) * statusDamage * (type === 'toxin' ? 1 + (build.toxinStatusDamageBonus) : 1) * faction * hit.location;
   const tickSeed = (type: string, coefficient: number): number =>
-    ((build.dotSeed ?? total) * faction + (MERGED_TICKS.has(type) ? 0 : 1)) * tickScale(type, coefficient);
+    ((build.dotSeed) * faction + (MERGED_TICKS.has(type) ? 0 : 1)) * tickScale(type, coefficient);
 
   // Statuses by index: stacking ones, ticking ones, heat and blast.
   const STACK_TYPES = Object.keys(STACKING);
   const stackIndex = new Map(STACK_TYPES.map((type, i) => [type, i]));
   const stackWindows = STACK_TYPES.map((type) => new Window(slots(STACKING[type].duration)));
   // Emerald shards raise the Corrosion cap above 10.
-  const stackCaps = STACK_TYPES.map((type) => STACKING[type].cap + (type === 'corrosive' ? build.corrosiveCapBonus ?? 0 : 0));
+  const stackCaps = STACK_TYPES.map((type) => STACKING[type].cap + (type === 'corrosive' ? build.corrosiveCapBonus : 0));
   const ticks = dotTicks(durationScale);
   const tickLines = TICKING.map((type) => new TickLine(Array.from({ length: ticks }, (_, k) => Math.round((FIRST_TICK[type] + k) / dt))));
   const tickIndex = new Map<string, number>(TICKING.map((type, i) => [type, i]));
@@ -289,12 +289,12 @@ export function simulateKill(snapshot: Snapshot, initial: ResolvedBuild, scaled:
   let blastBurst = 0;
   const heatWindow = new Window(slots(HEAT_DURATION));
   // Primary Debilitate: procs of each combined status still on the target, as a stack count.
-  const debilitate = Math.min(1, build.debilitateChance ?? 0);
+  const debilitate = Math.min(1, build.debilitateChance);
   const combined = debilitate > 0 ? (Object.keys(COMBINED_PARTS) as DamageType[]) : [];
   const combinedWindows = combined.map((type) => new Window(slots(COMBINED_DURATION[type] ?? 6)));
   const combinedProcs = new Float64Array(combined.length);
-  const encumber = Math.min(1, build.encumberChance ?? 0);
-  const cryogenic = build.cryogenicStacks ?? 0;
+  const encumber = Math.min(1, build.encumberChance);
+  const cryogenic = build.cryogenicStacks;
   const heatSeedWindow = new Window(slots(HEAT_DURATION));
 
   // Which status (if any) a damage type's procs feed: [stack index, tick index].
@@ -339,19 +339,19 @@ export function simulateKill(snapshot: Snapshot, initial: ResolvedBuild, scaled:
     types = DAMAGE_TYPES.filter((type) => (perProjectile[type] ?? 0) > 0);
     landed = types.map((type) => (perProjectile[type] ?? 0) * hit.location);
     healthMod = types.map((type) => modOf(type));
-    overguardMod = types.map((type) => modOf(type, 'Overguard') * (build.overguardDamageMultiplier ?? 1));
+    overguardMod = types.map((type) => modOf(type, 'Overguard') * (build.overguardDamageMultiplier));
     bypass = types.map((type) => type === 'toxin' && toxinBypass);
     shieldShare = types.map((type) => shieldTakes(scaled.enemy, type));
     shares = types.map((type) => (perProjectile[type] ?? 0) / total);
-    statusDamage = 1 + (build.statusDamageBonus ?? 0);
+    statusDamage = 1 + (build.statusDamageBonus);
     tickSeeds = TICKING.map((type) => tickSeed(type, TICK_COEFFICIENT[type] ?? 0.5));
     gasOne = tickScale('gas', TICK_COEFFICIENT.gas ?? 0.5);
     heatOne = tickScale('heat', TICK_COEFFICIENT.heat ?? 0.5);
     heatSeed = tickSeed('heat', TICK_COEFFICIENT.heat ?? 0.5);
-    blastSeed = (build.dotSeed ?? total) * faction * BLAST_COEFFICIENT * statusDamage * faction * hit.location;
+    blastSeed = (build.dotSeed) * faction * BLAST_COEFFICIENT * statusDamage * faction * hit.location;
     typeTargets = types.map(procTargets);
-    forced = (build.forcedProcs ?? []).map((proc) => ({ ...procTargets(proc.type), chance: proc.chance, requiresCrit: proc.requiresCrit }));
-    const ammoCost = build.ammo?.cost ?? 1;
+    forced = (build.forcedProcs).map((proc) => ({ ...procTargets(proc.type), chance: proc.chance, requiresCrit: proc.requiresCrit }));
+    const ammoCost = build.ammo.cost ?? 1;
     magazine = ammoCost > 1e-9 ? Math.max(1, build.magazineSize) / ammoCost : Infinity;
   };
   derive();
@@ -405,7 +405,7 @@ export function simulateKill(snapshot: Snapshot, initial: ResolvedBuild, scaled:
       ammoLeft -= fire * rate;
       span -= fire;
       if (ammoLeft <= 1e-9) {
-        waitLeft = Math.max(0, build.spoolSeconds ?? 0) + Math.max(0, build.reloadTime);
+        waitLeft = Math.max(0, build.spoolSeconds) + Math.max(0, build.reloadTime);
         ammoLeft = waitLeft > 0 ? 0 : magazine;
       }
     }
@@ -553,7 +553,7 @@ export function simulateKill(snapshot: Snapshot, initial: ResolvedBuild, scaled:
         add(typeTargets[i], pellets * statusChance * shares[i], averageCrit * ramp);
         procHit(types[i], pellets * statusChance * shares[i]);
       }
-      for (const proc of build.forcedProcs ?? []) procHit(proc.type, pellets * proc.chance * (proc.requiresCrit ? pCrit : 1));
+      for (const proc of build.forcedProcs) procHit(proc.type, pellets * proc.chance * (proc.requiresCrit ? pCrit : 1));
       for (const proc of forced) add(proc, pellets * proc.chance * (proc.requiresCrit ? pCrit : 1), (proc.requiresCrit ? critOnCrit : averageCrit) * ramp);
       // The weapon's own Impact procs so far; what the arcanes add below counts as hits of its own.
       const ownImpactProcs = impactProcs;
@@ -570,7 +570,7 @@ export function simulateKill(snapshot: Snapshot, initial: ResolvedBuild, scaled:
       if (!immune) combined.forEach((type, c) => {
         const i = types.indexOf(type);
         combinedProcs[c] = (i >= 0 ? pellets * statusChance * shares[i] : 0)
-          + (build.forcedProcs ?? []).filter((proc) => proc.type === type).reduce((sum, proc) => sum + pellets * proc.chance * (proc.requiresCrit ? pCrit : 1), 0);
+          + (build.forcedProcs).filter((proc) => proc.type === type).reduce((sum, proc) => sum + pellets * proc.chance * (proc.requiresCrit ? pCrit : 1), 0);
         const extra = (combinedProcs[c] * debilitate * atLeastTen(combinedWindows[c].total)) / 2;
         if (extra <= 0) return;
         for (const part of COMBINED_PARTS[type]!) {
@@ -591,7 +591,7 @@ export function simulateKill(snapshot: Snapshot, initial: ResolvedBuild, scaled:
         procHit('heat', procs);
       }
       // Internal Bleeding / Hemorrhage / Magnetic Welt (dot.ts arcaneProcRates): one roll per hit with an Impact proc, with that hit's crit.
-      const impactAdds = Object.entries(build.impactProcs ?? {}) as [DamageType, number][];
+      const impactAdds = Object.entries(build.impactProcs) as [DamageType, number][];
       if (impactProcs > 0 && impactAdds.length) {
         const forcedImpact = forced.filter((proc) => proc.type === 'impact').map((proc) => proc.chance * (proc.requiresCrit ? pCrit : 1));
         const hits = ownImpactProcs * impactHitRatio(statusChance, shares[types.indexOf('impact')] ?? 0, forcedImpact) + (impactProcs - ownImpactProcs);

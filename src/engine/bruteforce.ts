@@ -516,7 +516,7 @@ export function planBruteForce(snapshot: Snapshot, request: BruteForceRequest): 
 export function exilusCost(snapshot: Snapshot, weapon: WeaponData, exilus: BuildMod | null, maxForma: number | null): { drain: number; forma: number } {
   if (!exilus) return { drain: 0, forma: 0 };
   const mod = snapshot.mods[exilus.name];
-  const full = (mod.baseDrain ?? 0) + (exilus.rank ?? mod.maxRank);
+  const full = (mod.baseDrain) + (exilus.rank ?? mod.maxRank);
   if (!mod.polarity) return { drain: full, forma: 0 };
   if (mod.polarity === weapon.exilusPolarity) return { drain: Math.ceil(full / 2), forma: 0 };
   return maxForma === null ? { drain: Math.ceil(full / 2), forma: 1 } : { drain: full, forma: 0 };
@@ -541,7 +541,7 @@ function tiePenalty(snapshot: Snapshot, mods: BuildMod[]): number {
   for (const { name } of mods) {
     const mod = lookup(snapshot.mods, name);
     if (!mod) continue;
-    penalty += (mod.baseDrain ?? 0) + mod.maxRank;
+    penalty += (mod.baseDrain) + mod.maxRank;
     penalty += 100 * mod.effects.filter(isDrawback).length;
   }
   return penalty;
@@ -697,10 +697,10 @@ function leafScorer(snapshot: Snapshot, plan: BruteForcePlan) {
   // unlimited Forma the lower bound decides alone. Only a Forma budget in between needs the exact
   // placement (fitMods).
   const capacity = plan.capacity - exilusDrain;
-  const fullCost = mods.map((mod) => (mod.baseDrain ?? 0) + mod.maxRank);
+  const fullCost = mods.map((mod) => (mod.baseDrain) + mod.maxRank);
   const halfCost = fullCost.map((cost) => Math.ceil(cost / 2));
-  const fixedFull = fixedEntries.reduce((sum, entry) => sum + (entry.mod.baseDrain ?? 0) + entry.rank, 0);
-  const fixedHalf = fixedEntries.reduce((sum, entry) => sum + Math.ceil(((entry.mod.baseDrain ?? 0) + entry.rank) / 2), 0);
+  const fixedFull = fixedEntries.reduce((sum, entry) => sum + (entry.mod.baseDrain) + entry.rank, 0);
+  const fixedHalf = fixedEntries.reduce((sum, entry) => sum + Math.ceil(((entry.mod.baseDrain) + entry.rank) / 2), 0);
   const sumOf = (chosen: number[], costs: number[], start: number): number => chosen.reduce((sum, i) => sum + costs[i], start);
   const fits = (chosen: number[]): boolean => {
     // Full cost plus the 25% mismatch penalty everywhere is an upper bound on the drain.

@@ -208,7 +208,7 @@ export function fitMods(
   const pending: Pending[] = [];
 
   for (const { mod, rank } of mods) {
-    const full = (mod.baseDrain ?? 0) + rank;
+    const full = (mod.baseDrain) + rank;
     const matching = mod.polarity ? free.indexOf(mod.polarity) : -1;
     // A slot the weapon already has the right polarity on halves the cost for free.
     if (matching !== -1) {
@@ -374,7 +374,7 @@ function searchOnce(snapshot: Snapshot, request: SearchRequest): SearchResult {
 
   const candidates = [...pool.values()]
     .filter((mod) => !mustInclude.includes(mod.name))
-    .map((mod) => ({ mod, rank: mod.maxRank ?? 0 }));
+    .map((mod) => ({ mod, rank: mod.maxRank }));
 
   // A mod that is another plus drawbacks (Heavy Caliber) only joins a build that has the other one.
   const twins = drawbackTwins([...pool.values()]);

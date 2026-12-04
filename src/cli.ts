@@ -149,7 +149,7 @@ function parseSourceStacks(snapshot: Snapshot, args: Args): Record<string, numbe
   for (const entry of entries) {
     const [rawName, rawValue = 'max'] = entry.split('=').map((part) => part.trim());
     // A cap comes from the data: the largest maxStacks among the source's conditional effects.
-    const source = findMod(snapshot, rawName).item ?? snapshot.arcanes[rawName];
+    const source = findMod(snapshot, rawName).item ?? lookup(snapshot.arcanes, rawName);
     const name = source?.name ?? rawName;
     const cap = Math.max(1, ...(source?.effects ?? []).filter((effect) => effect.condition).map((effect) => effect.maxStacks ?? 1));
     const value = /^(max|all)$/i.test(rawValue) ? cap : /^(none|off)$/i.test(rawValue) ? 0 : Number(rawValue);
@@ -711,7 +711,7 @@ async function main(): Promise<void> {
             name: m.name, maxRank: m.maxRank, polarity: m.polarity, rarity: m.rarity,
             baseDrain: m.baseDrain, classes: m.classes, isExilus: Boolean(m.isExilus),
             // partial marks a lower bound: at least one line of the mod is not modelled.
-            partial: m.partial, outOfScopeLines: m.outOfScopeLines ?? [],
+            partial: m.partial, outOfScopeLines: m.outOfScopeLines,
             description: m.description, levels: m.levels ?? [],
             effects: m.effects.map((e) => ({ target: e.target, op: e.op, value: e.value, condition: e.condition ?? null })),
           })),
@@ -736,7 +736,7 @@ async function main(): Promise<void> {
         break;
       }
       for (const enemy of list.slice(0, 60)) {
-        console.log(`${enemy.name.padEnd(32)} ${(enemy.healthClass ?? '-').padEnd(16)} hp${String(enemy.health)} sh${String(enemy.shield)} ar${String(enemy.armor)}  ${enemy.pools.map((p) => p.type).join('+')}`);
+        console.log(`${enemy.name.padEnd(32)} ${(enemy.healthClass).padEnd(16)} hp${String(enemy.health)} sh${String(enemy.shield)} ar${String(enemy.armor)}  ${enemy.pools.map((p) => p.type).join('+')}`);
       }
       console.log(`\n${String(list.length)} enemy(ies)`);
       break;
@@ -801,7 +801,7 @@ async function main(): Promise<void> {
             id: buff.id, frame: buff.frame, ability: definition.ability,
             abilityBaseValue: ability?.value ?? null, kind: definition.kind,
             element: definition.element ?? null, unit: definition.unit ?? null,
-            subsumable: Boolean(buff.subsumable), augments: buff.augments ?? [],
+            subsumable: Boolean(buff.subsumable), augments: buff.augments,
             note: definition.note ?? null, augmentOnly: Boolean(definition.augment),
           };
         }));

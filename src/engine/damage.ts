@@ -219,7 +219,7 @@ export function hitEnemy(snapshot: Snapshot, build: ResolvedBuild, scaled: Scale
 }
 
 function ammoHit(snapshot: Snapshot, build: ResolvedBuild, scaled: ScaledEnemy, options: HitOptions): EnemyHit {
-  const ammo = build.ammo ?? { efficiency: 0, multipliers: [], buffs: [], cost: 1 };
+  const ammo = build.ammo;
   let hit = hitOnce(snapshot, build, scaled, options);
   let uptimes = ammo.buffs.map(() => 0);
   let cost = ammo.cost;
@@ -271,8 +271,8 @@ function fightLengthHit(snapshot: Snapshot, build: ResolvedBuild, scaled: Scaled
 
 /** Seconds of one magazine cycle: firing, spool-up and reload (Infinity: it never reloads). */
 function magazineCycle(build: ResolvedBuild): number {
-  const cost = build.ammo?.cost ?? 1;
-  return cost > 1e-9 ? Math.max(1, build.magazineSize) / cost / Math.max(0.01, build.fireRate) + Math.max(0, build.spoolSeconds ?? 0) + Math.max(0, build.reloadTime) : Infinity;
+  const cost = build.ammo.cost ?? 1;
+  return cost > 1e-9 ? Math.max(1, build.magazineSize) / cost / Math.max(0.01, build.fireRate) + Math.max(0, build.spoolSeconds) + Math.max(0, build.reloadTime) : Infinity;
 }
 
 /** One target's fight (fightLengthHit), from the trigger state `build.startPhase` says. */
@@ -296,7 +296,7 @@ function singleFight(snapshot: Snapshot, build: ResolvedBuild, scaled: ScaledEne
     return spendLayers(after, b - a, hit.layerDps);
   };
   // Corrosive's 8 s is the longest timer; Heat ticks 1 s late and Blast lands 1.5 s late.
-  const duration = 1 + Math.max(-0.9, build.statusDurationBonus ?? 0);
+  const duration = 1 + Math.max(-0.9, build.statusDurationBonus);
   // A refreshing Heat chain keeps growing, so with Heat the fight never settles: step to the kill.
   const settled = full.dot.some((entry) => entry.type === 'heat' && entry.procsPerSecond > 0) ? Infinity : 8 * duration + 1.5;
   // Steps end where the state jumps (Heat's strip steps, the DoT delays, Blast's window), so no
@@ -356,7 +356,7 @@ function singleFight(snapshot: Snapshot, build: ResolvedBuild, scaled: ScaledEne
 
 /** Seconds to fire `pulls` trigger pulls from the start of a fight (the inverse of dot.ts pullsBy). */
 function secondsToFire(build: ResolvedBuild, pulls: number): number {
-  const cost = build.ammo?.cost ?? 1;
+  const cost = build.ammo.cost ?? 1;
   if (!(cost > 1e-9)) return pulls / build.fireRate;
   const perMagazine = Math.max(1, build.magazineSize) / cost;
   const cycle = magazineCycle(build);
@@ -402,9 +402,9 @@ function firedWithin(build: ResolvedBuild, seconds: number, life: number): numbe
 export function beamShare(build: ResolvedBuild, from: number, to = Infinity): number {
   const start = beamStart(build);
   if (start === null) return 1;
-  const cost = build.ammo?.cost ?? 1;
+  const cost = build.ammo.cost ?? 1;
   const fireTime = cost > 1e-9 ? Math.max(1, build.magazineSize) / cost / Math.max(0.01, build.fireRate) : Infinity;
-  const reload = Math.max(0, build.reloadTime) + Math.max(0, build.spoolSeconds ?? 0);
+  const reload = Math.max(0, build.reloadTime) + Math.max(0, build.spoolSeconds);
   const restart = Math.max(start, 1 - ((1 - start) * Math.max(0, reload - BEAM_DECAY_DELAY)) / BEAM_DECAY_TIME);
   // The share summed over the first `x` seconds of a magazine that starts at `level`.
   const area = (level: number, x: number): number => {
@@ -494,7 +494,7 @@ function hitOnce(snapshot: Snapshot, build: ResolvedBuild, scaled: ScaledEnemy, 
 
     // Overguard is a health class of its own: Void +50%, neutral to everything else, no
     // armour, and not bypassed by Toxin; Magnetic stacks amplify it.
-    perProjectileOverguard += landed * (1 + healthModifier(snapshot, type, 'Overguard')) * (build.overguardDamageMultiplier ?? 1) * magnetic;
+    perProjectileOverguard += landed * (1 + healthModifier(snapshot, type, 'Overguard')) * (build.overguardDamageMultiplier) * magnetic;
 
     const shieldMod = healthModifier(snapshot, type, healthClass);
     const bypassesShield = type === 'toxin' && scaled.enemy.toxinBypassesShields;
@@ -527,7 +527,7 @@ function hitOnce(snapshot: Snapshot, build: ResolvedBuild, scaled: ScaledEnemy, 
     const dr = armor ? armorDamageReduction(armorAfterStatus) : 0;
     const procs: [DamageType, number][] = DAMAGE_TYPES
       .map((type): [DamageType, number] => [type, build.statusChance * ((build.damage.perProjectile[type] ?? 0) / totalRaw)]);
-    for (const proc of build.forcedProcs ?? []) procs.push([proc.type, proc.chance * (proc.requiresCrit ? Math.min(1, build.critChance) : 1)]);
+    for (const proc of build.forcedProcs) procs.push([proc.type, proc.chance * (proc.requiresCrit ? Math.min(1, build.critChance) : 1)]);
     for (const [type, chance] of procs) {
       if (chance <= 0) continue;
       const amount = build.procDamage * chance * shots * factionMultiplier;
@@ -546,7 +546,7 @@ function hitOnce(snapshot: Snapshot, build: ResolvedBuild, scaled: ScaledEnemy, 
   const dot = computeDot(snapshot, build, { scaled, context: debuffs, factionMultiplier });
   // A short fight only sees the ticks that land before the kill.
   if (options.steadyStatus && options.at !== undefined && options.at !== Infinity) {
-    const durationScale = 1 + Math.max(-0.9, build.statusDurationBonus ?? 0);
+    const durationScale = 1 + Math.max(-0.9, build.statusDurationBonus);
     for (const entry of dot) {
       const timing = DOT_TIMING[entry.type] ?? { delay: 0, length: 6 };
       const length = entry.type === 'blast' ? timing.length : timing.length * durationScale;
@@ -641,7 +641,7 @@ function hitOnce(snapshot: Snapshot, build: ResolvedBuild, scaled: ScaledEnemy, 
     // Ammo buffs (ammoHit) priced the ammo cost for this build: the re-resolved ones keep it.
     const resolveAt = (stacks: Record<string, number>): ResolvedBuild => {
       const next = resolveBuild(snapshot, { ...input!, sourceStacks: { ...(input!.sourceStacks ?? {}), ...stacks } });
-      return build.ammo?.buffs.length ? { ...next, ammo: build.ammo } : next;
+      return build.ammo.buffs.length ? { ...next, ammo: build.ammo } : next;
     };
     const run = { factionMultiplier, debuffs, estimate: timeToKill, buildUp: sources.length ? { sources, resolveAt } : undefined };
     simulation = simulateKill(snapshot, build, scaled, run);
@@ -733,7 +733,7 @@ function hitOnce(snapshot: Snapshot, build: ResolvedBuild, scaled: ScaledEnemy, 
   if (requestedTargets > 1 && build.irradiateShare > 0 && totalDps > 0) {
     const own = procRates(build, pullsPerSecond, hit.critChance)('radiation');
     const rate = own.natural + own.forced + (arcaneProcRates(build, pullsPerSecond, () => 0).radiation ?? 0);
-    const up = atLeastTen(rate * 12 * (1 + Math.max(-0.9, build.statusDurationBonus ?? 0)));
+    const up = atLeastTen(rate * 12 * (1 + Math.max(-0.9, build.statusDurationBonus)));
     if (up > 0) {
       multiTargetDps = totalDps * multiTargetFactor + (requestedTargets - 1) * build.irradiateShare * up * directHealthDps;
       multiTargetFactor = multiTargetDps / totalDps;
@@ -751,7 +751,7 @@ function hitOnce(snapshot: Snapshot, build: ResolvedBuild, scaled: ScaledEnemy, 
     const blastEntry = dot.find((entry) => entry.type === 'blast');
     // Fewer than 10 stacks in the delay: those pending at death (300% each). Otherwise every
     // 10 procs burst at 300% each.
-    const blastStacks = blastEntry ? blastEntry.procsPerSecond * 1.5 * (1 + Math.max(-0.9, build.statusDurationBonus ?? 0)) : 0;
+    const blastStacks = blastEntry ? blastEntry.procsPerSecond * 1.5 * (1 + Math.max(-0.9, build.statusDurationBonus)) : 0;
     const blastPending = !blastEntry ? 0
       : blastStacks < 10 ? 10 * blastEntry.damagePerProc * blastStacks
       : 10 * blastEntry.damagePerProc * blastEntry.procsPerSecond * timeToKill;
@@ -835,7 +835,7 @@ function stacksAt(build: ResolvedBuild, procs: number, life: number, cap: number
  */
 function withSteadyCrit(build: ResolvedBuild, seconds: number, overguard = false, boss = false, settledCold?: number): ResolvedBuild {
   const pulls = sustainedPulls(build);
-  const duration = 1 + Math.max(-0.9, build.statusDurationBonus ?? 0);
+  const duration = 1 + Math.max(-0.9, build.statusDurationBonus);
   const rates = procRates(build, pulls, hitProfile(build, null).critChance);
   const own = (type: DamageType): number => rates(type).natural + rates(type).forced;
   const extra = arcaneProcRates(build, pulls, own);
@@ -884,7 +884,7 @@ function coldProcsPerPull(build: ResolvedBuild): number {
 function settledColdBonus(build: ResolvedBuild, cycle: number): number | null {
   const perPull = coldProcsPerPull(build);
   if (!(perPull > 0) || !Number.isFinite(cycle) || !(cycle > 0)) return null;
-  const duration = 1 + Math.max(-0.9, build.statusDurationBonus ?? 0);
+  const duration = 1 + Math.max(-0.9, build.statusDurationBonus);
   const dt = Math.max(0.05, cycle / 200);
   const window = Math.max(1, Math.round((6 * duration) / dt));
   const steps = Math.ceil((8 * cycle) / dt);
@@ -949,7 +949,7 @@ export function statusProcs(build: ResolvedBuild): { type: DamageType; procs: nu
  */
 export function steadyStatusDebuffs(build: ResolvedBuild, seconds = Infinity): Pick<DotContext, 'viralStacks' | 'magneticStacks' | 'corrosiveStacks' | 'heatStrip'> {
   const pulls = sustainedPulls(build);
-  const duration = 1 + Math.max(-0.9, build.statusDurationBonus ?? 0);
+  const duration = 1 + Math.max(-0.9, build.statusDurationBonus);
   const rates = procRates(build, pulls, hitProfile(build, null).critChance);
   const rate = (type: DamageType): number => rates(type).natural + rates(type).forced;
   // Arcanes add procs: Encumber's random statuses, Debilitate's base statuses (dot.ts).
@@ -957,13 +957,13 @@ export function steadyStatusDebuffs(build: ResolvedBuild, seconds = Infinity): P
   const stacks = (procs: number, life: number, cap: number): number => stacksAt(build, procs, life, cap, seconds);
   const viral = stacks(rate('viral') + (extra.viral ?? 0), 6 * duration, 10);
   const magnetic = stacks(rate('magnetic') + (extra.magnetic ?? 0), 6 * duration, 10);
-  const corrosive = stacks(rate('corrosive') + (extra.corrosive ?? 0), 8 * duration, 10 + (build.corrosiveCapBonus ?? 0));
+  const corrosive = stacks(rate('corrosive') + (extra.corrosive ?? 0), 8 * duration, 10 + (build.corrosiveCapBonus));
   const ramp = HEAT_RAMP_STEPS.reduce((sum, rise, i) => sum + rise * rampAt(seconds, 0.5 * (i + 1) * duration, 0), 0);
   const heat = ramp * (1 - Math.exp(-stacks(rate('heat') + (extra.heat ?? 0), 6 * duration, Infinity)));
   return {
-    viralStacks: Math.max(viral, build.debuffs?.viralStacks ?? 0),
+    viralStacks: Math.max(viral, build.debuffs.viralStacks ?? 0),
     magneticStacks: magnetic,
-    corrosiveStacks: Math.max(corrosive, build.debuffs?.corrosiveStacks ?? 0),
+    corrosiveStacks: Math.max(corrosive, build.debuffs.corrosiveStacks ?? 0),
     heatStrip: heat,
   };
 }
