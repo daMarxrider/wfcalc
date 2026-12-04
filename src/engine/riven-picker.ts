@@ -18,6 +18,7 @@
  */
 import type { Build, BuildMod } from './build.ts';
 import { elementalOrders, modElement, makeScorer, scaleTarget, runOnPool } from './bruteforce.ts';
+import type { ScaledEnemy } from './enemy.ts';
 import { DEFAULT_KILLS } from './damage.ts';
 import { rivenClass, rivenEffects, RIVEN_ATTRIBUTES, type RivenSpec } from './riven.ts';
 import { searchableMods } from './search.ts';
@@ -109,25 +110,31 @@ const RIVEN_SLOT = '\u0000riven';
 /** Stats that never change damage in this engine. */
 const NEUTRAL_TARGETS = new Set(['zoom', 'recoil', 'ammoMax', 'projectileSpeed', 'punchThrough']);
 
+/** An enumerated riven: always one negative stat. */
+type RolledRiven = RivenSpec & { malus: string };
+
+/** Every way to take three items of the list, in order. */
+function triples<T>(list: readonly T[]): T[][] {
+  const result: T[][] = [];
+  list.forEach((first, a) => {
+    list.slice(a + 1).forEach((second, b) => {
+      for (const third of list.slice(a + b + 2)) result.push([first, second, third]);
+    });
+  });
+  return result;
+}
+
 /** Every riven the weapon can roll: three positives (at most one spliced), one malus. */
-export function enumerateRivens(snapshot: Snapshot, weaponName: string): RivenSpec[] {
+export function enumerateRivens(snapshot: Snapshot, weaponName: string): RolledRiven[] {
   const weapon = snapshot.weapons[weaponName];
   const table = snapshot.rivenStats[rivenClass(weapon)] ?? {};
   const attributes = RIVEN_ATTRIBUTES.filter((attribute) => (table[attribute.label] ?? 0) > 0);
-  const rivens: RivenSpec[] = [];
-  for (let a = 0; a < attributes.length; a++) {
-    for (let b = a + 1; b < attributes.length; b++) {
-      for (let c = b + 1; c < attributes.length; c++) {
-        const positives = [attributes[a], attributes[b], attributes[c]];
-        if (positives.filter((attribute) => attribute.spliced).length > 1) continue;
-        for (const malus of attributes) {
-          if (malus.noMalus || malus.spliced || positives.includes(malus)) continue;
-          rivens.push({ stats: positives.map((attribute) => attribute.id), malus: malus.id, roll: 1.1, rank: 8 });
-        }
-      }
-    }
-  }
-  return rivens;
+  const maluses = attributes.filter((attribute) => !attribute.noMalus && !attribute.spliced);
+  return triples(attributes)
+    .filter((positives) => positives.filter((attribute) => attribute.spliced).length <= 1)
+    .flatMap((positives) => maluses
+      .filter((malus) => !positives.includes(malus))
+      .map((malus) => ({ stats: positives.map((attribute) => attribute.id), malus: malus.id, roll: 1.1, rank: 8 })));
 }
 
 /** What a riven does to damage against this target: rivens with the same key score the same. */
@@ -137,7 +144,7 @@ function damageKey(snapshot: Snapshot, weaponName: string, spec: RivenSpec, fact
     .filter((effect) => !NEUTRAL_TARGETS.has(String(effect.target)))
     .filter((effect) => effect.target !== 'factionDamage' || effect.faction === faction)
     .map((effect) => `${effect.target}:${effect.element ?? ''}:${effect.faction ?? ''}:${effect.value.toFixed(6)}`)
-    .sort()
+    .sort((a, b) => (a < b ? -1 : Number(a > b)))
     .join('|');
 }
 
@@ -145,7 +152,7 @@ export interface RivenShardJob {
   kind: 'riven';
   request: RivenPickerRequest;
   /** One representative riven per effect group. */
-  rivens: RivenSpec[];
+  rivens: RolledRiven[];
 }
 
 export interface RivenShardResult {
@@ -153,69 +160,194 @@ export interface RivenShardResult {
   evaluated: number;
 }
 
+type Objective = NonNullable<RivenPickerRequest['objective']>;
+
+/** What every riven of a shard is scored against; `evaluated` counts the builds scored. */
+interface ShardContext {
+  snapshot: Snapshot;
+  request: RivenPickerRequest;
+  weapon: Snapshot['weapons'][string];
+  scaled: ScaledEnemy;
+  objective: Objective;
+  fixed: BuildMod[];
+  /** Mods not in the build, for the element swap. */
+  pool: string[];
+  evaluated: number;
+}
+
+/** The riven being scored and the element it places in the elemental order. */
+interface ShardRiven {
+  riven: RolledRiven;
+  element: BaseElement | undefined;
+}
+
+function timeToKillOf(objective: Objective, score: number): number | null {
+  return objective === 'ttk' && score > 0 && Number.isFinite(score) ? 1 / score : null;
+}
+
+/** The elements on the riven's stats, in stat order. */
+function rivenElements(riven: RivenSpec): (string | undefined)[] {
+  return riven.stats.map((id) => RIVEN_ATTRIBUTES.find((attribute) => attribute.id === id)?.element);
+}
+
+/**
+ * The riven takes slot i; players arrange mods freely, so every distinct elemental order of the
+ * kept mods plus the riven is tried, the riven placed by its own element. The best score counts.
+ */
+function placedScore(context: ShardContext, shardRiven: ShardRiven, kept: BuildMod[]): number {
+  const { snapshot, request, scaled, objective, fixed } = context;
+  const elementOf = (name: string): BaseElement | null => (name === RIVEN_SLOT ? shardRiven.element ?? null : modElement(snapshot.mods[name]));
+  let top = -Infinity;
+  for (const order of elementalOrders([...kept, { name: RIVEN_SLOT }], elementOf, [])) {
+    const slot = order.findIndex((mod) => mod.name === RIVEN_SLOT);
+    const base = { ...(request.base ?? {}), riven: shardRiven.riven, rivenSlot: slot };
+    const scorer = makeScorer(snapshot, context.weapon.name, base, scaled, objective, null, 'steady', [], request.kills ?? DEFAULT_KILLS);
+    top = Math.max(top, scorer([...order.filter((mod) => mod.name !== RIVEN_SLOT), ...fixed], null));
+    context.evaluated++;
+  }
+  return top;
+}
+
+/** The build mod whose slot the riven takes best. */
+function bestReplacement(context: ShardContext, shardRiven: ShardRiven): { index: number; score: number } {
+  const { mods } = context.request;
+  let best = { index: -1, score: -Infinity };
+  mods.forEach((_, index) => {
+    const score = placedScore(context, shardRiven, mods.filter((__, i) => i !== index));
+    if (score > best.score) best = { index, score };
+  });
+  return best;
+}
+
+/** The best mod from the pool in place of `out` (one of the kept element mods), when it beats `toBeat`. */
+function swapFor(context: ShardContext, shardRiven: ShardRiven, { kept, out, toBeat }: { kept: BuildMod[]; out: BuildMod; toBeat: number }): RivenPick['swap'] {
+  let swap: RivenPick['swap'];
+  const clashes = (candidate: string): boolean => Boolean(lookup(context.snapshot.mods, candidate)?.incompatible
+    .some((name) => kept.some((mod) => mod.name === name)));
+  for (const candidate of context.pool.filter((name) => !clashes(name))) {
+    const score = placedScore(context, shardRiven, kept.map((mod) => (mod === out ? { name: candidate } : mod)));
+    if (score > (swap?.score ?? toBeat)) swap = { out: out.name, in: candidate, score, timeToKill: timeToKillOf(context.objective, score) };
+  }
+  return swap;
+}
+
+/** A combined element on the riven: maybe one of the build's element mods for it is now spare. */
+function elementSwap(context: ShardContext, shardRiven: ShardRiven, kept: BuildMod[], bestScore: number): RivenPick['swap'] {
+  const combined = rivenElements(shardRiven.riven).find((element) => element && ELEMENT_COMBINATIONS[element]);
+  if (!combined) return undefined;
+  const parts: readonly string[] = ELEMENT_COMBINATIONS[combined];
+  let swap: RivenPick['swap'];
+  for (const out of kept) {
+    const element = modElement(context.snapshot.mods[out.name]);
+    if (!element || !parts.includes(element)) continue;
+    swap = swapFor(context, shardRiven, { kept, out, toBeat: swap?.score ?? bestScore }) ?? swap;
+  }
+  return swap;
+}
+
 /** Scores a slice of the effect groups exactly (one worker's share). */
 export function rivenShard(snapshot: Snapshot, job: RivenShardJob): RivenShardResult {
   const { request } = job;
   const weapon = snapshot.weapons[request.weapon];
   const enemy = snapshot.enemies[request.enemy ?? 'Bombard'];
-  const scaled = scaleTarget(snapshot, { steelPath: request.steelPath, eximus: request.eximus }, enemy, request.level ?? 150);
-  const objective = request.objective ?? 'ttk';
-  const mods = request.mods;
+  const { mods } = request;
   const fixed = request.fixed ?? [];
-  const pool = searchableMods(snapshot, weapon).map((mod) => mod.name).filter((name) => ![...mods, ...fixed].some((mod) => mod.name === name));
-  let evaluated = 0;
+  const context: ShardContext = {
+    snapshot, request, weapon, fixed, evaluated: 0,
+    scaled: scaleTarget(snapshot, { steelPath: request.steelPath, eximus: request.eximus }, enemy, request.level ?? 150),
+    objective: request.objective ?? 'ttk',
+    pool: searchableMods(snapshot, weapon).map((mod) => mod.name).filter((name) => ![...mods, ...fixed].some((mod) => mod.name === name)),
+  };
   const picks: RivenShardResult['picks'] = [];
   for (const riven of job.rivens) {
-    const ttkOf = (score: number): number | null => (objective === 'ttk' && score > 0 && Number.isFinite(score) ? 1 / score : null);
-    // The riven takes slot i; players arrange mods freely, so every distinct elemental order of
-    // the kept mods plus the riven is tried, the riven placed by its own element.
-    const rivenElement = riven.stats.map((id) => RIVEN_ATTRIBUTES.find((attribute) => attribute.id === id)?.element)
-      .find((element) => element && (BASE_ELEMENTS as readonly string[]).includes(element)) as BaseElement | undefined;
-    const placed = (kept: BuildMod[]): number => {
-      let top = -Infinity;
-      for (const order of elementalOrders([...kept, { name: RIVEN_SLOT }], (name) => (name === RIVEN_SLOT ? rivenElement ?? null : modElement(snapshot.mods[name])), [])) {
-        const slot = order.findIndex((mod) => mod.name === RIVEN_SLOT);
-        const scorer = makeScorer(snapshot, weapon.name, { ...(request.base ?? {}), riven, rivenSlot: slot }, scaled, objective, null, 'steady', [], request.kills ?? DEFAULT_KILLS);
-        top = Math.max(top, scorer([...order.filter((mod) => mod.name !== RIVEN_SLOT), ...fixed], null));
-        evaluated++;
-      }
-      return top;
-    };
-    let best = { index: -1, score: -Infinity };
-    mods.forEach((_, index) => {
-      const score = placed(mods.filter((__, i) => i !== index));
-      if (score > best.score) best = { index, score };
-    });
+    const element = rivenElements(riven).find((entry) => entry && (BASE_ELEMENTS as readonly string[]).includes(entry)) as BaseElement | undefined;
+    const shardRiven = { riven, element };
+    const best = bestReplacement(context, shardRiven);
     if (best.index < 0) continue;
-    const kept = mods.filter((_, i) => i !== best.index);
     const pick: RivenShardResult['picks'][number] = {
-      stats: riven.stats, malus: riven.malus!, replaces: mods[best.index].name, score: best.score, timeToKill: ttkOf(best.score),
+      stats: riven.stats, malus: riven.malus, replaces: mods[best.index].name, score: best.score, timeToKill: timeToKillOf(context.objective, best.score),
     };
-    // A combined element on the riven: maybe one of the build's element mods for it is now spare.
-    const combined = riven.stats.map((id) => RIVEN_ATTRIBUTES.find((attribute) => attribute.id === id)?.element)
-      .find((element) => element && ELEMENT_COMBINATIONS[element]);
-    if (combined) {
-      const parts = ELEMENT_COMBINATIONS[combined];
-      let swap: RivenPick['swap'] | undefined;
-      for (const out of kept) {
-        const element = modElement(snapshot.mods[out.name]);
-        if (!element || !parts.includes(element)) continue;
-        for (const candidate of pool) {
-          if (lookup(snapshot.mods, candidate)?.incompatible.some((name) => kept.some((mod) => mod.name === name))) continue;
-          const score = placed(kept.map((mod) => (mod === out ? { name: candidate } : mod)));
-          if (score > (swap?.score ?? best.score)) swap = { out: out.name, in: candidate, score, timeToKill: ttkOf(score) };
-        }
-      }
-      if (swap) pick.swap = swap;
-    }
+    const swap = elementSwap(context, shardRiven, mods.filter((_, i) => i !== best.index), best.score);
+    if (swap) pick.swap = swap;
     picks.push(pick);
   }
-  return { picks, evaluated };
+  return { picks, evaluated: context.evaluated };
 }
 
-/** Plans, scores every effect group on the warm worker threads, and reports the best rivens. */
-export async function rivenPicker(snapshot: Snapshot, request: RivenPickerRequest): Promise<RivenPickerResult> {
-  const started = performance.now();
+const rivenKey = (riven: { stats: string[]; malus: string }): string => `${riven.stats.join(',')}/${riven.malus}`;
+
+/** GPU finish: only the rivens the GPU ranked best, checked against what the weapon can roll. */
+function requestedRivens(every: RolledRiven[], request: RivenPickerRequest): RolledRiven[] {
+  if (!request.rivens) return every;
+  const known = new Map(every.map((riven) => [rivenKey(riven), riven]));
+  return request.rivens.map((riven) => known.get(rivenKey(riven))).filter((riven): riven is RolledRiven => Boolean(riven));
+}
+
+/** Rivens grouped by what they do to damage against the enemy's faction. */
+function effectGroups(snapshot: Snapshot, weaponName: string, rivens: RolledRiven[], faction: string): Map<string, RolledRiven[]> {
+  const groups = new Map<string, RolledRiven[]>();
+  for (const riven of rivens) {
+    const key = damageKey(snapshot, weaponName, riven, faction);
+    groups.set(key, [...(groups.get(key) ?? []), riven]);
+  }
+  return groups;
+}
+
+/** Small requests run here; big ones on the warm worker threads (snapshot loaded once each). */
+function workerCount(snapshot: Snapshot, request: RivenPickerRequest, groups: number): number {
+  const loadable = request.snapshotPath !== undefined || snapshot === loadSnapshot();
+  return loadable ? Math.max(1, Math.min(request.workers ?? availableParallelism(), 64, Math.ceil(groups / 50))) : 1;
+}
+
+/** One row per effect group with a riven the request asks for; counts every riven's replaced mod. */
+function pickRows(groups: Map<string, RolledRiven[]>, results: RivenShardResult[], request: RivenPickerRequest, replacedCounts: Record<string, number>): RivenPick[] {
+  const byRepresentative = new Map(results.flatMap((shard) => shard.picks).map((pick) => [rivenKey(pick), pick]));
+  const wanted = (riven: RivenSpec): boolean => (request.stats ?? []).every((id) => riven.stats.includes(id))
+    && (!request.malus || riven.malus === request.malus);
+  const label = (riven: RolledRiven): string => `+${riven.stats.join(' +')} -${riven.malus}`;
+  const rows: RivenPick[] = [];
+  for (const members of groups.values()) {
+    const result = byRepresentative.get(rivenKey(members[0]));
+    if (!result) continue;
+    replacedCounts[result.replaces] = (lookup(replacedCounts, result.replaces) ?? 0) + members.length;
+    const matching = members.filter(wanted);
+    if (!matching.length) continue;
+    rows.push({
+      ...result, stats: matching[0].stats, malus: matching[0].malus, lines: [],
+      equivalent: matching.length, examples: matching.slice(1, 6).map(label),
+    });
+  }
+  return rows;
+}
+
+/** " on <adapter>" style suffix, empty without an adapter. */
+function adapterSuffix(gpu: NonNullable<RivenPickerRequest['gpu']>, separator: string): string {
+  return gpu.adapter ? `${separator}${gpu.adapter}` : '';
+}
+
+function assumptionsOf(request: RivenPickerRequest, enemyName: string, level: number, scored: number): string[] {
+  const assumptions = [
+    'Riven values: +3 -1 layout, best roll, rank 8, disposition 1.2 (wiki); the negative stat at its worst',
+    'At most one spliced stat per riven; capacity is not checked (the riven takes the replaced slot)',
+    `Scored with a fast estimate of the status build-up against ${enemyName} level ${String(level)}`,
+  ];
+  if (request.gpu) {
+    assumptions.unshift(`GPU pre-filter${adapterSuffix(request.gpu, ' on ')}: all ${request.gpu.rivens.toLocaleString('en-US')} rivens `
+      + `scored with a reduced model; the best ${scored.toLocaleString('en-US')} exactly. The replaced-mod shares come from the reduced model.`);
+  }
+  return assumptions;
+}
+
+/** Scores the representatives here (one worker) or split over the worker pool. */
+async function scoreShards(snapshot: Snapshot, { request, rivens, workers }: { request: RivenPickerRequest; rivens: RolledRiven[]; workers: number }): Promise<RivenShardResult[]> {
+  if (workers === 1) return [rivenShard(snapshot, { kind: 'riven', request, rivens })];
+  const size = Math.ceil(rivens.length / workers);
+  return runOnPool<RivenShardResult>(request.snapshotPath, Array.from({ length: workers }, (_, shard) => (
+    { kind: 'riven', request, rivens: rivens.slice(shard * size, (shard + 1) * size) })));
+}
+
+/** The request checked against the snapshot, with its defaults filled in. */
+function pickerSetup(snapshot: Snapshot, request: RivenPickerRequest) {
   const weapon = lookup(snapshot.weapons, request.weapon);
   if (!weapon) throw new InputError(`unknown weapon: ${request.weapon}`, 'unknown_weapon');
   const enemyName = request.enemy ?? 'Bombard';
@@ -223,51 +355,29 @@ export async function rivenPicker(snapshot: Snapshot, request: RivenPickerReques
   if (!enemy) throw new InputError(`unknown enemy: ${enemyName}`, 'unknown_enemy');
   const { mods, fixed } = splitMods(snapshot, request);
   const objective = request.objective ?? 'ttk';
+  const level = request.level ?? 150;
   const base: Partial<Build> = { ...(request.base ?? {}), riven: undefined, mods: [] };
   const job = { ...request, mods, fixed, base, objective, enemy: enemyName };
+  return {
+    weapon, enemy, enemyName, mods, fixed, objective, level, base, job,
+    kills: request.kills ?? DEFAULT_KILLS, limit: request.limit ?? 200, faction: (enemy.faction ?? '').toLowerCase(),
+  };
+}
 
-  const every = enumerateRivens(snapshot, weapon.name);
-  // GPU finish: only the rivens the GPU ranked best, checked against what the weapon can roll.
-  const known = new Map(every.map((riven) => [`${riven.stats.join(',')}/${String(riven.malus)}`, riven]));
-  const rivens = request.rivens
-    ? request.rivens.map((riven) => known.get(`${riven.stats.join(',')}/${riven.malus}`)).filter((riven): riven is RivenSpec => Boolean(riven))
-    : every;
-  const faction = (enemy.faction ?? '').toLowerCase();
-  const groups = new Map<string, RivenSpec[]>();
-  for (const riven of rivens) {
-    const key = damageKey(snapshot, weapon.name, riven, faction);
-    groups.set(key, [...(groups.get(key) ?? []), riven]);
-  }
+/** Plans, scores every effect group on the warm worker threads, and reports the best rivens. */
+export async function rivenPicker(snapshot: Snapshot, request: RivenPickerRequest): Promise<RivenPickerResult> {
+  const started = performance.now();
+  const { weapon, enemy, enemyName, mods, fixed, objective, level, base, job, kills, limit, faction } = pickerSetup(snapshot, request);
+  const rivens = requestedRivens(enumerateRivens(snapshot, weapon.name), request);
+  const groups = effectGroups(snapshot, weapon.name, rivens, faction);
   const representatives = [...groups.values()].map((members) => members[0]);
 
-  // Small requests run here; big ones on the warm worker threads (snapshot loaded once each).
-  const loadable = request.snapshotPath !== undefined || snapshot === loadSnapshot();
-  const workers = loadable ? Math.max(1, Math.min(request.workers ?? availableParallelism(), 64, Math.ceil(representatives.length / 50))) : 1;
-  const size = Math.ceil(representatives.length / workers);
-  const shards = workers === 1
-    ? [rivenShard(snapshot, { kind: 'riven', request: job, rivens: representatives })]
-    : await runOnPool<RivenShardResult>(request.snapshotPath, Array.from({ length: workers }, (_, shard) => (
-      { kind: 'riven', request: job, rivens: representatives.slice(shard * size, (shard + 1) * size) })));
+  const workers = workerCount(snapshot, request, representatives.length);
+  const shards = await scoreShards(snapshot, { request: job, rivens: representatives, workers });
 
   // Every riven of a group shares its representative's result; the counts cover all rivens.
-  const byRepresentative = new Map(shards.flatMap((shard) => shard.picks).map((pick) => [`${pick.stats.join(',')}/${pick.malus}`, pick]));
   const replacedCounts: Record<string, number> = Object.fromEntries(mods.map((mod) => [mod.name, 0]));
-  const wanted = (riven: RivenSpec): boolean => (request.stats ?? []).every((id) => riven.stats.includes(id))
-    && (!request.malus || riven.malus === request.malus);
-  const label = (riven: RivenSpec): string => `+${riven.stats.join(' +')} -${String(riven.malus)}`;
-  const rows: RivenPick[] = [];
-  for (const members of groups.values()) {
-    const result = byRepresentative.get(`${members[0].stats.join(',')}/${String(members[0].malus)}`);
-    if (!result) continue;
-    replacedCounts[result.replaces] = (replacedCounts[result.replaces] ?? 0) + members.length;
-    const matching = members.filter(wanted);
-    if (!matching.length) continue;
-    rows.push({
-      ...result, stats: matching[0].stats, malus: matching[0].malus!, lines: [],
-      equivalent: matching.length, examples: matching.slice(1, 6).map(label),
-    });
-  }
-  const limit = request.limit ?? 200;
+  const rows = pickRows(groups, shards, request, replacedCounts);
   const best = (pick: RivenPick): number => Math.max(pick.score, pick.swap?.score ?? -Infinity);
   rows.sort((a, b) => best(b) - best(a));
   const picks = rows.slice(0, limit).map((pick) => ({
@@ -275,41 +385,40 @@ export async function rivenPicker(snapshot: Snapshot, request: RivenPickerReques
     lines: rivenEffects(snapshot, weapon, { stats: pick.stats, malus: pick.malus, roll: 1.1, rank: 8 }).lines,
   }));
 
-  const scaled = scaleTarget(snapshot, { steelPath: request.steelPath, eximus: request.eximus }, enemy, request.level ?? 150);
-  const baselineScore = makeScorer(snapshot, weapon.name, base, scaled, objective, null, 'steady', [], request.kills ?? DEFAULT_KILLS)([...mods, ...fixed], null);
-  const assumptions = [
-    'Riven values: +3 -1 layout, best roll, rank 8, disposition 1.2 (wiki); the negative stat at its worst',
-    'At most one spliced stat per riven; capacity is not checked (the riven takes the replaced slot)',
-    `Scored with a fast estimate of the status build-up against ${enemyName} level ${String(request.level ?? 150)}`,
-  ];
-  if (request.gpu) {
-    assumptions.unshift(`GPU pre-filter${request.gpu.adapter ? ` on ${request.gpu.adapter}` : ''}: all ${request.gpu.rivens.toLocaleString('en-US')} rivens `
-      + `scored with a reduced model; the best ${rivens.length.toLocaleString('en-US')} exactly. The replaced-mod shares come from the reduced model.`);
-  }
+  const scaled = scaleTarget(snapshot, { steelPath: request.steelPath, eximus: request.eximus }, enemy, level);
+  const baselineScore = makeScorer(snapshot, weapon.name, base, scaled, objective, null, 'steady', [], kills)([...mods, ...fixed], null);
+  const { gpu } = request;
   return {
     weapon: weapon.name,
     enemy: enemyName,
-    level: request.level ?? 150,
+    level,
     objective,
     baseline: { score: baselineScore, timeToKill: objective === 'ttk' && baselineScore > 0 ? 1 / baselineScore : null },
-    rivens: request.gpu?.rivens ?? rivens.length,
+    rivens: gpu?.rivens ?? rivens.length,
     groups: representatives.length,
     evaluated: shards.reduce((sum, shard) => sum + shard.evaluated, 0),
     workers,
-    elapsedMs: Math.round(performance.now() - started + (request.gpu?.elapsedMs ?? 0)),
+    elapsedMs: Math.round(performance.now() - started + (gpu?.elapsedMs ?? 0)),
     picks,
-    replacedCounts: request.gpu?.replacedCounts ?? replacedCounts,
-    assumptions,
-    ...(request.gpu ? { device: `GPU${request.gpu.adapter ? `: ${request.gpu.adapter}` : ''}` } : {}),
+    replacedCounts: gpu?.replacedCounts ?? replacedCounts,
+    assumptions: assumptionsOf(request, enemyName, level, rivens.length),
+    ...(gpu ? { device: `GPU${adapterSuffix(gpu, ': ')}` } : {}),
   };
+}
+
+function attributeById(id: string): (typeof RIVEN_ATTRIBUTES)[number] {
+  const attribute = RIVEN_ATTRIBUTES.find((entry) => entry.id === id);
+  if (!attribute) throw new Error(`unknown riven stat: ${id}`);
+  return attribute;
 }
 
 /** Value of a riven stat at its best (bonus) or worst (malus), in the units a riven card shows. */
 function cardValue(snapshot: Snapshot, weaponName: string, id: string, negative: boolean): number {
-  const attribute = RIVEN_ATTRIBUTES.find((entry) => entry.id === id)!;
+  const attribute = attributeById(id);
   const base = lookup(snapshot.rivenStats, rivenClass(snapshot.weapons[weaponName]))?.[attribute.label] ?? 0;
   const value = base * 1.2 * (negative ? 0.75 : 0.9375) * 1.1;
-  return attribute.faction ? (negative ? 1 - value : 1 + value) : attribute.flat ? value : value * 100;
+  if (attribute.faction) return negative ? 1 - value : 1 + value;
+  return attribute.flat ? value : value * 100;
 }
 
 export interface RivenGpuModel extends GpuModel {
@@ -332,7 +441,7 @@ export function rivenGpuModel(snapshot: Snapshot, request: RivenPickerRequest): 
   const { mods, fixed } = splitMods(snapshot, request);
   const rivens = enumerateRivens(snapshot, weapon.name);
   const ids = [...new Set(rivens.flatMap((riven) => riven.stats))];
-  const maluses = [...new Set(rivens.map((riven) => riven.malus!))];
+  const maluses = [...new Set(rivens.map((riven) => riven.malus))];
   const items: ModelItem[] = [
     ...mods.map((mod) => ({ name: mod.name, mods: [mod] })),
     ...ids.map((id) => {
@@ -354,10 +463,15 @@ export function rivenGpuModel(snapshot: Snapshot, request: RivenPickerRequest): 
   };
   const model = vectorModel(snapshot, plan, items, 0, items.map(() => -1));
   const position = new Map(items.map((item, i) => [item.name, i]));
+  const indexOf = (name: string): number => {
+    const index = position.get(name);
+    if (index === undefined) throw new Error(`no model item ${name}`);
+    return index;
+  };
   return {
     ...model,
     slots: mods.length,
-    rivenIndex: rivens.flatMap((riven) => [...riven.stats.map((id) => position.get(`+${id}`)!), position.get(`-${String(riven.malus)}`)!]),
-    rivenSpecs: rivens.map((riven) => ({ stats: riven.stats, malus: riven.malus! })),
+    rivenIndex: rivens.flatMap((riven) => [...riven.stats.map((id) => indexOf(`+${id}`)), indexOf(`-${riven.malus}`)]),
+    rivenSpecs: rivens.map((riven) => ({ stats: riven.stats, malus: riven.malus })),
   };
 }
