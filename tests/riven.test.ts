@@ -12,7 +12,7 @@ import { rivenAsMod, rivenEffects } from '../src/engine/riven.ts';
 
 const snapshot = loadSnapshot();
 
-test('real riven base values are percentages, not near-zero cells', () => {
+void test('real riven base values are percentages, not near-zero cells', () => {
   const weapon = snapshot.weapons['Soma Prime'];
   const riven = rivenEffects(snapshot, weapon, { stats: ['damage', 'multishot'] });
   assert.deepEqual(riven.warnings, []);
@@ -23,12 +23,12 @@ test('real riven base values are percentages, not near-zero cells', () => {
   assert.match(riven.lines[0], /Damage \+\d+(\.\d+)?%/);
 });
 
-test('a riven without its card drain costs 16, a max-rank riven', () => {
+void test('a riven without its card drain costs 16, a max-rank riven', () => {
   assert.equal(rivenAsMod({ stats: ['crit-chance'] }).baseDrain, 16);
   assert.equal(rivenAsMod({ stats: ['crit-chance'], drain: 12 }).baseDrain, 12);
 });
 
-test('Scaldra and Techrot riven stats roll like the other factions and hit only their own', async () => {
+void test('Scaldra and Techrot riven stats roll like the other factions and hit only their own', async () => {
   const { resolveBuild } = await import('../src/engine/build.ts');
   const { hitEnemy } = await import('../src/engine/damage.ts');
   const { scaleEnemy } = await import('../src/engine/enemy.ts');

@@ -8,7 +8,7 @@ import { scaleEnemy } from '../src/engine/enemy.ts';
 const snapshot = loadSnapshot();
 
 // #73: while the statuses build up, a long step priced their kink at its midpoint (Viral 0.51% mean error, Blast 0.19%).
-test('estimate follows the simulation through the build-up: Soma Prime vs Bombard, pools x0.5-2', () => {
+void test('estimate follows the simulation through the build-up: Soma Prime vs Bombard, pools x0.5-2', () => {
   const rest = ['Serration', 'Split Chamber', 'Vital Sense', 'Point Strike', 'Hellfire', 'Infected Clip', 'Primed Cryo Rounds', 'Vile Acceleration'];
   const viral = rest.map((mod) => (mod === 'Hellfire' ? 'Heavy Caliber' : mod));
   const meanError = (mods: string[]): number => {

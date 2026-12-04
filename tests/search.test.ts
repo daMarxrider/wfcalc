@@ -14,7 +14,7 @@ import { scaleEnemy } from '../src/engine/enemy.ts';
 
 const snapshot = loadSnapshot();
 
-test('a found build is legal: eight slots, capacity respected, formes within budget', () => {
+void test('a found build is legal: eight slots, capacity respected, formes within budget', () => {
   const result = search(snapshot, { weapon: 'Soma Prime', objective: 'dps', enemy: 'Bombard', level: 150, maxForma: 2 });
   assert.ok(result.builds.length > 0);
   for (const build of result.builds) {
@@ -25,14 +25,14 @@ test('a found build is legal: eight slots, capacity respected, formes within bud
   }
 });
 
-test('no Forma available still yields a build that fits', () => {
+void test('no Forma available still yields a build that fits', () => {
   const result = search(snapshot, { weapon: 'Soma Prime', objective: 'dps', enemy: 'Bombard', level: 150, maxForma: 0 });
   assert.ok(result.builds.length > 0);
   assert.ok(result.builds.every((build) => build.formaNeeded === 0));
   assert.ok(result.builds.every((build) => build.capacityUsed <= build.capacity));
 });
 
-test('a semi-auto trigger lock is never put on an automatic weapon', () => {
+void test('a semi-auto trigger lock is never put on an automatic weapon', () => {
   const result = search(snapshot, { weapon: 'Soma Prime', enemy: 'Bombard', level: 150, limit: 3 });
   const locked = result.builds.flatMap((build) => build.mods.map((mod) => mod.name)).filter((name) => name.includes('Cannonade'));
   assert.deepEqual(locked, [], 'Cannonade mods lock the trigger to semi-auto');
@@ -41,7 +41,7 @@ test('a semi-auto trigger lock is never put on an automatic weapon', () => {
   assert.ok(latron.builds.length > 0);
 });
 
-test('the search beats a single-mod build it started from', () => {
+void test('the search beats a single-mod build it started from', () => {
   const withSerrationOnly = search(snapshot, { weapon: 'Soma Prime', objective: 'dps', enemy: 'Bombard', level: 150, mustInclude: ['Serration'], limit: 1 });
   assert.ok(withSerrationOnly.builds[0].sustainedDps > 0);
   const bare = search(snapshot, { weapon: 'Soma Prime', objective: 'dps', enemy: 'Bombard', level: 150, mustInclude: ['Serration'], limit: 1 });
@@ -49,7 +49,7 @@ test('the search beats a single-mod build it started from', () => {
   assert.ok(withSerrationOnly.builds[0].mods.some((mod) => mod.name === 'Serration'), 'mustInclude is honoured');
 });
 
-test('excluded mods never appear in a result', () => {
+void test('excluded mods never appear in a result', () => {
   const result = search(snapshot, {
     weapon: 'Soma Prime', objective: 'dps', enemy: 'Bombard', level: 150,
     exclude: ['Serration', 'Heavy Caliber', 'Split Chamber'], limit: 2,
@@ -60,7 +60,7 @@ test('excluded mods never appear in a result', () => {
   assert.ok(!names.includes('Split Chamber'));
 });
 
-test('a partial mod makes the result a lower bound and says so', () => {
+void test('a partial mod makes the result a lower bound and says so', () => {
   // Spectral Serration is a real rifle mod the parser does not fully model.
   const result = search(snapshot, {
     weapon: 'Soma Prime', objective: 'dps', enemy: 'Bombard', level: 150,
@@ -70,7 +70,7 @@ test('a partial mod makes the result a lower bound and says so', () => {
   assert.ok(build.partialMods.includes('Spectral Serration'));
 });
 
-test('two mods of the same family never end up together', () => {
+void test('two mods of the same family never end up together', () => {
   // Pressure Point and Primed Pressure Point are mutually exclusive, and the data says so.
   const result = search(snapshot, { weapon: 'Nikana Prime', objective: 'dps', enemy: 'Bombard', level: 150, limit: 3 });
   for (const build of result.builds) {
@@ -85,7 +85,7 @@ test('two mods of the same family never end up together', () => {
   }
 });
 
-test('a melee search assumes the combo multiplier players fight at', () => {
+void test('a melee search assumes the combo multiplier players fight at', () => {
   const result = search(snapshot, { weapon: 'Nikana Prime', enemy: 'Bombard', level: 150, limit: 1 });
   assert.ok(result.assumptions.some((line) => line.includes('combo assumed at 12x')));
   // Blood Rush is worth nothing at 1x, so it only shows up because the combo is assumed.
@@ -94,13 +94,13 @@ test('a melee search assumes the combo multiplier players fight at', () => {
   assert.ok(withCombo.builds[0].totalDps > without.builds[0].totalDps);
 });
 
-test('the dps objective counts status damage, not just direct hits', () => {
+void test('the dps objective counts status damage, not just direct hits', () => {
   const result = search(snapshot, { weapon: 'Nikana Prime', objective: 'dps', enemy: 'Bombard', level: 150, limit: 1 });
   const build = result.builds[0];
   assert.ok(build.totalDps >= build.sustainedDps, 'total damage cannot be below direct damage');
 });
 
-test('Incarnon evolutions are chosen only when asked for', () => {
+void test('Incarnon evolutions are chosen only when asked for', () => {
   // The Incarnon form is an endgame unlock, so the search leaves it alone unless asked.
   const byDefault = search(snapshot, { weapon: 'Torid', objective: 'dps', enemy: 'Bombard', level: 150, limit: 1 });
   assert.deepEqual(byDefault.builds[0].incarnon, []);
@@ -134,13 +134,13 @@ test('Incarnon evolutions are chosen only when asked for', () => {
     `search found ${build.totalDps}, brute force found ${bestScore}`);
 });
 
-test('a weapon without Incarnon data is unaffected', () => {
+void test('a weapon without Incarnon data is unaffected', () => {
   const result = search(snapshot, { weapon: 'Kuva Hek', enemy: 'Bombard', level: 150, limit: 1, chooseIncarnon: true });
   assert.deepEqual(result.builds[0].incarnon, []);
   assert.deepEqual(result.builds[0].incarnonNames, []);
 });
 
-test('the Incarnon form replaces the weapon profile, not just its perks', () => {
+void test('the Incarnon form replaces the weapon profile, not just its perks', () => {
   // WFCD does not export the transformed weapon; the wiki does. Without it a Torid Incarnon
   // was a 140 Toxin grenade at 1.5/s with 15% crit instead of a 51 Toxin beam at 8/s with 29%.
   const form = snapshot.weapons.Torid.incarnonForm;
@@ -155,7 +155,7 @@ test('the Incarnon form replaces the weapon profile, not just its perks', () => 
   assert.ok(withForm > 60, `only ${withForm} weapons carry an Incarnon profile`);
 });
 
-test('search names the mods whose value is conditional', () => {
+void test('search names the mods whose value is conditional', () => {
   const result = search(snapshot, {
     weapon: 'Soma Prime', enemy: 'Bombard', level: 150, limit: 1,
     mustInclude: ['Galvanized Chamber'],
@@ -167,7 +167,7 @@ test('search names the mods whose value is conditional', () => {
   assert.ok(build.conditionalMods.every((name) => snapshot.mods[name].effects.some((effect) => effect.condition)));
 });
 
-test('equal-damage ties prefer the mod without an unmodelled accuracy penalty', () => {
+void test('equal-damage ties prefer the mod without an unmodelled accuracy penalty', () => {
   const result = search(snapshot, {
     weapon: 'Haalvu', enemy: 'Bombard', level: 150, objective: 'dps', limit: 1,
     // With crit-scaled bleed, Rifle Elementalist outranks both damage mods; leaving it out keeps
@@ -180,7 +180,7 @@ test('equal-damage ties prefer the mod without an unmodelled accuracy penalty', 
   assert.ok(names.includes('Serration'), `Serration should take its place: ${names.join(', ')}`);
 });
 
-test('kills per minute is its own objective: Tigris Prime trades a slower first kill for more kills', () => {
+void test('kills per minute is its own objective: Tigris Prime trades a slower first kill for more kills', () => {
   // With the fight simulated, as the CLI and UI run it: the first kill fires a full magazine.
   // One kill at a time: over a run of kills the reload is shared and the two objectives agree.
   const request = { weapon: 'Tigris Prime', enemy: 'Bombard', level: 150, simulate: true, kills: 1 };
@@ -190,7 +190,7 @@ test('kills per minute is its own objective: Tigris Prime trades a slower first 
   assert.ok(most.timeToKill! >= fastest.timeToKill!);
 });
 
-test('quick search keeps the riven slot and pays its drain (#5)', () => {
+void test('quick search keeps the riven slot and pays its drain (#5)', () => {
   const request = { weapon: 'Soma Prime', objective: 'dps' as const, enemy: 'Bombard', level: 150, maxForma: 0, capacity: 60 };
   const plain = search(snapshot, request);
   const withRiven = search(snapshot, { ...request, base: { riven: { stats: ['critChance', 'multishot'], drain: 18 } } });
@@ -205,7 +205,7 @@ test('quick search keeps the riven slot and pays its drain (#5)', () => {
   assert.throws(() => search(snapshot, { ...request, mustInclude: ['Serration', 'Split Chamber', 'Point Strike', 'Vital Sense', 'Hellfire', 'Cryo Rounds', 'Stormbringer', 'Infected Clip'], base: { riven: { stats: ['critChance'] } } }), /too many fixed mods/);
 });
 
-test('arcane auto fills both arch-gun slots, keeps a given arcane, and the shortlist matches the full pairing', () => {
+void test('arcane auto fills both arch-gun slots, keeps a given arcane, and the shortlist matches the full pairing', () => {
   const request = { weapon: 'Fluctus', objective: 'ttk' as const, enemy: 'Bombard', level: 150, limit: 1, chooseArcane: true };
   const slots = (names: string[]) => names.map((name) => snapshot.arcanes[name]?.slot).sort();
   const picked = search(snapshot, request).builds[0].arcanes.map((arcane) => arcane.name);

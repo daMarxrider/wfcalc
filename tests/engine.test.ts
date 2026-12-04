@@ -64,7 +64,7 @@ function build(snap: Snapshot, mods: string[], extra: Partial<Build> = {}) {
   return resolveBuild(snap, { weapon: 'Test Weapon', mods, ...extra });
 }
 
-test('parser reads percentages, elements, multipliers and conditions', () => {
+void test('parser reads percentages, elements, multipliers and conditions', () => {
   close(serration.effects[0].value, 1.65);
   assert.equal(serration.effects[0].target, 'baseDamage');
   assert.equal(hellfire.effects[0].element, 'heat');
@@ -75,7 +75,7 @@ test('parser reads percentages, elements, multipliers and conditions', () => {
   assert.equal(galvanizedChamber.effects[1].maxStacks, 5);
 });
 
-test('Serration example from the wiki: 18 base damage at rank 9 becomes 45', () => {
+void test('Serration example from the wiki: 18 base damage at rank 9 becomes 45', () => {
   // Wiki (Serration): "a weapon with a base damage of 18 equipped with a rank 9
   // Serration mod (150%) would have a new base damage of 45: 18 × (1 + 1.5) = 45".
   const snap = snapshot([weapon({ impact: 18 })], [serration]);
@@ -85,19 +85,19 @@ test('Serration example from the wiki: 18 base damage at rank 9 becomes 45', () 
   close(ranked.damage.projectileTotal, 45);
 });
 
-test('base damage mods stack additively (Serration + Heavy Caliber = +330%)', () => {
+void test('base damage mods stack additively (Serration + Heavy Caliber = +330%)', () => {
   const snap = snapshot([weapon({ impact: 18 })], [serration, heavyCaliber]);
   close(build(snap, ['Serration', 'Heavy Caliber']).damage.projectileTotal, 18 * (1 + 3.3));
 });
 
-test('one element adds its share of the total base damage', () => {
+void test('one element adds its share of the total base damage', () => {
   const snap = snapshot([weapon({ impact: 100 })], [hellfire]);
   const resolved = build(snap, ['Hellfire']);
   close(resolved.damage.perProjectile.heat ?? 0, 90);
   close(resolved.damage.projectileTotal, 190);
 });
 
-test('two base elements combine into a secondary element', () => {
+void test('two base elements combine into a secondary element', () => {
   const snap = snapshot([weapon({ impact: 100 })], [hellfire, cryoRounds]);
   const resolved = build(snap, ['Hellfire', 'Cryo Rounds']);
   close(resolved.damage.perProjectile.blast ?? 0, 180);
@@ -105,14 +105,14 @@ test('two base elements combine into a secondary element', () => {
   close(resolved.damage.projectileTotal, 280);
 });
 
-test('a third element stays on its own', () => {
+void test('a third element stays on its own', () => {
   const snap = snapshot([weapon({ impact: 100 })], [hellfire, cryoRounds, infectedClip]);
   const resolved = build(snap, ['Hellfire', 'Cryo Rounds', 'Infected Clip']);
   close(resolved.damage.perProjectile.blast ?? 0, 180);
   close(resolved.damage.perProjectile.toxin ?? 0, 90);
 });
 
-test('elemental mods combined with damage mods scale off the modded base', () => {
+void test('elemental mods combined with damage mods scale off the modded base', () => {
   // Base 100, Serration +165% -> 265 total, Hellfire adds 90% of the 100 base = 90,
   // and that 90 also benefits from the damage bonus: 90 × 2.65.
   const snap = snapshot([weapon({ impact: 100 })], [serration, hellfire]);
@@ -121,7 +121,7 @@ test('elemental mods combined with damage mods scale off the modded base', () =>
   close(resolved.damage.projectileTotal, 265 + 90 * 2.65);
 });
 
-test('melee/physical mods only boost their own damage type share', () => {
+void test('melee/physical mods only boost their own damage type share', () => {
   const impactMod = mod('Impact Mod', 5, ['+60% Impact']);
   const snap = snapshot([weapon({ impact: 50, puncture: 50 })], [impactMod]);
   const resolved = build(snap, ['Impact Mod']);
@@ -129,7 +129,7 @@ test('melee/physical mods only boost their own damage type share', () => {
   close(resolved.damage.perProjectile.puncture ?? 0, 50);
 });
 
-test('crit chance and crit damage are multiplicative on the base stat', () => {
+void test('crit chance and crit damage are multiplicative on the base stat', () => {
   const pistolGambit = mod('Pistol Gambit', 5, ['+120% Critical Chance'], { classes: ['Rifle'] });
   const snap = snapshot([weapon({ impact: 100, critChance: 0.2, critMultiplier: 2 })], [pistolGambit, vitalSense]);
   const resolved = build(snap, ['Pistol Gambit', 'Vital Sense']);
@@ -137,33 +137,33 @@ test('crit chance and crit damage are multiplicative on the base stat', () => {
   close(resolved.critMultiplier, 2 * 2.2);
 });
 
-test('average damage uses the wiki crit expectation 1 + cc × (cd - 1)', () => {
+void test('average damage uses the wiki crit expectation 1 + cc × (cd - 1)', () => {
   const snap = snapshot([weapon({ impact: 100, critChance: 0.5, critMultiplier: 2 })], []);
   const resolved = build(snap, []);
   // 100 × (1 + 0.5 × (2 - 1)) = 150
   close(resolved.averageShotDamage, 150);
 });
 
-test('multishot multiplies the shot total', () => {
+void test('multishot multiplies the shot total', () => {
   const snap = snapshot([weapon({ impact: 100 })], [splitChamber]);
   const resolved = build(snap, ['Split Chamber']);
   close(resolved.multishot, 1.9);
   close(resolved.shotDamage, 190);
 });
 
-test('galvanized multishot only counts when the on-kill condition has stacks', () => {
+void test('galvanized multishot only counts when the on-kill condition has stacks', () => {
   const snap = snapshot([weapon({ impact: 100 })], [galvanizedChamber]);
   close(build(snap, ['Galvanized Chamber']).multishot, 1.8);
   close(build(snap, ['Galvanized Chamber'], { conditions: { onKill: 5 } }).multishot, 1.8 + 0.3 * 5);
 });
 
-test('faction mods multiply damage only against that faction', () => {
+void test('faction mods multiply damage only against that faction', () => {
   const snap = snapshot([weapon({ impact: 100 })], [baneOfGrineer], [bombard]);
   const grineerHit = hitEnemy(snap, build(snap, ['Bane of Grineer']), scaleEnemy(snap, bombard, 1));
   assert.ok(grineerHit.damagePerShotHealth > 0);
 });
 
-test('armor damage reduction follows the wiki curve', () => {
+void test('armor damage reduction follows the wiki curve', () => {
   close(armorDamageReduction(2700), 0.9, 1e-9);
   close(armorDamageReduction(300), 0.9 * Math.sqrt(300 / 2700), 1e-9);
   close(armorDamageReduction(0), 0);
@@ -171,7 +171,7 @@ test('armor damage reduction follows the wiki curve', () => {
   close(armorDamageReduction(5400), 5400 / 5700, 1e-9);
 });
 
-test('enemy health scaling follows the documented curves', () => {
+void test('enemy health scaling follows the documented curves', () => {
   const snap = snapshot([], [], [bombard]);
   // Level 1: no multiplier.
   close(scaleEnemy(snap, bombard, 1).health, 300 * 1, 1e-6);
@@ -183,7 +183,7 @@ test('enemy health scaling follows the documented curves', () => {
   close(at150.armor, 2700, 1e-9);
 });
 
-test('the faction table decides the element: corrosive beats radiation against a Bombard', () => {
+void test('the faction table decides the element: corrosive beats radiation against a Bombard', () => {
   const radiationMod = mod('Radiation Mod', 5, ['+90% Radiation']);
   const corrosiveMod = mod('Corrosive Mod', 5, ['+90% Corrosive']);
   const snap = snapshot([weapon({ puncture: 100 })], [radiationMod, corrosiveMod], [bombard]);
@@ -194,7 +194,7 @@ test('the faction table decides the element: corrosive beats radiation against a
   close(corrosive?.healthMultiplier ?? 0, (1 + 0.5) * (1 - 0.9 * Math.sqrt(2700 / 2700)), 1e-9);
 });
 
-test('toxin bypasses shields when the enemy allows it', () => {
+void test('toxin bypasses shields when the enemy allows it', () => {
   const shielded: EnemyData = {
     ...bombard,
     shield: 1000,
@@ -227,7 +227,7 @@ const corpusEnemy: EnemyData = {
   pools: [{ type: 'Cloned Flesh', category: 'health', amount: 300 }],
 };
 
-test('faction mods multiply damage only against their faction', () => {
+void test('faction mods multiply damage only against their faction', () => {
   const snap = snapshot([weapon({ impact: 100 })], [baneOfGrineer], [grineer, corpusEnemy]);
   const resolved = build(snap, ['Bane of Grineer']);
   const vsGrineer = hitEnemy(snap, resolved, scaleEnemy(snap, grineer, 1));
@@ -236,7 +236,7 @@ test('faction mods multiply damage only against their faction', () => {
   close(vsCorpus.factionMultiplier, 1);
 });
 
-test('Roar is a faction bonus that applies to every faction and scales with strength', () => {
+void test('Roar is a faction bonus that applies to every faction and scales with strength', () => {
   const snap = snapshot([weapon({ impact: 100 })], [], [grineer, corpusEnemy], {
     abilities: [ability('Roar', 'Rhino', 50)],
   });
@@ -249,7 +249,7 @@ test('Roar is a faction bonus that applies to every faction and scales with stre
   close(hit.factionMultiplier, 1.5);
 });
 
-test('Eclipse is its own multiplier on top of Serration, status ticks included', () => {
+void test('Eclipse is its own multiplier on top of Serration, status ticks included', () => {
   const snap = snapshot([weapon({ impact: 250 })], [serration], [], {
     abilities: [ability('Eclipse', 'Mirage', 200, 'damage bonus')],
   });
@@ -261,7 +261,7 @@ test('Eclipse is its own multiplier on top of Serration, status ticks included',
   close(resolved.dotSeed, plain.dotSeed * 3.6);
 });
 
-test('per-status-type damage adds to Serration on most weapons and multiplies on the wiki\'s list', () => {
+void test('per-status-type damage adds to Serration on most weapons and multiplies on the wiki\'s list', () => {
   const galvanizedAptitude = mod('Galvanized Aptitude', 10, [
     '+80% Status Chance', 'On Kill:', '+40% Direct Damage per Status Type affecting the target for 20s. Stacks up to 2x.',
   ]);
@@ -280,7 +280,7 @@ test('per-status-type damage adds to Serration on most weapons and multiplies on
   close(resolveBuild(snap, { weapon: 'Test Weapon', mods, conditions, buffs: ['eclipse'] }).damage.projectileTotal, 100 * 2.65 * 3 + 160);
 });
 
-test('elemental infusions add their damage type proportionally to base damage', () => {
+void test('elemental infusions add their damage type proportionally to base damage', () => {
   const snap = snapshot([weapon({ impact: 100 })], [], [], {
     abilities: [ability("Xata's Whisper", 'Xaku', 26), ability('Shock Trooper', 'Volt', 100, 'damage')],
   });
@@ -291,7 +291,7 @@ test('elemental infusions add their damage type proportionally to base damage', 
   close(electricResolved.damage.perProjectile.electricity ?? 0, 100);
 });
 
-test('Toxic Lash adds Toxin that participates in elemental combination', () => {
+void test('Toxic Lash adds Toxin that participates in elemental combination', () => {
   const snap = snapshot([weapon({ impact: 100 })], [cryoRounds], [], {
     abilities: [ability('Toxic Lash', 'Saryn', 30, 'added gun damage')],
   });
@@ -301,7 +301,7 @@ test('Toxic Lash adds Toxin that participates in elemental combination', () => {
   close(resolved.damage.perProjectile.toxin ?? 0, 0);
 });
 
-test('Accelerant multiplies only Heat damage', () => {
+void test('Accelerant multiplies only Heat damage', () => {
   const snap = snapshot([weapon({ heat: 100, slash: 100 })], [], [], {
     abilities: [ability('Accelerant', 'Ember', 2.5, 'damage multiplier')],
   });
@@ -310,7 +310,7 @@ test('Accelerant multiplies only Heat damage', () => {
   close(resolved.damage.perProjectile.slash ?? 0, 100);
 });
 
-test('Sonar raises the weak-point multiplier', () => {
+void test('Sonar raises the weak-point multiplier', () => {
   const snap = snapshot([weapon({ impact: 100 })], [], [], {
     abilities: [ability('Sonar', 'Banshee', 5), ability('Eclipse', 'Mirage', 0, 'damage bonus')],
   });
@@ -323,7 +323,7 @@ test('Sonar raises the weak-point multiplier', () => {
   close(withSonar.averageShotDamage, 800);
 });
 
-test('weapon arcanes apply with their stack condition', () => {
+void test('weapon arcanes apply with their stack condition', () => {
   const merciless = arcane('Primary Merciless', 'primary', 5, ['On Kill:', '+30% Damage for 4s. Stacks up to 12x.']);
   const snap = snapshot([weapon({ impact: 100 })], [], [], { arcanes: [merciless] });
   const idle = resolveBuild(snap, { weapon: 'Test Weapon', mods: [], arcanes: ['Primary Merciless'] });
@@ -334,7 +334,7 @@ test('weapon arcanes apply with their stack condition', () => {
   close(stacked.damage.projectileTotal, 100 * (1 + 0.3 * 5));
 });
 
-test('an on-status arcane (Cascadia Flare) only counts when the build procs that status', () => {
+void test('an on-status arcane (Cascadia Flare) only counts when the build procs that status', () => {
   const flare = arcane('Cascadia Flare', 'primary', 5, ['On Heat Status Effect:', '+12% Damage for 10s. Stacks up to 480%.']);
   const noHeat = snapshot([weapon({ impact: 100, statusChance: 0.2 })], [], [], { arcanes: [flare] });
   const heat = snapshot([weapon({ heat: 100, statusChance: 0.2 })], [], [], { arcanes: [flare] });
@@ -345,7 +345,7 @@ test('an on-status arcane (Cascadia Flare) only counts when the build procs that
   close(resolveBuild(noHeat, { ...build, sourceStacks: { 'Cascadia Flare': 10 } }).damage.projectileTotal, 100 * (1 + 0.12 * 10));
 });
 
-test('Secondary Enervate averages its crit chance over the reset cycle', () => {
+void test('Secondary Enervate averages its crit chance over the reset cycle', () => {
   const enervate: ArcaneData = {
     id: 'Secondary Enervate', name: 'Secondary Enervate', category: 'Secondary Arcane', rarity: 'Rare', maxRank: 5,
     description: 'On Hit: Increase Critical Chance by 10%. Resets after 6 Big Critical Hit.', effects: [], slot: 'secondary',
@@ -374,7 +374,7 @@ test('Secondary Enervate averages its crit chance over the reset cycle', () => {
   close(enervateOn(projectile({}, 15)), 2.5 + 0.1 * 2 * 2.5); // 30 / 15 rps = 2 hits a shot
 });
 
-test('arcane values come from the equipped rank text, not a straight line', () => {
+void test('arcane values come from the equipped rank text, not a straight line', () => {
   const merciless: ArcaneData = {
     id: 'Primary Merciless', name: 'Primary Merciless', category: 'Primary Arcane', rarity: 'Rare', maxRank: 5, slot: 'primary',
     description: '', effects: parseModEffects([['On Kill:', '+30% Damage for 4s. Stacks up to 12x.', '+30% Reload Speed']]).effects,
@@ -389,7 +389,7 @@ test('arcane values come from the equipped rank text, not a straight line', () =
   close(arcaneRankScale({ ...merciless, levels: undefined }, merciless.effects[0], 2), 3 / 6);
 });
 
-test('Warframe arcanes that buff one weapon class skip the others', () => {
+void test('Warframe arcanes that buff one weapon class skip the others', () => {
   const fury = arcane('Arcane Fury', 'warframe', 5, ['On Critical Hit:', '60% chance for +180% Melee Damage to Melee Weapons for 18s']);
   const snap = snapshot([weapon({ impact: 100 })], [], [], { arcanes: [fury] });
   const resolved = resolveBuild(snap, { weapon: 'Test Weapon', mods: [], warframeArcanes: ['Arcane Fury'], stackMode: 'max' });
@@ -397,7 +397,7 @@ test('Warframe arcanes that buff one weapon class skip the others', () => {
   assert.ok(resolved.inactiveConditions.some((line) => line.includes('only buffs melee')));
 });
 
-test('curated arcane mechanics: Plated Round, Doughty, Duplicate, Crepuscular', () => {
+void test('curated arcane mechanics: Plated Round, Doughty, Duplicate, Crepuscular', () => {
   const named = (name: string, slot: string): ArcaneData => ({ id: name, name, category: `${slot} Arcane`, rarity: 'Rare', maxRank: 5, description: '', effects: [], slot });
   const arcanes = [named('Primary Plated Round', 'primary'), named('Melee Doughty', 'melee'), named('Melee Duplicate', 'melee'), named('Arcane Crepuscular', 'warframe')];
   // Plated Round: 15 x sqrt(5 x 80) = +300% for a full 80-round reload (wiki table), all 80 shots
@@ -417,14 +417,14 @@ test('curated arcane mechanics: Plated Round, Doughty, Duplicate, Crepuscular', 
   close(resolveBuild(melee, { weapon: 'Test Weapon', mods: [], arcanes: ['Melee Duplicate'] }).multishot, 1.3);
 });
 
-test('an arcane in the wrong slot warns and adds nothing (the game will not equip it)', () => {
+void test('an arcane in the wrong slot warns and adds nothing (the game will not equip it)', () => {
   const meleeArcane = arcane('Melee Exposure', 'melee', 5, ['Gain 60% Corrosive Damage on Melee strikes for 25s.']);
   const snap = snapshot([weapon({ impact: 100 })], [], [], { arcanes: [meleeArcane] });
   const resolved = resolveBuild(snap, { weapon: 'Test Weapon', mods: [], arcanes: ['Melee Exposure'], conditions: { onAbilityCast: 1 } });
   assert.deepEqual([resolved.warnings, resolved.damage.projectileTotal], [['Melee Exposure is a melee arcane and does not fit a primary weapon; ignored'], 100]);
 });
 
-test('buff registry resolves the curated values from the dataset', () => {
+void test('buff registry resolves the curated values from the dataset', () => {
   const snap = snapshot([], [], [], {
     abilities: [
       ability('Roar', 'Rhino', 50),
@@ -441,7 +441,7 @@ test('buff registry resolves the curated values from the dataset', () => {
   close(buffEffects(snap, vex, 100)[0].value, 2.75);
 });
 
-test('riven values follow base × disposition (1.2 for every weapon) × weight', () => {
+void test('riven values follow base × disposition (1.2 for every weapon) × weight', () => {
   const snap = snapshot([weapon({ impact: 100 })], []);
   // Two bonuses and no malus -> weight 0.99 (wiki: Attribute Value Formula). Disposition is retired
   // at 1.2, whatever the weapon data still says.
@@ -454,7 +454,7 @@ test('riven values follow base × disposition (1.2 for every weapon) × weight',
   close(withMalus.effects[2].value, 0.5999 * 1.2 * -0.495, 1e-9);
 });
 
-test('a riven negative stat is always a drawback: a recoil malus adds recoil', () => {
+void test('a riven negative stat is always a drawback: a recoil malus adds recoil', () => {
   const snap = snapshot([weapon({ impact: 100 })], []);
   snap.rivenStats.rifle = { ...snap.rivenStats.rifle, Recoil: 0.9 };
   const test = snap.weapons['Test Weapon'];
@@ -471,14 +471,14 @@ test('a riven negative stat is always a drawback: a recoil malus adds recoil', (
   assert.ok(heat.warnings.some((warning) => warning.includes('cannot be a riven\'s negative stat')));
 });
 
-test('riven stat rank scales from rank 0 to rank 8', () => {
+void test('riven stat rank scales from rank 0 to rank 8', () => {
   const snap = snapshot([weapon({ impact: 100 })], []);
   const rank0 = rivenEffects(snap, snap.weapons['Test Weapon'], { stats: ['damage', 'multishot'], rank: 0 });
   const rank8 = rivenEffects(snap, snap.weapons['Test Weapon'], { stats: ['damage', 'multishot'], rank: 8 });
   close(rank0.effects[0].value, rank8.effects[0].value / 9, 1e-9);
 });
 
-test('viral and corrosive stacks follow the wiki tables', () => {
+void test('viral and corrosive stacks follow the wiki tables', () => {
   close(viralMultiplier(0), 1);
   close(viralMultiplier(1), 2); // first stack: +100%
   close(viralMultiplier(10), 4.25); // 325% cap
@@ -486,7 +486,7 @@ test('viral and corrosive stacks follow the wiki tables', () => {
   close(corrosiveArmorMultiplier(10), 0.2); // 80% strip cap
 });
 
-test('slash bleed is True damage: it ignores the 90% armour reduction', () => {
+void test('slash bleed is True damage: it ignores the 90% armour reduction', () => {
   // 100 base damage, forced Slash proc on every hit through Hunter Munitions.
   const hunterMunitions = mod('Hunter Munitions', 5, ['+30% chance to apply on Critical'], { classes: ['Rifle'] });
   const snap = snapshot([weapon({ slash: 100, critChance: 1, critMultiplier: 1 })], [hunterMunitions], [bombard]);
@@ -499,7 +499,7 @@ test('slash bleed is True damage: it ignores the 90% armour reduction', () => {
   close(bleed.ticks, 6);
 });
 
-test('heat DoT is reduced by armour, bleed is not', () => {
+void test('heat DoT is reduced by armour, bleed is not', () => {
   const snap = snapshot([weapon({ heat: 100 })], [], [bombard]);
   const resolved = build(snap, [], { conditions: {} });
   const hit = hitEnemy(snap, resolved, scaleEnemy(snap, bombard, 100));
@@ -508,21 +508,21 @@ test('heat DoT is reduced by armour, bleed is not', () => {
   assert.ok(heat.tickDamage < (100 + 1) * 0.5, 'heat DoT must suffer armour DR');
 });
 
-test('Corrosive stacks reduce armour and therefore raise direct damage', () => {
+void test('Corrosive stacks reduce armour and therefore raise direct damage', () => {
   const snap = snapshot([weapon({ puncture: 100 })], [], [bombard]);
   const clean = hitEnemy(snap, build(snap, []), scaleEnemy(snap, bombard, 100));
   const stripped = hitEnemy(snap, build(snap, [], { debuffs: { corrosiveStacks: 10 } }), scaleEnemy(snap, bombard, 100));
   assert.ok(stripped.damagePerShotHealth > clean.damagePerShotHealth * 3);
 });
 
-test('Viral stacks amplify damage to health', () => {
+void test('Viral stacks amplify damage to health', () => {
   const snap = snapshot([weapon({ impact: 100 })], [], [bombard]);
   const clean = hitEnemy(snap, build(snap, []), scaleEnemy(snap, bombard, 100));
   const viral = hitEnemy(snap, build(snap, [], { debuffs: { viralStacks: 10 } }), scaleEnemy(snap, bombard, 100));
   close(viral.damagePerShotHealth / clean.damagePerShotHealth, 4.25, 1e-9);
 });
 
-test('ability strength is derived from Warframe mods', () => {
+void test('ability strength is derived from Warframe mods', () => {
   const intensify = mod('Intensify', 5, ['+30% Ability Strength'], { classes: ['Warframe'] });
   const blindRage = mod('Blind Rage', 5, ['+99% Ability Strength', '-55% Ability Efficiency'], { classes: ['Warframe'] });
   const snap = snapshot([], [intensify, blindRage]);
@@ -530,7 +530,7 @@ test('ability strength is derived from Warframe mods', () => {
   close(strength.strength, 100 * (1 + 0.3 + 0.99));
 });
 
-test('melee combo multiplier follows the wiki ladder and caps at 12x', () => {
+void test('melee combo multiplier follows the wiki ladder and caps at 12x', () => {
   const snap = snapshot([weapon({ slash: 100 })], []);
   const at = (hits: number) => resolveBuild(snap, { weapon: 'Test Weapon', mods: [], comboHits: hits }).comboMultiplier;
   close(at(0), 1);
@@ -541,7 +541,7 @@ test('melee combo multiplier follows the wiki ladder and caps at 12x', () => {
   close(at(400), 12); // capped
 });
 
-test('combo-scaling mods multiply their bonus by (multiplier - 1)', () => {
+void test('combo-scaling mods multiply their bonus by (multiplier - 1)', () => {
   const bloodRush = mod('Blood Rush', 5, ['+40% Critical Chance stacks with Combo Multiplier'], { classes: ['Melee'] });
   const snap = snapshot([weapon({ slash: 100, critChance: 0.2 })], [bloodRush]);
   const noCombo = resolveBuild(snap, { weapon: 'Test Weapon', mods: ['Blood Rush'] });
@@ -550,7 +550,7 @@ test('combo-scaling mods multiply their bonus by (multiplier - 1)', () => {
   close(fullCombo.critChance, 0.2 * (1 + 0.4 * 11)); // 12x: +440%
 });
 
-test('only heavy attacks get the combo damage multiplier', () => {
+void test('only heavy attacks get the combo damage multiplier', () => {
   const snap = snapshot([weapon({ slash: 100 })], []);
   const normal = resolveBuild(snap, { weapon: 'Test Weapon', mods: [], comboHits: 120 });
   const heavy = resolveBuild(snap, { weapon: 'Test Weapon', mods: [], comboHits: 120, heavyAttack: true });
@@ -558,7 +558,7 @@ test('only heavy attacks get the combo damage multiplier', () => {
   close(heavy.shotDamage, 100 * 7); // 120 hits -> 7x
 });
 
-test('Incarnon flat base damage is added and scaled by damage mods', () => {
+void test('Incarnon flat base damage is added and scaled by damage mods', () => {
   const snap = snapshot([weapon({ toxin: 140 })], [serration], [], {});
   snap.incarnons = {
     'Test Weapon': [
@@ -570,7 +570,7 @@ test('Incarnon flat base damage is added and scaled by damage mods', () => {
   close(resolved.damage.projectileTotal, (140 + 51) * 2.65);
 });
 
-test('AoE falloff is linear between start and end and clamps outside', () => {
+void test('AoE falloff is linear between start and end and clamps outside', () => {
   const falloff = { start: 0, end: 8, reduction: 0.9 };
   close(falloffFactor(falloff, 0), 1);
   close(falloffFactor(falloff, 4), 1 - 0.9 * 0.5);
@@ -580,7 +580,7 @@ test('AoE falloff is linear between start and end and clamps outside', () => {
   close(falloffFactor(inner, 1), 1); // inside the full-damage radius
 });
 
-test('AoE distance replaces the radial portion of the arsenal damage', () => {
+void test('AoE distance replaces the radial portion of the arsenal damage', () => {
   // Arsenal block = direct 100 + radial 900; the radial mode carries the falloff.
   const direct = 100;
   const radial = 900;
@@ -597,7 +597,7 @@ test('AoE distance replaces the radial portion of the arsenal damage', () => {
   close(edge.damage.projectileTotal, direct + radial * (1 - 0.9 * 0.5));
 });
 
-test('Direct Damage per status type skips the AoE explosion (wiki: never worked on AoE)', () => {
+void test('Direct Damage per status type skips the AoE explosion (wiki: never worked on AoE)', () => {
   const galvanizedAptitude = mod('Galvanized Aptitude', 10, [
     '+80% Status Chance', 'On Kill:', '+40% Direct Damage per Status Type affecting the target for 20s. Stacks up to 2x.',
   ]);
@@ -614,7 +614,7 @@ test('Direct Damage per status type skips the AoE explosion (wiki: never worked 
   close(edge.damage.projectileTotal, 100 * 3.4 + 900 * 0.55);
 });
 
-test('Incarnon options can be picked by name or by tier index', () => {
+void test('Incarnon options can be picked by name or by tier index', () => {
   const snap = snapshot([weapon({ toxin: 100 })], []);
   snap.incarnons = {
     'Test Weapon': [
@@ -628,7 +628,7 @@ test('Incarnon options can be picked by name or by tier index', () => {
   close(byIndex.multishot, 1.5);
 });
 
-test('flat crit bonuses (Arcane Avenger) are added, not multiplied', () => {
+void test('flat crit bonuses (Arcane Avenger) are added, not multiplied', () => {
   const avenger: ArcaneData = {
     id: 'Arcane Avenger', name: 'Arcane Avenger', category: 'Warframe Arcane', rarity: 'Rare', maxRank: 5,
     description: 'On Damaged: 21% chance for +45% Critical Chance for 12s',
@@ -644,7 +644,7 @@ test('flat crit bonuses (Arcane Avenger) are added, not multiplied', () => {
   close(withBuff.critChance, 0.3 + 0.45); // flat, not 0.3 x 1.45
 });
 
-test('Molt Augmented feeds Ability Strength from its stacks', () => {
+void test('Molt Augmented feeds Ability Strength from its stacks', () => {
   const molt: ArcaneData = {
     id: 'Molt Augmented', name: 'Molt Augmented', category: 'Warframe Arcane', rarity: 'Legendary', maxRank: 5,
     description: 'On Kill: +0.24% Ability Strength. Stacks up to 250x',
@@ -660,7 +660,7 @@ test('Molt Augmented feeds Ability Strength from its stacks', () => {
   close(full.factionBonus.all ?? 0, 0.8);
 });
 
-test('crit spread reports expected crits and the chance of at least one', () => {
+void test('crit spread reports expected crits and the chance of at least one', () => {
   const snap = snapshot([weapon({ impact: 10, multishot: 10, critChance: 0.35 })], []);
   const resolved = resolveBuild(snap, { weapon: 'Test Weapon', mods: [] });
   close(resolved.critVariance.pellets, 10);
@@ -668,14 +668,14 @@ test('crit spread reports expected crits and the chance of at least one', () => 
   close(resolved.critVariance.atLeastOneCrit, 1 - Math.pow(0.65, 10));
 });
 
-test('a non-subsumable buff from another frame only warns', () => {
+void test('a non-subsumable buff from another frame only warns', () => {
   const snap = snapshot([weapon({ impact: 100 })], [], [], { abilities: [ability('Sonar', 'Banshee', 5)] });
   snap.abilities.Sonar.subsumable = false;
   const resolved = resolveBuild(snap, { weapon: 'Test Weapon', mods: [], buffs: ['sonar'], frame: 'Rhino' });
   assert.ok(resolved.warnings.some((warning) => warning.includes('not subsumable')));
 });
 
-test('Kuva/Tenet elemental bonus joins the combination as innate damage', () => {
+void test('Kuva/Tenet elemental bonus joins the combination as innate damage', () => {
   const snap = snapshot([{ ...weapon({ impact: 100 }), name: 'Kuva Test' }], [hellfire, cryoRounds]);
   // 60% of 100 base = 60 Heat, added before mods; Hellfire (+90%) stacks on top of the
   // 100 base, so Heat = 60 + 90 = 150 and nothing is left to combine.
@@ -692,7 +692,7 @@ test('Kuva/Tenet elemental bonus joins the combination as innate damage', () => 
   close(withCold.damage.perProjectile.heat ?? 0, 0);
 });
 
-test('Covenant gives flat crit chance, capped per hit type', () => {
+void test('Covenant gives flat crit chance, capped per hit type', () => {
   const snap = snapshot([weapon({ impact: 100, critChance: 0.3 })], [], [], {
     abilities: [
       {
@@ -716,7 +716,7 @@ test('Covenant gives flat crit chance, capped per hit type', () => {
  * "Damage Over Time Final Calculations". Each one is a worked example with the
  * seed, the bonuses and the expected tick damage the game displays.
  */
-test('wiki DoT example: Heat, 40 seed with +60% Heat -> 32.8 per tick', () => {
+void test('wiki DoT example: Heat, 40 seed with +60% Heat -> 32.8 per tick', () => {
   // (40 + 1) x 0.5 x 1.6 = 32.8
   const snap = snapshot([weapon({ heat: 40 })], [thermite], [dummy]);
   const resolved = build(snap, ['Thermite Rounds']);
@@ -726,7 +726,7 @@ test('wiki DoT example: Heat, 40 seed with +60% Heat -> 32.8 per tick', () => {
   close(heat.tickDamage, 32.8, 1e-3);
 });
 
-test('wiki DoT example: the seed is the whole modded base damage, not the type share', () => {
+void test('wiki DoT example: the seed is the whole modded base damage, not the type share', () => {
   // Supra Vandal (wiki): 40 base damage over Impact/Puncture/Slash, Thermite Rounds adds 24 Heat.
   // Heat still seeds from all 40: (40 + 1) x 0.5 x 1.6 = 32.8. Bleed seeds from 40 too, not the
   // 64 that includes Heat: (40 + 1) x 0.35 = 14.35.
@@ -736,7 +736,7 @@ test('wiki DoT example: the seed is the whole modded base damage, not the type s
   close(hit.dot.find((entry) => entry.type === 'slash')!.tickDamage, 14.35, 1e-3);
 });
 
-test('innate elements go last, unless a mod of the same element places them (wiki: Elemental Damage)', () => {
+void test('innate elements go last, unless a mod of the same element places them (wiki: Elemental Damage)', () => {
   const cryo = mod('Cryo Rounds', 5, ['+90% Cold']);
   const infected = mod('Infected Clip', 5, ['+90% Toxin']);
   const hellfire = mod('Hellfire', 5, ['+90% Heat']);
@@ -752,7 +752,7 @@ test('innate elements go last, unless a mod of the same element places them (wik
   assert.deepEqual(types(['Stormbringer', 'Hellfire', 'Infected Clip']), ['puncture', 'radiation', 'toxin']);
 });
 
-test('Kuva/Tenet/Coda weapons carry a bonus element, 60% Heat unless the player picks one', () => {
+void test('Kuva/Tenet/Coda weapons carry a bonus element, 60% Heat unless the player picks one', () => {
   const kuva = { ...weapon({ impact: 100 }), id: 'Kuva Test', name: 'Kuva Test' };
   const snap = snapshot([kuva, weapon({ impact: 100 })], [thermite], [dummy]);
   const at = (extra: Partial<Build>) => resolveBuild(snap, { weapon: 'Kuva Test', mods: [], ...extra });
@@ -774,13 +774,13 @@ test('Kuva/Tenet/Coda weapons carry a bonus element, 60% Heat unless the player 
   close(at({ elementBonus: { type: 'heat', value: 50 } }).damage.perProjectile.heat ?? 0, 60);
 });
 
-test('enemy levels outside 1..9999 are refused instead of scaling to nothing', () => {
+void test('enemy levels outside 1..9999 are refused instead of scaling to nothing', () => {
   const snap = snapshot([weapon({ impact: 100 })], [], [dummy]);
   for (const level of [Number.NaN, 0, -5, 1e9]) assert.throws(() => scaleEnemy(snap, dummy, level), /level must be a number/);
   assert.ok(scaleEnemy(snap, dummy, 9999).health > 0);
 });
 
-test('Primary Debilitate adds base statuses on 10+ stacks of a combined one', () => {
+void test('Primary Debilitate adds base statuses on 10+ stacks of a combined one', () => {
   const debilitate: ArcaneData = { id: 'Primary Debilitate', name: 'Primary Debilitate', category: 'Primary Arcane', rarity: 'Rare', maxRank: 5, description: '', effects: [], slot: 'primary' };
   // Pure Gas, 100% status, 10 shots/s, no reloads: 60 Gas procs alive over 6 s, so every proc lands on 10+.
   const snap = snapshot([weapon({ gas: 100, statusChance: 1, fireRate: 10, magazineSize: 1000, reloadTime: 0 })], [], [dummy], { arcanes: [debilitate] });
@@ -801,7 +801,7 @@ test('Primary Debilitate adds base statuses on 10+ stacks of a combined one', ()
   assert.ok(fight(['Primary Debilitate']) < fight([]));
 });
 
-test('status procs per second count reloads; each proc keeps all its ticks', () => {
+void test('status procs per second count reloads; each proc keeps all its ticks', () => {
   // 10 rounds at 10/s, then a 1 s reload: 5 pulls a second over the fight, not 10.
   const slashOf = (reloadTime: number) => {
     const snap = snapshot([weapon({ slash: 100, statusChance: 1, fireRate: 10, magazineSize: 10, reloadTime })], [], [dummy]);
@@ -815,7 +815,7 @@ test('status procs per second count reloads; each proc keeps all its ticks', () 
   close(slash.dps / slashOf(0).dps, 0.5, 1e-9);
 });
 
-test('Arcane Pistoleer: Infinite Ammo uptime from the kill time, only on weak-point hits and secondaries', () => {
+void test('Arcane Pistoleer: Infinite Ammo uptime from the kill time, only on weak-point hits and secondaries', () => {
   const pistoleer: ArcaneData = { id: 'Arcane Pistoleer', name: 'Arcane Pistoleer', category: '', rarity: 'Legendary', maxRank: 5, description: '', effects: [], slot: 'warframe' };
   // 10 rounds at 5/s, then a 4 s reload: reloads are 2/3 of the time.
   const pistol = { ...weapon({ impact: 100, fireRate: 5, magazineSize: 10, reloadTime: 4 }), category: 'secondary' as const, type: 'Pistol' };
@@ -838,7 +838,7 @@ test('Arcane Pistoleer: Infinite Ammo uptime from the kill time, only on weak-po
   assert.ok(onRifle.inactiveConditions.some((line) => line.includes('only buffs secondary weapons')));
 });
 
-test('Encumber, Cryogenic, Irradiate, Surge and Theorem Demulcent', () => {
+void test('Encumber, Cryogenic, Irradiate, Surge and Theorem Demulcent', () => {
   const arcane = (name: string, slot: string): ArcaneData => ({ id: name, name, category: '', rarity: 'Rare', maxRank: 5, description: '', effects: [], slot });
   const pistol = { ...weapon({ puncture: 100, statusChance: 0.5, fireRate: 10, magazineSize: 1000, reloadTime: 0 }), category: 'secondary' as const, type: 'Pistol' };
   const snap = snapshot([pistol], [], [dummy], { arcanes: ['Secondary Encumber', 'Secondary Cryogenic', 'Secondary Irradiate', 'Secondary Surge'].map((n) => arcane(n, 'secondary')).concat(arcane('Theorem Demulcent', 'warframe')) });
@@ -865,7 +865,7 @@ test('Encumber, Cryogenic, Irradiate, Surge and Theorem Demulcent', () => {
   close(zone.damage.perProjectile.heat ?? 0, 180, 1e-6);
 });
 
-test('wiki DoT example: Toxin, 40 seed, +225% Toxin and +55% faction -> 158.68 per tick', () => {
+void test('wiki DoT example: Toxin, 40 seed, +225% Toxin and +55% faction -> 158.68 per tick', () => {
   // ((40 x 1.55) + 1) x 0.5 x 3.25 x 1.55 = 158.68
   const toxinBig = mod('Primed Infected Clip', 10, ['+225% Toxin'], { classes: ['Rifle'] });
   const bane = mod('Primed Bane of Grineer', 10, ['x1.55 Damage to Grineer'], { classes: ['Rifle'] });
@@ -877,7 +877,7 @@ test('wiki DoT example: Toxin, 40 seed, +225% Toxin and +55% faction -> 158.68 p
   close(toxin.tickDamage, 158.68, 1e-2);
 });
 
-test('wiki DoT example: Slash bleed, 40 seed with +55% faction -> 34.18 per tick', () => {
+void test('wiki DoT example: Slash bleed, 40 seed with +55% faction -> 34.18 per tick', () => {
   // ((40 x 1.55) + 1) x 0.35 x 1.55 = 34.18, and bleed ignores armour entirely.
   const bane = mod('Primed Bane of Grineer', 10, ['x1.55 Damage to Grineer'], { classes: ['Rifle'] });
   const hunterMunitions = mod('Hunter Munitions', 5, ['+30% chance to apply on Critical'], { classes: ['Rifle'] });
@@ -893,7 +893,7 @@ test('wiki DoT example: Slash bleed, 40 seed with +55% faction -> 34.18 per tick
   close(bleed.tickDamage, 34.18, 1e-3);
 });
 
-test('wiki DoT example: Gas, 40 seed with no bonuses -> 20.5 per tick', () => {
+void test('wiki DoT example: Gas, 40 seed with no bonuses -> 20.5 per tick', () => {
   // (40 + 1) x 0.5 = 20.5 with "no applicable bonuses": combined types like Gas get no
   // elemental multiplier on the DoT (their component mods only add to the Gas pool itself).
   const snap = snapshot([weapon({ gas: 40 })], [], [dummy]);
@@ -904,7 +904,7 @@ test('wiki DoT example: Gas, 40 seed with no bonuses -> 20.5 per tick', () => {
   close(gas.tickDamage, 20.5, 1e-3);
 });
 
-test('compound conditions use the stack count, not the boolean gate', () => {
+void test('compound conditions use the stack count, not the boolean gate', () => {
   // Galvanized Scope: "On Weak Point Kill: +40% Critical Chance when Aiming, stacks to 5x".
   const scope = mod('Galvanized Scope', 10, [
     'On Weak Point Hit:',
@@ -936,7 +936,7 @@ test('compound conditions use the stack count, not the boolean gate', () => {
  * Overframe reports multishot 1.8, crit 75%, crit damage 5.5x, status 45.6%, fire rate
  * 17.55 and 393.5 total damage with the Galvanized Aptitude condition active.
  */
-test('matches the Overframe Haalvu build: arsenal stats', () => {
+void test('matches the Overframe Haalvu build: arsenal stats', () => {
   const galvanizedAptitude = mod('Galvanized Aptitude', 10, [
     '+80% Status Chance', 'On Kill:', '+40% Direct Damage per Status Type affecting the target for 20s. Stacks up to 2x.',
   ]);
@@ -967,7 +967,7 @@ test('matches the Overframe Haalvu build: arsenal stats', () => {
   close(stacked.damage.projectileTotal, 284.6, 1e-1);
 });
 
-test('"(x2 for Bows)" doubles the effect on bow-type weapons only', () => {
+void test('"(x2 for Bows)" doubles the effect on bow-type weapons only', () => {
   const shred = mod('Shred', 5, ['+30% Fire Rate (x2 for Bows)', '+1.2 Punch Through']);
   const rifle = { ...weapon({ impact: 100, fireRate: 10 }), name: 'Rifle Test', id: 'Rifle Test' };
   const bow: WeaponData = { ...rifle, name: 'Bow Test', id: 'Bow Test', type: 'Bow', modClasses: ['Rifle', 'Bow'] };
@@ -978,7 +978,7 @@ test('"(x2 for Bows)" doubles the effect on bow-type weapons only', () => {
   close(onBow.fireRate, 10 * 1.6);
 });
 
-test('Cannonade mods lock the fire rate, ignoring other mods', () => {
+void test('Cannonade mods lock the fire rate, ignoring other mods', () => {
   const cannonade = mod('Semi-Rifle Cannonade', 5, ['+240% Damage', '+1.5 Punch Through'], {
     description: 'Only compatible with Semi-Auto Trigger. Fire Rate cannot be modified.',
   });
@@ -992,7 +992,7 @@ test('Cannonade mods lock the fire rate, ignoring other mods', () => {
   close(withoutCannonade.fireRate, 4 * 0.8);
 });
 
-test('a set bonus amplifies its own mods (Sacrificial style)', () => {
+void test('a set bonus amplifies its own mods (Sacrificial style)', () => {
   const steel = mod('Sacrificial Steel', 10, ['+220% Critical Chance'], { classes: ['Melee'], set: 'Sacrificial Set' });
   const pressure = mod('Sacrificial Pressure', 10, ['+110% Melee Damage'], { classes: ['Melee'], set: 'Sacrificial Set' });
   const melee = { ...weapon({ slash: 100, critChance: 0.24 }), type: 'Melee', modClasses: ['Melee'] };
@@ -1004,7 +1004,7 @@ test('a set bonus amplifies its own mods (Sacrificial style)', () => {
   close(together.critChance, 0.24 * (1 + 2.75));
 });
 
-test('Gladiator set adds crit chance per combo step', () => {
+void test('Gladiator set adds crit chance per combo step', () => {
   const steel = mod('Gladiator Might', 5, ['+60% Critical Damage'], { classes: ['Melee'], set: 'Gladiator Set' });
   const melee = { ...weapon({ slash: 100, critChance: 0.2 }), type: 'Melee', modClasses: ['Melee'] };
   const snap = snapshot([melee], [steel]);
@@ -1016,7 +1016,7 @@ test('Gladiator set adds crit chance per combo step', () => {
   close(at12x.critChance, 0.2 + 0.1 * 11);
 });
 
-test('each damage type deals at least 1 against an armoured target (verified in game)', () => {
+void test('each damage type deals at least 1 against an armoured target (verified in game)', () => {
   // Wiki (Armor): "a Braton will always do a minimum of 3 damage against an armored target"
   // because it has three damage types. Confirmed in game: an unmodded Soma Prime deals
   // exactly 3 to a level 101 Elite Frontier Lancer.
@@ -1027,14 +1027,14 @@ test('each damage type deals at least 1 against an armoured target (verified in 
   close(hit.damagePerShotHealth, 3);
 });
 
-test('the floor does not apply to targets without armour', () => {
+void test('the floor does not apply to targets without armour', () => {
   const weak = weapon({ impact: 0.1, critChance: 0, critMultiplier: 1 });
   const snap = snapshot([weak], [], [dummy]);
   const hit = hitEnemy(snap, build(snap, []), scaleEnemy(snap, dummy, 1));
   close(hit.damagePerShotHealth, 0.1);
 });
 
-test('Condition Overload scales with the status types on the target', () => {
+void test('Condition Overload scales with the status types on the target', () => {
   // "+80% Melee Damage per Status Type affecting the target": the wiki's example is
   // 1 status -> +80%, 3 statuses -> +240%. The modifier has no condition of its own, and an
   // early return on that used to make it add nothing at all.
@@ -1049,7 +1049,7 @@ test('Condition Overload scales with the status types on the target', () => {
 });
 
 
-test('Eximus Overguard is a separate layer, neutral except Void', () => {
+void test('Eximus Overguard is a separate layer, neutral except Void', () => {
   // wiki (Enemy Level Scaling): base 12, q = level - 1, two curves blended between 45 and 50.
   close(overguardForLevel(150), 281865, 1e-9);
   const snap = snapshot([weapon({ void: 100, heat: 100, critChance: 0, statusChance: 0, fireRate: 1, magazineSize: 1, reloadTime: 0 })], []);
@@ -1064,7 +1064,7 @@ test('Eximus Overguard is a separate layer, neutral except Void', () => {
   assert.ok(hit.warnings.some((line) => line.includes('Overguard')));
 });
 
-test('Archon attenuation caps damage per hit and per second', () => {
+void test('Archon attenuation caps damage per hit and per second', () => {
   // One shot of 1,000,000 would kill the 1,000,000-health dummy instantly. Archon caps it at
   // 460,000 per trigger and 935,000 per second, with 20% flat DR: 460,000 x 0.8 = 368,000.
   const snap = snapshot([weapon({ heat: 1_000_000, critChance: 0, statusChance: 0, fireRate: 1, magazineSize: 1, reloadTime: 0 })], []);
@@ -1078,7 +1078,7 @@ test('Archon attenuation caps damage per hit and per second', () => {
   assert.ok(capped.warnings.some((line) => line.includes('attenuation archon')));
 });
 
-test('Eidolon attenuation is automatic and health-relative', () => {
+void test('Eidolon attenuation is automatic and health-relative', () => {
   // MDPI = 200% and MDPS = 100% of max health. A 5M hit on a 1M-health Eidolon is capped to
   // 1M per second, so it takes one second instead of one fifth.
   const eidolon: EnemyData = { ...dummy, name: 'Eidolon Teralyst' };
@@ -1091,7 +1091,7 @@ test('Eidolon attenuation is automatic and health-relative', () => {
   assert.equal(capped.attenuation?.id, 'eidolon');
 });
 
-test('a chained Incarnon adds 75% links behind the primary target', () => {
+void test('a chained Incarnon adds 75% links behind the primary target', () => {
   // Torid: 1 + 0.75 + 0.5625 + ... for five links = 3.2880859375.
   const snap = snapshot([weapon({ toxin: 100 })], []);
   snap.weapons['Test Weapon'].incarnonForm = stats({ toxin: 100 });
@@ -1105,7 +1105,7 @@ test('a chained Incarnon adds 75% links behind the primary target', () => {
   assert.equal(single.multiTargetFactor, 1);
 });
 
-test('the per-hit attenuation formula accounts for multishot', () => {
+void test('the per-hit attenuation formula accounts for multishot', () => {
   // Per pellet 500k, 2 pellets: 500k x 460k / (500k x 2 + 460k) = 239,583 per pellet,
   // 479,166 per trigger, x 0.8 flat DR.
   const snap = snapshot([weapon({ heat: 500_000, critChance: 0, statusChance: 0, fireRate: 1, magazineSize: 1, reloadTime: 0, multishot: 2 })], []);
@@ -1117,7 +1117,7 @@ test('the per-hit attenuation formula accounts for multishot', () => {
 
 // ------------------------------------------------------------- wiki checks added with bruteforce
 
-test('quantization rounds each type to 1/32 of base damage (wiki Damage/Calculation example)', () => {
+void test('quantization rounds each type to 1/32 of base damage (wiki Damage/Calculation example)', () => {
   // 30 Impact / 30 Puncture / 40 Slash: scale 100/32 = 3.125, so 30 -> 10 x 3.125 = 31.25 and
   // 40 -> 13 x 3.125 = 40.625, total 103.125.
   const snap = snapshot([weapon({ impact: 30, puncture: 30, slash: 40 })], []);
@@ -1128,14 +1128,14 @@ test('quantization rounds each type to 1/32 of base damage (wiki Damage/Calculat
   close(resolved.damage.projectileTotal, 103.125);
 });
 
-test('quantization scales with damage mods: Serration is a plain multiplier on the quantized total', () => {
+void test('quantization scales with damage mods: Serration is a plain multiplier on the quantized total', () => {
   // Wiki: a non-elemental bonus multiplies the numerator and the scale alike.
   const snap = snapshot([weapon({ impact: 30, puncture: 30, slash: 40 })], [serration]);
   const resolved = resolveQuantized(snap, { weapon: 'Test Weapon', mods: ['Serration'] });
   close(resolved.damage.projectileTotal, 103.125 * 2.65);
 });
 
-test('innate elements combine last in the hierarchy (wiki Damage)', () => {
+void test('innate elements combine last in the hierarchy (wiki Damage)', () => {
   // Innate Electricity, Hellfire then Cryo Rounds: Heat + Cold pair first (Blast 90 + 90), the
   // innate Electricity is last and stays alone. Innate-first would have made Radiation.
   const snap = snapshot([weapon({ impact: 80, electricity: 20 })], [hellfire, cryoRounds]);
@@ -1145,7 +1145,7 @@ test('innate elements combine last in the hierarchy (wiki Damage)', () => {
   assert.equal(resolved.damage.perProjectile.radiation ?? 0, 0);
 });
 
-test('a mod of the innate element pulls the innate damage to its position (wiki: Amprex + Stormbringer)', () => {
+void test('a mod of the innate element pulls the innate damage to its position (wiki: Amprex + Stormbringer)', () => {
   const snap = snapshot([weapon({ impact: 80, electricity: 20 })], [stormbringer, hellfire]);
   const resolved = build(snap, ['Stormbringer', 'Hellfire']);
   // Electricity (90 + innate 20) is first, Heat second: Radiation 200.
@@ -1153,7 +1153,7 @@ test('a mod of the innate element pulls the innate damage to its position (wiki:
   assert.equal(resolved.damage.perProjectile.electricity ?? 0, 0);
 });
 
-test('a repeated element keeps the position where it first appears (wiki: Thermite before Hellfire)', () => {
+void test('a repeated element keeps the position where it first appears (wiki: Thermite before Hellfire)', () => {
   // Heat (60 + 90) is placed at Thermite's slot and pairs with Cold: one Blast of 240, no stray Heat.
   const snap = snapshot([weapon({ impact: 100 })], [thermite, cryoRounds, hellfire]);
   const resolved = build(snap, ['Thermite Rounds', 'Cryo Rounds', 'Hellfire']);
@@ -1161,7 +1161,7 @@ test('a repeated element keeps the position where it first appears (wiki: Thermi
   assert.equal(resolved.damage.perProjectile.heat ?? 0, 0);
 });
 
-test('brute force tries one slot order per distinct elemental pairing', () => {
+void test('brute force tries one slot order per distinct elemental pairing', () => {
   const elements: Record<string, 'heat' | 'cold' | 'toxin' | 'electricity'> = {
     Hellfire: 'heat', 'Cryo Rounds': 'cold', 'Infected Clip': 'toxin', Stormbringer: 'electricity', 'Thermite Rounds': 'heat',
   };
@@ -1184,7 +1184,7 @@ test('brute force tries one slot order per distinct elemental pairing', () => {
   }
 });
 
-test('Steel Path multiplies health and shields by 2.5 and leaves armour alone', () => {
+void test('Steel Path multiplies health and shields by 2.5 and leaves armour alone', () => {
   const shielded: EnemyData = { ...bombard, shield: 200, pools: [{ type: 'Shield', category: 'shield', amount: 200 }, ...bombard.pools] };
   const snap = snapshot([weapon({ impact: 100 })], [], [shielded]);
   const normal = scaleEnemy(snap, shielded, 150);
@@ -1197,7 +1197,7 @@ test('Steel Path multiplies health and shields by 2.5 and leaves armour alone', 
   close(steel.pools.find((pool) => pool.category === 'health')!.current, normal.pools.find((pool) => pool.category === 'health')!.current * 2.5);
 });
 
-test('Eximus units raise their base health before level scaling (wiki Enemy_Level_Scaling)', () => {
+void test('Eximus units raise their base health before level scaling (wiki Enemy_Level_Scaling)', () => {
   // Armoured unit, base 300: level 100 -> max(330, 0.25 x 1200 x (4.5 + 0.03 x 50)) = 1800.
   close(eximusBaseHealth(300, 100, true), 1800);
   // Level 10: the first step is 1, so 0.25 x 1200 = 300 loses to the 1.1x floor.
@@ -1208,7 +1208,7 @@ test('Eximus units raise their base health before level scaling (wiki Enemy_Leve
   close(scaleEnemy(snap, bombard, 100, { eximus: true }).health, scaleEnemy(snap, bombard, 100).health * 6);
 });
 
-test('Techrot health uses its own curve (wiki: 1 + 15.0998 q^0.7 above the transition)', () => {
+void test('Techrot health uses its own curve (wiki: 1 + 15.0998 q^0.7 above the transition)', () => {
   const techrot: EnemyData = { ...bombard, faction: 'techrot', armor: 0, pools: [{ type: 'Flesh', category: 'health', amount: 300 }] };
   const snap = snapshot([weapon({ impact: 100 })], [], [techrot]);
   close(scaleEnemy(snap, techrot, 101).health, 300 * (1 + 15.0998 * Math.pow(100, 0.7)), 1e-5);
@@ -1216,7 +1216,7 @@ test('Techrot health uses its own curve (wiki: 1 + 15.0998 q^0.7 above the trans
 
 // ------------------------------------------------------------------ hit location and stacks
 
-test('headshot model follows the wiki worked example: (3 + 1.5 x (3.5 + 0.75)) x (1 + 0.3 + 0.4)', () => {
+void test('headshot model follows the wiki worked example: (3 + 1.5 x (3.5 + 0.75)) x (1 + 0.3 + 0.4)', () => {
   const acuity = mod('Primary Acuity', 5, ['+350% Weak Point Damage', '+350% Weak Point Critical Chance']);
   const deadhead = mod('Deadhead Test', 5, ['+30% to Headshot Multiplier']);
   const prowl = mod('Prowl Test', 5, ['+40% to Headshot Multiplier']);
@@ -1231,7 +1231,7 @@ test('headshot model follows the wiki worked example: (3 + 1.5 x (3.5 + 0.75)) x
   close(hitProfile(body, 'grineer').location, 0.55);
 });
 
-test('head crits double the critical multiplier; weak point crit chance only counts on heads', () => {
+void test('head crits double the critical multiplier; weak point crit chance only counts on heads', () => {
   const acuity = mod('Primary Acuity', 5, ['+350% Weak Point Critical Chance']);
   const snap = snapshot([weapon({ impact: 100, critChance: 0.2, critMultiplier: 2 })], [acuity]);
   const head = hitProfile(build(snap, ['Primary Acuity'], { hit: 'head' }), 'grineer');
@@ -1246,7 +1246,7 @@ test('head crits double the critical multiplier; weak point crit chance only cou
   close(corpus.averageCrit, 1 + 0.9 * (2 - 1));
 });
 
-test('Cull the Weak: non-crit hits deal +240% in the arsenal, per-hit and simulated numbers (#13)', () => {
+void test('Cull the Weak: non-crit hits deal +240% in the arsenal, per-hit and simulated numbers (#13)', () => {
   const cull = mod('Cull Test', 5, ['Non-Critical hits deal +240% damage']);
   const snap = snapshot([weapon({ impact: 1, statusChance: 0, critChance: 0.2, critMultiplier: 2, fireRate: 100, magazineSize: 1, reloadTime: 1000 })], [cull], [dummy]);
   // Body: 0.8 x (1 + 2.4) + 0.2 x 2 = 3.12. Head: crits double to x4, 0.8 x 3.4 + 0.2 x 4 = 3.52.
@@ -1263,7 +1263,7 @@ test('Cull the Weak: non-crit hits deal +240% in the arsenal, per-hit and simula
   close(pull(['Cull Test']) / pull([]), 3.12 / 1.2);
 });
 
-test('stack modes: none turns conditions off, max uses each cap, a non-stacking effect counts once', () => {
+void test('stack modes: none turns conditions off, max uses each cap, a non-stacking effect counts once', () => {
   const merciless = arcane('Primary Merciless', 'primary', 5, ['On Kill:', '+30% Damage for 4s. Stacks up to 12x.']);
   const bladed = mod('Bladed Rounds', 5, ['On Kill:', '+120% Critical Damage when Aiming for 9s']);
   const snap = snapshot([weapon({ impact: 100, critChance: 1 })], [bladed], [], { arcanes: [merciless] });
@@ -1277,14 +1277,14 @@ test('stack modes: none turns conditions off, max uses each cap, a non-stacking 
   close(build(snap, [], { ...base, stackMode: 'max', sourceStacks: { 'Primary Merciless': 3 } }).damage.projectileTotal, 100 * 1.9);
 });
 
-test('max stacks leave weak-point conditions off on body shots', () => {
+void test('max stacks leave weak-point conditions off on body shots', () => {
   const deadhead = arcane('Primary Deadhead', 'primary', 5, ['On Weak Point Kill:', '+120% Damage for 24s. Stacks up to 3x.']);
   const snap = snapshot([weapon({ impact: 100 })], [], [], { arcanes: [deadhead] });
   close(build(snap, [], { arcanes: ['Primary Deadhead'], stackMode: 'max', hit: 'body' }).damage.projectileTotal, 100);
   close(build(snap, [], { arcanes: ['Primary Deadhead'], stackMode: 'max', hit: 'head' }).damage.projectileTotal, 100 * (1 + 1.2 * 3));
 });
 
-test('simulation: Viral stacks build up and shorten the kill versus a fight with none', () => {
+void test('simulation: Viral stacks build up and shorten the kill versus a fight with none', () => {
   const viralWeapon = weapon({ viral: 100, statusChance: 1, fireRate: 10, magazineSize: 100, critChance: 0 });
   const snap = snapshot([viralWeapon], [], [bombard]);
   const resolved = build(snap, []);
@@ -1297,7 +1297,7 @@ test('simulation: Viral stacks build up and shorten the kill versus a fight with
   close(simulated.simulation.atEnd.viral, 10);
 });
 
-test('simulation: Corrosive and Heat strip armour during the fight, Heat multiplicatively', () => {
+void test('simulation: Corrosive and Heat strip armour during the fight, Heat multiplicatively', () => {
   const corrosiveHeat = weapon({ corrosive: 50, heat: 50, statusChance: 2, fireRate: 10, magazineSize: 200, critChance: 0 });
   const snap = snapshot([corrosiveHeat], [], [bombard]);
   const scaled = scaleEnemy(snap, bombard, 200);
@@ -1308,7 +1308,7 @@ test('simulation: Corrosive and Heat strip armour during the fight, Heat multipl
   close(end.armor, scaled.armor * 0.2 * (1 - end.heatStrip), 1e-6);
 });
 
-test('simulation: under Overguard only Magnetic and Cold land, Cold at most 4 stacks (wiki: Overguard)', () => {
+void test('simulation: under Overguard only Magnetic and Cold land, Cold at most 4 stacks (wiki: Overguard)', () => {
   const mixed = weapon({ viral: 50, magnetic: 30, cold: 20, statusChance: 3, fireRate: 10, magazineSize: 100 });
   const snap = snapshot([mixed], [], [bombard]);
   const scaled = scaleEnemy(snap, bombard, 50, { overguard: 1e9 });
@@ -1318,7 +1318,7 @@ test('simulation: under Overguard only Magnetic and Cold land, Cold at most 4 st
   close(end.cold, 4);
 });
 
-test('simulation: the 10th Cold stack freezes the target at +1.0 crit multiplier (wiki: Cold Damage)', () => {
+void test('simulation: the 10th Cold stack freezes the target at +1.0 crit multiplier (wiki: Cold Damage)', () => {
   // Cold procs 10 times a second: the target sits frozen most of the fight, so a 2x crit weapon
   // hits at 3x there, more than the +0.5 the first 9 stacks allow.
   const fight = (critChance: number) => {
@@ -1329,7 +1329,7 @@ test('simulation: the 10th Cold stack freezes the target at +1.0 crit multiplier
   assert.ok(ratio > 2.7 && ratio <= 3, `crit gain ${ratio}`);
 });
 
-test('Treasurer-style shields: 99% damage reduction, Toxin and True do nothing to them (wiki: Treasurer)', () => {
+void test('Treasurer-style shields: 99% damage reduction, Toxin and True do nothing to them (wiki: Treasurer)', () => {
   const vault: EnemyData = {
     ...dummy, id: 'Vault', name: 'Vault', health: 100, shield: 1000, toxinBypassesShields: false,
     pools: [{ type: 'Shield', category: 'shield', amount: 1000 }, { type: 'Flesh', category: 'health', amount: 100 }],
@@ -1349,7 +1349,7 @@ test('Treasurer-style shields: 99% damage reduction, Toxin and True do nothing t
   close(fight(vault, { impact: 50 }, 'simulate')!, 200.2, 0.5);
 });
 
-test('the ranking estimate amplifies shield damage with Magnetic stacks, like the simulation', () => {
+void test('the ranking estimate amplifies shield damage with Magnetic stacks, like the simulation', () => {
   const shielded: EnemyData = {
     ...dummy, id: 'Shielded', name: 'Shielded', health: 1000, shield: 200_000, toxinBypassesShields: false,
     pools: [{ type: 'Shield', category: 'shield', amount: 200_000 }, { type: 'Flesh', category: 'health', amount: 1000 }],
@@ -1361,7 +1361,7 @@ test('the ranking estimate amplifies shield damage with Magnetic stacks, like th
   assert.ok(Math.abs(fight('steadyStatus') / fight('simulate') - 1) < 0.05, `estimate ${fight('steadyStatus')}, simulation ${fight('simulate')}`);
 });
 
-test('the ranking estimate spends each second on the layer that is up, not on a blend of all of them', () => {
+void test('the ranking estimate spends each second on the layer that is up, not on a blend of all of them', () => {
   // Magnetic builds up over a long shield phase and does nothing for the health after it: the
   // early, weak seconds belong to the shields alone. Blending the layers came out 1.5% fast.
   const vault: EnemyData = {
@@ -1375,7 +1375,7 @@ test('the ranking estimate spends each second on the layer that is up, not on a 
   assert.ok(Math.abs(ratio - 1) < 0.01, `estimate ${fight('steadyStatus')}, simulation ${fight('simulate')}`);
 });
 
-test('bosses take at most 4 Cold stacks and never freeze (wiki: Cold Damage)', () => {
+void test('bosses take at most 4 Cold stacks and never freeze (wiki: Cold Damage)', () => {
   const boss: EnemyData = { ...dummy, id: 'Boss', name: 'Boss', boss: true };
   const fight = (enemy: EnemyData, critChance: number, mode: 'simulate' | 'steadyStatus') => {
     const snap = snapshot([weapon({ cold: 100, statusChance: 1, fireRate: 10, magazineSize: 1000, critChance, critMultiplier: 2 })], [], [enemy]);
@@ -1390,7 +1390,7 @@ test('bosses take at most 4 Cold stacks and never freeze (wiki: Cold Damage)', (
   }
 });
 
-test('the ranking estimate freezes on the 10th Cold stack too (wiki: Cold Damage)', () => {
+void test('the ranking estimate freezes on the 10th Cold stack too (wiki: Cold Damage)', () => {
   // Same weapon as above: frozen 3 s of every 3.7 s cycle, +0.35 on average between freezes.
   const fight = (critChance: number) => {
     const snap = snapshot([weapon({ cold: 100, statusChance: 1, fireRate: 10, magazineSize: 1000, critChance, critMultiplier: 2 })], [], [dummy]);
@@ -1400,7 +1400,7 @@ test('the ranking estimate freezes on the 10th Cold stack too (wiki: Cold Damage
   assert.ok(ratio > 2.8 && ratio <= 3, `crit gain ${ratio}`);
 });
 
-test('the ranking estimate follows the simulation through a beam ramp, reloads and a freeze', () => {
+void test('the ranking estimate follows the simulation through a beam ramp, reloads and a freeze', () => {
   // A held beam: 20% damage at first, full after 0.6 s of fire, decayed again after each 2 s reload.
   // Long fights (many reloads) and a short one (the first ramp matters most). The simulation stops at 7200 s.
   const beam = { ...weapon({ cold: 100, statusChance: 1, fireRate: 12, magazineSize: 60, reloadTime: 2, critChance: 0.3, critMultiplier: 2 }), trigger: 'Held' };
@@ -1413,7 +1413,7 @@ test('the ranking estimate follows the simulation through a beam ramp, reloads a
   }
 });
 
-test('simulation: the automatic time step is fine enough that a finer one changes nothing', () => {
+void test('simulation: the automatic time step is fine enough that a finer one changes nothing', () => {
   // A fast-firing weapon on a long fight: the case coarse steps (estimate / 200) got wrong by ~1%.
   const snap = snapshot([weapon({ slash: 300, impact: 100, statusChance: 0.4, fireRate: 15, magazineSize: 100, reloadTime: 2 })], [], [dummy]);
   const resolved = build(snap, []);
@@ -1424,7 +1424,7 @@ test('simulation: the automatic time step is fine enough that a finer one change
   assert.ok(Math.abs(auto / fine - 1) < 5e-4, `auto ${auto}, fine ${fine}`);
 });
 
-test('simulation: Magnetic deals 3% of max shields per stack as Electricity when shields break (wiki: Magnetic Damage)', () => {
+void test('simulation: Magnetic deals 3% of max shields per stack as Electricity when shields break (wiki: Magnetic Damage)', () => {
   const shielded: EnemyData = {
     id: 'Shielded', name: 'Shielded', faction: 'corpus', healthClass: 'Corpus', kind: 'Corpus', baseLevel: 1,
     // Shields that take well over 10 shots, so Magnetic is at its 10-stack cap when they break.
@@ -1440,7 +1440,7 @@ test('simulation: Magnetic deals 3% of max shields per stack as Electricity when
     `electricity ${simulated.damageBySource.electricity}`);
 });
 
-test('simulation: Electricity ticks at 0-5 s, Slash at 1-6 s (wiki: Damage over Time)', () => {
+void test('simulation: Electricity ticks at 0-5 s, Slash at 1-6 s (wiki: Damage over Time)', () => {
   // One pull at t = 0 (magazine 1, endless reload), 100% status split evenly: 0.5 procs each.
   const snap = snapshot([weapon({ electricity: 50, slash: 50, statusChance: 1, critChance: 0, fireRate: 100, magazineSize: 1, reloadTime: 1000 })], [], [dummy]);
   const at = (maxSeconds: number) => simulateKill(snap, build(snap, []), scaleEnemy(snap, dummy, 1), { factionMultiplier: 1, debuffs: {}, maxSeconds, step: 0.01 }).damageBySource;
@@ -1452,7 +1452,7 @@ test('simulation: Electricity ticks at 0-5 s, Slash at 1-6 s (wiki: Damage over 
   close(at(5.5).slash ?? 0, 5 * 17.675, 1e-6);
 });
 
-test('Gas: at most 10 stacks, merged into one tick with a single +1 (wiki: Damage over Time, Damage/Calculation)', () => {
+void test('Gas: at most 10 stacks, merged into one tick with a single +1 (wiki: Damage over Time, Damage/Calculation)', () => {
   // 10 procs/s x 6 s = 60 stacks wanted, 10 kept: 10 x 100 x 0.5 + 1 x 0.5 per second.
   const snap = snapshot([weapon({ gas: 100, statusChance: 1, critChance: 0, fireRate: 10, magazineSize: 1000, reloadTime: 0 })], [], [dummy]);
   const gas = hitEnemy(snap, build(snap, []), scaleEnemy(snap, dummy, 1)).dot.find((entry) => entry.type === 'gas')!;
@@ -1461,7 +1461,7 @@ test('Gas: at most 10 stacks, merged into one tick with a single +1 (wiki: Damag
   close(gas.tickDamage, 50.5, 1e-6);
 });
 
-test('status ticks hit shields too, Slash included (U27.2)', () => {
+void test('status ticks hit shields too, Slash included (U27.2)', () => {
   const shielded: EnemyData = {
     id: 'Shielded', name: 'Shielded', faction: 'corpus', healthClass: 'Corpus', kind: 'Corpus', baseLevel: 1,
     health: 1, shield: 100_000, armor: 0,
@@ -1475,13 +1475,13 @@ test('status ticks hit shields too, Slash included (U27.2)', () => {
   close(hit.timeToKill!, 100_001 / 3121, 1e-3);
 });
 
-test('base crit multiplier is stored in 32/4095 steps before mods (wiki: Critical Hit)', () => {
+void test('base crit multiplier is stored in 32/4095 steps before mods (wiki: Critical Hit)', () => {
   const snap = snapshot([weapon({ impact: 100, critMultiplier: 2 })], [vitalSense]);
   // Code(2.0) = floor(2.0 x 4095 / 32 + 0.5) = 256 -> 256 x 32 / 4095, then x (1 + 120%).
   close(resolveQuantized(snap, { weapon: 'Test Weapon', mods: ['Vital Sense'] }).critMultiplier, Math.fround((256 * 32) / 4095) * 2.2, 1e-9);
 });
 
-test('Madurai Phoenix Talons: 30% of the whole base as physical, by physical weight (wiki: Focus/Madurai)', () => {
+void test('Madurai Phoenix Talons: 30% of the whole base as physical, by physical weight (wiki: Focus/Madurai)', () => {
   // The wiki's Dual Ichor: 19 Impact / 11 Puncture / 45 Slash / 47 Toxin, 122 in all.
   const snap = snapshot([weapon({ impact: 19, puncture: 11, slash: 45, toxin: 47 })], []);
   const damage = resolveBuild(snap, { weapon: 'Test Weapon', mods: [], buffs: ['phoenix-talons'] }).damage.perProjectile;
@@ -1491,7 +1491,7 @@ test('Madurai Phoenix Talons: 30% of the whole base as physical, by physical wei
   close(damage.toxin ?? 0, 47);
 });
 
-test('Focus: Void Strike and Lethal Levitation add to the base damage bonus, Void Fuel to ammo efficiency (wiki: Focus)', () => {
+void test('Focus: Void Strike and Lethal Levitation add to the base damage bonus, Void Fuel to ammo efficiency (wiki: Focus)', () => {
   const snap = snapshot([weapon({ impact: 100 })], []);
   const plain = resolveBuild(snap, { weapon: 'Test Weapon', mods: [] });
   const strike = resolveBuild(snap, { weapon: 'Test Weapon', mods: [], buffs: ['void-strike', 'lethal-levitation'] });
@@ -1502,7 +1502,7 @@ test('Focus: Void Strike and Lethal Levitation add to the base damage bonus, Voi
 
 // ------------------------------------------------------------------ Archon Shards
 
-test('Violet shard: +30% Primary Electricity, +10% per Crimson/Azure/Violet shard, combined last like innate', () => {
+void test('Violet shard: +30% Primary Electricity, +10% per Crimson/Azure/Violet shard, combined last like innate', () => {
   const snap = snapshot([weapon({ impact: 100 })], [hellfire, cryoRounds]);
   const shards = [
     { color: 'violet', bonus: 'primaryElectricity' },
@@ -1521,7 +1521,7 @@ test('Violet shard: +30% Primary Electricity, +10% per Crimson/Azure/Violet shar
   close(tau.damage.perProjectile.electricity ?? 0, 60);
 });
 
-test('Crimson shard bonuses only touch their weapon class; Tauforged is 1.5x', () => {
+void test('Crimson shard bonuses only touch their weapon class; Tauforged is 1.5x', () => {
   const snap = snapshot([weapon({ impact: 100, statusChance: 0.2 })], []);
   const primary = build(snap, [], { shards: [{ color: 'crimson', bonus: 'primaryStatus' }, { color: 'crimson', bonus: 'primaryStatus', tauforged: true }] });
   close(primary.statusChance, 0.2 * (1 + 0.25 + 0.375));
@@ -1529,7 +1529,7 @@ test('Crimson shard bonuses only touch their weapon class; Tauforged is 1.5x', (
   close(wrongClass.critChance, 0.2);
 });
 
-test('Emerald shards raise the Corrosion cap and Toxin status damage', () => {
+void test('Emerald shards raise the Corrosion cap and Toxin status damage', () => {
   const corrosiveWeapon = weapon({ corrosive: 100, statusChance: 3, fireRate: 10, magazineSize: 200, critChance: 0 });
   const snap = snapshot([corrosiveWeapon], [], [bombard]);
   const scaled = scaleEnemy(snap, bombard, 200);
@@ -1544,7 +1544,7 @@ test('Emerald shards raise the Corrosion cap and Toxin status damage', () => {
   close(boosted.dot.find((e) => e.type === 'toxin')!.tickDamage, base.dot.find((e) => e.type === 'toxin')!.tickDamage * 1.3);
 });
 
-test('Incarnon "Increase Base X" raises the base stat before mods; perks also work untransformed', () => {
+void test('Incarnon "Increase Base X" raises the base stat before mods; perks also work untransformed', () => {
   const pointStrike = mod('Point Strike', 5, ['+150% Critical Chance']);
   const snap = snapshot([{ ...weapon({ impact: 100, critChance: 0.2, critMultiplier: 2 }), incarnonForm: stats({ heat: 300, critChance: 0.4 }) }], [pointStrike], [], {});
   snap.incarnons = {
@@ -1569,7 +1569,7 @@ test('Incarnon "Increase Base X" raises the base stat before mods; perks also wo
   close(build(['Point Strike'], ['EVO5:Prelude']).critMultiplier, 2);
 });
 
-test('riven picker: 3 positives (at most one spliced) + 1 negative that may roll negative', () => {
+void test('riven picker: 3 positives (at most one spliced) + 1 negative that may roll negative', () => {
   const snap = snapshot([weapon({ impact: 100 })], []);
   snap.rivenStats.rifle = { Damage: 1.65, Multishot: 0.9, Zoom: 0.6, 'Critical Chance': 1.5, 'Viral Damage': 0.9 };
   const rivens = enumerateRivens(snap, 'Test Weapon');
@@ -1579,7 +1579,7 @@ test('riven picker: 3 positives (at most one spliced) + 1 negative that may roll
   assert.ok(rivens.every((riven) => riven.roll === 1.1 && riven.rank === 8));
 });
 
-test('riven picker: each riven replaces the build mod it is worth most against, counts cover every riven', async () => {
+void test('riven picker: each riven replaces the build mod it is worth most against, counts cover every riven', async () => {
   const snap = snapshot([weapon({ impact: 100, critChance: 0.2, critMultiplier: 2, statusChance: 0.3 })], [serration, hellfire, cryoRounds, infectedClip], [dummy]);
   snap.rivenStats.rifle = { Damage: 1.65, Multishot: 0.9, Zoom: 0.6, Recoil: 0.9, 'Critical Chance': 1.5, 'Viral Damage': 0.9 };
   const result = await rivenPicker(snap, { weapon: 'Test Weapon', mods: [{ name: 'Serration' }, { name: 'Hellfire' }, { name: 'Cryo Rounds' }], enemy: 'Dummy', level: 1 });
@@ -1598,7 +1598,7 @@ test('riven picker: each riven replaces the build mod it is worth most against, 
   assert.ok(viral.picks.length && viral.picks.every((pick) => pick.stats.includes('viral')));
 });
 
-test('riven picker: the riven never takes the Exilus or stance slot', async () => {
+void test('riven picker: the riven never takes the Exilus or stance slot', async () => {
   const real = loadSnapshot();
   const result = await rivenPicker(real, {
     weapon: 'Acceltra Prime', enemy: 'Bombard', level: 150, limit: 1, workers: 1, kills: 1,
@@ -1611,7 +1611,7 @@ test('riven picker: the riven never takes the Exilus or stance slot', async () =
   assert.ok(['Serration', 'Split Chamber'].includes(result.picks[0].replaces));
 });
 
-test('the ranking estimate follows the simulation across reload cliffs (#62)', () => {
+void test('the ranking estimate follows the simulation across reload cliffs (#62)', () => {
   // Steps near a whole magazine cycle sampled the state at one phase of it: 17% off on Acceltra,
   // and a kill placed inside Hek's reload. Pools scaled by 3% push each kill over a reload.
   const real = loadSnapshot();
@@ -1632,7 +1632,7 @@ test('the ranking estimate follows the simulation across reload cliffs (#62)', (
   }
 });
 
-test('the ranking estimate lets DoTs finish a kill in the last reload, like the simulation (#61)', () => {
+void test('the ranking estimate lets DoTs finish a kill in the last reload, like the simulation (#61)', () => {
   // Slash ticks keep going through a long reload. The old tail turned the damage left into
   // trigger pulls and waited for the next magazine whenever the last one fell just short.
   const snap = snapshot([weapon({ slash: 100, statusChance: 1, fireRate: 5, magazineSize: 20, reloadTime: 6 })], [], [dummy]);
@@ -1647,12 +1647,12 @@ test('the ranking estimate lets DoTs finish a kill in the last reload, like the 
   assert.ok(Math.abs(worst - 1) < 0.02, `worst estimate / simulation ${worst}`);
 });
 
-test('a shared "for 12s. Stacks up to 40x." tail caps both stats of an "A and B" line (Primary Blight)', () => {
+void test('a shared "for 12s. Stacks up to 40x." tail caps both stats of an "A and B" line (Primary Blight)', () => {
   const { effects } = parseModEffects([['On Toxin Status Effect:\n+3.6% Critical Damage and +1.8% Multishot for 12s. Stacks up to 40x.']]);
   assert.deepEqual(effects.map((effect) => [effect.target, effect.maxStacks]), [['critDamage', 40], ['multishot', 40]]);
 });
 
-test('weapon augments fit their weapon and its variants, not other weapons (#35)', () => {
+void test('weapon augments fit their weapon and its variants, not other weapons (#35)', () => {
   const real = loadSnapshot();
   const offered = (weapon: string, mod: string) => modsForWeapon(real, real.weapons[weapon]).some((m) => m.name === mod);
   const fitWarning = (weapon: string, mod: string) =>
@@ -1670,7 +1670,7 @@ test('weapon augments fit their weapon and its variants, not other weapons (#35)
   assert.equal(offered('Dual Skana', 'Bright Purity'), false);
 });
 
-test('build lookups take the exact or normalised name, never a partial one', () => {
+void test('build lookups take the exact or normalised name, never a partial one', () => {
   const items = { 'Primary Merciless': { name: 'Primary Merciless' }, 'Primary Deadhead': { name: 'Primary Deadhead' } };
   assert.equal(byExactName(items, 'Primary Merciless')?.name, 'Primary Merciless');
   assert.equal(byExactName(items, 'primary  merciless')?.name, 'Primary Merciless');
@@ -1678,7 +1678,7 @@ test('build lookups take the exact or normalised name, never a partial one', () 
   assert.equal(byExactName(items, ''), undefined);
 });
 
-test('Electricity ticks spread to the other enemies of a group and shorten the clear time (#9)', () => {
+void test('Electricity ticks spread to the other enemies of a group and shorten the clear time (#9)', () => {
   const snap = snapshot([weapon({ electricity: 100, statusChance: 0.5, fireRate: 5 })], [], [dummy]);
   const scaled = scaleEnemy(snap, dummy, 1);
   const alone = hitEnemy(snap, build(snap, []), scaled, { simulate: true });
@@ -1690,7 +1690,7 @@ test('Electricity ticks spread to the other enemies of a group and shorten the c
   assert.ok(group.multiTargetDps! > group.totalDps);
 });
 
-test('the steady estimate spreads Electricity too, and the group objective ranks by the clear time (#9)', () => {
+void test('the steady estimate spreads Electricity too, and the group objective ranks by the clear time (#9)', () => {
   const snap = snapshot([weapon({ electricity: 100, statusChance: 0.5, fireRate: 5 })], [], [dummy]);
   const scaled = scaleEnemy(snap, dummy, 1);
   const group = hitEnemy(snap, build(snap, []), scaled, { targets: 3 });
@@ -1701,7 +1701,7 @@ test('the steady estimate spreads Electricity too, and the group objective ranks
   assert.equal(objectiveScore({ ...group, killsPerMinute: 0 }, 'group'), -group.groupTimeToKill!);
 });
 
-test('10 Blast stacks burst at 300% on the neighbours, in the simulation and the steady estimate (#84)', () => {
+void test('10 Blast stacks burst at 300% on the neighbours, in the simulation and the steady estimate (#84)', () => {
   const snap = snapshot([weapon({ blast: 100, statusChance: 1, fireRate: 20 })], [], [dummy]);
   const scaled = scaleEnemy(snap, dummy, 1);
   const sim = hitEnemy(snap, build(snap, []), scaled, { simulate: true, targets: 3 });

@@ -10,7 +10,7 @@ const snapshot = loadSnapshot();
 const close = (actual: number, expected: number, tolerance = 1e-6) => { assert.ok(Math.abs(actual - expected) <= tolerance, `${actual} != ${expected}`); };
 const resolve = (weapon: string, extra: Partial<Build> = {}) => resolveBuild(snapshot, { weapon, mods: [], ...extra });
 
-test('zaw: (strike + grip + link) x hand multiplier, split by the strike\'s damage types (wiki Module:Modular)', () => {
+void test('zaw: (strike + grip + link) x hand multiplier, split by the strike\'s damage types (wiki Module:Modular)', () => {
   const zaw = snapshot.weapons['Balla / Kroostra / Vargeet Jai II'];
   // Balla 224 + Kroostra 14 + Vargeet Jai II -8 = 230, two-handed Balla multiplier 1.
   close(zaw.stats.impact, 11.5);
@@ -22,7 +22,7 @@ test('zaw: (strike + grip + link) x hand multiplier, split by the strike\'s dama
   assert.equal(zaw.category, 'melee');
 });
 
-test('kitgun: damage and fire rate from the chamber per grip, crit/status/magazine from the loader', () => {
+void test('kitgun: damage and fire rate from the chamber per grip, crit/status/magazine from the loader', () => {
   const kitgun = snapshot.weapons['Catchmoon / Gibber / Bashrack'];
   close(kitgun.stats.heat, 119);
   close(kitgun.stats.impact, 41);
@@ -35,7 +35,7 @@ test('kitgun: damage and fire rate from the chamber per grip, crit/status/magazi
   assert.equal(snapshot.weapons['Tombfinger / Tremor / Zip'].type, 'Launcher');
 });
 
-test('amp: prism shot with the brace, energy pool as magazine, recharge as reload', () => {
+void test('amp: prism shot with the brace, energy pool as magazine, recharge as reload', () => {
   const amp = snapshot.weapons['Raplak Prism / Propa Scaffold / Certus Brace'];
   close(amp.stats.void, 3000);
   close(amp.stats.critChance, 0.38 + 0.2);
@@ -48,12 +48,12 @@ test('amp: prism shot with the brace, energy pool as magazine, recharge as reloa
   assert.ok(snapshot.weapons['Mote Amp']);
 });
 
-test('combinations are looked up, not listed: weapon lists stay free of ~3,300 entries', () => {
+void test('combinations are looked up, not listed: weapon lists stay free of ~3,300 entries', () => {
   assert.ok(!Object.keys(snapshot.weapons).includes('Balla / Kroostra / Vargeet Jai II'));
   assert.equal(findWeapon(snapshot, 'Balla/Kroostra/Vargeet Jai II').item?.name, 'Balla / Kroostra / Vargeet Jai II');
 });
 
-test('arcane slots: kitguns add a Pax/Residual slot, amps take two amp arcanes plus Operator ones', () => {
+void test('arcane slots: kitguns add a Pax/Residual slot, amps take two amp arcanes plus Operator ones', () => {
   assert.deepEqual(resolve('Catchmoon / Gibber / Bashrack', { arcanes: ['Secondary Merciless', 'Pax Bolt'] }).warnings, []);
   assert.ok(resolve('Catchmoon / Gibber / Bashrack', { arcanes: ['Pax Bolt', 'Residual Boils'] }).warnings.some((line) => line.includes('one kitgun arcane')));
   assert.ok(resolve('Balla / Kroostra / Vargeet Jai II', { arcanes: ['Pax Bolt'] }).warnings.some((line) => line.includes('does not fit')));
@@ -64,7 +64,7 @@ test('arcane slots: kitguns add a Pax/Residual slot, amps take two amp arcanes p
   assert.ok(heat > 3000 * 0.98 * 3.1 * 0.98 && heat < 3000 * 0.98 * 3.1 * 1.02, `heat ${heat}`);
 });
 
-test('part search ranks owned parts and picks the amp scaffold by its own alt-fire', () => {
+void test('part search ranks owned parts and picks the amp scaffold by its own alt-fire', () => {
   const result = partSearch(snapshot, {
     kind: 'amp',
     parts: [['Raplak Prism', 'Shwaak Prism'], null, ['Certus Brace', 'Plaga Brace']],
@@ -78,7 +78,7 @@ test('part search ranks owned parts and picks the amp scaffold by its own alt-fi
   for (const { parts } of result.results) assert.ok(parts[1].endsWith(" Scaffold"));
 });
 
-test('GET /api/modular and POST /api/part-search', async () => {
+void test('GET /api/modular and POST /api/part-search', async () => {
   const parts = (await handleApi('GET', new URL('http://x/api/modular'), null))!.body as Record<string, string[][]>;
   assert.equal(parts.zaw[0].length, 11);
   const reply = (await handleApi('POST', new URL('http://x/api/part-search'), {
@@ -90,7 +90,7 @@ test('GET /api/modular and POST /api/part-search', async () => {
   assert.equal(bad.status, 400);
 });
 
-test('Virtuos Null raises the amp\'s energy regeneration only: the recharge delay stays (#23)', () => {
+void test('Virtuos Null raises the amp\'s energy regeneration only: the recharge delay stays (#23)', () => {
   const name = 'Raplak Prism / Propa Scaffold / Certus Brace';
   const arcane = resolve(name, { arcanes: ['Virtuos Null'], conditions: { onKill: 1 } });
   const refill = arcane.reloadTime - 2;
@@ -99,7 +99,7 @@ test('Virtuos Null raises the amp\'s energy regeneration only: the recharge dela
   assert.ok(arcane.reloadTime > 2 + (100 / 30) / 1.5);
 });
 
-test('Eternal Onslaught is up for the share of the amp\'s energy cycle spent depleted (#23)', () => {
+void test('Eternal Onslaught is up for the share of the amp\'s energy cycle spent depleted (#23)', () => {
   const name = 'Raplak Prism / Propa Scaffold / Certus Brace';
   const stats = snapshot.weapons[name].stats;
   const plain = resolve(name);
@@ -113,13 +113,13 @@ test('Eternal Onslaught is up for the share of the amp\'s energy cycle spent dep
   close(on.critChance / plain.critChance, 1 + 1.8 * uptime, 1e-6);
 });
 
-test('amp arcane auto-pick finds Virtuos Forge with Magus Melt, which does nothing alone (#25)', () => {
+void test('amp arcane auto-pick finds Virtuos Forge with Magus Melt, which does nothing alone (#25)', () => {
   const amp = 'Raplak Prism / Propa Scaffold / Certus Brace';
   const picked = search(snapshot, { weapon: amp, enemy: 'Bombard', level: 150, objective: 'dps', chooseArcane: true, base: { stackMode: 'max' } }).builds[0].arcanes.map((arcane) => arcane.name);
   assert.ok(picked.includes('Virtuos Forge') && picked.includes('Magus Melt'), picked.join(', '));
 });
 
-test('kitgun explosions: Tombfinger quick/charged AoE modes with falloff, Gaze field as a second hit (#22)', () => {
+void test('kitgun explosions: Tombfinger quick/charged AoE modes with falloff, Gaze field as a second hit (#22)', () => {
   const tomb = snapshot.weapons['Tombfinger / Brash / Zip'];
   const [direct, quick, charged] = tomb.modes;
   assert.equal(direct.name, 'Normal Attack');
@@ -141,7 +141,7 @@ test('kitgun explosions: Tombfinger quick/charged AoE modes with falloff, Gaze f
   assert.equal(snapshot.weapons['Sporelacer / Brash / Zip'].modes.length, 1);
 });
 
-test('arcane auto fills the weapon and the modular slot: a Residual arcane for Theorem Demulcent, Exodia Force for a group (#26)', () => {
+void test('arcane auto fills the weapon and the modular slot: a Residual arcane for Theorem Demulcent, Exodia Force for a group (#26)', () => {
   const kitgun = 'Catchmoon / Gibber / Bashrack';
   const withTheorem = search(snapshot, {
     weapon: kitgun, objective: 'dps', enemy: 'Bombard', level: 100, limit: 1, chooseArcane: true,
@@ -156,7 +156,7 @@ test('arcane auto fills the weapon and the modular slot: a Residual arcane for T
   assert.ok(zaw.arcanes.some((arcane) => arcane.name === 'Exodia Force'));
 });
 
-test('a Residual arcane on the weapon sets the Theorem Demulcent element', () => {
+void test('a Residual arcane on the weapon sets the Theorem Demulcent element', () => {
   const total = (arcane: string) => resolve('Catchmoon / Gibber / Bashrack', { mods: [{ name: 'Cryo Rounds' }], arcanes: [arcane], warframeArcanes: ['Theorem Demulcent'], conditions: { inResidualZone: 15 } }).damage.perProjectile;
   assert.ok(total('Residual Boils').blast && total('Residual Shock').magnetic && total('Residual Viremia').viral);
 });

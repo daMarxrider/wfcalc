@@ -82,7 +82,7 @@ function permutations<T>(items: T[]): T[][] {
   return items.flatMap((item, i) => permutations([...items.slice(0, i), ...items.slice(i + 1)]).map((rest) => [item, ...rest]));
 }
 
-test('brute force finds the same optimum as every subset in every slot order', async () => {
+void test('brute force finds the same optimum as every subset in every slot order', async () => {
   const snapshot = testSnapshot(pool);
   const fixed = ['Serration', 'Split Chamber', 'Point Strike', 'Vital Sense'];
   const result = await bruteForce(snapshot, {
@@ -116,7 +116,7 @@ test('brute force finds the same optimum as every subset in every slot order', a
   }
 });
 
-test('incompatible mods are never combined and a fixed mod excludes its family', async () => {
+void test('incompatible mods are never combined and a fixed mod excludes its family', async () => {
   const snapshot = testSnapshot(pool);
   const plan = planBruteForce(snapshot, { weapon: 'Test Rifle', enemy: 'Heavy', fixed: ['Serration'] });
   assert.ok(!plan.candidates.includes('Amalgam Serration'));
@@ -127,7 +127,7 @@ test('incompatible mods are never combined and a fixed mod excludes its family',
   }
 });
 
-test('a mod with a Primed version in the pool is not searched, unless the Primed one is excluded', () => {
+void test('a mod with a Primed version in the pool is not searched, unless the Primed one is excluded', () => {
   const primed = mod('Primed Point Strike', ['+165% Critical Chance'], { maxRank: 10, incompatible: ['Point Strike'] });
   const snapshot = testSnapshot([...pool, primed]);
   const plan = planBruteForce(snapshot, { weapon: 'Test Rifle', enemy: 'Heavy', allCombinations: true });
@@ -137,7 +137,7 @@ test('a mod with a Primed version in the pool is not searched, unless the Primed
   assert.ok(notOwned.candidates.includes('Point Strike'));
 });
 
-test('all combinations ignores the budget: every candidate, exhaustive', () => {
+void test('all combinations ignores the budget: every candidate, exhaustive', () => {
   const snapshot = testSnapshot(pool);
   const tight = planBruteForce(snapshot, { weapon: 'Test Rifle', enemy: 'Heavy', maxEvaluations: 10 });
   assert.equal(tight.exhaustive, false);
@@ -146,7 +146,7 @@ test('all combinations ignores the budget: every candidate, exhaustive', () => {
   assert.equal(all.leftOut.length, 0);
 });
 
-test('progress counts pruned branches, so it ends exactly at the planned total', async () => {
+void test('progress counts pruned branches, so it ends exactly at the planned total', async () => {
   const snapshot = testSnapshot(pool);
   const seen: [number, number][] = [];
   // 30 capacity, no Forma: many branches are pruned, which used to leave the count short.
@@ -156,7 +156,7 @@ test('progress counts pruned branches, so it ends exactly at the planned total',
   assert.ok(seen.every(([d], i) => i === 0 || d >= seen[i - 1][0]));
 });
 
-test('aborting the signal stops the worker threads and rejects at once', async () => {
+void test('aborting the signal stops the worker threads and rejects at once', async () => {
   const stop = new AbortController();
   let aborted = 0;
   const run = bruteForce(loadSnapshot(), { weapon: 'Lex Prime', enemy: 'Heavy Gunner', level: 100, workers: 2, signal: stop.signal, onProgress: () => { aborted ||= performance.now(); stop.abort(new Error('stopped')); } });
@@ -165,7 +165,7 @@ test('aborting the signal stops the worker threads and rejects at once', async (
   assert.ok(performance.now() - aborted < 2000, `rejected ${performance.now() - aborted} ms after the abort`);
 });
 
-test('capacity prunes: with 30 capacity and no Forma every result fits', async () => {
+void test('capacity prunes: with 30 capacity and no Forma every result fits', async () => {
   const snapshot = testSnapshot(pool);
   const result = await bruteForce(snapshot, { weapon: 'Test Rifle', enemy: 'Heavy', capacity: 30, maxForma: 0, limit: 5 });
   assert.ok(result.builds.length > 0);
@@ -175,7 +175,7 @@ test('capacity prunes: with 30 capacity and no Forma every result fits', async (
   }
 });
 
-test('bad input is an InputError with a code', () => {
+void test('bad input is an InputError with a code', () => {
   const snapshot = testSnapshot(pool);
   assert.throws(() => planBruteForce(snapshot, { weapon: 'Nope' }), { code: 'unknown_weapon' });
   assert.throws(() => planBruteForce(snapshot, { weapon: 'Test Rifle', enemy: 'Heavy', fixed: ['Not A Mod'] }), { code: 'unknown_mod' });
@@ -189,7 +189,7 @@ test('bad input is an InputError with a code', () => {
 
 const snapshot = loadSnapshot();
 
-test('real weapon: fixed mods and their ranks are kept in every build', async () => {
+void test('real weapon: fixed mods and their ranks are kept in every build', async () => {
   const result = await bruteForce(snapshot, {
     weapon: 'Soma Prime', enemy: 'Bombard', level: 150, fixed: [{ name: 'Serration', rank: 8 }, { name: 'Hunter Munitions' }],
     maxEvaluations: 20_000, limit: 3, workers: 2, kills: 1,
@@ -203,7 +203,7 @@ test('real weapon: fixed mods and their ranks are kept in every build', async ()
   }
 });
 
-test('real weapon: the brute force is never worse than the greedy search it is seeded from', async () => {
+void test('real weapon: the brute force is never worse than the greedy search it is seeded from', async () => {
   const request = { weapon: 'Soma Prime', enemy: 'Bombard', level: 150, objective: 'dps' as const };
   const greedy = search(snapshot, { ...request, limit: 1 });
   const brute = await bruteForce(snapshot, { ...request, maxEvaluations: 20_000, limit: 1 });
@@ -211,7 +211,7 @@ test('real weapon: the brute force is never worse than the greedy search it is s
     `brute ${brute.builds[0].totalDps} < greedy ${greedy.builds[0].totalDps}`);
 });
 
-test('real weapon: Steel Path makes the same target take longer to kill', async () => {
+void test('real weapon: Steel Path makes the same target take longer to kill', async () => {
   const request = { weapon: 'Soma Prime', enemy: 'Bombard', level: 200, kills: 1, fixed: ['Serration', 'Split Chamber', 'Point Strike', 'Vital Sense', 'Hammer Shot', 'Primed Bane of Grineer'] };
   const normal = await bruteForce(snapshot, { ...request, limit: 1 });
   const steel = await bruteForce(snapshot, { ...request, steelPath: true, limit: 1 });
@@ -220,7 +220,7 @@ test('real weapon: Steel Path makes the same target take longer to kill', async 
   assert.ok((steel.builds[0].timeToKill ?? 0) > (normal.builds[0].timeToKill ?? Infinity));
 });
 
-test('an arch-gun takes a Primary and a Secondary arcane at once (wiki: Archgun Arcane Adapter)', () => {
+void test('an arch-gun takes a Primary and a Secondary arcane at once (wiki: Archgun Arcane Adapter)', () => {
   const scaled = scaleEnemy(snapshot, snapshot.enemies.Bombard, 100);
   const one = resolveBuild(snapshot, { weapon: 'Fluctus', mods: [], arcanes: ['Primary Merciless'], conditions: { onKill: 12 } });
   const two = resolveBuild(snapshot, {
@@ -233,12 +233,12 @@ test('an arch-gun takes a Primary and a Secondary arcane at once (wiki: Archgun 
   assert.ok(doubled.warnings.some((warning) => warning.includes('one primary arcane')));
 });
 
-test('every other weapon holds a single arcane', () => {
+void test('every other weapon holds a single arcane', () => {
   const resolved = resolveBuild(snapshot, { weapon: 'Soma Prime', mods: [], arcanes: ['Primary Merciless', 'Primary Deadhead'] });
   assert.ok(resolved.warnings.some((warning) => warning.includes('a weapon holds one arcane')));
 });
 
-test('brute force keeps the player arcanes and buffs on every build', async () => {
+void test('brute force keeps the player arcanes and buffs on every build', async () => {
   const result = await bruteForce(snapshot, {
     weapon: 'Fluctus', enemy: 'Bombard', level: 150, maxEvaluations: 5_000, limit: 2,
     base: { arcanes: [{ name: 'Primary Merciless' }, { name: 'Secondary Merciless' }], buffs: ['roar'], abilityStrength: 180 },
@@ -247,7 +247,7 @@ test('brute force keeps the player arcanes and buffs on every build', async () =
   assert.ok(result.assumptions.some((line) => line.includes('roar') && line.includes('180%')));
 });
 
-test('the simulated re-rank reports the fight: stacks at the kill and damage by source', async () => {
+void test('the simulated re-rank reports the fight: stacks at the kill and damage by source', async () => {
   const result = await bruteForce(snapshot, {
     weapon: 'Soma Prime', enemy: 'Heavy Gunner', level: 150, maxEvaluations: 5_000, limit: 2,
   });
@@ -257,7 +257,7 @@ test('the simulated re-rank reports the fight: stacks at the kill and damage by 
   assert.ok(result.notes.some((note) => note.includes('simulated')));
 });
 
-test('Primary Compression matches the wiki table: Kuva Bramma +664%, +956.16% with Primed Firestorm', () => {
+void test('Primary Compression matches the wiki table: Kuva Bramma +664%, +956.16% with Primed Firestorm', () => {
   const base = { weapon: 'Kuva Bramma', arcanes: ['Primary Compression'] };
   const plain = resolveBuild(snapshot, { ...base, mods: [], quantize: false });
   const none = resolveBuild(snapshot, { weapon: 'Kuva Bramma', mods: [], quantize: false });
@@ -271,7 +271,7 @@ test('Primary Compression matches the wiki table: Kuva Bramma +664%, +956.16% wi
   assert.ok(Math.abs(firestorm.damage.projectileTotal / none.damage.projectileTotal - 10.5616) < 1e-9);
 });
 
-test('sniper zoom buffs and the Shot Combo Counter follow the wiki table and formula', () => {
+void test('sniper zoom buffs and the Shot Combo Counter follow the wiki table and formula', () => {
   const unscoped = resolveBuild(snapshot, { weapon: 'Lanka', mods: [], quantize: false });
   const zoomed = resolveBuild(snapshot, { weapon: 'Lanka', mods: [], zoom: 3, quantize: false });
   // Lanka at 8x: +50% Critical Chance on its base.
@@ -282,7 +282,7 @@ test('sniper zoom buffs and the Shot Combo Counter follow the wiki table and for
   }
 });
 
-test('a beam ramps up from 20%: the simulated kill is slower than the steady state for a non-status beam', () => {
+void test('a beam ramps up from 20%: the simulated kill is slower than the steady state for a non-status beam', () => {
   const resolved = resolveBuild(snapshot, { weapon: 'Amprex', mods: ['Serration'] });
   const scaled = scaleEnemy(snapshot, snapshot.enemies.Bombard, 30);
   const steady = hitEnemy(snapshot, resolved, scaled);
@@ -290,7 +290,7 @@ test('a beam ramps up from 20%: the simulated kill is slower than the steady sta
   assert.ok((simulated.timeToKill ?? 0) > (steady.timeToKill ?? Infinity));
 });
 
-test('a riven with its card values: exact stats, a slot and its drain in the brute force', async () => {
+void test('a riven with its card values: exact stats, a slot and its drain in the brute force', async () => {
   const riven = { stats: ['crit-chance', 'multishot', 'faction-grineer'], malus: 'zoom', values: { 'crit-chance': 142.3, multishot: 110.2, 'faction-grineer': 1.24, zoom: 40.1 }, drain: 18, polarity: 'madurai' };
   const plain = resolveBuild(snapshot, { weapon: 'Soma Prime', mods: [] });
   const withRiven = resolveBuild(snapshot, { weapon: 'Soma Prime', mods: [], riven });
@@ -312,13 +312,13 @@ test('a riven with its card values: exact stats, a slot and its drain in the bru
   }
 });
 
-test('a fixed Exilus mod the wiki list misses (Galvanized Acceleration) goes in the Exilus slot', () => {
+void test('a fixed Exilus mod the wiki list misses (Galvanized Acceleration) goes in the Exilus slot', () => {
   const plan = planBruteForce(snapshot, { weapon: 'Kuva Kohm', enemy: 'Bombard', fixed: ['Galvanized Acceleration'] });
   assert.equal(plan.exilus?.name, 'Galvanized Acceleration');
   assert.ok(!plan.fixed.some((mod) => mod.name === 'Galvanized Acceleration'));
 });
 
-test('Vigilante: each piece, Supplies in the Exilus slot too, raises a crit 5% of the time by one tier', () => {
+void test('Vigilante: each piece, Supplies in the Exilus slot too, raises a crit 5% of the time by one tier', () => {
   const base = { weapon: 'Soma Prime', quantize: false };
   for (const crit of [[], ['Point Strike', 'Vital Sense', 'Critical Delay']]) {
     const without = resolveBuild(snapshot, { ...base, mods: [...crit, 'Vigilante Armaments'] });
@@ -329,13 +329,13 @@ test('Vigilante: each piece, Supplies in the Exilus slot too, raises a crit 5% o
   }
 });
 
-test('brute force fills the Exilus slot with the set piece that adds damage (Vigilante Supplies)', () => {
+void test('brute force fills the Exilus slot with the set piece that adds damage (Vigilante Supplies)', () => {
   const plan = planBruteForce(snapshot, { weapon: 'Soma Prime', enemy: 'Bombard', maxEvaluations: 5_000 });
   assert.equal(plan.exilus?.name, 'Vigilante Supplies');
   assert.ok(plan.assumptions.some((line) => line.startsWith('Exilus: Vigilante Supplies')));
 });
 
-test('brute force leaves aiming-only mods (Bladed Rounds) out unless aiming is on', () => {
+void test('brute force leaves aiming-only mods (Bladed Rounds) out unless aiming is on', () => {
   const request = { weapon: 'Soma Prime', enemy: 'Bombard', maxEvaluations: 5_000 };
   const searched = (plan: ReturnType<typeof planBruteForce>) => [...plan.candidates, ...plan.leftOut];
   assert.ok(!searched(planBruteForce(snapshot, request)).includes('Bladed Rounds'));
@@ -343,7 +343,7 @@ test('brute force leaves aiming-only mods (Bladed Rounds) out unless aiming is o
   assert.ok(searched(planBruteForce(snapshot, { ...request, base: { stackMode: 'max', conditions: { aiming: 1 } } })).includes('Bladed Rounds'));
 });
 
-test('brute force uses the Incarnon evolutions picked on the Build tab', async () => {
+void test('brute force uses the Incarnon evolutions picked on the Build tab', async () => {
   const request = { weapon: 'Soma Prime', enemy: 'Bombard', pool: 10, simulate: false, limit: 1, workers: 1 };
   const plain = await bruteForce(snapshot, request);
   const evolved = await bruteForce(snapshot, { ...request, base: { incarnon: ['EVO4:Fatal Affliction'] } });
@@ -353,7 +353,7 @@ test('brute force uses the Incarnon evolutions picked on the Build tab', async (
   assert.ok(evolved.builds[0].warnings.every((warning) => !warning.includes('unknown Incarnon option')));
 });
 
-test('every Incarnon evolution has its wiki icon and a real name', () => {
+void test('every Incarnon evolution has its wiki icon and a real name', () => {
   for (const [weapon, options] of Object.entries(snapshot.incarnons)) {
     for (const option of options) {
       assert.ok(option.image && /^[A-Za-z0-9._'()-]+\.(png|jpe?g|webp)$/i.test(option.image), `${weapon} ${option.name}: icon ${option.image}`);
@@ -363,7 +363,7 @@ test('every Incarnon evolution has its wiki icon and a real name', () => {
   }
 });
 
-test('equally fast builds: the one without a drawback wins (Serration over Heavy Caliber)', () => {
+void test('equally fast builds: the one without a drawback wins (Serration over Heavy Caliber)', () => {
   // Both add +165% damage, so they kill in the same time; Heavy Caliber also costs accuracy.
   const scaled = scaleTarget(snapshot, {}, snapshot.enemies.Bombard, 150);
   const score = makeScorer(snapshot, 'Braton Prime', { arcanes: ['Primary Deadhead'] }, scaled, 'ttk', undefined);
@@ -374,7 +374,7 @@ test('equally fast builds: the one without a drawback wins (Serration over Heavy
   assert.ok((serration - heavyCaliber) / serration < 1e-6);
 });
 
-test('a drawback twin (Heavy Caliber = Serration - accuracy) is only used next to its clean mod', async () => {
+void test('a drawback twin (Heavy Caliber = Serration - accuracy) is only used next to its clean mod', async () => {
   const request = { weapon: 'Braton Prime', enemy: 'Bombard', level: 150, capacity: 60, maxForma: 0, pool: 14, simulate: false, limit: 5, workers: 1 };
   const result = await bruteForce(snapshot, request);
   for (const build of result.builds) {
@@ -392,7 +392,7 @@ test('a drawback twin (Heavy Caliber = Serration - accuracy) is only used next t
   }
 });
 
-test('the ranking estimate follows the simulated build-up: Acceltra Prime kills in 0.31 s, not 0.47 s', async () => {
+void test('the ranking estimate follows the simulated build-up: Acceltra Prime kills in 0.31 s, not 0.47 s', async () => {
   const snapshot = loadSnapshot();
   const base = { arcanes: ['Primary Compression'], conditions: { aiming: 1 } };
   const scaled = scaleTarget(snapshot, {}, snapshot.enemies.Bombard, 150);
@@ -408,7 +408,7 @@ test('the ranking estimate follows the simulated build-up: Acceltra Prime kills 
   assert.ok(result.builds[0].timeToKill! < 0.32, `best ${result.builds[0].timeToKill}`);
 });
 
-test('the ranking estimate sees Cold freeze inside each magazine: Soma Prime Gas + Cold within 0.5% of the simulation (#68)', () => {
+void test('the ranking estimate sees Cold freeze inside each magazine: Soma Prime Gas + Cold within 0.5% of the simulation (#68)', () => {
   const snapshot = loadSnapshot();
   const base = scaleTarget(snapshot, {}, snapshot.enemies.Bombard, 150);
   // Ten times the pools: a long fight, so the gap is the settled rate, not a reload cliff. The mean Cold
@@ -421,7 +421,7 @@ test('the ranking estimate sees Cold freeze inside each magazine: Soma Prime Gas
   assert.ok(Math.abs(estimate / simulated - 1) < 0.005, `estimate ${estimate} vs simulated ${simulated}`);
 });
 
-test('Blast is 0.3 x the modded base damage, no +1, in the estimate and the simulation: Soma Prime Heat + Cold within 0.5% (#73)', () => {
+void test('Blast is 0.3 x the modded base damage, no +1, in the estimate and the simulation: Soma Prime Heat + Cold within 0.5% (#73)', () => {
   const snapshot = loadSnapshot();
   const base = scaleTarget(snapshot, {}, snapshot.enemies.Bombard, 150);
   const scaled = { ...base, health: base.health * 10, shield: base.shield * 10, overguard: base.overguard * 10 };
@@ -433,7 +433,7 @@ test('Blast is 0.3 x the modded base damage, no +1, in the estimate and the simu
   assert.ok(Math.abs(estimate / simulated - 1) < 0.005, `estimate ${estimate} vs simulated ${simulated}`);
 });
 
-test('a run of kills shares the reloads: no reload cliff between the estimate and the simulation (#74)', () => {
+void test('a run of kills shares the reloads: no reload cliff between the estimate and the simulation (#74)', () => {
   const snapshot = loadSnapshot();
   const base = scaleTarget(snapshot, {}, snapshot.enemies.Bombard, 150);
   const mods = ['Serration', 'Split Chamber', 'Vital Sense', 'Point Strike', 'Hellfire', 'Infected Clip', 'Primed Cryo Rounds', 'Vile Acceleration'];
@@ -455,7 +455,7 @@ test('a run of kills shares the reloads: no reload cliff between the estimate an
   assert.ok(run < 0.03, `ten kills: worst ${run}`);
 });
 
-test('a run of kills is the mean time per kill, and one kill alone is unchanged', () => {
+void test('a run of kills is the mean time per kill, and one kill alone is unchanged', () => {
   const snapshot = loadSnapshot();
   const scaled = scaleTarget(snapshot, {}, snapshot.enemies.Bombard, 150);
   const resolved = resolveBuild(snapshot, { weapon: 'Soma Prime', mods: ['Serration', 'Split Chamber', 'Vital Sense', 'Point Strike'].map((name) => ({ name })) });
@@ -469,7 +469,7 @@ test('a run of kills is the mean time per kill, and one kill alone is unchanged'
   }
 });
 
-test('the Exilus slot takes a Forma, and pinned mods are fitted around the Exilus drain', async () => {
+void test('the Exilus slot takes a Forma, and pinned mods are fitted around the Exilus drain', async () => {
   const snapshot = loadSnapshot();
   // Vigilante Supplies (Naramon) on Acceltra Prime's Madurai Exilus slot: 5 drain with a Forma, not 9.
   const fixed = ['Primed Firestorm', 'Primed Cryo Rounds', 'Critical Delay', 'Serration', 'Split Chamber', 'Vile Acceleration', 'Vital Sense', 'Vigilante Supplies'];
@@ -479,14 +479,14 @@ test('the Exilus slot takes a Forma, and pinned mods are fitted around the Exilu
   assert.equal(result.builds[0].formaNeeded, 5);
 });
 
-test('blast radius mods are searched: they feed Primary Compression', () => {
+void test('blast radius mods are searched: they feed Primary Compression', () => {
   const snapshot = loadSnapshot();
   const plan = planBruteForce(snapshot, { weapon: 'Acceltra Prime', enemy: 'Bombard', level: 150, base: { arcanes: ['Primary Compression'], conditions: { aiming: 1 } } });
   // Ranked with the rest (whether it makes the shortlist depends on the budget).
   assert.ok([...plan.candidates, ...plan.leftOut].includes('Primed Firestorm'));
 });
 
-test('real weapon: arcanes brute forced with the mods fill both arch-gun slots and keep a given one', async () => {
+void test('real weapon: arcanes brute forced with the mods fill both arch-gun slots and keep a given one', async () => {
   // One kill at a time: this tests the arcane slots, not the run of kills (which costs ten simulated fights a build).
   const request = { weapon: 'Fluctus', enemy: 'Bombard', level: 150, maxEvaluations: 5_000, limit: 1, workers: 2, chooseArcane: true, kills: 1 };
   const slots = (arcanes: { name: string }[]) => arcanes.map((arcane) => snapshot.arcanes[arcane.name]?.slot).sort();

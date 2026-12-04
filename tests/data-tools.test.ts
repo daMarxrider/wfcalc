@@ -9,7 +9,7 @@ const RAW = new URL('../data/raw/wiki-riven-mods.wiki', import.meta.url).pathnam
 
 // A rebuild (tools/build-data.ts) parses the riven tables with this parser: it has to give back
 // exactly what the snapshot holds, or `npm run update` silently changes every riven.
-test('the riven parser reproduces the snapshot\'s riven tables', { skip: !existsSync(RAW) && 'data/raw is not downloaded' }, () => {
+void test('the riven parser reproduces the snapshot\'s riven tables', { skip: !existsSync(RAW) && 'data/raw is not downloaded' }, () => {
   const parsed = parseRivenStats(readFileSync(RAW, 'utf8'));
   const stored = loadSnapshot().rivenStats;
   for (const klass of Object.keys(stored)) {
@@ -20,7 +20,7 @@ test('the riven parser reproduces the snapshot\'s riven tables', { skip: !exists
 });
 
 // tools/guard-snapshot.ts restores the previous snapshot when compareSnapshots says bad.
-test('the snapshot guard blocks empty or shrunk sections and allows small changes', () => {
+void test('the snapshot guard blocks empty or shrunk sections and allows small changes', () => {
   const previous = { version: 1, weapons: Object.fromEntries(Array.from({ length: 100 }, (_, i) => [`w${i}`, {}])), mods: { a: { effects: [1] }, b: { effects: [1] } }, rivenStats: { rifle: { x: 1, y: 2 } } };
   const ok = compareSnapshots(previous, { ...previous, weapons: Object.fromEntries(Object.entries(previous.weapons).slice(1)) });
   assert.equal(ok.bad, false);

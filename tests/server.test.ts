@@ -34,7 +34,7 @@ async function withServer(run: (base: string) => Promise<void>): Promise<void> {
   }
 }
 
-test('GET /api/ability answers a cast on a target', async () => {
+void test('GET /api/ability answers a cast on a target', async () => {
   await withServer(async (base) => {
     const response = await fetch(`${base}/api/ability?name=Miasma&enemy=Bombard&level=150&strength=200`);
     assert.equal(response.status, 200);
@@ -54,7 +54,7 @@ test('GET /api/ability answers a cast on a target', async () => {
   });
 });
 
-test('POST /api/calc resolves the armour-strip fields the same way the CLI does', async () => {
+void test('POST /api/calc resolves the armour-strip fields the same way the CLI does', async () => {
   await withServer(async (base) => {
     const calc = async (extra: object) => {
       const response = await fetch(`${base}/api/calc`, {
@@ -92,7 +92,7 @@ test('POST /api/calc resolves the armour-strip fields the same way the CLI does'
   });
 });
 
-test('POST /api/search returns a build and accepts the /api/calc shape', async () => {
+void test('POST /api/search returns a build and accepts the /api/calc shape', async () => {
   await withServer(async (base) => {
     const response = await fetch(`${base}/api/search`, {
       method: 'POST',
@@ -133,7 +133,7 @@ test('POST /api/search returns a build and accepts the /api/calc shape', async (
   });
 });
 
-test('POST /api/calc rejects a duplicate mod with 400 and a code', async () => {
+void test('POST /api/calc rejects a duplicate mod with 400 and a code', async () => {
   await withServer(async (base) => {
     const response = await fetch(`${base}/api/calc`, {
       method: 'POST',
@@ -152,7 +152,7 @@ test('POST /api/calc rejects a duplicate mod with 400 and a code', async () => {
   });
 });
 
-test('GET /api/riven-stats and /api/frame-mods list what the UI autocompletes', async () => {
+void test('GET /api/riven-stats and /api/frame-mods list what the UI autocompletes', async () => {
   await withServer(async (base) => {
     const stats = (await (await fetch(`${base}/api/riven-stats`)).json()) as any[];
     assert.ok(stats.some((stat) => stat.id === 'crit-chance' && stat.label === 'Critical Chance'));
@@ -161,7 +161,7 @@ test('GET /api/riven-stats and /api/frame-mods list what the UI autocompletes', 
   });
 });
 
-test('a body that is not JSON is the caller\'s mistake: 400, not 500', async () => {
+void test('a body that is not JSON is the caller\'s mistake: 400, not 500', async () => {
   await withServer(async (base) => {
     for (const route of ['/api/calc', '/api/bruteforce', '/api/riven-picker']) {
       const response = await fetch(`${base}${route}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{"weapon": "Lex",' });
@@ -171,7 +171,7 @@ test('a body that is not JSON is the caller\'s mistake: 400, not 500', async () 
   });
 });
 
-test('the server hides internals, caps bodies, refuses foreign origins and checks card/img names', async () => {
+void test('the server hides internals, caps bodies, refuses foreign origins and checks card/img names', async () => {
   await withServer(async (base) => {
     const post = (body: string, headers: Record<string, string> = {}) =>
       fetch(`${base}/api/calc`, { method: 'POST', headers: { 'content-type': 'application/json', ...headers }, body });
@@ -191,7 +191,7 @@ test('the server hides internals, caps bodies, refuses foreign origins and check
   });
 });
 
-test('search budget, limits and pool are clamped', async () => {
+void test('search budget, limits and pool are clamped', async () => {
   await withServer(async (base) => {
     const started = Date.now();
     const response = await fetch(`${base}/api/search`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ weapon: 'Lex', budget: 1e12, limit: 1e9 }) });
@@ -200,7 +200,7 @@ test('search budget, limits and pool are clamped', async () => {
   });
 });
 
-test('Calc and Search read the target the same way: flatDr reaches the search, and level defaults agree', async () => {
+void test('Calc and Search read the target the same way: flatDr reaches the search, and level defaults agree', async () => {
   await withServer(async (base) => {
     const search = async (extra: object) => {
       const response = await fetch(`${base}/api/search`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ weapon: 'Lex', form: 'normal', enemy: 'Bombard', budget: 300, simulate: false, mdpt: 1000, mdps: 100, ...extra }) });

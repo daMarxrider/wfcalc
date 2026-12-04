@@ -54,7 +54,7 @@ function matches(entry: PinnedBuild): string[] {
 
 const skip = fixture ? false : 'local calibration battery not present; run npm run calibrate:refresh';
 
-test('the pinned battery covers melee and secondary weapons', { skip }, () => {
+void test('the pinned battery covers melee and secondary weapons', { skip }, () => {
   const data = fixture!;
   const category = (weapon: string) => snapshot.weapons[weapon]?.category;
   const melee = data.builds.filter((entry) => category(entry.weapon) === 'melee');
@@ -63,7 +63,7 @@ test('the pinned battery covers melee and secondary weapons', { skip }, () => {
   assert.ok(secondary.length >= 5, `only ${secondary.length} secondary builds in the battery`);
 });
 
-test('every pinned melee and secondary build matches the external oracle', { skip }, () => {
+void test('every pinned melee and secondary build matches the external oracle', { skip }, () => {
   const data = fixture!;
   const category = (weapon: string) => snapshot.weapons[weapon]?.category;
   const relevant = data.builds.filter((entry) => ['melee', 'secondary'].includes(category(entry.weapon) ?? ''));

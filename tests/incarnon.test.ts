@@ -13,7 +13,7 @@ import { parseEvolutions, readSentence } from '../tools/fetch-incarnon.ts';
 
 const snapshot = loadSnapshot();
 
-test('the five melee Incarnon forms carry the wiki spectral stats', () => {
+void test('the five melee Incarnon forms carry the wiki spectral stats', () => {
   // Attack table of module-weapons-melee.lua, cross-checked on each weapon's Incarnon Genesis
   // page: Ceramic Dagger's notes say the spectral dagger deals 350 damage, for example.
   const expected: Record<string, { impact: number; puncture: number; slash: number; critChance: number; fireRate: number }> = {
@@ -40,7 +40,7 @@ test('the five melee Incarnon forms carry the wiki spectral stats', () => {
     [{ name: 'Spectral Dagger Explosion', damage: { Heat: 350 }, falloff: { start: 0, end: 4, reduction: 0.3 } }]);
 });
 
-test('a melee form can be used without an evolution selection', () => {
+void test('a melee form can be used without an evolution selection', () => {
   // Okina Prime inherits Okina's tree, but the form is usable even with no perks picked.
   const resolved = resolveBuild(snapshot, { weapon: 'Ceramic Dagger', mods: [], incarnon: ['form'] });
   // Per dagger: 350 direct + its 350 Heat explosion at the blast centre.
@@ -53,7 +53,7 @@ test('a melee form can be used without an evolution selection', () => {
     `expected the explosion in ${JSON.stringify(resolved.incarnonLines)}`);
 });
 
-test('Incarnon option names keep apostrophes and EVO1 is not an option', () => {
+void test('Incarnon option names keep apostrophes and EVO1 is not an option', () => {
   // The name regex once excluded apostrophes, so "Templar's Wrath" fell through to the first
   // bold number in the row ("+150"). EVO1 describes the transformation, not a choice.
   const names = (snapshot.incarnons.Hate ?? []).map((option) => option.name);
@@ -62,7 +62,7 @@ test('Incarnon option names keep apostrophes and EVO1 is not an option', () => {
   assert.ok((snapshot.incarnons.Hate ?? []).every((option) => option.tier !== 'EVO1'));
 });
 
-test('spectral direct hits ignore melee damage bonuses but keep Condition Overload', () => {
+void test('spectral direct hits ignore melee damage bonuses but keep Condition Overload', () => {
   // Wiki (Ceramic Dagger, Hate, Okina pages): spectral hits are not affected by Pressure
   // Point, the stance or the combo multiplier, while direct hits *are* affected by Condition
   // Overload, whose multiplier only scales the direct share (350 of the 700 per dagger):
@@ -83,7 +83,7 @@ test('spectral direct hits ignore melee damage bonuses but keep Condition Overlo
   assert.ok(Math.abs(resolved.shotDamage - 3080) < 1e-6, `expected 3080 per attack, got ${resolved.shotDamage}`);
 });
 
-test('the Incarnon second hit follows falloff', () => {
+void test('the Incarnon second hit follows falloff', () => {
   // Braton's form is 50 direct + 50 Heat AoE at the centre; at 3 m the AoE keeps 90%.
   const at = (distance?: number) => resolveBuild(snapshot, {
     weapon: 'Braton', mods: [], incarnon: ['form'], aoeDistance: distance,
@@ -92,14 +92,14 @@ test('the Incarnon second hit follows falloff', () => {
   assert.ok(Math.abs(at(3) - 95) < 1e-9);
 });
 
-test('a gun Incarnon form is unaffected by the spectral rule', () => {
+void test('a gun Incarnon form is unaffected by the spectral rule', () => {
   const resolved = resolveBuild(snapshot, { weapon: 'Torid', mods: ['Serration'], incarnon: ['form'] });
   // 51 Toxin x 2.65 Serration: a ranged form still takes its damage mods.
   assert.ok(Math.abs(resolved.damage.projectileTotal - 51 * 2.65) < 1e-6);
   assert.ok(!resolved.incarnonLines.some((line) => line.includes('spectral')));
 });
 
-test('only the Ceramic Dagger fires a second spectral dagger', () => {
+void test('only the Ceramic Dagger fires a second spectral dagger', () => {
   // Wiki: Ceramic Dagger "fires a flurry of 2 spectral daggers"; Hate launches 1 blade, the
   // Ack & Brunt one axe, and Okina's daggers come from kills (a different mechanic).
   const counts = Object.fromEntries(
@@ -158,7 +158,7 @@ const BRATON_TABLE = `===Evolutions===
 | style="text-align:center" | -
 |}`;
 
-test('Incarnon tables: every variant gets its own column, perks only from the perk cell', () => {
+void test('Incarnon tables: every variant gets its own column, perks only from the perk cell', () => {
   const byVariant = parseEvolutions(BRATON_TABLE, 'Braton');
   assert.deepEqual(Object.keys(byVariant), ['Braton', 'Braton Prime']);
   const grit = (variant: string) => byVariant[variant].find((option) => option.name === 'Munitions Grit')!;
@@ -169,7 +169,7 @@ test('Incarnon tables: every variant gets its own column, perks only from the pe
   assert.ok(grit('Braton Prime').text.includes('Increase Base Damage by +2.'));
 });
 
-test('Incarnon tables: header-line gates, base stats, crit gates, form scope and per-pellet duplicates', () => {
+void test('Incarnon tables: header-line gates, base stats, crit gates, form scope and per-pellet duplicates', () => {
   const prime = parseEvolutions(BRATON_TABLE, 'Braton')['Braton Prime'];
   const option = (name: string) => prime.find((entry) => entry.name === name)!;
   // "On Equip From Primary:" on its own line gates the line below it; the plain name has no bold.
@@ -184,7 +184,7 @@ test('Incarnon tables: header-line gates, base stats, crit gates, form scope and
     [['critDamage', 3, true, 0.5]]);
 });
 
-test('Incarnon sentences: gates written after the stat, formulas and doubling', () => {
+void test('Incarnon sentences: gates written after the stat, formulas and doubling', () => {
   assert.equal(readSentence('Increase Damage by +200% if enemy has less than half health')?.condition, 'enemyBelowHalfHealth');
   assert.equal(readSentence('Increase Base Critical Chance by +40% on undamaged enemies')?.condition, 'onUndamagedEnemy');
   assert.equal(readSentence('+3 Multishot on last shot in magazine')?.condition, 'lastShotInMagazine');
@@ -209,7 +209,7 @@ test('Incarnon sentences: gates written after the stat, formulas and doubling', 
   assert.deepEqual(doubled.effects.map((e) => [e.value, e.form]), [[0.15, 'normal'], [0.3, 'incarnon']]);
 });
 
-test('Braton Prime evolutions carry the Prime column and their gates (real data)', () => {
+void test('Braton Prime evolutions carry the Prime column and their gates (real data)', () => {
   const options = snapshot.incarnons['Braton Prime'];
   const effects = (name: string) => options.find((option) => option.name === name)!.effects;
   assert.deepEqual(effects('Munitions Grit').map((e) => [e.target, e.value]), [['baseDamage', 2], ['multishot', 0.2]]);

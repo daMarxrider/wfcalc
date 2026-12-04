@@ -68,7 +68,7 @@ const BRUTE = { weapon: 'Soma Prime', enemy: 'Bombard', level: 150, pool: 14, si
 const RIVEN = { weapon: 'Soma Prime', form: 'normal', mods: [{ name: 'Serration' }, { name: 'Split Chamber' }, { name: 'Point Strike' }], enemy: 'Bombard', level: 150, stats: [], limit: 1 };
 const names = (build: { mods: { name: string }[] }) => build.mods.map((mod) => mod.name).sort();
 
-test('GitHub Pages build answers every API kind from the Web Worker like the Node API', { skip: (!browser && 'no Chromium-family browser installed'), timeout: 300_000 }, async () => {
+void test('GitHub Pages build answers every API kind from the Web Worker like the Node API', { skip: (!browser && 'no Chromium-family browser installed'), timeout: 300_000 }, async () => {
   const out = mkdtempSync(join(tmpdir(), 'wfcalc-pages-'));
   const profile = mkdtempSync(join(tmpdir(), 'wfcalc-pages-profile-'));
   const built = spawnSync(process.execPath, ['tools/build-pages.ts', '--out', out], { encoding: 'utf8' });

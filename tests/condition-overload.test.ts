@@ -156,7 +156,7 @@ const MULTIPLYING_ATTACKS: [string, string, Kit, string][] = [
 ];
 
 for (const [weapon, mode, kit, wikiAttack] of MULTIPLYING_ATTACKS) {
-  test(`multiplying: ${weapon} ${mode} (wiki: ${wikiAttack}) keeps the full damage mod on top of the per-status bonus`, () => {
+  void test(`multiplying: ${weapon} ${mode} (wiki: ${wikiAttack}) keeps the full damage mod on top of the per-status bonus`, () => {
     close(damageModGainWithStatusBonus(weapon, mode, kit), MULTIPLYING[kit], 1e-6);
   });
 }
@@ -174,7 +174,7 @@ const ADDING_ATTACKS: [string, string, Kit, string][] = [
 ];
 
 for (const [weapon, mode, kit, why] of ADDING_ATTACKS) {
-  test(`adding: ${weapon} ${mode} (${why}) adds the damage mod to the per-status bonus`, () => {
+  void test(`adding: ${weapon} ${mode} (${why}) adds the damage mod to the per-status bonus`, () => {
     close(damageModGainWithStatusBonus(weapon, mode, kit), ADDING[kit], 1e-6);
   });
 }

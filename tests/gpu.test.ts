@@ -14,7 +14,7 @@ const cases: [string, string, boolean][] = [
   ['Kronen Prime', 'Bombard', false], ['Soma Prime', 'Bombard', true], ['Kuva Bramma', 'Charger', true],
 ];
 for (const [weapon, enemy, simulate] of cases) {
-  test(`GPU pre-filter + exact pass finds the exhaustive winner: ${weapon} vs ${enemy}${simulate ? ', simulated' : ''}`, async () => {
+  void test(`GPU pre-filter + exact pass finds the exhaustive winner: ${weapon} vs ${enemy}${simulate ? ', simulated' : ''}`, async () => {
     const request = { weapon, enemy, level: 150, pool: 14, simulate, limit: 1, workers: 1 };
     const exact = await bruteForce(snapshot, request);
     // 150 of the 3,003 combinations (5%) go to the exact pass; with the simulation it re-ranks 200.
@@ -29,7 +29,7 @@ for (const [weapon, enemy, simulate] of cases) {
   });
 }
 
-test('GPU pre-filter blends Athodai Overdrive by uptime, like the exact pass', async () => {
+void test('GPU pre-filter blends Athodai Overdrive by uptime, like the exact pass', async () => {
   const request = { weapon: 'Athodai', enemy: 'Bombard', level: 150, pool: 14, limit: 1, workers: 1, simulate: false, base: { stackMode: 'max' as const, hit: 'head' as const } };
   const model = gpuModel(snapshot, request, 150);
   assert.ok(model.params.some((value) => value === 8), 'Overdrive seconds reach the model');
@@ -44,7 +44,7 @@ test('GPU pre-filter blends Athodai Overdrive by uptime, like the exact pass', a
   assert.ok(ratio > 0.97 && ratio < 1.03, `proxy/exact kill time ${ratio}`);
 });
 
-test('GPU pre-filter scores kills per minute like the exact ranking, not 1 / kill time', () => {
+void test('GPU pre-filter scores kills per minute like the exact ranking, not 1 / kill time', () => {
   // Acceltra kills inside its first magazine, so 1 / kill time would skip the reloads (~40% high).
   const request = { weapon: 'Acceltra', enemy: 'Bombard', level: 150, pool: 14, limit: 1, workers: 1, simulate: true, kills: 1, objective: 'kpm' as const, base: { arcanes: ['Primary Compression'] } };
   const model = gpuModel(snapshot, request, 150);
@@ -54,7 +54,7 @@ test('GPU pre-filter scores kills per minute like the exact ranking, not 1 / kil
   assert.ok(ratio > 0.99 && ratio < 1.01, `proxy/exact kills per minute ${ratio}`);
 });
 
-test('the reduced model refuses incompatible pairs and builds over the drain bound', () => {
+void test('the reduced model refuses incompatible pairs and builds over the drain bound', () => {
   const model = gpuModel(snapshot, { weapon: 'Soma Prime', enemy: 'Bombard', capacity: 10 }, 10);
   const at = (name: string) => model.candidates.indexOf(name);
   assert.equal(proxyScore(model, [at('Serration'), at('Amalgam Serration')].sort((a, b) => a - b)), 0);
@@ -62,7 +62,7 @@ test('the reduced model refuses incompatible pairs and builds over the drain bou
   assert.equal(proxyScore(model, model.candidates.slice(0, 8).map((_, i) => i)), 0);
 });
 
-test('exact passes started together each get their own builds', async () => {
+void test('exact passes started together each get their own builds', async () => {
   // Two requests on the warm pool at once: before the queue, both listened for the first answer.
   const exactPass = (weapon: string) => {
     const request = { weapon, enemy: 'Bombard', level: 150, pool: 14, simulate: false, limit: 1, workers: 2 };
@@ -79,7 +79,7 @@ test('exact passes started together each get their own builds', async () => {
   assert.deepEqual(names(alsoTogether), names(await hek()));
 });
 
-test('GPU pre-filter reloads shell by shell like the exact ranking (Strun with Primed Ammo Stock)', () => {
+void test('GPU pre-filter reloads shell by shell like the exact ranking (Strun with Primed Ammo Stock)', () => {
   const request = { weapon: 'Strun', enemy: 'Bombard', level: 150, pool: 30, limit: 1, workers: 1, simulate: false, objective: 'kpm' as const };
   const model = gpuModel(snapshot, request, 150);
   const mods = ['Primed Ammo Stock', 'Primed Tactical Pump', 'Primed Point Blank', "Hell's Chamber", 'Blaze', 'Toxic Barrage', 'Incendiary Coat', 'Shell Shock'];
@@ -124,7 +124,7 @@ const mirrored: [string, Record<string, unknown>][] = [
   ['Infinite Ammo on kill (Arcane Pistoleer)', { weapon: 'Lex Prime', enemy: 'Heavy Gunner', base: { hit: 'head', stackMode: 'max', warframeArcanes: ['Arcane Pistoleer'] } }],
 ];
 for (const [name, extra] of mirrored) {
-  test(`GPU pre-filter scores like the exact ranking: ${name}`, () => {
+  void test(`GPU pre-filter scores like the exact ranking: ${name}`, () => {
     const request = { level: 150, pool: 16, limit: 1, workers: 1, simulate: true, kills: 1, ...extra } as Parameters<typeof gpuModel>[1];
     const model = gpuModel(snapshot, request, 20);
     const top = cpuSearch(model, 20);
@@ -154,12 +154,12 @@ void test('GPU pre-filter scores nothing where the exact ranking deals no damage
   assert.ok(proxyScore(model, withDamage) > 0);
 });
 
-test('the GPU model carries the fixed build\'s timed ammo buffs', () => {
+void test('the GPU model carries the fixed build\'s timed ammo buffs', () => {
   const pistoleer = gpuModel(snapshot, { weapon: 'Lex Prime', enemy: 'Heavy Gunner', base: { hit: 'head', stackMode: 'max', warframeArcanes: ['Arcane Pistoleer'] } }, 10);
   assert.equal(pistoleer.params[P.killBuffs], 1);
 });
 
-test('GPU pre-filter matches the exact static score: quantization and spool-up', () => {
+void test('GPU pre-filter matches the exact static score: quantization and spool-up', () => {
   // Lex Prime's small Slash share moves with quantization (its ticks carry the kill through
   // armour); Soma Prime spools up after every reload.
   for (const [weapon, mods] of [['Lex Prime', ['Hornet Strike', 'Barrel Diffusion']], ['Soma Prime', ['Serration', 'Split Chamber']]] as const) {
@@ -174,7 +174,7 @@ test('GPU pre-filter matches the exact static score: quantization and spool-up',
 
 // A run of kills (#74): the proxy fires N times the first kill's pulls through the magazine cycle.
 // Against the exact 10-kill ranking that orders the shortlist far better than one kill at a time.
-test('GPU pre-filter orders builds by the run of kills like the exact ranking (Soma Prime vs Bombard)', () => {
+void test('GPU pre-filter orders builds by the run of kills like the exact ranking (Soma Prime vs Bombard)', () => {
   const request = { weapon: 'Soma Prime', enemy: 'Bombard', level: 150, pool: 16, limit: 1, workers: 1, simulate: true, kills: 10 };
   const rank = (values: number[]): number[] => {
     const order = values.map((value, i) => [value, i]).sort((a, b) => a[0] - b[0]);

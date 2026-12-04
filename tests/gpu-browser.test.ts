@@ -79,7 +79,7 @@ async function evaluate(port: number, url: string, expression: string): Promise<
   }
 }
 
-test('GPU mode (WGSL in a browser + exact pass) finds the CPU brute force\'s winner', { skip: (!browser && 'no Chromium-family browser installed'), timeout: 600_000 }, async () => {
+void test('GPU mode (WGSL in a browser + exact pass) finds the CPU brute force\'s winner', { skip: (!browser && 'no Chromium-family browser installed'), timeout: 600_000 }, async () => {
   const appPort = 20_000 + Math.floor(Math.random() * 20_000);
   const debugPort = appPort + 1;
   const profile = mkdtempSync(join(tmpdir(), 'wfcalc-gpu-test-'));

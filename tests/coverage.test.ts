@@ -11,7 +11,7 @@ import { loadSnapshot } from '../src/data.ts';
 
 const snapshot = loadSnapshot();
 
-test('bow and melee utility mods are not marked partial', () => {
+void test('bow and melee utility mods are not marked partial', () => {
   for (const name of ['Split Flights', 'Plan B', 'Spring-Loaded Blade', 'Stand Ground', 'Tek Gravity', 'Shattering Impact', "Truth's Flame"]) {
     assert.equal(snapshot.mods[name]?.partial, false, `${name} should be fully understood`);
   }
@@ -27,7 +27,7 @@ test('bow and melee utility mods are not marked partial', () => {
   assert.equal(partials('Melee'), 1);
 });
 
-test('weapon mods the wiki module lacks come from WFCD (issue #31)', () => {
+void test('weapon mods the wiki module lacks come from WFCD (issue #31)', () => {
   const blunderbuss = snapshot.mods['Primed Blunderbuss'];
   assert.deepEqual(blunderbuss.effects.map((e) => [e.target, e.value]), [['critChance', 1.65]]);
   assert.equal(blunderbuss.maxRank, 10);
