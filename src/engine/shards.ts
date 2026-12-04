@@ -72,62 +72,73 @@ const CLASS_OF: Record<string, 'primary' | 'secondary' | 'melee' | null> = {
   melee: 'melee',
 };
 
+/** What one shard needs to apply its bonus. */
+interface ShardContext {
+  /** 1.5 when Tauforged. */
+  k: number;
+  label: string;
+  tauforged: boolean;
+  weaponClass: 'primary' | 'secondary' | 'melee' | null;
+  /** Crimson, Azure and Violet shards, for Violet Electricity. */
+  counted: number;
+}
+
+const effect = (target: string, value: number, raw: string, extra: Partial<Effect> = {}): Effect =>
+  ({ target, op: 'add', value, raw, ...extra });
+
+/** Each modelled bonus by `color:bonus`; a bonus that is not here has no weapon effect. */
+const SHARD_RULES: Record<string, (result: ShardResult, shard: ShardContext) => void> = {
+  'crimson:meleeCritDamage': (result, { k, label, weaponClass }) => {
+    if (weaponClass === 'melee') result.effects.push(effect('critDamage', 0.25 * k, `${label}: Melee Critical Damage`));
+  },
+  'crimson:primaryStatus': (result, { k, label, weaponClass }) => {
+    if (weaponClass === 'primary') result.effects.push(effect('statusChance', 0.25 * k, `${label}: Primary Status Chance`));
+  },
+  'crimson:secondaryCrit': (result, { k, label, weaponClass }) => {
+    if (weaponClass === 'secondary') result.effects.push(effect('critChance', 0.25 * k, `${label}: Secondary Critical Chance`));
+  },
+  'crimson:abilityStrength': (result, { k }) => {
+    result.abilityStrength += 10 * k;
+  },
+  'violet:primaryElectricity': (result, { k, weaponClass, counted }) => {
+    if (weaponClass === 'primary') result.electricity += (0.3 + 0.1 * counted) * k;
+  },
+  'violet:meleeCritDamage': (result, { k, label, weaponClass }) => {
+    if (weaponClass !== 'melee') return;
+    result.effects.push(effect('critDamage', 0.25 * k, `${label}: Melee Critical Damage`));
+    // Doubled while max Energy is over 500: the second half is a condition.
+    result.effects.push(effect('critDamage', 0.25 * k, `${label}: doubled over 500 max Energy`, { condition: 'energyOver500' }));
+  },
+  'topaz:secondaryHeatKillCrit': (result, { k, label, weaponClass }) => {
+    if (weaponClass !== 'secondary') return;
+    result.effects.push(effect('critChance', 0.01 * k, `${label}: +${String(k)}% Secondary Critical Chance per Heat kill`, { condition: 'onHeatKill', maxStacks: 50 }));
+  },
+  'emerald:toxinStatusDamage': (result, { k }) => {
+    result.toxinStatusDamage += 0.3 * k;
+  },
+  'emerald:corrosionStacks': (result, { tauforged }) => {
+    result.corrosiveStacks += tauforged ? 3 : 2;
+  },
+};
+
 export function shardEffects(shards: ShardSpec[] | undefined, weaponCategory: string): ShardResult {
   const result: ShardResult = { effects: [], electricity: 0, toxinStatusDamage: 0, corrosiveStacks: 0, abilityStrength: 0, warnings: [] };
-  const list = (shards ?? []).filter((shard) => shard && shard.color);
+  const list = shards ?? [];
   if (list.length > 5) result.warnings.push(`${String(list.length)} Archon Shards: a Warframe has 5 slots, the first 5 are used`);
   const used = list.slice(0, 5);
-  const weaponClass = CLASS_OF[weaponCategory] ?? null;
+  const weaponClass = lookup(CLASS_OF, weaponCategory) ?? null;
   // Violet Electricity counts every Crimson, Azure and Violet shard, itself included.
   const counted = used.filter((shard) => shard.color === 'crimson' || shard.color === 'azure' || shard.color === 'violet').length;
-  const effect = (target: string, value: number, raw: string, extra: Partial<Effect> = {}): Effect =>
-    ({ target, op: 'add', value, raw, ...extra });
 
   for (const shard of used) {
-    const k = shard.tauforged ? 1.5 : 1;
     const known = lookup(SHARD_BONUSES, shard.color);
     if (!known || !(shard.bonus in known)) {
       result.warnings.push(`unknown ${shard.color} shard bonus: ${shard.bonus}`);
       continue;
     }
-    const label = `${shard.tauforged ? 'Tauforged ' : ''}${shard.color} shard`;
-    switch (`${shard.color}:${shard.bonus}`) {
-      case 'crimson:meleeCritDamage':
-        if (weaponClass === 'melee') result.effects.push(effect('critDamage', 0.25 * k, `${label}: Melee Critical Damage`));
-        break;
-      case 'crimson:primaryStatus':
-        if (weaponClass === 'primary') result.effects.push(effect('statusChance', 0.25 * k, `${label}: Primary Status Chance`));
-        break;
-      case 'crimson:secondaryCrit':
-        if (weaponClass === 'secondary') result.effects.push(effect('critChance', 0.25 * k, `${label}: Secondary Critical Chance`));
-        break;
-      case 'crimson:abilityStrength':
-        result.abilityStrength += 10 * k;
-        break;
-      case 'violet:primaryElectricity':
-        if (weaponClass === 'primary') result.electricity += (0.3 + 0.1 * counted) * k;
-        break;
-      case 'violet:meleeCritDamage':
-        if (weaponClass === 'melee') {
-          result.effects.push(effect('critDamage', 0.25 * k, `${label}: Melee Critical Damage`));
-          // Doubled while max Energy is over 500: the second half is a condition.
-          result.effects.push(effect('critDamage', 0.25 * k, `${label}: doubled over 500 max Energy`, { condition: 'energyOver500' }));
-        }
-        break;
-      case 'topaz:secondaryHeatKillCrit':
-        if (weaponClass === 'secondary') {
-          result.effects.push(effect('critChance', 0.01 * k, `${label}: +${String(k)}% Secondary Critical Chance per Heat kill`, { condition: 'onHeatKill', maxStacks: 50 }));
-        }
-        break;
-      case 'emerald:toxinStatusDamage':
-        result.toxinStatusDamage += 0.3 * k;
-        break;
-      case 'emerald:corrosionStacks':
-        result.corrosiveStacks += shard.tauforged ? 3 : 2;
-        break;
-      default:
-        break;
-    }
+    const tauforged = Boolean(shard.tauforged);
+    const label = `${tauforged ? 'Tauforged ' : ''}${shard.color} shard`;
+    lookup(SHARD_RULES, `${shard.color}:${shard.bonus}`)?.(result, { k: tauforged ? 1.5 : 1, label, tauforged, weaponClass, counted });
   }
   return result;
 }

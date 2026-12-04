@@ -43,7 +43,7 @@ void test('the halved slot reports the mod as halved by polarity', () => {
 void test('a mismatched polarity adds 25%, rounded up (14 x 1.25 = 17.5 -> 18)', () => {
   // Eight Vazarin slots leave no neutral slot for a Madurai mod.
   const allVazarin = weapon({}, { polarities: Array(8).fill('vazarin') });
-  assert.equal(capacityOf(snapshot([allVazarin], [serration()]), allVazarin, ['Serration'], 60).capacityUsed, 18);
+  assert.equal(capacityOf(snapshot([allVazarin], [serration()]), allVazarin, ['Serration'], { capacity: 60 }).capacityUsed, 18);
 });
 
 void test('a mod without a polarity pays no mismatch on a polarised slot', () => {
@@ -66,13 +66,13 @@ void test('no Forma is spent when the build already fits', () => {
 
 void test('a lower capacity needs more Forma (4 x 14 = 56 into 30: 4 Forma -> 28)', () => {
   const mods = eightMods().slice(0, 4);
-  const result = capacityOf(snapshot([weapon()], mods), weapon(), mods.map((entry) => entry.name), 30);
+  const result = capacityOf(snapshot([weapon()], mods), weapon(), mods.map((entry) => entry.name), { capacity: 30 });
   assert.deepEqual([result.capacityUsed, result.formaNeeded, result.fits], [28, 4, true]);
 });
 
 void test('a build Forma cannot save reports that it does not fit', () => {
   const neutral = mod('Neutral Test', 10, ['+10% Damage'], { polarity: null as unknown as string });
-  const result = capacityOf(snapshot([weapon()], [neutral]), weapon(), ['Neutral Test'], 10);
+  const result = capacityOf(snapshot([weapon()], [neutral]), weapon(), ['Neutral Test'], { capacity: 10 });
   assert.deepEqual([result.capacityUsed, result.formaNeeded, result.fits], [14, 0, false]);
 });
 

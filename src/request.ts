@@ -20,7 +20,6 @@ export const asBody = (value: unknown): JsonBody =>
 export const isList = (value: unknown): value is unknown[] => Array.isArray(value);
 
 const list = (value: unknown): string[] => (isList(value) ? value.map(String) : []);
-const listOf = <T>(value: unknown): T[] => (isList(value) ? (value as T[]) : []);
 
 /** A string, number or boolean as text; `fallback` for anything else (missing, null, an object). */
 export const text = (value: unknown, fallback = ''): string =>
@@ -30,6 +29,16 @@ const setNumber = (value: unknown): number | undefined => (value ? Number(value)
 /** A number where only null and missing mean "not set": 0 is a value. */
 const givenNumber = (value: unknown): number | undefined => (value === null || value === undefined ? undefined : Number(value));
 const setText = (value: unknown): string | undefined => (value ? text(value) || undefined : undefined);
+/**
+ * A list of mods as names or { name, rank }. Entries are passed on as sent, except that an entry
+ * without a text name gets name '' (an unknown mod), so every reader can rely on `name`.
+ */
+const namedEntry = (entry: unknown): BuildMod => {
+  const fields = asBody(entry);
+  return { ...fields, name: text(fields.name) };
+};
+const modListFrom = (value: unknown): (string | BuildMod)[] =>
+  (isList(value) ? value : []).map((entry) => (typeof entry === 'string' ? entry : namedEntry(entry)));
 const oneOf = <T extends string>(options: readonly T[], value: unknown): T | undefined => options.find((option) => option === value);
 
 function elementBonusFrom(value: unknown): Build['elementBonus'] {
@@ -43,7 +52,8 @@ function elementBonusFrom(value: unknown): Build['elementBonus'] {
 
 function shardsFrom(value: unknown): Build['shards'] {
   if (!isList(value)) return undefined;
-  return value.filter((shard) => shard && typeof asBody(shard).color === 'string').slice(0, 5)
+  // A shard without a colour (missing, not text, empty) is an empty slot.
+  return value.filter((shard) => { const { color } = asBody(shard); return typeof color === 'string' && color !== ''; }).slice(0, 5)
     .map((shard) => {
       const { color, bonus, tauforged } = asBody(shard);
       return { color: String(color).toLowerCase() as NonNullable<Build['shards']>[number]['color'], bonus: text(bonus, 'other'), tauforged: Boolean(tauforged) };
@@ -73,17 +83,17 @@ export function buildFromJson(snapshot: Snapshot, input: unknown, weaponName: st
   } as StripOptions);
   return {
     weapon: weaponName,
-    mods: listOf(body.mods),
+    mods: modListFrom(body.mods),
     // "auto" is a search instruction, not an arcane name: the server strips it before the
     // search chooses the arcane itself.
-    arcanes: listOf<string | BuildMod>(body.arcanes).filter((entry) => typeof entry !== 'string' || entry.toLowerCase() !== 'auto'),
+    arcanes: modListFrom(body.arcanes).filter((entry) => typeof entry !== 'string' || entry.toLowerCase() !== 'auto'),
     buffs: list(body.buffs),
     abilityStrength: setNumber(strength),
-    frameMods: listOf(body.frameMods),
+    frameMods: modListFrom(body.frameMods),
     frame: setText(body.frame),
-    augments: listOf(body.augments),
+    augments: modListFrom(body.augments).map((entry) => (typeof entry === 'string' ? { name: entry } : entry)),
     chromaticElement: oneOf(CHROMATIC_ELEMENTS, body.chromaticElement),
-    warframeArcanes: listOf(body.warframeArcanes),
+    warframeArcanes: modListFrom(body.warframeArcanes),
     incarnon: list(body.incarnon),
     // Kuva/Tenet/Coda element: null means "not set" (60% Heat on such a weapon); "none" or 0 means none.
     elementBonus: elementBonusFrom(body.elementBonus),

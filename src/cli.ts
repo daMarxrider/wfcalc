@@ -425,7 +425,7 @@ function report(snapshot: Snapshot, args: Args, mods: BuildMod[], label: string)
   });
   const allWarnings = [...resolved.warnings, ...hit.warnings];
   const capacityLimit = flag(args, 'capacity') ? Number(flag(args, 'capacity')) : 60;
-  const fit = capacityOf(snapshot, resolved.weapon, build.mods, capacityLimit, build.riven);
+  const fit = capacityOf(snapshot, resolved.weapon, build.mods, { capacity: capacityLimit, riven: build.riven });
 
   // One line, for an agent that runs dozens of these: the numbers that answer the question
   // without the per-type and per-status breakdown it did not ask for.
@@ -1188,7 +1188,7 @@ async function main(): Promise<void> {
                 }
               : undefined),
           });
-          const fit = capacityOf(snapshot, resolved.weapon, build.mods, record.capacity === undefined ? 60 : Number(record.capacity), build.riven);
+          const fit = capacityOf(snapshot, resolved.weapon, build.mods, { capacity: record.capacity === undefined ? 60 : Number(record.capacity), riven: build.riven });
           if (jsonOut) {
             // Rounded on purpose: a batch line is for comparing, and full float noise costs
             // tokens without adding information.

@@ -96,7 +96,7 @@ function augmentsFor(weapon: WeaponData, frameMods: FrameMod[]): Map<string, num
   const out = new Map<string, number>();
   for (const entry of frameMods) {
     const name = typeof entry === 'string' ? entry : entry.name;
-    const augment = Object.entries(EXALTED_AUGMENTS).find(([key]) => normalizeName(key) === normalizeName(name ?? ''));
+    const augment = Object.entries(EXALTED_AUGMENTS).find(([key]) => normalizeName(key) === normalizeName(name));
     if (!augment || augment[1].family !== weapon.exalted?.family) continue;
     const rank = typeof entry === 'string' || entry.rank === undefined ? 3 : Math.max(0, Math.min(3, Math.round(entry.rank)));
     out.set(augment[0], augment[1].ranks[rank]);
@@ -125,87 +125,115 @@ export interface ExaltedSetup {
   warnings: string[];
 }
 
-export function exaltedSetup(
-  weapon: WeaponData,
-  options: { strength: number; frameMods?: FrameMod[]; frame?: string; modeName?: string | null; chromaticElement?: ChromaticElement; stackMode?: string },
-): ExaltedSetup | null {
-  if (!weapon.exalted) return null;
-  const rule = lookup(EXALTED, weapon.exalted.family);
-  const setup: ExaltedSetup = { scale: 1, sources: [], element: null, continuity: false, vitality: false, lines: [], warnings: [] };
-  // Archon mods (wiki notes): "All Exalted Weapons when modded with Toxin" (Continuity) / "with
-  // Heat" (Vitality). Every exalted weapon is one; the effect does not scale with mod rank.
-  const frameModNames = (options.frameMods ?? []).map((entry) => normalizeName(typeof entry === 'string' ? entry : entry.name ?? ''));
+type ExaltedRule = (typeof EXALTED)[string];
+interface ExaltedOptions { strength: number; frameMods?: FrameMod[]; frame?: string; modeName?: string | null; chromaticElement?: ChromaticElement; stackMode?: string }
+
+/**
+ * Archon mods (wiki notes): "All Exalted Weapons when modded with Toxin" (Continuity) / "with
+ * Heat" (Vitality). Every exalted weapon is one; the effect does not scale with mod rank.
+ */
+function addArchonMods(setup: ExaltedSetup, frameMods: FrameMod[]): void {
+  const frameModNames = frameMods.map((entry) => normalizeName(typeof entry === 'string' ? entry : entry.name));
   setup.continuity = frameModNames.includes(normalizeName('Archon Continuity'));
   setup.vitality = frameModNames.includes(normalizeName('Archon Vitality'));
   if (setup.continuity) setup.lines.push('Archon Continuity: every Toxin proc also procs Corrosive');
   if (setup.vitality) setup.lines.push('Archon Vitality: every Heat proc adds a second Heat proc');
+}
+
+/** Linear rule: Ability Strength, plus what the augments add to it for this one ability, scales the base damage. */
+function addLinearScale(setup: ExaltedSetup, augments: Map<string, number>, strength: number, stackMode: string | undefined): void {
+  let added = 0;
+  const rubble = augments.get('Rubble Heap');
+  if (rubble !== undefined) {
+    added += rubble;
+    setup.lines.push(`Rubble Heap: +${(rubble * 100).toFixed(0)}% damage, added to Ability Strength (above 1400 Rubble)`);
+  }
+  const whip = augments.get('Accumulating Whipclaw');
+  if (whip !== undefined) {
+    // shortcut: counted at 10 stacks unless stacks are off; no per-stack input, add one if asked.
+    const stacks = stackMode === 'none' ? 0 : WHIPCLAW_STACKS;
+    added += whip * stacks;
+    setup.lines.push(`Accumulating Whipclaw: ${String(stacks)} stacks, +${(whip * stacks * 100).toFixed(0)}% added to Ability Strength`);
+  }
+  setup.scale = strength + added;
+  setup.lines.push(`Base damage x${setup.scale.toFixed(2)} (Ability Strength${added ? ' + augment' : ''})`);
+}
+
+/** Additive rule: a base damage bonus x Ability Strength that adds to Serration. */
+function addBaseDamageBonus(setup: ExaltedSetup, rule: ExaltedRule & { strength: { perStrength: number; offset: number } }, strength: number): void {
+  const value = rule.strength.perStrength * strength + rule.strength.offset;
+  const sign = value >= 0 ? '+' : '';
+  setup.sources.push({
+    name: rule.ability,
+    effects: [{ target: 'baseDamage', op: 'add', value, raw: `${sign}${(value * 100).toFixed(0)}% base damage (${rule.ability}, x Ability Strength, adds to Serration)` }],
+  });
+  if (rule.ability === 'Peacemaker') {
+    setup.sources.push({ name: 'Peacemaker ramp', effects: [{ target: 'damageMultiplier', op: 'mult', value: PEACEMAKER_FULL - 1, raw: 'x2.5 total damage at 20 bursts (Peacemaker ramp)' }] });
+    setup.lines.push('Peacemaker ramp: stats at 20 bursts (x2.5 damage, full fire rate); the fight simulation ramps from the first burst');
+  }
+}
+
+/** Chromatic Blade: status chance x Ability Strength, and the physical damage turns elemental (not on slams). */
+function addChromaticBlade(setup: ExaltedSetup, chromatic: number, strength: number, options: ExaltedOptions): void {
+  const value = chromatic * strength;
+  setup.sources.push({ name: 'Chromatic Blade', effects: [{ target: 'statusChance', op: 'add', value, raw: `+${(value * 100).toFixed(0)}% Status Chance (Chromatic Blade x Ability Strength)` }] });
+  if (/slam/i.test(options.modeName ?? '')) return;
+  setup.element = options.chromaticElement ?? 'heat';
+  const note = options.chromaticElement ? '' : ' (default; pick the emissive colour\'s element)';
+  setup.lines.push(`Chromatic Blade: physical damage becomes ${setup.element}${note}`);
+}
+
+/** Primal Rage: crit chance per kill x Ability Strength, up to +150%. */
+function addPrimalRage(setup: ExaltedSetup, rage: number, strength: number): void {
+  const perKill = rage * strength;
+  setup.sources.push({
+    name: 'Primal Rage',
+    effects: [{
+      target: 'critChance', op: 'add', value: perKill, condition: 'onKill',
+      // The +150% cap is not affected by mods, so the stack cap moves with strength.
+      maxStacks: PRIMAL_RAGE_CAP / perKill,
+      raw: `+${(perKill * 100).toFixed(1)}% Critical Chance per kill (Primal Rage x Ability Strength, up to +150%)`,
+    }],
+  });
+}
+
+/** The augments that change this weapon's attack, each at the equipped rank. */
+function addAugments(setup: ExaltedSetup, augments: Map<string, number>, strength: number, options: ExaltedOptions): void {
+  const chromatic = augments.get('Chromatic Blade');
+  if (chromatic !== undefined) addChromaticBlade(setup, chromatic, strength, options);
+  const rage = augments.get('Primal Rage');
+  if (rage !== undefined) addPrimalRage(setup, rage, strength);
+  if (augments.has('Concentrated Arrow') && !/concentrated/i.test(options.modeName ?? '')) {
+    setup.warnings.push('Concentrated Arrow is equipped but the fire mode is not a Concentrated Arrow mode');
+  }
+}
+
+/** Which ability the weapon comes from, and a warning when the build names another frame. */
+function addRuleLines(setup: ExaltedSetup, weapon: WeaponData, rule: ExaltedRule, options: ExaltedOptions): void {
+  const frameName = normalizeName(options.frame ?? '');
+  if (frameName && !frameName.startsWith(normalizeName(rule.frame))) {
+    setup.warnings.push(`${weapon.name} belongs to ${rule.frame}'s ${rule.ability}, not ${String(options.frame)}`);
+  }
+  setup.lines.push(`Exalted: ${rule.frame}'s ${rule.ability}, max rank, ${options.strength.toFixed(0)}% Ability Strength`);
+  if (weapon.exalted?.fixedRate) setup.lines.push('Ability cast: attack speed mods do nothing (wiki)');
+}
+
+export function exaltedSetup(weapon: WeaponData, options: ExaltedOptions): ExaltedSetup | null {
+  if (!weapon.exalted) return null;
+  const rule = lookup(EXALTED, weapon.exalted.family);
+  const setup: ExaltedSetup = { scale: 1, sources: [], element: null, continuity: false, vitality: false, lines: [], warnings: [] };
+  const frameMods = options.frameMods ?? [];
+  addArchonMods(setup, frameMods);
   if (!rule) {
     setup.warnings.push(`${weapon.name}: no Ability Strength rule for this exalted weapon; stats used at 100%`);
     return setup;
   }
   const strength = options.strength / 100;
-  const frameName = normalizeName(options.frame ?? '');
-  if (frameName && !frameName.startsWith(normalizeName(rule.frame))) {
-    setup.warnings.push(`${weapon.name} belongs to ${rule.frame}'s ${rule.ability}, not ${String(options.frame)}`);
-  }
-  const augments = augmentsFor(weapon, options.frameMods ?? []);
-  setup.lines.push(`Exalted: ${rule.frame}'s ${rule.ability}, max rank, ${options.strength.toFixed(0)}% Ability Strength`);
-  if (weapon.exalted.fixedRate) setup.lines.push('Ability cast: attack speed mods do nothing (wiki)');
+  const augments = augmentsFor(weapon, frameMods);
+  addRuleLines(setup, weapon, rule, options);
 
-  if (rule.strength === 'linear') {
-    // Augments that add to Ability Strength for this one ability.
-    let added = 0;
-    const rubble = augments.get('Rubble Heap');
-    if (rubble !== undefined) {
-      added += rubble;
-      setup.lines.push(`Rubble Heap: +${(rubble * 100).toFixed(0)}% damage, added to Ability Strength (above 1400 Rubble)`);
-    }
-    const whip = augments.get('Accumulating Whipclaw');
-    if (whip !== undefined) {
-      // shortcut: counted at 10 stacks unless stacks are off; no per-stack input, add one if asked.
-      const stacks = options.stackMode === 'none' ? 0 : WHIPCLAW_STACKS;
-      added += whip * stacks;
-      setup.lines.push(`Accumulating Whipclaw: ${String(stacks)} stacks, +${(whip * stacks * 100).toFixed(0)}% added to Ability Strength`);
-    }
-    setup.scale = strength + added;
-    setup.lines.push(`Base damage x${setup.scale.toFixed(2)} (Ability Strength${added ? ' + augment' : ''})`);
-  } else {
-    const value = rule.strength.perStrength * strength + rule.strength.offset;
-    setup.sources.push({
-      name: rule.ability,
-      effects: [{ target: 'baseDamage', op: 'add', value, raw: `${value >= 0 ? '+' : ''}${(value * 100).toFixed(0)}% base damage (${rule.ability}, x Ability Strength, adds to Serration)` }],
-    });
-    if (rule.ability === 'Peacemaker') {
-      setup.sources.push({ name: 'Peacemaker ramp', effects: [{ target: 'damageMultiplier', op: 'mult', value: PEACEMAKER_FULL - 1, raw: 'x2.5 total damage at 20 bursts (Peacemaker ramp)' }] });
-      setup.lines.push('Peacemaker ramp: stats at 20 bursts (x2.5 damage, full fire rate); the fight simulation ramps from the first burst');
-    }
-  }
-
-  const chromatic = augments.get('Chromatic Blade');
-  if (chromatic !== undefined) {
-    const value = chromatic * strength;
-    setup.sources.push({ name: 'Chromatic Blade', effects: [{ target: 'statusChance', op: 'add', value, raw: `+${(value * 100).toFixed(0)}% Status Chance (Chromatic Blade x Ability Strength)` }] });
-    const slam = /slam/i.test(options.modeName ?? '');
-    if (!slam) {
-      setup.element = options.chromaticElement ?? 'heat';
-      setup.lines.push(`Chromatic Blade: physical damage becomes ${setup.element}${options.chromaticElement ? '' : ' (default; pick the emissive colour\'s element)'}`);
-    }
-  }
-  const rage = augments.get('Primal Rage');
-  if (rage !== undefined) {
-    const perKill = rage * strength;
-    setup.sources.push({
-      name: 'Primal Rage',
-      effects: [{
-        target: 'critChance', op: 'add', value: perKill, condition: 'onKill',
-        // The +150% cap is not affected by mods, so the stack cap moves with strength.
-        maxStacks: PRIMAL_RAGE_CAP / perKill,
-        raw: `+${(perKill * 100).toFixed(1)}% Critical Chance per kill (Primal Rage x Ability Strength, up to +150%)`,
-      }],
-    });
-  }
-  if (augments.has('Concentrated Arrow') && !/concentrated/i.test(options.modeName ?? '')) {
-    setup.warnings.push('Concentrated Arrow is equipped but the fire mode is not a Concentrated Arrow mode');
-  }
+  if (rule.strength === 'linear') addLinearScale(setup, augments, strength, options.stackMode);
+  else addBaseDamageBonus(setup, { ...rule, strength: rule.strength }, strength);
+  addAugments(setup, augments, strength, options);
   return setup;
 }

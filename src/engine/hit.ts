@@ -26,7 +26,7 @@ const SOFT_HEADS = new Set(['murmur', 'techrot']);
 const NO_CRIT_HEADSHOT = new Set(['corpus', 'murmur', 'techrot']);
 
 export function weakPointBase(faction: string | null | undefined): number {
-  return SOFT_HEADS.has(String(faction ?? '').toLowerCase()) ? 1.5 : 3;
+  return SOFT_HEADS.has((faction ?? '').toLowerCase()) ? 1.5 : 3;
 }
 
 export interface HitProfile {
@@ -46,13 +46,13 @@ export interface HitProfile {
 export function hitProfile(build: ResolvedBuild, faction: string | null | undefined): HitProfile {
   const head = build.hitZone === 'head';
   const location = head
-    ? ((build.weakPointOverride || weakPointBase(faction)) + 1.5 * build.weakPointDamageBonus) * (1 + build.headshotMultiplierBonus) * (build.headshotFactor ?? 1)
+    ? ((build.weakPointOverride || weakPointBase(faction)) + 1.5 * build.weakPointDamageBonus) * (1 + build.headshotMultiplierBonus) * build.headshotFactor
     : Math.max(0, 1 + build.bodyshotMultiplierBonus);
   const critChance = Math.max(0, build.critChance + (head ? build.weakPointCritChance : 0));
   // Not below zero (build.ts): under 1x a crit deals less than a plain hit, and at 0 or less nothing.
   const critDamage = Math.max(0, build.critMultiplier);
   // Expected crit tier equals the crit chance at any value, so the average is linear in it.
-  const critHeadshot = head && !NO_CRIT_HEADSHOT.has(String(faction ?? '').toLowerCase());
+  const critHeadshot = head && !NO_CRIT_HEADSHOT.has((faction ?? '').toLowerCase());
   const { averageCrit, critOnCrit } = critAverages(build, critChance, critDamage, critHeadshot);
   return { zone: head ? 'head' : 'body', location, critChance, averageCrit, critOnCrit, critHeadshot };
 }

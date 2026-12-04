@@ -23,6 +23,7 @@
  */
 import type { Effect, WeaponData } from '../types.ts';
 import { lookup } from '../lookup.ts';
+import { isPositive } from '../numbers.ts';
 
 export interface TraitContext {
   frame?: string;
@@ -162,7 +163,7 @@ const SPOOL: Record<string, { start: number; step: number }> = {
 };
 export function spoolSeconds(weaponName: string, magazine: number, fireRate: number): number {
   const spool = lookup(SPOOL, weaponName);
-  if (!spool || !(fireRate > 0)) return 0;
+  if (!spool || !isPositive(fireRate)) return 0;
   let extra = 0;
   for (let shot = 0; shot < magazine; shot++) {
     const rate = Math.min(1, spool.start + spool.step * shot);
@@ -182,8 +183,8 @@ const SHELL_RELOAD: Record<string, number> = {
   Strun: 0.75, 'Mk1-Strun': 0.75, 'Strun Prime': 0.6, 'Strun Wraith': 0.5,
 };
 export function shellReload(weaponName: string, reload: number, magazine: number): { delay: number; perShell: number } | null {
-  const delay = SHELL_RELOAD[weaponName];
-  if (delay === undefined || !(magazine > 0)) return null;
+  const delay = lookup(SHELL_RELOAD, weaponName);
+  if (delay === undefined || !isPositive(magazine)) return null;
   return { delay, perShell: Math.max(0, reload - delay) / magazine };
 }
 

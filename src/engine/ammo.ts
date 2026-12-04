@@ -18,6 +18,7 @@
  */
 import type { AmmoBuffSpec, Effect, WeaponData } from '../types.ts';
 import { lookup } from '../lookup.ts';
+import { isPositive } from '../numbers.ts';
 
 export const AMMO_EFFICIENCY_CAP = 0.75;
 
@@ -102,7 +103,7 @@ export function ammoCost(additive: number, multiplicative: number[]): number {
 /** Share of the time a timed buff is up, given its events' spacing in seconds. */
 export function ammoBuffUptime(buff: Pick<AmmoBuff, 'chance' | 'seconds' | 'refresh'>, interval: number): number {
   const chance = Math.min(1, Math.max(0, buff.chance));
-  if (!(chance > 0) || !(interval > 0) || !Number.isFinite(interval)) return 0;
+  if (!isPositive(chance) || !isPositive(interval) || !Number.isFinite(interval)) return 0;
   if (buff.refresh) return 1 - Math.pow(1 - chance, buff.seconds / interval);
   return buff.seconds / (buff.seconds + interval / chance);
 }
@@ -115,17 +116,23 @@ export function ammoBuffUptime(buff: Pick<AmmoBuff, 'chance' | 'seconds' | 'refr
 export function expectedAmmoCost(additive: number, multiplicative: number[], buffs: AmmoBuff[], uptimes: number[]): number {
   let total = 0;
   for (let mask = 0; mask < 1 << buffs.length; mask++) {
-    let odds = 1;
-    let extra = 0;
-    let free = false;
-    buffs.forEach((buff, i) => {
-      const on = (mask >> i) & 1;
-      odds *= on ? uptimes[i] : 1 - uptimes[i];
-      if (!on) return;
-      if (buff.efficiency >= 1) free = true;
-      else extra += buff.efficiency;
-    });
+    const { odds, extra, free } = buffCombination(mask, buffs, uptimes);
     if (odds > 0) total += odds * (free ? 0 : ammoCost(additive + extra, multiplicative));
   }
   return total;
+}
+
+/** One on/off combination of the buffs (bit i of `mask` = buff i on): its odds, the efficiency it adds, and whether a shot is free. */
+function buffCombination(mask: number, buffs: AmmoBuff[], uptimes: number[]): { odds: number; extra: number; free: boolean } {
+  let odds = 1;
+  let extra = 0;
+  let free = false;
+  for (const [i, buff] of buffs.entries()) {
+    const on = (mask >> i) & 1;
+    odds *= on ? uptimes[i] : 1 - uptimes[i];
+    if (!on) continue;
+    if (buff.efficiency >= 1) free = true;
+    else extra += buff.efficiency;
+  }
+  return { odds, extra, free };
 }

@@ -23,8 +23,7 @@ export function capacityOf(
   snapshot: Snapshot,
   weapon: WeaponData,
   mods: (string | BuildMod)[],
-  capacity = 60,
-  riven?: RivenSpec,
+  { capacity = 60, riven }: { capacity?: number; riven?: RivenSpec } = {},
 ): CapacityResult {
   const resolved: { mod: NonNullable<ReturnType<typeof findMod>['item']>; rank: number }[] = [];
   for (const entry of mods) {

@@ -232,7 +232,7 @@ function calculate(body: JsonBody) {
   const built = resolveFromBody(body, weapon);
   if ('error' in built) return built;
   const { build, resolved } = built;
-  const capacity = capacityOf(snapshot, weapon, build.mods, numberOr(body.capacity, 60), build.riven);
+  const capacity = capacityOf(snapshot, weapon, build.mods, { capacity: numberOr(body.capacity, 60), riven: build.riven });
   const against = targetOf(body, build, resolved);
   if ('error' in against) return against;
 
