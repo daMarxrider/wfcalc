@@ -13,6 +13,7 @@ import type { ArcaneData, DamageType, Effect, Snapshot, WeaponData } from '../ty
 import type { Build, ResolvedBuild } from './build.ts';
 import { normalizeName } from '../data.ts';
 import { lookup } from '../lookup.ts';
+import { isPositive } from '../numbers.ts';
 
 /** Operator energy at or below this counts as depleted (wiki: Eternal Onslaught). */
 const ENERGY_DEPLETED_AT = 25;
@@ -27,8 +28,10 @@ const ENERGY_DEPLETED_SECONDS = 8;
  */
 export function energyDepletedUptime(stats: { energyPool?: number; magazineSize?: number; fireRate?: number; reloadTime?: number; reloadDelay?: number }): number {
   const pool = stats.energyPool ?? 0;
-  if (pool <= ENERGY_DEPLETED_AT || !(stats.magazineSize! > 0) || !(stats.fireRate! > 0)) return 1;
-  const fire = stats.magazineSize! / stats.fireRate!;
+  const magazine = stats.magazineSize ?? NaN;
+  const fireRate = stats.fireRate ?? NaN;
+  if (pool <= ENERGY_DEPLETED_AT || !isPositive(magazine) || !isPositive(fireRate)) return 1;
+  const fire = magazine / fireRate;
   const reload = stats.reloadTime ?? 0;
   const delay = stats.reloadDelay ?? 0;
   const refill = Math.max(0, reload - delay);
@@ -49,7 +52,7 @@ const NEVER_RELOADS_AFTER = 3600;
  */
 export function reloadConditionUptime(stats: { magazineSize?: number; fireRate?: number; reloadTime?: number }, raw: string): number {
   const fire = (stats.magazineSize ?? 0) / Math.max(0.01, stats.fireRate ?? 0);
-  if (!Number.isFinite(fire) || fire > NEVER_RELOADS_AFTER || !(stats.magazineSize! > 0)) return 0;
+  if (!Number.isFinite(fire) || fire > NEVER_RELOADS_AFTER || !isPositive(stats.magazineSize ?? NaN)) return 0;
   const cycle = fire + Math.max(0, stats.reloadTime ?? 0);
   const seconds = Number(/for (\d+(?:\.\d+)?)\s*s\b/i.exec(raw)?.[1] ?? Infinity);
   return Math.min(1, seconds / cycle);
@@ -189,7 +192,7 @@ const CURATED: Record<string, (r: number, context: ArcaneContext) => Effect[]> =
   'Secondary Shiver': (r) => [effect('baseDamage', 0.075 * (r + 1), `+${pct(0.075 * (r + 1))} damage per Cold stack on the target`, { condition: 'on_cold_status_effect', maxStacks: 10, overloadBucket: true })],
 };
 
-const clean = (text: string): string => text.replace(/<[^>]+>/g, '').replace(/\\n|\r?\n/g, ' ').replace(/\s+/g, ' ').trim();
+const clean = (text: string): string => text.replace(/<[^<>]*>/g, '').replace(/\\n|\r?\n/g, ' ').replace(/\s+/g, ' ').trim();
 const NUMBER = /\d+(?:\.\d+)?/g;
 const scaleCache = new Map<string, number>();
 
@@ -206,17 +209,22 @@ export function arcaneRankScale(arcane: ArcaneData, line: Effect, rank: number):
   const key = `${arcane.name}\u0000${line.raw}\u0000${String(rank)}`;
   const cached = scaleCache.get(key);
   if (cached !== undefined) return cached;
-  // Only the stat itself: a shared tail ("for 12s. Stacks up to 40x.") sits after the last of two stats.
-  const raw = clean(line.raw).replace(/\s+for \d.*$/i, '');
-  const value = Number(raw.match(NUMBER)?.[0] ?? NaN);
-  const pattern = new RegExp(raw.split(NUMBER).map((part) => part.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('(\\d+(?:\\.\\d+)?)'));
-  let scale = linear;
-  if (value > 0 && pattern.test(clean(arcane.levels[top]))) {
-    const match = pattern.exec(clean(arcane.levels[rank]));
-    scale = match ? Number(match[1]) / value : 0;
-  }
+  const scale = scaleFromText(arcane.levels, line.raw, rank, linear);
   scaleCache.set(key, scale);
   return scale;
+}
+
+/** The effect's line found in the rank's text, its number over the max rank's; `linear` when the line is not in the max rank's text. */
+function scaleFromText(levels: string[], line: string, rank: number, linear: number): number {
+  const top = levels.length - 1;
+  // Only the stat itself: a shared tail ("for 12s. Stacks up to 40x.") sits after the last of two stats.
+  // clean() leaves single spaces.
+  const raw = clean(line).replace(/ for \d.*$/i, '');
+  const value = Number(raw.match(NUMBER)?.[0] ?? NaN);
+  const pattern = new RegExp(raw.split(NUMBER).map((part) => part.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('(\\d+(?:\\.\\d+)?)'));
+  if (!isPositive(value) || !pattern.test(clean(levels[top]))) return linear;
+  const match = pattern.exec(clean(levels[rank]));
+  return match ? Number(match[1]) / value : 0;
 }
 
 /** An arcane's effects at the equipped rank (default max), values already scaled. */
@@ -241,18 +249,20 @@ export function enervateCritChance(critChance: number, resets: number, pellets =
   let bigs = [1]; // bigs[b]: chance the cycle is still running with b big crits so far
   let shots = 0;
   let total = 0;
-  for (let k = 0; bigs.some((p) => p > 1e-12); k++) {
+  let k = 0;
+  while (bigs.some((p) => p > 1e-12)) {
     const chance = critChance + 0.1 * hitsPerShot * k;
     const big = 1 - Math.pow(1 - Math.min(1, Math.max(0, chance - 1)), Math.max(1, pellets));
     const alive = bigs.reduce((sum, p) => sum + p, 0);
     shots += alive;
     total += alive * chance;
-    const next = new Array(resets).fill(0);
+    const next = new Array<number>(resets).fill(0);
     bigs.forEach((p, b) => {
       next[b] += p * (1 - big);
       if (b + 1 < resets) next[b + 1] += p * big;
     });
     bigs = next;
+    k++;
   }
   return total / shots;
 }
@@ -303,19 +313,21 @@ const TRIGGERS: [RegExp, (match: RegExpExecArray) => BuildUpSource['trigger']][]
 export function arcaneBuildUp(snapshot: Snapshot, build: Build, resolved: ResolvedBuild): BuildUpSource[] {
   const equipped = [...(build.arcanes ?? []), ...(build.warframeArcanes ?? [])]
     .map((entry) => (typeof entry === 'string' ? { name: entry } : entry));
-  const sources: BuildUpSource[] = [];
-  for (const source of resolved.conditionalSources) {
-    if (!/arcane/i.test(source.kind) || source.stacks <= 0 || build.sourceStacks?.[source.name] !== undefined) continue;
-    if (source.conditions.length !== 1) continue;
-    const rule = TRIGGERS.map(([re, make]) => { const match = re.exec(source.conditions[0]); return match && make(match); }).find(Boolean);
-    const arcane = lookup(snapshot.arcanes, source.name);
-    if (!rule || !arcane) continue;
-    const rank = Math.max(0, Math.min(arcane.maxRank, equipped.find((entry) => normalizeName(entry.name) === normalizeName(source.name))?.rank ?? arcane.maxRank));
-    const text = clean(arcane.levels?.[rank] ?? arcane.description);
-    const seconds = Number(/\bfor (\d+(?:\.\d+)?)\s*s\b/i.exec(text)?.[1]);
-    if (!(seconds > 0)) continue;
-    const chance = /(\d+(?:\.\d+)?)% chance/i.exec(text);
-    sources.push({ name: source.name, trigger: rule, chance: chance ? Number(chance[1]) / 100 : 1, seconds, stacks: source.stacks });
-  }
-  return sources;
+  return resolved.conditionalSources
+    .filter((source) => /arcane/i.test(source.kind) && source.stacks > 0 && build.sourceStacks?.[source.name] === undefined && source.conditions.length === 1)
+    .flatMap((source) => buildUpOf(snapshot, source, equipped) ?? []);
+}
+
+/** One conditional arcane as a build-up source, or null when its trigger or duration is unknown. */
+function buildUpOf(snapshot: Snapshot, source: ResolvedBuild['conditionalSources'][number], equipped: { name: string; rank?: number }[]): BuildUpSource | null {
+  const rule = TRIGGERS.map(([re, make]) => { const match = re.exec(source.conditions[0]); return match && make(match); }).find(Boolean);
+  const arcane = lookup(snapshot.arcanes, source.name);
+  if (!rule || !arcane) return null;
+  const rank = Math.max(0, Math.min(arcane.maxRank, equipped.find((entry) => normalizeName(entry.name) === normalizeName(source.name))?.rank ?? arcane.maxRank));
+  const text = clean(arcane.levels?.[rank] ?? arcane.description);
+  const seconds = Number(/\bfor (\d+(?:\.\d+)?)\s*s\b/i.exec(text)?.[1]);
+  if (!isPositive(seconds)) return null;
+  // Not inside a longer number: "12.5% chance" is read from its first digit.
+  const chance = /(?<![\d.])(\d+(?:\.\d+)?)% chance/i.exec(text);
+  return { name: source.name, trigger: rule, chance: chance ? Number(chance[1]) / 100 : 1, seconds, stacks: source.stacks };
 }
