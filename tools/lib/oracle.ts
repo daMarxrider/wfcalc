@@ -95,8 +95,8 @@ export function oracleOf(build: any): Oracle | null {
 
 export interface ResolvedBuildInput {
   weapon: string;
-  mods: Array<{ name: string; rank: number }>;
-  arcanes: Array<{ name: string; rank: number }>;
+  mods: { name: string; rank: number }[];
+  arcanes: { name: string; rank: number }[];
   /** Ids that could not be resolved to a name in our snapshot. */
   unknown: string[];
 }
@@ -112,8 +112,8 @@ export function resolveBuildInput(build: any, db: OverframeDb, snapshot: Snapsho
   const weaponName = findWeaponName(snapshot, db.items[weaponId] ?? slug) ?? '';
   if (!weaponName) return null;
 
-  const mods: Array<{ name: string; rank: number }> = [];
-  const arcanes: Array<{ name: string; rank: number }> = [];
+  const mods: { name: string; rank: number }[] = [];
+  const arcanes: { name: string; rank: number }[] = [];
   const unknown: string[] = [];
 
   for (const slot of build.slots ?? []) {
@@ -202,7 +202,7 @@ const near = (actual: number, expected: number, tolerance = 3e-3): boolean =>
 
 /** Compares an oracle against a resolved build; an empty list means full agreement. */
 export function diffOracle(oracle: Oracle, resolved: ReturnType<typeof import('../../src/engine/build.ts').resolveBuild>): StatDiff[] {
-  const checks: Array<[keyof Oracle, number]> = [
+  const checks: [keyof Oracle, number][] = [
     ['multishot', resolved.multishot],
     ['critChance', resolved.critChance],
     ['critMultiplier', resolved.critMultiplier],

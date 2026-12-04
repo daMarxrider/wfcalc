@@ -186,7 +186,7 @@ function calculate(body: any) {
   }
 
   // What each mod actually contributes: resolve without it and measure the drop.
-  let contributions: Array<{ name: string; deltaDps: number; deltaPct: number }> | null = null;
+  let contributions: { name: string; deltaDps: number; deltaPct: number }[] | null = null;
   if (body.contributions) {
     const mods = Array.isArray(build.mods) ? build.mods : [];
     contributions = mods.map((entry, index) => {

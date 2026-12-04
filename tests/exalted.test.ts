@@ -11,7 +11,7 @@ import { arcaneProcRates } from '../src/engine/dot.ts';
 import { scaleEnemy } from '../src/engine/enemy.ts';
 
 const snapshot = loadSnapshot();
-const close = (actual: number, expected: number) => assert.ok(Math.abs(actual - expected) < 1e-6 * Math.max(1, expected), `${actual} != ${expected}`);
+const close = (actual: number, expected: number) => { assert.ok(Math.abs(actual - expected) < 1e-6 * Math.max(1, expected), `${actual} != ${expected}`); };
 const shot = (build: Parameters<typeof resolveBuild>[1]) => resolveBuild(snapshot, { quantize: false, ...build });
 
 test('all 33 exalted weapons are in the snapshot, without riven slot; only Regulators take arcanes', () => {

@@ -9,7 +9,7 @@ const snapshot = loadSnapshot();
 
 // The GPU path scores everything with a reduced model and only the best `keep` exactly. On a
 // candidate set small enough for the exact search, it must still land on the same winner.
-const cases: Array<[string, string, boolean]> = [
+const cases: [string, string, boolean][] = [
   ['Soma Prime', 'Bombard', false], ['Hek', 'Corpus Tech', false], ['Lex Prime', 'Heavy Gunner', false],
   ['Kronen Prime', 'Bombard', false], ['Soma Prime', 'Bombard', true], ['Kuva Bramma', 'Charger', true],
 ];
@@ -92,7 +92,7 @@ test('GPU pre-filter reloads shell by shell like the exact ranking (Strun with P
 
 // Mechanics the proxy mirrors from the exact ranking: its 20 best builds score within 1% of it (one kill
 // at a time: a run of kills is the proxy's own approximation, tested below).
-const mirrored: Array<[string, Record<string, unknown>]> = [
+const mirrored: [string, Record<string, unknown>][] = [
   ['Cold freeze', { weapon: 'Glaxion Vandal', enemy: 'Heavy Gunner', requireStatus: ['cold'] }],
   ['Cold on Overguard', { weapon: 'Glaxion Vandal', enemy: 'Heavy Gunner', overguard: 50_000, requireStatus: ['cold'] }],
   ['Cold on a boss', { weapon: 'Glaxion Vandal', enemy: 'Phorid', requireStatus: ['cold'] }],

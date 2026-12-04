@@ -35,7 +35,7 @@ const physical = (value: number, raw: string): Effect[] => (['impact', 'puncture
 const signature = (frames: string, effects: Effect[]) => (context: TraitContext): Effect[] =>
   (new RegExp(`^(${frames})( Prime)?$`, 'i').test(context.frame ?? '') ? effects : []);
 const always = (effects: Effect[]) => (): Effect[] => effects;
-const both = (...parts: Array<(context: TraitContext) => Effect[]>) => (context: TraitContext): Effect[] => parts.flatMap((part) => part(context));
+const both = (...parts: ((context: TraitContext) => Effect[])[]) => (context: TraitContext): Effect[] => parts.flatMap((part) => part(context));
 /** Athodai's Overdrive: one buff, so fire rate and Infinite Ammo (cost x0) share its uptime. */
 const overdrive = (seconds: number) => {
   const extra: Partial<Effect> = { condition: 'onWeakPointKill', timed: { seconds, trigger: 'weakPointKill', refresh: false } };

@@ -26,14 +26,14 @@ test('the five melee Incarnon forms carry the wiki spectral stats', () => {
   for (const [name, want] of Object.entries(expected)) {
     const form = snapshot.weapons[name]?.incarnonForm;
     assert.ok(form, `${name} should carry an Incarnon profile`);
-    assert.equal(form!.impact, want.impact);
-    assert.equal(form!.puncture, want.puncture);
-    assert.equal(form!.slash, want.slash);
-    assert.equal(form!.critChance, want.critChance);
-    assert.equal(form!.fireRate, want.fireRate);
+    assert.equal(form.impact, want.impact);
+    assert.equal(form.puncture, want.puncture);
+    assert.equal(form.slash, want.slash);
+    assert.equal(form.critChance, want.critChance);
+    assert.equal(form.fireRate, want.fireRate);
     // Spectral direct hits are not affected by melee damage mods (wiki), which will matter
     // once the model applies that rule; at least the profile must not be the base weapon.
-    assert.notDeepEqual(form!, snapshot.weapons[name].stats);
+    assert.notDeepEqual(form, snapshot.weapons[name].stats);
   }
   // The explosion is a second hit on the same shot, kept separate instead of dropped.
   assert.deepEqual(snapshot.weapons['Ceramic Dagger'].incarnonFormExtra,
@@ -49,17 +49,17 @@ test('a melee form can be used without an evolution selection', () => {
   assert.equal(resolved.multishot, 2);
   assert.equal(resolved.shotDamage, 1400);
   assert.ok(resolved.incarnonLines.includes('form only, no evolution perks'));
-  assert.ok(resolved.incarnonLines.some((line) => /Spectral Dagger Explosion included at the blast centre/.test(line)),
+  assert.ok(resolved.incarnonLines.some((line) => line.includes('Spectral Dagger Explosion included at the blast centre')),
     `expected the explosion in ${JSON.stringify(resolved.incarnonLines)}`);
 });
 
 test('Incarnon option names keep apostrophes and EVO1 is not an option', () => {
   // The name regex once excluded apostrophes, so "Templar's Wrath" fell through to the first
   // bold number in the row ("+150"). EVO1 describes the transformation, not a choice.
-  const names = (snapshot.incarnons['Hate'] ?? []).map((option) => option.name);
+  const names = (snapshot.incarnons.Hate ?? []).map((option) => option.name);
   assert.ok(names.includes("Stalker's Legacy"), `expected Stalker's Legacy in ${names.join(', ')}`);
   assert.ok(names.every((name) => !/^[+\d]/.test(name)), `option names should be names: ${names.join(', ')}`);
-  assert.ok((snapshot.incarnons['Hate'] ?? []).every((option) => option.tier !== 'EVO1'));
+  assert.ok((snapshot.incarnons.Hate ?? []).every((option) => option.tier !== 'EVO1'));
 });
 
 test('spectral direct hits ignore melee damage bonuses but keep Condition Overload', () => {
@@ -77,7 +77,7 @@ test('spectral direct hits ignore melee damage bonuses but keep Condition Overlo
   });
   assert.ok(Math.abs(resolved.damage.projectileTotal - 1540) < 1e-6,
     `expected 1540 per dagger, got ${resolved.damage.projectileTotal}`);
-  assert.ok(resolved.inactiveConditions.some((line) => /Pressure Point/.test(line)),
+  assert.ok(resolved.inactiveConditions.some((line) => line.includes('Pressure Point')),
     `Pressure Point should be reported as inactive: ${JSON.stringify(resolved.inactiveConditions)}`);
   // No 12x heavy multiplier, but the pair of daggers still counts.
   assert.ok(Math.abs(resolved.shotDamage - 3080) < 1e-6, `expected 3080 per attack, got ${resolved.shotDamage}`);
@@ -96,7 +96,7 @@ test('a gun Incarnon form is unaffected by the spectral rule', () => {
   const resolved = resolveBuild(snapshot, { weapon: 'Torid', mods: ['Serration'], incarnon: ['form'] });
   // 51 Toxin x 2.65 Serration: a ranged form still takes its damage mods.
   assert.ok(Math.abs(resolved.damage.projectileTotal - 51 * 2.65) < 1e-6);
-  assert.ok(!resolved.incarnonLines.some((line) => /spectral/.test(line)));
+  assert.ok(!resolved.incarnonLines.some((line) => line.includes('spectral')));
 });
 
 test('only the Ceramic Dagger fires a second spectral dagger', () => {
@@ -216,7 +216,7 @@ test('Braton Prime evolutions carry the Prime column and their gates (real data)
   assert.deepEqual(effects("Survivor's Edge").map((e) => [e.target, e.value, e.base]), [['critChance', 0.1, true], ['statusChance', 0.14, true]]);
   assert.equal(effects('Prelude of Might')[0].critChanceBelow, 0.5);
   // Lato's crit burst only lasts 4 s after switching from the primary.
-  assert.ok(snapshot.incarnons['Lato'].find((option) => option.name === 'Deathtrap Trigger')!.effects.every((e) => e.condition));
+  assert.ok(snapshot.incarnons.Lato.find((option) => option.name === 'Deathtrap Trigger')!.effects.every((e) => e.condition));
   // No effect was read from an unfilled "+X".
   for (const [weapon, list] of Object.entries(snapshot.incarnons)) {
     for (const option of list) for (const effect of option.effects) assert.ok(!/\b[XYZ]\b/.test(effect.raw), `${weapon} ${option.name}: ${effect.raw}`);

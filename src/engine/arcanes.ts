@@ -286,7 +286,7 @@ export interface BuildUpSource {
   stacks: number;
 }
 
-const TRIGGERS: Array<[RegExp, (match: RegExpExecArray) => BuildUpSource['trigger']]> = [
+const TRIGGERS: [RegExp, (match: RegExpExecArray) => BuildUpSource['trigger']][] = [
   [/^on_status_effect$/, () => ({ status: 'any' })],
   [/^on_(\w+)_status_effect$/, (match) => ({ status: match[1] as DamageType })],
   [/^on_critical_hit$/, () => 'crit'],

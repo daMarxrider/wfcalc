@@ -81,17 +81,17 @@ export type Conditions = Record<string, number | boolean>;
 
 export interface Build {
   weapon: string;
-  mods: Array<string | BuildMod>;
+  mods: (string | BuildMod)[];
   /** Weapon arcanes (Primary Merciless, Melee Exposure...). */
-  arcanes?: Array<string | BuildMod>;
+  arcanes?: (string | BuildMod)[];
   /** Active Warframe buffs by registry id (roar, eclipse, toxic-lash...). */
   buffs?: string[];
   /** Caster's Ability Strength as a percentage (100 = unmodded). */
   abilityStrength?: number;
   /** Caster's Warframe mods; Ability Strength is derived from them when given. */
-  frameMods?: Array<string | BuildMod>;
+  frameMods?: (string | BuildMod)[];
   /** Caster's Warframe arcanes (Arcane Avenger, Molt Augmented...). */
-  warframeArcanes?: Array<string | BuildMod>;
+  warframeArcanes?: (string | BuildMod)[];
   /** Caster's Warframe name, used to validate which buffs it can actually bring. */
   frame?: string;
   /**
@@ -289,7 +289,7 @@ export interface ResolvedBuild {
    */
   elementBonuses: Partial<Record<BaseElement, number>>;
   /** Status effects forced by mods (Hunter Munitions and friends). */
-  forcedProcs: Array<{ type: DamageType; chance: number; requiresCrit: boolean }>;
+  forcedProcs: { type: DamageType; chance: number; requiresCrit: boolean }[];
   /** Ability Strength used for buffs (from frame mods when provided). */
   abilityStrength: number;
   /** Status debuffs kept up on the target (viral/corrosive stacks). */
@@ -298,7 +298,7 @@ export interface ResolvedBuild {
     armorStripFlat?: number; armorStripBaseFlat?: number;
   };
   /** Elemental bonuses as they were combined, for display. */
-  elements: Array<{ type: DamageType; share: number }>;
+  elements: { type: DamageType; share: number }[];
   /** Mods whose effects are not fully understood, so the result is a lower bound. */
   unsupportedMods: string[];
   /** Conditional effects that were not active and therefore ignored. */
@@ -307,7 +307,7 @@ export interface ResolvedBuild {
    * Every source in the build with conditional effects, its stack cap (DE's "Stacks up to Nx",
    * 1 when it does not stack) and the stacks counted now: what a stack picker needs.
    */
-  conditionalSources: Array<{ name: string; kind: string; cap: number; stacks: number; conditions: string[] }>;
+  conditionalSources: { name: string; kind: string; cap: number; stacks: number; conditions: string[] }[];
   /** Non-fatal problems (mod does not fit, incompatible pair, rank out of range). */
   warnings: string[];
 }
@@ -398,16 +398,16 @@ export type TimedBuff = NonNullable<Effect['timed']> & { name: string; off?: Res
 
 interface Collected {
   byTarget: Map<string, number>;
-  elementBonuses: Array<{ element: BaseElement; amount: number }>;
+  elementBonuses: { element: BaseElement; amount: number }[];
   faction: Map<string, number>;
   elementMultipliers: Map<DamageType, number>;
-  forcedProcs: Array<{ type: DamageType; chance: number; requiresCrit: boolean }>;
+  forcedProcs: { type: DamageType; chance: number; requiresCrit: boolean }[];
   ammoBuffs: AmmoBuff[];
   ammoMultipliers: number[];
   timed: TimedBuff | null;
-  conversions: Array<{ from: BaseElement; to: DamageType; share: number }>;
+  conversions: { from: BaseElement; to: DamageType; share: number }[];
   /** Incarnon "Increase Base X" bonuses, and bonuses gated on the build's own crit chance. */
-  baseAdds: Array<{ target: string; value: number; base: boolean; critChanceBelow?: number; label: string }>;
+  baseAdds: { target: string; value: number; base: boolean; critChanceBelow?: number; label: string }[];
   inactive: string[];
   unsupported: string[];
   warnings: string[];
@@ -683,7 +683,7 @@ function resolveOnce(snapshot: Snapshot, build: Build): ResolvedBuild {
   const radial = incarnonForm ? null : mode ? (mode.trigger === 'AoE' ? mode : null) : summedRadial(weapon);
   const radialFactor = radial?.falloff && aoeDistance !== undefined && aoeDistance >= 0 ? falloffFactor(radial.falloff, aoeDistance) : 1;
   if (aoeDistance !== undefined && aoeDistance >= 0 && !incarnonForm) {
-    if (radial && radial.falloff) {
+    if (radial?.falloff) {
       const factor = radialFactor;
       const adjusted: WeaponStats = { ...stats };
       for (const type of DAMAGE_TYPES) {
@@ -1148,7 +1148,7 @@ function resolveOnce(snapshot: Snapshot, build: Build): ResolvedBuild {
   // Slash: +100% Status Chance; Puncture: +1.5 m range (no damage).
   let motovoreLine: string | null = null;
   if (weapon.name === 'Coda Motovore') {
-    const strongest = (['impact', 'puncture', 'slash'] as const).reduce((best, type) => (bonus(type) > bonus(best) ? type : best), 'impact' as 'impact' | 'puncture' | 'slash');
+    const strongest = (['impact', 'puncture', 'slash'] as const).reduce<'impact' | 'puncture' | 'slash'>((best, type) => (bonus(type) > bonus(best) ? type : best), 'impact');
     if (bonus(strongest) > 0 && strongest !== 'puncture') {
       const [target, value] = strongest === 'impact' ? ['fireRate', 0.4] : ['statusChance', 1];
       collected.byTarget.set(target, bonus(target) + value);
@@ -1239,7 +1239,7 @@ function resolveOnce(snapshot: Snapshot, build: Build): ResolvedBuild {
   const physicalTotal = PHYSICAL_TYPES.reduce((sum, type) => sum + (damage[type] ?? 0), 0);
   if (bonus('maduraiPhysical') > 0 && physicalTotal > 0) {
     const added = baseTotal * bonus('maduraiPhysical') * damageBonus;
-    for (const type of PHYSICAL_TYPES) if (damage[type]) damage[type]! += (added * damage[type]!) / physicalTotal;
+    for (const type of PHYSICAL_TYPES) if (damage[type]) damage[type] += (added * damage[type]) / physicalTotal;
   }
 
   // Non-combinable damage the weapon already has (true, void, tau, or innate combined elements),
@@ -1256,8 +1256,8 @@ function resolveOnce(snapshot: Snapshot, build: Build): ResolvedBuild {
   // placed where it first appears and every later source of it merged there; innate elements go
   // last, in Heat > Cold > Electricity > Toxin order, unless a mod already placed that element.
   // Consecutive elements in the hierarchy then pair up into combined elements.
-  const modContributions: Array<{ element: BaseElement; amount: number }> = [];
-  const innateContributions: Array<{ element: BaseElement; amount: number }> = [];
+  const modContributions: { element: BaseElement; amount: number }[] = [];
+  const innateContributions: { element: BaseElement; amount: number }[] = [];
 
   // "X% of Damage converted into <element>" (rare, mostly augments): that share of the
   // total stops being physical damage and becomes the target element instead.
@@ -1467,7 +1467,7 @@ function resolveOnce(snapshot: Snapshot, build: Build): ResolvedBuild {
   const spool = spoolSeconds(weapon.name, magazineSize, fireRate);
   const sustainedDps = averageShotDamage * sustainedPulls({ magazineSize, fireRate, reloadTime, ammo, spoolSeconds: spool });
 
-  const elements = (Object.entries(damage) as Array<[DamageType, number]>)
+  const elements = (Object.entries(damage) as [DamageType, number][])
     .filter(([, amount]) => amount > 0)
     .map(([type, amount]) => ({ type, share: projectileTotal > 0 ? amount / projectileTotal : 0 }));
 

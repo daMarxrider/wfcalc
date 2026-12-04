@@ -185,7 +185,7 @@ export function atLeastTen(mean: number): number {
 export function debilitateRates(chance: number, durationScale: number, rateOf: (type: DamageType) => number): Partial<Record<DamageType, number>> {
   const extra: Partial<Record<DamageType, number>> = {};
   if (chance <= 0) return extra;
-  for (const [combined, parts] of Object.entries(COMBINED_PARTS) as Array<[DamageType, [DamageType, DamageType]]>) {
+  for (const [combined, parts] of Object.entries(COMBINED_PARTS) as [DamageType, [DamageType, DamageType]][]) {
     const rate = rateOf(combined);
     if (rate <= 0) continue;
     const added = (rate * Math.min(1, chance) * atLeastTen(rate * (COMBINED_DURATION[combined] ?? 6) * durationScale)) / 2;
@@ -293,7 +293,7 @@ export function arcaneProcRates(
   }
   const withEncumber = (type: DamageType): number => rateOf(type) + (extra[type] ?? 0);
   const debilitated = debilitateRates(build.debilitateChance ?? 0, 1 + Math.max(-0.9, build.statusDurationBonus ?? 0), withEncumber);
-  for (const [type, rate] of Object.entries(debilitated) as Array<[DamageType, number]>) extra[type] = (extra[type] ?? 0) + rate;
+  for (const [type, rate] of Object.entries(debilitated) as [DamageType, number][]) extra[type] = (extra[type] ?? 0) + rate;
   if ((build.cryogenicStacks ?? 0) > 0) extra.cold = (extra.cold ?? 0) + build.cryogenicStacks * (rateOf('puncture') + (extra.puncture ?? 0));
   // shortcut: Continuity's Corrosive does not feed Debilitate back; second-order, add it if asked.
   if (build.archonContinuity) extra.corrosive = (extra.corrosive ?? 0) + rateOf('toxin') + (extra.toxin ?? 0);
@@ -306,7 +306,7 @@ export function arcaneProcRates(
   const impactShare = build.damage ? (build.damage.perProjectile.impact ?? 0) / (build.damage.projectileTotal || 1) : 0;
   const forcedImpact = (build.forcedProcs ?? []).filter((proc) => proc.type === 'impact').map((proc) => proc.chance * (proc.requiresCrit ? bodyCrit : 1));
   const impact = rateOf('impact') * impactHitRatio(build.statusChance, impactShare, forcedImpact) + (extra.impact ?? 0);
-  for (const [type, chance] of Object.entries(build.impactProcs ?? {}) as Array<[DamageType, number]>) extra[type] = (extra[type] ?? 0) + chance * impact;
+  for (const [type, chance] of Object.entries(build.impactProcs ?? {}) as [DamageType, number][]) extra[type] = (extra[type] ?? 0) + chance * impact;
   return extra;
 }
 

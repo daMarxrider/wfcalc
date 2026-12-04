@@ -63,7 +63,7 @@ export function vectorModel(snapshot: Snapshot, plan: ModelPlan, items: ModelIte
   const resolve = (mods: BuildMod[], statusTypes: number, riven?: RivenSpec) => resolveBuild(snapshot, {
     ...plan.base, weapon: weapon.name, mods, quantize: false, ...(riven ? { riven } : {}),
     conditions: { ...(plan.base.conditions ?? {}), statusTypes },
-  } as Build);
+  });
   const channels = (mods: BuildMod[], statusTypes: number, riven?: RivenSpec): number[] => {
     const resolved = resolve(mods, statusTypes, riven);
     const totals = resolved.bonusTotals;

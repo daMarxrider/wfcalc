@@ -14,8 +14,7 @@ const snapshot = loadSnapshot();
 // every condition on; aiming is a played switch that "max" never assumes (Lasting Purity needs it)
 const resolve = (weapon: string, mods: string[], quantize?: boolean) =>
   resolveBuild(snapshot, { weapon, mods, stackMode: 'max', conditions: { aiming: true }, quantize });
-const close = (actual: number, expected: number, label: string) =>
-  assert.ok(Math.abs(actual - expected) <= 1e-6 * Math.max(1, Math.abs(expected)), `${label}: ${actual} vs ${expected}`);
+const close = (actual: number, expected: number, label: string) => { assert.ok(Math.abs(actual - expected) <= 1e-6 * Math.max(1, Math.abs(expected)), `${label}: ${actual} vs ${expected}`); };
 
 test('Gilded Truth: +80% fire rate on Burston Prime, more than Speed Trigger, additive with it', () => {
   const base = resolve('Burston Prime', []).fireRate;
@@ -25,7 +24,7 @@ test('Gilded Truth: +80% fire rate on Burston Prime, more than Speed Trigger, ad
   close(speed.fireRate, base * 1.6, 'Speed Trigger');
   close(resolve('Burston Prime', ['Gilded Truth', 'Speed Trigger']).fireRate, base * 2.4, 'both');
 
-  const enemy = scaleEnemy(snapshot, snapshot.enemies['Bombard'], 100);
+  const enemy = scaleEnemy(snapshot, snapshot.enemies.Bombard, 100);
   const ttk = (build: ResolvedBuild) => hitEnemy(snapshot, build, enemy).timeToKill!;
   assert.ok(ttk(gilded) < ttk(speed), `Gilded Truth ${ttk(gilded)} s should kill faster than Speed Trigger ${ttk(speed)} s`);
   assert.ok(gilded.sustainedDps > speed.sustainedDps);
@@ -36,7 +35,7 @@ test('Gilded Truth: +80% fire rate on Burston Prime, more than Speed Trigger, ad
 });
 
 // [weapon, augment, stat, factor over the unmodded value]
-const SCALED: Array<[string, string, 'fireRate' | 'multishot' | 'critChance' | 'critMultiplier' | 'statusChance' | 'magazineSize' | 'shotDamage', number]> = [
+const SCALED: [string, string, 'fireRate' | 'multishot' | 'critChance' | 'critMultiplier' | 'statusChance' | 'magazineSize' | 'shotDamage', number][] = [
   ['Hek', 'Scattered Justice', 'multishot', 3],
   ['Grinlok', 'Deadly Sequence', 'critChance', 3],
   ['Glaxion', 'Photon Overcharge', 'critMultiplier', 1.9],

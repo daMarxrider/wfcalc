@@ -19,9 +19,9 @@ async function withServer(run: (base: string) => Promise<void>): Promise<void> {
   });
   try {
     await new Promise<void>((resolve, reject) => {
-      const timer = setTimeout(() => reject(new Error('server did not start')), 15_000);
+      const timer = setTimeout(() => { reject(new Error('server did not start')); }, 15_000);
       child.stdout.on('data', (chunk) => {
-        if (/wfcalc web UI/.test(String(chunk))) {
+        if (String(chunk).includes('wfcalc web UI')) {
           clearTimeout(timer);
           resolve();
         }

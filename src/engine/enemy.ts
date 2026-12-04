@@ -178,7 +178,6 @@ export function scaleEnemy(
   }));
 
   return { enemy, level, health, shield, armor, overguard, pools, steelPath: Boolean(options.steelPath) };
-  void snapshot;
 }
 
 /**

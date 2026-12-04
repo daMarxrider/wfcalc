@@ -15,7 +15,7 @@ import { parseLuaModule, type LuaTable } from './parse-lua.ts';
 
 const ROOT = new URL('..', import.meta.url).pathname;
 const SNAPSHOT = join(ROOT, 'data/snapshot.json');
-const SOURCES: Array<[page: string, file: string]> = [
+const SOURCES: [page: string, file: string][] = [
   ['Module:Modular/data', 'module-modular.lua'],
   ['Module:Weapons/data/modular', 'module-weapons-modular.lua'],
 ];

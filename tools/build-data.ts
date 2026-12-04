@@ -189,12 +189,12 @@ function buildMods(unmatchedReport: string[]): Record<string, ModData> {
     const source = internal ? wfcd.get(internal) : undefined;
 
     // Per-rank stat strings: WFCD if we have them, else the wiki's max-rank description.
-    const wfcdRanks = Array.isArray(source?.levelStats) && source!.levelStats.length > 0;
+    const wfcdRanks = Array.isArray(source?.levelStats) && source.levelStats.length > 0;
     const description = String(entry.Description ?? '');
     // WFCD drops a card's leading condition header (Measured Burst: "When Aiming:"), which made the effects unconditional.
     const header = /^((?:On|When|While)\b[^:\n]{0,40}:)\n/i.exec(cleanStatText(description))?.[1];
     const ranks: string[][] = wfcdRanks
-      ? source!.levelStats.map((l: Loose) => {
+      ? source.levelStats.map((l: Loose) => {
         const stats: string[] = Array.isArray(l.stats) ? l.stats : [];
         return header && !stats.some((stat) => cleanStatText(stat).includes(':')) ? [header, ...stats] : stats;
       })
@@ -224,7 +224,7 @@ function buildMods(unmatchedReport: string[]): Record<string, ModData> {
       rarity: typeof entry.Rarity === 'string' ? entry.Rarity : null,
       baseDrain: Number(entry.BaseDrain ?? 0),
       // With WFCD's per-rank table, its fusionLimit: the wiki module says 5 for some rank-3 mods (Charged Chamber, Reach; their pages say 3).
-      maxRank: Number((wfcdRanks ? source!.fusionLimit : undefined) ?? entry.MaxRank ?? 0),
+      maxRank: Number((wfcdRanks ? source.fusionLimit : undefined) ?? entry.MaxRank ?? 0),
       description: String(entry.Description ?? '').replace(/\r\n?/g, '\n').trim(),
       levels: ranks.map((rank) => cleanRankLines(rank.length ? rank : [String(entry.Description ?? '')])),
       effects: parsed.effects,
@@ -250,7 +250,7 @@ function buildMods(unmatchedReport: string[]): Record<string, ModData> {
 
 // ------------------------------------------------------------------ weapons
 
-const CATEGORY_FILES: Array<[file: string, category: string]> = [
+const CATEGORY_FILES: [file: string, category: string][] = [
   ['wfcd-Primary.json', 'primary'],
   ['wfcd-Secondary.json', 'secondary'],
   ['wfcd-Melee.json', 'melee'],
@@ -402,7 +402,7 @@ interface RawIncarnonForm {
   fireRate: number;
   multishot: number;
   magazineSize: number;
-  extra: Array<{ name: string; damage: Partial<Record<DamageType, number>>; falloff?: { start: number; end: number; reduction: number } }>;
+  extra: { name: string; damage: Partial<Record<DamageType, number>>; falloff?: { start: number; end: number; reduction: number } }[];
   directShare: number;
   /** True when the attack is one of the melee "Spectral" projectiles, not a gun form. */
   spectral: boolean;
@@ -451,7 +451,7 @@ function readIncarnonForms(): Record<string, RawIncarnonForm> {
           name: nameOf(attack),
           damage: Object.fromEntries(
             Object.entries<number>(attack.Damage ?? {}).filter(([, value]) => typeof value === 'number' && value > 0),
-          ) as Partial<Record<DamageType, number>>,
+          ),
           ...(attack.Falloff && typeof attack.Falloff === 'object'
             ? {
                 falloff: {
@@ -519,7 +519,7 @@ function buildWeapons(): Record<string, WeaponData> {
       const type = String(weapon.type ?? '');
       if (!name) continue;
       // Zaw/Kitgun components are crafting parts, not weapons.
-      if (/Component$/.test(type) || /Component$/.test(name) || /Blueprint$/.test(name)) continue;
+      if (type.endsWith("Component") || name.endsWith("Component") || name.endsWith("Blueprint")) continue;
       // Skip the hidden duplicate rows WFCD emits for amp scaffolds etc.
       if (out[name]) continue;
 
@@ -648,19 +648,19 @@ const HEALTH_CLASS: Record<string, string> = {
  */
 function factionFromPath(uniqueName: string): string | null {
   const segment = /\/Enemies\/([^/]+)\//.exec(uniqueName)?.[1] ?? '';
-  if (/^Grineer/.test(segment)) return 'grineer';
-  if (/^Corpus/.test(segment)) return 'corpus';
-  if (/^Orokin/.test(segment)) return 'orokin';
-  if (/^Infested/.test(segment)) return 'infested';
-  if (/^Sentients/.test(segment)) return 'sentient';
+  if (segment.startsWith("Grineer")) return 'grineer';
+  if (segment.startsWith("Corpus")) return 'corpus';
+  if (segment.startsWith("Orokin")) return 'orokin';
+  if (segment.startsWith("Infested")) return 'infested';
+  if (segment.startsWith("Sentients")) return 'sentient';
   if (/^(Acolytes|Stalker)$/.test(segment)) return 'stalker';
   return null;
 }
 
 /** The Damage 3.0 class, including the sub-factions the wiki splits off by name. */
 function healthClassFor(name: string, faction: string | null): string {
-  if (faction === 'grineer' && /^Kuva /.test(name)) return 'Kuva Grineer';
-  if (faction === 'corpus' && /^Amalgam /.test(name)) return 'Corpus Amalgam';
+  if (faction === 'grineer' && name.startsWith("Kuva ")) return 'Kuva Grineer';
+  if (faction === 'corpus' && name.startsWith("Amalgam ")) return 'Corpus Amalgam';
   return HEALTH_CLASS[faction ?? ''] ?? 'Object';
 }
 
@@ -683,7 +683,7 @@ function bossNames(): Set<string> {
 }
 
 /** Wiki enemy modules (Module:Enemies/data/<faction>) and the faction key and health class their enemies get. */
-const WIKI_ENEMY_MODULES: Array<[file: string, faction: string, healthClass: string]> = [
+const WIKI_ENEMY_MODULES: [file: string, faction: string, healthClass: string][] = [
   ['module-enemies-scaldra.lua', 'scaldra', 'Scaldra'],
   ['module-enemies-techrot.lua', 'techrot', 'Techrot'],
   ['module-enemies-themurmur.lua', 'murmur', 'The Murmur'],
@@ -885,17 +885,17 @@ function baseWeaponName(name: string): string | null {
  */
 function buildDamageAbilities(): Record<string, DamageAbilityData> {
   const out: Record<string, DamageAbilityData> = {};
-  let entries: Array<{
+  let entries: {
     frame: string; ability: string; damageType: string | null; baseDamage: number | null;
     radius: number | null; armorStrip?: { mode: 'percent' | 'flat'; value: number } | null;
     perSecond?: boolean; durationSeconds?: number | null;
     extraDot?: { perSecond: number; damageType: string | null; seconds: number } | null;
-    statusProcs?: Array<{ type: string; stacks: number; seedFraction?: number; seed?: number }> | null;
-    damageComponents?: Array<{ type: string; amount: number }> | null;
+    statusProcs?: { type: string; stacks: number; seedFraction?: number; seed?: number }[] | null;
+    damageComponents?: { type: string; amount: number }[] | null;
     modes?: Record<string, any> | null;
     statusRamp?: { type: string; procsPerSecond: number; maxStacks: number } | null;
     distanceFalloff?: { start: number; end: number; reduction: number } | null;
-  }>;
+  }[];
   try {
     entries = readJson('damage-abilities.json');
   } catch {

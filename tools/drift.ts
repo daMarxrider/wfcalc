@@ -46,7 +46,7 @@ interface Sample {
  * behaviours (fire modes), each with its own crit/rate values and our snapshot keeps one of
  * them, so every behaviour is returned as a candidate rather than just the first.
  */
-const FIELD_PATHS: Array<[field: string, pick: (data: any) => number[]]> = [
+const FIELD_PATHS: [field: string, pick: (data: any) => number[]][] = [
   ['critChance', (data) => candidates(data, (impact) => impact?.criticalHitChance)],
   ['critMultiplier', (data) => candidates(data, (impact) => impact?.criticalHitDamageMultiplier)],
   ['statusChance', (data) => candidates(data, (impact) => impact?.AttackData?.ProcChance)],
@@ -128,7 +128,7 @@ async function main(): Promise<void> {
   const byField = new Map<string, Sample[]>();
   for (const sample of samples) byField.set(sample.field, [...(byField.get(sample.field) ?? []), sample]);
 
-  const drift: Array<Sample & { ratio: number }> = [];
+  const drift: (Sample & { ratio: number })[] = [];
   for (const [field, list] of byField) {
     const base = median(list.map((sample) => sample.ours / sample.theirs));
     for (const sample of list) {

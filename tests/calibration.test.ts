@@ -17,10 +17,10 @@ import {
   type Oracle,
 } from '../tools/lib/oracle.ts';
 
-type PinnedBuild = {
-  id: number; weapon: string; mods: Array<{ name: string; rank: number }>;
-  arcanes: Array<{ name: string; rank: number }>; oracle: Oracle;
-};
+interface PinnedBuild {
+  id: number; weapon: string; mods: { name: string; rank: number }[];
+  arcanes: { name: string; rank: number }[]; oracle: Oracle;
+}
 
 const FIXTURE = new URL('../data/calibration-builds.json', import.meta.url);
 const fixture: { builds: PinnedBuild[] } | null = existsSync(FIXTURE)
@@ -32,7 +32,7 @@ const exceptions = loadOracleExceptions();
 /** Same choice the calibration tool makes: the fire mode with the fewest diffs. */
 function matches(entry: PinnedBuild): string[] {
   const weapon = snapshot.weapons[entry.weapon];
-  const variants: Array<string | undefined> = [undefined, ...(weapon?.modes ?? []).map((mode) => mode.name)];
+  const variants: (string | undefined)[] = [undefined, ...(weapon?.modes ?? []).map((mode) => mode.name)];
   let best: string[] | null = null;
   for (const mode of variants) {
     let resolved;

@@ -74,4 +74,4 @@ try {
   console.error('install it with: pacman -S chromium');
   process.exit(1);
 }
-void writeFileSync;
+writeFileSync;

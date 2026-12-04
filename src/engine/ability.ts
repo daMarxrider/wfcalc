@@ -54,7 +54,7 @@ export interface AbilityCast {
   /** Everything a single cast deals, ticks included, at 100% accuracy against nothing. */
   totalDamage: number;
   /** Direct damage split across types, scaled by Ability Strength. */
-  damageComponents: Array<{ type: DamageType; amount: number }>;
+  damageComponents: { type: DamageType; amount: number }[];
   /** Distance from the cast point and the falloff factor it applied. */
   distance: number;
   distanceFactor: number;
@@ -92,7 +92,7 @@ export interface AbilityCast {
     shieldPerCast: number;
     bypassesShield: boolean;
     /** Guaranteed procs resolved against this target. Viral has no DoT and reports 0. */
-    statusProcs: Array<{ type: DamageType; stacks: number; damageType: DamageType; total: number }>;
+    statusProcs: { type: DamageType; stacks: number; damageType: DamageType; total: number }[];
     /** Overguard the target has, and the direct damage of one cast against it. */
     overguard: number;
     overguardPerCast: number;
@@ -140,7 +140,7 @@ export function abilityCast(snapshot: Snapshot, abilityName: string, options: Ab
       ? [{ type: active.damageType, amount: active.baseDamage }]
       : []
   ).map((component) => ({
-    type: component.type as DamageType,
+    type: component.type,
     amount: component.amount * (strength / 100) * seconds * distanceFactor,
   }));
   const mainTotal = components.reduce((sum, component) => sum + component.amount, 0);

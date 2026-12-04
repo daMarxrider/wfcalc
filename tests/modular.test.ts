@@ -7,7 +7,7 @@ import { handleApi } from '../src/api.ts';
 import { search } from '../src/engine/search.ts';
 
 const snapshot = loadSnapshot();
-const close = (actual: number, expected: number, tolerance = 1e-6) => assert.ok(Math.abs(actual - expected) <= tolerance, `${actual} != ${expected}`);
+const close = (actual: number, expected: number, tolerance = 1e-6) => { assert.ok(Math.abs(actual - expected) <= tolerance, `${actual} != ${expected}`); };
 const resolve = (weapon: string, extra: Partial<Build> = {}) => resolveBuild(snapshot, { weapon, mods: [], ...extra });
 
 test('zaw: (strike + grip + link) x hand multiplier, split by the strike\'s damage types (wiki Module:Modular)', () => {
@@ -55,8 +55,8 @@ test('combinations are looked up, not listed: weapon lists stay free of ~3,300 e
 
 test('arcane slots: kitguns add a Pax/Residual slot, amps take two amp arcanes plus Operator ones', () => {
   assert.deepEqual(resolve('Catchmoon / Gibber / Bashrack', { arcanes: ['Secondary Merciless', 'Pax Bolt'] }).warnings, []);
-  assert.ok(resolve('Catchmoon / Gibber / Bashrack', { arcanes: ['Pax Bolt', 'Residual Boils'] }).warnings.some((line) => /one kitgun arcane/.test(line)));
-  assert.ok(resolve('Balla / Kroostra / Vargeet Jai II', { arcanes: ['Pax Bolt'] }).warnings.some((line) => /does not fit/.test(line)));
+  assert.ok(resolve('Catchmoon / Gibber / Bashrack', { arcanes: ['Pax Bolt', 'Residual Boils'] }).warnings.some((line) => line.includes('one kitgun arcane')));
+  assert.ok(resolve('Balla / Kroostra / Vargeet Jai II', { arcanes: ['Pax Bolt'] }).warnings.some((line) => line.includes('does not fit')));
   const amp = resolve('Raplak Prism / Propa Scaffold / Certus Brace', { arcanes: ['Virtuos Forge', 'Virtuos Strike', 'Magus Melt'], stackMode: 'max' });
   assert.deepEqual(amp.warnings, []);
   // 98% of the Void becomes Heat, and Magus Melt's 7 stacks multiply it by 1 + 7 x 30%.
@@ -75,7 +75,7 @@ test('part search ranks owned parts and picks the amp scaffold by its own alt-fi
   assert.equal(result.results.length, 4);
   const times = result.results.map(({ build }) => build.timeToKill ?? Infinity);
   assert.deepEqual(times, [...times].sort((a, b) => a - b));
-  for (const { parts } of result.results) assert.ok(/ Scaffold$/.test(parts[1]));
+  for (const { parts } of result.results) assert.ok(parts[1].endsWith(" Scaffold"));
 });
 
 test('GET /api/modular and POST /api/part-search', async () => {
@@ -92,7 +92,7 @@ test('GET /api/modular and POST /api/part-search', async () => {
 
 test('Virtuos Null raises the amp\'s energy regeneration only: the recharge delay stays (#23)', () => {
   const name = 'Raplak Prism / Propa Scaffold / Certus Brace';
-  const arcane = resolve(name, { arcanes: ['Virtuos Null'], conditions: { onKill: 1 } } as Partial<Build>);
+  const arcane = resolve(name, { arcanes: ['Virtuos Null'], conditions: { onKill: 1 } });
   const refill = arcane.reloadTime - 2;
   // The 2 s delay is untouched; only the 100 / 30 s refill shrinks (it used to shrink with the delay: reload / (1 + bonus)).
   assert.ok(refill < 100 / 30 - 0.1 && refill > 0, `refill ${refill}`);
@@ -103,9 +103,9 @@ test('Eternal Onslaught is up for the share of the amp\'s energy cycle spent dep
   const name = 'Raplak Prism / Propa Scaffold / Certus Brace';
   const stats = snapshot.weapons[name].stats;
   const plain = resolve(name);
-  const on = resolve(name, { arcanes: ['Eternal Onslaught'], conditions: { on_energy_depleted: true } } as Partial<Build>);
+  const on = resolve(name, { arcanes: ['Eternal Onslaught'], conditions: { on_energy_depleted: true } });
   // 100 energy, 10 per shot: shots 8-10 start at or below 25; the buff then runs through the 2 s delay and the refill to 25, plus 8 s.
-  const fire = stats.magazineSize! / stats.fireRate!;
+  const fire = stats.magazineSize / stats.fireRate;
   const below = fire * 0.25 + 2 + (100 / 30) * 0.25;
   const uptime = Math.min(1, (below + 8) / (fire + 2 + 100 / 30));
   assert.ok(uptime > 0.5 && uptime <= 1, `uptime ${uptime}`);
@@ -115,7 +115,7 @@ test('Eternal Onslaught is up for the share of the amp\'s energy cycle spent dep
 
 test('amp arcane auto-pick finds Virtuos Forge with Magus Melt, which does nothing alone (#25)', () => {
   const amp = 'Raplak Prism / Propa Scaffold / Certus Brace';
-  const picked = search(snapshot, { weapon: amp, enemy: 'Bombard', level: 150, objective: 'dps', chooseArcane: true, base: { stackMode: 'max' } }).builds[0].arcanes!.map((arcane) => arcane.name);
+  const picked = search(snapshot, { weapon: amp, enemy: 'Bombard', level: 150, objective: 'dps', chooseArcane: true, base: { stackMode: 'max' } }).builds[0].arcanes.map((arcane) => arcane.name);
   assert.ok(picked.includes('Virtuos Forge') && picked.includes('Magus Melt'), picked.join(', '));
 });
 

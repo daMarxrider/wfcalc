@@ -75,7 +75,7 @@ const statsFor = (resolved: ReturnType<typeof resolveBuild>, field: string): num
 /** Tries every fire mode and keeps the best agreement, so mode choice is not mistaken for an error. */
 function bestMatch(input: NonNullable<ReturnType<typeof resolveBuildInput>>, oracle: NonNullable<ReturnType<typeof oracleOf>>) {
   const weapon = snapshot.weapons[input.weapon];
-  const variants: Array<string | undefined> = [undefined, ...(weapon?.modes ?? []).map((mode) => mode.name)];
+  const variants: (string | undefined)[] = [undefined, ...(weapon?.modes ?? []).map((mode) => mode.name)];
   let best: { resolved: ReturnType<typeof resolveBuild>; diffs: ReturnType<typeof diffOracle> } | null = null;
   for (const mode of variants) {
     const build: Build = { weapon: input.weapon, mods: input.mods, arcanes: input.arcanes, mode };

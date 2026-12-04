@@ -354,7 +354,7 @@ function calcBriefLine(
   level: number,
   mode: 'full' | 'answer',
   fit?: ReturnType<typeof capacityOf>,
-  arcanes?: Array<{ name: string; rank?: number }>,
+  arcanes?: { name: string; rank?: number }[],
 ): string {
   const head = `${label ? `${label}: ` : ''}${resolved.weapon.name} vs ${enemyName} ${level}`;
   const ttk = hit.timeToKill === null ? 'cannot kill' : `ttk ${num(hit.timeToKill, 2)}s (${num(hit.shotsToKill, 1)} shots)`;
@@ -372,7 +372,7 @@ function calcBriefLine(
     ...(hit.overguard > 0 ? [`overguard ${num(hit.overguard)}`] : []),
     ...(hit.attenuation ? [`attenuation ${hit.attenuation.id}`] : []),
     ...(hit.multiTargetDps !== null ? [`${hit.multiTargetTargets} targets = ${num(hit.multiTargetDps)} dps`] : []),
-    ...(fit && fit.mods.length ? [`${fit.capacityUsed}/${fit.capacity} cap${fit.fits ? '' : ' OVER'}`, `${fit.formaNeeded}F`] : []),
+    ...(fit?.mods.length ? [`${fit.capacityUsed}/${fit.capacity} cap${fit.fits ? '' : ' OVER'}`, `${fit.formaNeeded}F`] : []),
     ...(arcanes?.length ? [`arcane ${arcanes.map((arcane) => arcane.name).join(' + ')}`] : []),
     ...(resolved.usesStatusTypes ? [`statusTypes ${resolved.statusTypes}`] : []),
   ];
@@ -409,7 +409,7 @@ function abilityBriefLine(result: ReturnType<typeof abilityCast>, mode: 'full' |
 }
 
 function report(snapshot: Snapshot, args: Args, mods: BuildMod[], label: string): void {
-  let build = buildFromArgs(snapshot, args, mods.map((m) => (m.rank ? `${m.name}=R${m.rank}` : m.name)));
+  const build = buildFromArgs(snapshot, args, mods.map((m) => (m.rank ? `${m.name}=R${m.rank}` : m.name)));
   // Re-apply ranks lost by the string round-trip above.
   build.mods = mods;
   const resolved = resolveBuild(snapshot, build);
@@ -560,7 +560,7 @@ function report(snapshot: Snapshot, args: Args, mods: BuildMod[], label: string)
   }
   if (hit.attenuation) {
     console.log(`  attenuation  ${hit.attenuation.id}  caps ${num(hit.attenuation.mdpi)}/hit · ${num(hit.attenuation.mdps)}/s`
-      + `${hit.attenuation.flatDr ? ` · ${(hit.attenuation.flatDr * 100).toFixed(0)}% DR` : ''}`);
+      + (hit.attenuation.flatDr ? ` · ${(hit.attenuation.flatDr * 100).toFixed(0)}% DR` : ''));
   }
   if (hit.factionMultiplier !== 1) console.log(`  faction      x${hit.factionMultiplier.toFixed(2)} vs ${enemy.faction ?? 'unknown'}`);
   if (build.arcanes?.length) {
@@ -767,7 +767,7 @@ async function main(): Promise<void> {
       const byTier = new Map<string, typeof options>();
       for (const option of options) byTier.set(option.tier, [...(byTier.get(option.tier) ?? []), option]);
       for (const [tier, list] of byTier) {
-        console.log(`${tier}`);
+        console.log(tier);
         list.forEach((option, index) => {
           const effects = option.effects
             .map((e) => `${e.target}${e.element ? `:${e.element}` : ''} ${e.flat ? `+${e.value}` : `+${(e.value * 100).toFixed(0)}%`}`)
@@ -887,7 +887,7 @@ async function main(): Promise<void> {
       // --parts limits each position to the parts the player owns: "Balla,Ooltha||Jai" (empty = any).
       const owned = flag(args, 'parts')?.split('|').map((list) => list.split(',').map((name) => name.trim()).filter(Boolean));
       if (!owned && !args.flags.has('optimize') && !wantsJson(args)) {
-        lists.forEach((list) => console.log(list.join(', ')));
+        lists.forEach((list) => { console.log(list.join(', ')); });
         console.log('\nadd --optimize (or --parts "A,B|C|D") to find the best combination');
         break;
       }
@@ -1016,7 +1016,7 @@ async function main(): Promise<void> {
         });
       } catch (error) {
         const message = (error as Error).message;
-        throw new CliError(message, /not found/.test(message) ? 'ability_not_found' : 'error');
+        throw new CliError(message, message.includes('not found') ? 'ability_not_found' : 'error');
       }
       if (wantsJson(args)) {
         emitJson(result);
@@ -1147,7 +1147,7 @@ async function main(): Promise<void> {
               });
             } catch (error) {
               const message = (error as Error).message;
-              throw new CliError(message, /not found/.test(message) ? 'ability_not_found' : 'error');
+              throw new CliError(message, message.includes('not found') ? 'ability_not_found' : 'error');
             }
             if (jsonOut) {
               console.log(JSON.stringify({

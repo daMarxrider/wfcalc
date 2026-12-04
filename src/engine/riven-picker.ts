@@ -49,7 +49,7 @@ export interface RivenPickerRequest {
   /** Only rivens with this negative stat. */
   malus?: string;
   /** GPU finish: score only these rivens exactly (the GPU's best), with its counts over all rivens. */
-  rivens?: Array<{ stats: string[]; malus: string }>;
+  rivens?: { stats: string[]; malus: string }[];
   gpu?: { rivens: number; replacedCounts: Record<string, number>; elapsedMs: number; adapter?: string };
   workers?: number;
   snapshotPath?: string;
@@ -148,7 +148,7 @@ export interface RivenShardJob {
 }
 
 export interface RivenShardResult {
-  picks: Array<Omit<RivenPick, 'lines' | 'equivalent' | 'examples'>>;
+  picks: Omit<RivenPick, 'lines' | 'equivalent' | 'examples'>[];
   evaluated: number;
 }
 
@@ -316,7 +316,7 @@ export interface RivenGpuModel extends GpuModel {
   slots: number;
   /** Per riven, four candidate indices: three positive stat vectors and the negative one. */
   rivenIndex: number[];
-  rivenSpecs: Array<{ stats: string[]; malus: string }>;
+  rivenSpecs: { stats: string[]; malus: string }[];
 }
 
 /**

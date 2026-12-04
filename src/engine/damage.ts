@@ -235,8 +235,8 @@ function ammoHit(snapshot: Snapshot, build: ResolvedBuild, scaled: ScaledEnemy, 
   if (cost < 1) {
     const buffs = ammo.buffs.map((buff, i) => `${buff.name} ${buff.efficiency >= 1 ? 'Infinite Ammo' : `+${(buff.efficiency * 100).toFixed(0)}%`} up ${(uptimes[i] * 100).toFixed(0)}%`);
     hit.warnings.push(`Ammo: ${((1 - cost) * 100).toFixed(1)}% of shots cost no ammo${cost > 0 ? ` (${(1 / cost).toFixed(2)} shots per round)` : ', no reloads'}`
-      + `${ammo.efficiency > 0 ? `; Ammo Efficiency ${(Math.min(AMMO_EFFICIENCY_CAP, ammo.efficiency) * 100).toFixed(1)}%${ammo.efficiency > AMMO_EFFICIENCY_CAP ? ` (capped from ${(ammo.efficiency * 100).toFixed(1)}%)` : ''}` : ''}`
-      + `${buffs.length ? `; ${buffs.join(', ')}` : ''}`);
+      + (ammo.efficiency > 0 ? `; Ammo Efficiency ${(Math.min(AMMO_EFFICIENCY_CAP, ammo.efficiency) * 100).toFixed(1)}%${ammo.efficiency > AMMO_EFFICIENCY_CAP ? ` (capped from ${(ammo.efficiency * 100).toFixed(1)}%)` : ''}` : '')
+      + (buffs.length ? `; ${buffs.join(', ')}` : ''));
   }
   return hit;
 }
@@ -524,7 +524,7 @@ function hitOnce(snapshot: Snapshot, build: ResolvedBuild, scaled: ScaledEnemy, 
   let procShield = 0;
   if (build.procDamage) {
     const dr = armor ? armorDamageReduction(armorAfterStatus) : 0;
-    const procs: Array<[DamageType, number]> = DAMAGE_TYPES
+    const procs: [DamageType, number][] = DAMAGE_TYPES
       .map((type): [DamageType, number] => [type, build.statusChance * ((build.damage.perProjectile[type] ?? 0) / totalRaw)]);
     for (const proc of build.forcedProcs ?? []) procs.push([proc.type, proc.chance * (proc.requiresCrit ? Math.min(1, build.critChance) : 1)]);
     for (const [type, chance] of procs) {
@@ -932,10 +932,10 @@ const COLD_OVERGUARD_CAP = 4;
 const HEAT_RAMP_STEPS = [0.15, 0.15, 0.1, 0.1];
 
 /** Expected status procs per trigger pull, by damage type. */
-export function statusProcs(build: ResolvedBuild): Array<{ type: DamageType; procs: number }> {
+export function statusProcs(build: ResolvedBuild): { type: DamageType; procs: number }[] {
   const totalRaw = build.damage.projectileTotal || 1;
   const perShot = build.statusChance * build.multishot;
-  return (Object.entries(build.damage.perProjectile) as Array<[DamageType, number]>)
+  return (Object.entries(build.damage.perProjectile) as [DamageType, number][])
     .filter(([, amount]) => amount > 0)
     .map(([type, amount]) => ({ type, procs: perShot * (amount / totalRaw) }));
 }

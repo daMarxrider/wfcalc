@@ -77,7 +77,7 @@ type Mapped = Pick<Effect, 'target' | 'element' | 'faction' | 'op' | 'convertsTo
  * The order matters: "Damage to Grineer" must not be read as plain damage, and
  * "Damage on first shot" must not be read as the generic damage rule.
  */
-const TARGET_RULES: Array<[RegExp, Mapped]> = [
+const TARGET_RULES: [RegExp, Mapped][] = [
   // Conditions that live inside the line itself rather than in a header.
   [/^damage on first shot in magazine$/, { target: 'baseDamage', op: 'add' }],
   [/^damage on first shot$/, { target: 'baseDamage', op: 'add' }],
@@ -192,7 +192,7 @@ export function readConditionHeader(line: string): ConditionInfo | null {
   const head = line.slice(0, -1).toLowerCase().trim();
   // "Stacks up to 5x" (most mods) or "(Max stacks 3)" (Power Throw).
   const stacks = /(?:stacks up to|max stacks) (\d+)\s*x?/i.exec(line);
-  const matchers: Array<[RegExp, string]> = [
+  const matchers: [RegExp, string][] = [
     [/^on weak point kill$|^on headshot kill$/, 'onWeakPointKill'],
     [/^on weak point hit$|^on headshot$|^on headshot hit$/, 'onWeakPointHit'],
     [/^on kill$|^on melee kill$|^on ability kill$/, 'onKill'],
@@ -226,7 +226,7 @@ export function readNumber(text: string): NumberMatch | null {
   const explicit = m[1].toLowerCase() === 'x';
   const raw = m[3]?.toLowerCase();
   // `s` and `m` are units ("12s Combo Duration", "6m Enemy Radar"), not multipliers.
-  const unit = explicit ? 'x' : raw === '%' || raw === 'x' ? (raw as '%' | 'x') : null;
+  const unit = explicit ? 'x' : raw === '%' || raw === 'x' ? (raw) : null;
   return { value: Number(m[2].replace(',', '.')), unit, rest: m[4].trim() };
 }
 

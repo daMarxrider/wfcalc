@@ -41,7 +41,7 @@ const MANIFEST_URL = 'http://content.warframe.com/PublicExport/Manifest';
 const check = process.argv.includes('--check');
 
 /** `damagePerShot` is a fixed-order array of 20 damage types; these are the ones the engine models. */
-const EXPORT_DAMAGE_ORDER: Array<DamageType | null> = [
+const EXPORT_DAMAGE_ORDER: (DamageType | null)[] = [
   'impact', 'puncture', 'slash', 'heat', 'cold', 'electricity', 'toxin', 'blast', 'radiation', 'gas',
   'magnetic', 'viral', 'corrosive', 'void', 'tau', null, null, null, null, 'true',
 ];
@@ -113,7 +113,7 @@ async function main(): Promise<void> {
     byName.set(key, [...(byName.get(key) ?? []), weapon]);
   }
 
-  const changes: Array<{ weapon: string; field: string; from: number; to: number }> = [];
+  const changes: { weapon: string; field: string; from: number; to: number }[] = [];
   const profileMismatch: string[] = [];
   const unmatched: string[] = [];
   // WFCD lacks the Voidrig's Arquebex; the export has its stats. Wiki: Archgun mods, Madurai, infinite ammo, no reload.
@@ -182,14 +182,14 @@ async function main(): Promise<void> {
     .map((weapon) => weapon.name);
 
   // ---- stack caps from DE's mod and arcane text
-  const stackChanges: Array<{ item: string; effect: string; from: number | null; to: number }> = [];
+  const stackChanges: { item: string; effect: string; from: number | null; to: number }[] = [];
   const stackUnconfirmed: string[] = [];
-  const exportFile = async (name: string, key: string): Promise<Array<{ name: string; levelStats?: Array<{ stats: string[] }> }>> => {
+  const exportFile = async (name: string, key: string): Promise<{ name: string; levelStats?: { stats: string[] }[] }[]> => {
     const line = index.split(/\r?\n/).find((row) => row.startsWith(`${name}_en.json`));
     if (!line) throw new Error(`${name}_en.json is missing from the Public Export index`);
     const body = new TextDecoder().decode(await download(`${MANIFEST_URL}/${line.trim()}`));
     writeFileSync(join(RAW, `${name}_en.json`), body);
-    return (parseExport(body) as unknown as Record<string, Array<{ name: string; levelStats?: Array<{ stats: string[] }> }>>)[key] ?? [];
+    return (parseExport(body) as unknown as Record<string, { name: string; levelStats?: { stats: string[] }[] }[]>)[key] ?? [];
   };
   const upgrades = await exportFile('ExportUpgrades', 'ExportUpgrades');
   const relicArcane = await exportFile('ExportRelicArcane', 'ExportRelicArcane');
@@ -197,7 +197,7 @@ async function main(): Promise<void> {
     `${effect.target}|${effect.condition ?? ''}|${effect.element ?? ''}`;
   for (const [list, items] of [[upgrades, snapshot.mods], [relicArcane, snapshot.arcanes]] as const) {
     const deByName = new Map(list.filter((item) => item.levelStats?.length).map((item) => [item.name.toLowerCase(), item]));
-    for (const item of Object.values(items) as Array<{ name: string; effects: Array<{ target: string; condition?: string; element?: string; maxStacks?: number; raw: string }> }>) {
+    for (const item of Object.values(items) as { name: string; effects: { target: string; condition?: string; element?: string; maxStacks?: number; raw: string }[] }[]) {
       const de = deByName.get(item.name.toLowerCase());
       if (!de) continue;
       const parsed = parseModEffects(de.levelStats!.map((rank) => rank.stats)).effects;

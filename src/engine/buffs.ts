@@ -218,8 +218,8 @@ export function buffEffects(
  */
 export function abilityStrengthFromMods(
   snapshot: Snapshot,
-  mods: Array<string | { name: string; rank?: number }>,
-  arcanes: Array<string | { name: string; rank?: number }> = [],
+  mods: (string | { name: string; rank?: number })[],
+  arcanes: (string | { name: string; rank?: number })[] = [],
   conditions: Conditions = {},
 ): { strength: number; bonus: number; mods: string[]; warnings: string[] } {
   let bonus = 0;
@@ -266,7 +266,7 @@ export function abilityStrengthFromMods(
 /** Every buff that is currently available, for CLI/UI listings. */
 export function availableBuffs(
   snapshot: Snapshot,
-): Array<{ id: string; ability: string; frame: string; augments: boolean; subsumable: boolean }> {
+): { id: string; ability: string; frame: string; augments: boolean; subsumable: boolean }[] {
   return BUFFS.filter((buff) => buff.fixed || snapshot.abilities[buff.ability]).map((buff) => ({
     id: buff.id,
     ability: buff.ability,

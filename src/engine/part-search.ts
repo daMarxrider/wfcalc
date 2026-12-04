@@ -21,7 +21,7 @@ import { search, type SearchBuild, type SearchRequest } from './search.ts';
 export interface PartSearchRequest extends Omit<SearchRequest, 'weapon' | 'limit'> {
   kind: ModularKind;
   /** Allowed parts per position (the parts the player owns); missing or empty means all. */
-  parts?: Array<string[] | null | undefined>;
+  parts?: (string[] | null | undefined)[];
   /** How many combinations get a full search in the last step. */
   top?: number;
 }
@@ -35,7 +35,7 @@ export interface PartSearchResult {
   combinations: number;
   elapsedMs: number;
   /** Best first, each with the build its own search found. */
-  results: Array<{ weapon: string; parts: string[]; build: SearchBuild }>;
+  results: { weapon: string; parts: string[]; build: SearchBuild }[];
 }
 
 /** Higher is better, as in search(): the score of a search's best build. */
@@ -76,7 +76,7 @@ export function partSearch(snapshot: Snapshot, request: PartSearchRequest): Part
   const scaffolds = request.kind === 'amp' ? lists[1] : null;
   if (scaffolds) lists[1] = [scaffolds[0]];
   const every = combinations(lists);
-  const scored: Array<{ parts: string[]; score: number }> = [];
+  const scored: { parts: string[]; score: number }[] = [];
   for (const first of lists[0]) {
     const group = every.filter((parts) => parts[0] === first);
     const plain = group.map((parts) => score(parts));

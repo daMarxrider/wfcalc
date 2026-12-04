@@ -109,7 +109,7 @@ export interface SearchRequest {
 }
 
 export interface SearchBuild {
-  mods: Array<{ name: string; rank: number; drain: number; polarity: string | null; halvedByPolarity: boolean }>;
+  mods: { name: string; rank: number; drain: number; polarity: string | null; halvedByPolarity: boolean }[];
   capacityUsed: number;
   capacity: number;
   formaNeeded: number;
@@ -132,7 +132,7 @@ export interface SearchBuild {
   multishot: number;
   warnings: string[];
   /** Weapon arcanes this build assumes (empty when none). */
-  arcanes: Array<{ name: string; rank?: number }>;
+  arcanes: { name: string; rank?: number }[];
   /** Mods whose value depends on a condition (`--stacks`, aiming, ...). */
   conditionalMods: string[];
   /** Incarnon evolutions this build assumes, as "EVO2:0" selections. */
@@ -164,7 +164,7 @@ export interface SearchResult {
  * Mods worth searching for a weapon: they fit it, can change damage, are not Conclave, Flawed or
  * Exilus, and the player owns them (`excluded` holds lower-cased names).
  */
-export function searchableMods(snapshot: Snapshot, weapon: WeaponData, excluded: Set<string> = new Set(), exilus = false): ModData[] {
+export function searchableMods(snapshot: Snapshot, weapon: WeaponData, excluded = new Set<string>(), exilus = false): ModData[] {
   // modsForWeapon also accepts the category-wide classes ("Primary": Hunter Munitions), which a
   // match on the weapon's own class ("Rifle") alone left out of every search.
   return modsForWeapon(snapshot, weapon).filter((mod) => {
@@ -196,14 +196,14 @@ function slotPolarity(weapon: WeaponData, index: number): string | null {
  * drain until the capacity fits.
  */
 export function fitMods(
-  mods: Array<{ mod: ModData; rank: number }>,
+  mods: { mod: ModData; rank: number }[],
   weapon: WeaponData,
   capacity: number,
   slots = SEARCH_SLOTS,
 ): { drain: number; formaNeeded: number; entries: SearchBuild['mods'] } {
   const free = [...weapon.polarities];
   const neutralSlots = Math.max(0, slots - weapon.polarities.length);
-  type Pending = { mod: ModData; rank: number; full: number; state: 'matched' | 'neutral' | 'mismatched'; formaed: boolean };
+  interface Pending { mod: ModData; rank: number; full: number; state: 'matched' | 'neutral' | 'mismatched'; formaed: boolean }
   const pending: Pending[] = [];
 
   for (const { mod, rank } of mods) {
@@ -462,7 +462,7 @@ function searchOnce(snapshot: Snapshot, request: SearchRequest): SearchResult {
 
   // Incarnon perks are chosen per tier, greedily, and re-chosen once the mods are known: the
   // best crit perk and the best base-damage perk swap places depending on the rest of the build.
-  const incarnonTiers = (snapshot.incarnons[weapon.name] ?? []).reduce<Array<{ tier: string; options: Array<{ index: number; selection: string }> }>>(
+  const incarnonTiers = (snapshot.incarnons[weapon.name] ?? []).reduce<{ tier: string; options: { index: number; selection: string }[] }[]>(
     (tiers, option, index) => {
       const existing = tiers.find((entry) => entry.tier === option.tier);
       // Only perks the parser could turn into numbers can change a damage score.
@@ -470,7 +470,7 @@ function searchOnce(snapshot: Snapshot, request: SearchRequest): SearchResult {
       const tierIndex = (snapshot.incarnons[weapon.name] ?? [])
         .filter((entry) => entry.tier === option.tier)
         .indexOf(option);
-      void index;
+      index;
       const selection = `${option.tier}:${tierIndex}`;
       if (existing) existing.options.push({ index: tierIndex, selection });
       else tiers.push({ tier: option.tier, options: [{ index: tierIndex, selection }] });
@@ -730,7 +730,7 @@ export function objectiveScore(build: { totalDps: number; timeToKill: number | n
  * The arcane sets `search` tried, best first, each with its search result. The first entry is
  * what `search` returns; the brute force (bruteforce.ts) runs its mod search for the best few.
  */
-export function rankArcaneSets(snapshot: Snapshot, request: SearchRequest, shortlist = 3): Array<{ arcanes: Array<{ name: string; rank?: number }>; score: number; result: SearchResult }> {
+export function rankArcaneSets(snapshot: Snapshot, request: SearchRequest, shortlist = 3): { arcanes: { name: string; rank?: number }[]; score: number; result: SearchResult }[] {
   const weapon = snapshot.weapons[request.weapon];
   if (!weapon) throw new Error(`weapon not found: ${request.weapon}`);
   const plain: SearchRequest = { ...request, chooseArcane: false };
@@ -766,8 +766,8 @@ export function rankArcaneSets(snapshot: Snapshot, request: SearchRequest, short
       && (arcane.name in RESIDUAL_ARCANE_ELEMENT ? theorem
         : arcaneEffectsAt(arcane, arcane.maxRank, { heavyAttack: Boolean(request.base?.heavyAttack) }).some((effect) => relevant.has(String(effect.target)))),
   );
-  const tried: Array<{ arcanes: Array<{ name: string; rank?: number }>; score: number; result: SearchResult }> = [];
-  const run = (picked: Array<(typeof candidates)[number]>): number => {
+  const tried: { arcanes: { name: string; rank?: number }[]; score: number; result: SearchResult }[] = [];
+  const run = (picked: (typeof candidates)[number][]): number => {
     const arcanes = [...given, ...picked.map((arcane) => ({ name: arcane.name, rank: arcane.maxRank }))];
     const result = searchOnce(snapshot, { ...plain, base: { ...(request.base ?? {}), arcanes } });
     tried.push({ arcanes, score: objectiveScore(result.builds[0], request.objective), result });
@@ -779,8 +779,8 @@ export function rankArcaneSets(snapshot: Snapshot, request: SearchRequest, short
   if (!candidates.length) return tried;
 
   // Every arcane alone, ranked per slot group; only those that beat the baseline go on.
-  const idle: Array<(typeof candidates)[number]> = [];
-  const ranked = new Map<string, Array<{ arcane: (typeof candidates)[number]; score: number }>>();
+  const idle: (typeof candidates)[number][] = [];
+  const ranked = new Map<string, { arcane: (typeof candidates)[number]; score: number }[]>();
   for (const arcane of candidates) {
     const score = run([arcane]);
     if (score <= baseline + 1e-9) { idle.push(arcane); continue; }
@@ -791,7 +791,7 @@ export function rankArcaneSets(snapshot: Snapshot, request: SearchRequest, short
   // Combine the best few per group: each group fills all its free places from its shortlist.
   const subsets = <T>(items: T[], size: number): T[][] => (size === 0 ? [[]]
     : items.flatMap((item, index) => subsets(items.slice(index + 1), size - 1).map((rest) => [item, ...rest])));
-  let combos: Array<Array<(typeof candidates)[number]>> = [[]];
+  let combos: (typeof candidates)[number][][] = [[]];
   for (const [group, list] of ranked) {
     const top = list.sort((a, b) => b.score - a.score).slice(0, shortlist).map((entry) => entry.arcane);
     const options = subsets(top, Math.min(free.get(group)!, top.length));

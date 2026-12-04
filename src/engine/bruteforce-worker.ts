@@ -28,6 +28,6 @@ if (persistent) {
     }
   });
 } else {
-  const result = runShard(snapshot, plan, shard, shards, limit, (done) => parentPort!.postMessage({ type: 'progress', done }));
+  const result = runShard(snapshot, plan, shard, shards, limit, (done) => { parentPort!.postMessage({ type: 'progress', done }); });
   parentPort!.postMessage({ type: 'done', result });
 }

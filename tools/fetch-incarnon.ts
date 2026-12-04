@@ -81,7 +81,7 @@ export function readGate(head: string): { condition?: string; critChanceBelow?: 
 }
 
 /** Gates written after the stat: "+40% Critical Chance on undamaged enemies", "+200% if enemy has less than half health". */
-const SUFFIX_GATES: Array<[RegExp, string]> = [
+const SUFFIX_GATES: [RegExp, string][] = [
   [/\s+on undamaged enemies$/i, 'onUndamagedEnemy'],
   [/\s+if (?:the )?(?:enemy|target) has less than half health$/i, 'enemyBelowHalfHealth'],
   [/\s+on (?:the )?last shot in (?:the )?magazine$/i, 'lastShotInMagazine'],
@@ -183,7 +183,7 @@ function cellsOf(row: string): Cell[] {
       if (depth === 0 && text[i] === '|') { split = i; break; }
     }
     let attributes = '';
-    if (split >= 0 && /=/.test(text.slice(0, split))) {
+    if (split >= 0 && text.slice(0, split).includes('=')) {
       attributes = text.slice(0, split);
       text = text.slice(split + 1);
     }
@@ -213,7 +213,7 @@ export function parseEvolutions(wikitext: string, fallbackWeapon: string): Recor
   const section = wikitext.split('===Evolutions===')[1] ?? '';
   const body = section.split('\n|}')[0];
   const rows = body.split(/\n\|-/);
-  const header = rows.find((row) => /\{\{Weapon\|/.test(row) && !/EVO\d/.test(row)) ?? '';
+  const header = rows.find((row) => row.includes('{{Weapon|') && !/EVO\d/.test(row)) ?? '';
   // The value columns name the page's own weapon and its variants; a header that does not name the
   // page's weapon (Hate's mentions Dread and Despair) has no variant columns.
   let variants = [...header.matchAll(/\{\{Weapon\|([^|}]+)/g)].map((match) => match[1].trim());
@@ -245,7 +245,7 @@ export function parseEvolutions(wikitext: string, fallbackWeapon: string): Recor
     const perk = bulletsOf(cells[1].raw);
     if (!perk.length) continue;
     // Value cells, one span per variant, then the notes.
-    const columns: Array<Record<string, string> | null> = [];
+    const columns: (Record<string, string> | null)[] = [];
     let index = 2;
     while (columns.length < variants.length && index < cells.length) {
       const values = valuesOf(cells[index].raw);
@@ -258,7 +258,7 @@ export function parseEvolutions(wikitext: string, fallbackWeapon: string): Recor
     // the magazine bonus alone. Longer notes explain details and scope nothing.
     const scopeNote = notes.find((note) => /^(?:the bonus |this (?:bonus |effect )?|it |increased base magazine capacity )?(?:does not|doesn't) (?:apply to|affect) (?:the )?incarnon form(?:'s magazine)?\.?$/i.test(note));
     const notIncarnon = scopeNote !== undefined;
-    const onlyMagazine = notIncarnon && /magazine/i.test(scopeNote!);
+    const onlyMagazine = notIncarnon && /magazine/i.test(scopeNote);
 
     variants.forEach((variant, column) => {
       const values = columns[column] ?? null;

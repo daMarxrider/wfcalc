@@ -64,7 +64,7 @@ for (const weapon of weapons) {
     fail('resolve', weapon.name, String(error));
     continue;
   }
-  const checks: Array<[string, number, boolean]> = [
+  const checks: [string, number, boolean][] = [
     ['projectileTotal finite', bare.damage.projectileTotal, finite(bare.damage.projectileTotal)],
     ['projectileTotal positive', bare.damage.projectileTotal, bare.damage.projectileTotal > 0],
     ['critChance finite', bare.critChance, finite(bare.critChance)],
@@ -142,7 +142,7 @@ for (const [weaponName, mods] of sampleMods) {
 }
 
 console.log('4. armour and enemy bounds');
-const bounds: Array<[string, number, number, number]> = [
+const bounds: [string, number, number, number][] = [
   ['no armour', 0, 1, 1e-12],
   ['2700 armour', 2700, 0.1, 1e-9],
   ['above cap', 5400, 300 / 5700 / 1, 1e-9],

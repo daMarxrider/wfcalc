@@ -20,11 +20,11 @@ const runRaw = (args: string[], input?: string) =>
   spawnSync(BIN, args, { encoding: 'utf8', maxBuffer: 32 * 1024 * 1024, input, stdio: ['pipe', 'pipe', 'pipe'] });
 
 test('listing commands emit parseable JSON', () => {
-  const weapons = run(['weapons', 'Soma', '--json']) as Array<{ name: string }>;
+  const weapons = run(['weapons', 'Soma', '--json']) as { name: string }[];
   assert.ok(weapons.length > 0);
   assert.ok(weapons.every((w) => typeof w.name === 'string'));
 
-  const mods = run(['mods', 'Soma', '--json']) as { weapon: string; count: number; mods: Array<{ name: string; partial: boolean }> };
+  const mods = run(['mods', 'Soma', '--json']) as { weapon: string; count: number; mods: { name: string; partial: boolean }[] };
   assert.equal(mods.weapon, 'Soma');
   assert.equal(mods.count, mods.mods.length);
   // partial is how an agent knows a number is a lower bound rather than the real value.
@@ -43,7 +43,7 @@ test('listing commands emit parseable JSON', () => {
 });
 
 test('fusion cores and Operator arcanes are not weapon candidates', () => {
-  const mods = run(['mods', 'Soma', '--json']) as { mods: Array<{ name: string; classes: string[] }> };
+  const mods = run(['mods', 'Soma', '--json']) as { mods: { name: string; classes: string[] }[] };
   const junk = mods.mods.filter((m) => /Core$|Transmute Core/.test(m.name) || m.classes.includes('Antique'));
   assert.deepEqual(junk.map((m) => m.name), [], 'candidate list carries non-equippable entries');
 });
@@ -99,7 +99,7 @@ test('--brief search keeps the mod list and the assumptions', () => {
   assert.equal(result.status, 0);
   assert.match(result.stdout, /^Soma Prime vs Bombard 150 · 1 of \d+ builds/);
   assert.match(result.stdout, /^1\. .*s · .* dps · \d+F · \d+\/\d+ cap/m);
-  assert.match(result.stdout, /^   .*Serration/m, 'the answer must carry the mods');
+  assert.match(result.stdout, /^ {3}.*Serration/m, 'the answer must carry the mods');
   assert.match(result.stdout, /^assumptions: /m);
 });
 
@@ -163,7 +163,7 @@ test('calc reports capacity, Forma and the equipped arcane', () => {
     '--enemy', 'Bombard', '--level', '150', '--json',
   ]) as {
     capacityUsed: number; capacity: number; formaNeeded: number; fits: boolean;
-    arcanes: Array<{ name: string }>;
+    arcanes: { name: string }[];
   };
   // Haalvu has two Madurai slots: Serration and Galvanized Chamber are halved for free.
   assert.equal(result.capacityUsed, 15);
@@ -178,7 +178,7 @@ test('--arcane auto picks an arcane only when its condition is active', () => {
     'search', 'Haalvu', '--enemy', 'Bombard', '--level', '150', '--armor-strip', '100',
     '--stacks', 'onKill=12', '--status-types', '2', '--arcane', 'auto',
     '--objective', 'dps', '--top', '1', '--json',
-  ]) as { builds: Array<{ arcanes: Array<{ name: string }> }> };
+  ]) as { builds: { arcanes: { name: string }[] }[] };
   // Merciless (+30% x 12) and Dexterity (+60% x 6) are the same +360% at full on-kill stacks.
   assert.ok(['Primary Merciless', 'Primary Dexterity'].includes(withStacks.builds[0].arcanes[0]?.name ?? ''));
 
@@ -189,7 +189,7 @@ test('--arcane auto picks an arcane only when its condition is active', () => {
   const without = run([
     'search', 'Haalvu', '--enemy', 'Bombard', '--level', '150', '--armor-strip', '100',
     '--arcane', 'auto', '--objective', 'dps', '--top', '1', '--json',
-  ]) as { builds: Array<{ arcanes: Array<{ name: string }> }> };
+  ]) as { builds: { arcanes: { name: string }[] }[] };
   assert.ok(!without.builds[0].arcanes.some((arcane) => arcane.name === 'Fractalized Reset'));
   assert.ok(without.builds[0].arcanes.every((arcane) => ['Primary Merciless', 'Primary Debilitate'].includes(arcane.name)));
 });
@@ -295,7 +295,7 @@ test('an AoE weapon reports the radial share across a group', () => {
   // Direct 187 Impact + radial 839 Blast: 4 extra targets x 81.7% radial share.
   assert.ok(result.multiTargetFactor > 4.2 && result.multiTargetFactor < 4.3);
   assert.ok((result.multiTargetDps ?? 0) > result.totalDps);
-  assert.ok(result.warnings.some((line) => /AoE group/.test(line)));
+  assert.ok(result.warnings.some((line) => line.includes('AoE group')));
 });
 
 test('Torid chains with --targets and other weapons warn instead', () => {
@@ -304,13 +304,13 @@ test('Torid chains with --targets and other weapons warn instead', () => {
   };
   assert.ok(torid.multiTargetFactor > 3.28 && torid.multiTargetFactor < 3.29);
   assert.ok((torid.multiTargetDps ?? 0) > torid.totalDps);
-  assert.ok(torid.warnings.some((line) => /Chain/.test(line)));
+  assert.ok(torid.warnings.some((line) => line.includes('Chain')));
 
   const soma = run(['calc', 'Soma Prime', '--targets', '2', '--enemy', 'Bombard', '--level', '150', '--json']) as {
     multiTargetDps: number | null; warnings: string[];
   };
   assert.equal(soma.multiTargetDps, null);
-  assert.ok(soma.warnings.some((line) => /multi-target is not modelled for this weapon/.test(line)));
+  assert.ok(soma.warnings.some((line) => line.includes('multi-target is not modelled for this weapon')));
 });
 
 test('Thermal Sunder accepts --ability-mode heat', () => {

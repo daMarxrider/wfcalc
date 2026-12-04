@@ -108,7 +108,7 @@ async function changedWikiPages(): Promise<{
   const lastModified: Record<string, string> = { ...(state.lastModified ?? {}) };
   const categoryHashes: Record<string, string> = { ...(state.categoryHashes ?? {}) };
   const changed: string[] = [];
-  const targets: Array<{ label: string; url: string; category?: string }> = [
+  const targets: { label: string; url: string; category?: string }[] = [
     ...WIKI_PAGES.map((page) => ({
       label: page,
       url: `https://wiki.warframe.com/w/${encodeURIComponent(page).replace(/%2F/g, '/')}?action=raw`,
@@ -127,7 +127,7 @@ async function changedWikiPages(): Promise<{
             changed.push(label);
             return;
           }
-          const body = (await response.json()) as { query?: { categorymembers?: Array<{ title: string }> } };
+          const body = (await response.json()) as { query?: { categorymembers?: { title: string }[] } };
           const titles = (body.query?.categorymembers ?? []).map((member) => member.title).sort();
           const hash = createHash('sha256').update(titles.join('\n')).digest('hex');
           if (!force && state.categoryHashes?.[label] === hash) return;
@@ -172,7 +172,7 @@ function calibrateSample(count: number): { matched: number; total: number; faili
     output = String((error as any).stdout ?? '');
   }
   const match = /matched: (\d+)\/(\d+)/.exec(output);
-  const failing = [...new Set([...output.matchAll(/^  (\d+) ([^:]+): /gm)].map((entry) => `${entry[1]} ${entry[2]}`))];
+  const failing = [...new Set([...output.matchAll(/^ {2}(\d+) ([^:]+): /gm)].map((entry) => `${entry[1]} ${entry[2]}`))];
   return { matched: match ? Number(match[1]) : 0, total: match ? Number(match[2]) : 0, failing };
 }
 

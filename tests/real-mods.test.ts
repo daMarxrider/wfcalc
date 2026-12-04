@@ -39,7 +39,7 @@ const cardOf = (name: string): string[] => modNamed(name).effects.map(line);
 // ------------------------------------------------------------------ 1. card values
 
 /** Max-rank card values from the wiki, one line per stat. */
-const CARDS: Array<[string, string[]]> = [
+const CARDS: [string, string[]][] = [
   // Plain damage, crit, multishot and status mods.
   ['Serration', ['baseDamage +1.65']],
   ['Amalgam Serration', ['baseDamage +1.55']],
@@ -139,7 +139,7 @@ for (const [name, expected] of CARDS) {
 }
 
 /** Max-rank arcane values from the wiki, one line per stat ("flat" for crit added to the final chance). */
-const ARCANE_CARDS: Array<[string, string[]]> = [
+const ARCANE_CARDS: [string, string[]][] = [
   ['Primary Merciless', ['baseDamage +0.3 onKill x12', 'reloadSpeed +0.3']],
   ['Secondary Merciless', ['baseDamage +0.3 onKill x12', 'reloadSpeed +0.3']],
   ['Primary Deadhead', ['baseDamage +1.2 onWeakPointKill x3', 'headshotMultiplier +0.3', 'recoil -0.5']],
@@ -352,7 +352,7 @@ function weaponFor(snapshot: Snapshot, modClass: string): WeaponData | undefined
 }
 
 /** Weapon mods (not Warframe, companion or vehicle mods) that carry at least one conditional effect. */
-function conditionalWeaponMods(snapshot: Snapshot): Array<{ mod: ModData; weapon: WeaponData }> {
+function conditionalWeaponMods(snapshot: Snapshot): { mod: ModData; weapon: WeaponData }[] {
   return Object.values(snapshot.mods)
     .filter((mod) => mod.effects.some((effect) => effect.condition) && !mod.classes.includes('Warframe'))
     .map((mod) => ({ mod, weapon: mod.classes.map((modClass) => weaponFor(snapshot, modClass)).find(Boolean)! }))

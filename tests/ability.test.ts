@@ -28,7 +28,7 @@ test('Ability Strength scales the damage linearly', () => {
 });
 
 test('armour reduction uses the scaled armour, not the pool base value', () => {
-  const scaled = scaleEnemy(snapshot, snapshot.enemies['Bombard'], 150);
+  const scaled = scaleEnemy(snapshot, snapshot.enemies.Bombard, 150);
   // The Bombard's Alloy Armor pool says 500 at level 1; at 150 it is 2700.
   assert.equal(scaled.pools.find((pool) => pool.category === 'armor')?.amount, 500);
   assert.ok(scaled.armor > 2000);
@@ -36,19 +36,19 @@ test('armour reduction uses the scaled armour, not the pool base value', () => {
   const cast = abilityCast(snapshot, 'Rhino Stomp', { enemy: 'Bombard', level: 150 });
   assert.ok(cast.target);
   // Armour sets DR on its own; the damage-type modifier multiplies damage on top (Damage 3.0).
-  assert.ok(Math.abs(cast.target!.armorReduction - armorDamageReduction(scaled.armor)) < 1e-9);
-  assert.ok(cast.target!.armorReduction > 0.85, 'a level 150 Bombard should shrug off most of it');
+  assert.ok(Math.abs(cast.target.armorReduction - armorDamageReduction(scaled.armor)) < 1e-9);
+  assert.ok(cast.target.armorReduction > 0.85, 'a level 150 Bombard should shrug off most of it');
 
   // Casts to kill must agree with the target's scaled health.
-  const expected = Math.ceil(scaled.health / cast.target!.perCast);
-  assert.equal(cast.target!.castsToKill, expected);
+  const expected = Math.ceil(scaled.health / cast.target.perCast);
+  assert.equal(cast.target.castsToKill, expected);
 });
 
 test('an unarmoured target takes the full modified damage', () => {
   const cast = abilityCast(snapshot, 'Rhino Stomp', { enemy: 'Crewman', level: 1 });
   assert.ok(cast.target);
-  assert.equal(cast.target!.armorReduction, 0);
-  assert.ok(Math.abs(cast.target!.perCast - cast.scaledDamage * cast.target!.healthMultiplier) < 1e-6);
+  assert.equal(cast.target.armorReduction, 0);
+  assert.ok(Math.abs(cast.target.perCast - cast.scaledDamage * cast.target.healthMultiplier) < 1e-6);
 });
 
 test('the ability list is data, not guesses', () => {
@@ -92,7 +92,7 @@ test('effective armour applies the flat drain first, then the percentage', () =>
 test('percentage strips are additive, as the wiki states', () => {
   // "Terrify (60%) plus one Corrosive Projection (18%) leaves 22% of the armour": additive.
   // Multiplicative stacking would leave 32.8%, which is the bug this pins.
-  const scaled = scaleEnemy(snapshot, snapshot.enemies['Bombard'], 150);
+  const scaled = scaleEnemy(snapshot, snapshot.enemies.Bombard, 150);
   const both = effectiveArmor(scaled.armor, { armorStrip: 0.6 + 0.18 });
   assert.ok(Math.abs(both - scaled.armor * 0.22) < 1e-9);
   assert.notEqual(both, effectiveArmor(scaled.armor, { armorStrip: 1 - (1 - 0.6) * (1 - 0.18) }));
@@ -110,7 +110,7 @@ test('Shattering Impact removes base armour, so its effect grows with level', ()
 
 test('a strip is worth more to the weapon than the ability itself', () => {
   const weapon = ['Serration', 'Split Channel'].slice(0, 1).map((name) => ({ name }));
-  const scaled = scaleEnemy(snapshot, snapshot.enemies['Bombard'], 150);
+  const scaled = scaleEnemy(snapshot, snapshot.enemies.Bombard, 150);
   const damage = (armorStrip?: number) => {
     const resolved = resolveBuild(snapshot, { weapon: 'Soma Prime', mods: weapon, debuffs: armorStrip ? { armorStrip } : {} });
     return hitEnemy(snapshot, resolved, scaled, {});
@@ -135,8 +135,8 @@ test('an ability that ticks is not priced as a single hit', () => {
   const inferno = abilityCast(snapshot, 'Inferno', { strength: 100 });
   assert.equal(inferno.perSecond, false);
   assert.ok(inferno.ticks, 'Inferno should carry its ring of fire');
-  assert.equal(inferno.ticks!.seconds, 15);
-  const expected = inferno.scaledDamage + inferno.ticks!.perSecond * 15;
+  assert.equal(inferno.ticks.seconds, 15);
+  const expected = inferno.scaledDamage + inferno.ticks.perSecond * 15;
   assert.ok(Math.abs(inferno.totalDamage - expected) < 1e-6);
 
   // A plain nuke is unaffected: one hit, no ticks.
@@ -150,9 +150,9 @@ test('ticks make a damage ability kill in fewer casts', () => {
   const single = abilityCast(snapshot, 'Rhino Stomp', { enemy: 'Bombard', level: 150, strength: 200 });
   const ticking = abilityCast(snapshot, 'Inferno', { enemy: 'Bombard', level: 150, strength: 200 });
   assert.ok(ticking.target);
-  assert.ok(ticking.target!.perCast > single.target!.perCast,
-    `Inferno (${ticking.target!.perCast}) should out-damage a single-hit nuke (${single.target!.perCast})`);
-  assert.ok(ticking.target!.castsToKill! < single.target!.castsToKill!);
+  assert.ok(ticking.target.perCast > single.target!.perCast,
+    `Inferno (${ticking.target.perCast}) should out-damage a single-hit nuke (${single.target!.perCast})`);
+  assert.ok(ticking.target.castsToKill! < single.target!.castsToKill!);
 });
 
 test('the strip resolver turns squad, weapon and ability inputs into one additive debuff', () => {
@@ -259,7 +259,7 @@ test('Spores ramps Corrosive and reports the armour strip it gives the weapon', 
   const cast = abilityCast(snapshot, 'Spores', { enemy: 'Bombard', level: 150 });
   assert.equal(cast.target?.corrosiveStacks, 10);
   assert.ok(Math.abs((cast.target?.corrosiveArmorMultiplier ?? 0) - 0.2) < 1e-9);
-  assert.ok(cast.notes.some((line) => /price the weapon with --corrosive 10/.test(line)));
+  assert.ok(cast.notes.some((line) => line.includes('price the weapon with --corrosive 10')));
 });
 
 test('Discharge falls off to 50% at its maximum range', () => {

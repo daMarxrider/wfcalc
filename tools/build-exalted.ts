@@ -16,7 +16,7 @@ import { DAMAGE_TYPES, type DamageType, type Snapshot, type WeaponData, type Wea
 
 const ROOT = new URL('..', import.meta.url).pathname;
 const SNAPSHOT = join(ROOT, 'data/snapshot.json');
-const FILES: Array<[file: string, category: string]> = [
+const FILES: [file: string, category: string][] = [
   ['module-weapons-primary.lua', 'primary'],
   ['module-weapons-secondary.lua', 'secondary'],
   ['module-weapons-melee.lua', 'melee'],
@@ -56,7 +56,7 @@ function typeOf(category: string, entry: Loose): { type: string; modClasses: str
   return { type: 'Rifle', modClasses: ['Rifle'] };
 }
 
-export function exaltedFromModules(modules: Array<[module: Loose, category: string]>): Record<string, WeaponData> {
+export function exaltedFromModules(modules: [module: Loose, category: string][]): Record<string, WeaponData> {
   const out: Record<string, WeaponData> = {};
   for (const [module, category] of modules) {
     for (const entry of list(module.Weapons ?? module)) {

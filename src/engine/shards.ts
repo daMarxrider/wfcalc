@@ -80,7 +80,7 @@ export function shardEffects(shards: ShardSpec[] | undefined, weaponCategory: st
   // Violet Electricity counts every Crimson, Azure and Violet shard, itself included.
   const counted = used.filter((shard) => shard.color === 'crimson' || shard.color === 'azure' || shard.color === 'violet').length;
   const effect = (target: string, value: number, raw: string, extra: Partial<Effect> = {}): Effect =>
-    ({ target, op: 'add', value, raw, ...extra }) as Effect;
+    ({ target, op: 'add', value, raw, ...extra });
 
   for (const shard of used) {
     const k = shard.tauforged ? 1.5 : 1;

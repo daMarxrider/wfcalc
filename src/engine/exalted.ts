@@ -57,7 +57,7 @@ export const EXALTED_AUGMENTS: Record<string, { family: string; ranks: number[];
 };
 
 /** What the UI shows for an exalted weapon: its ability, frame and the augments that change it. */
-export function exaltedInfo(weapon: WeaponData): { frame: string; ability: string; arcanes: boolean; augments: Array<{ name: string; text: string }> } | null {
+export function exaltedInfo(weapon: WeaponData): { frame: string; ability: string; arcanes: boolean; augments: { name: string; text: string }[] } | null {
   const rule = weapon.exalted && EXALTED[weapon.exalted.family];
   if (!rule) return null;
   const augments = Object.entries(EXALTED_AUGMENTS)
@@ -113,7 +113,7 @@ export interface ExaltedSetup {
   /** Factor on the weapon's base damage (linear rule; 1 otherwise). */
   scale: number;
   /** Effects that join the mod pools, one source each. */
-  sources: Array<{ name: string; effects: Effect[]; ramps?: boolean }>;
+  sources: { name: string; effects: Effect[]; ramps?: boolean }[];
   /** Element the physical damage of this attack becomes (Chromatic Blade). */
   element: DamageType | null;
   /** Archon Continuity on the frame: every Toxin proc also procs Corrosive. */

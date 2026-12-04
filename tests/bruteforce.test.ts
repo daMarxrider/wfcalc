@@ -107,7 +107,7 @@ test('brute force finds the same optimum as every subset in every slot order', a
 
   const top = result.builds[0];
   assert.ok(top.timeToKill !== null);
-  const found = 1 / top.timeToKill!;
+  const found = 1 / top.timeToKill;
   assert.ok(Math.abs(found - best) <= 1e-9 * best, `brute force ${found} vs naive ${best}`);
   for (const name of fixed) assert.ok(top.mods.some((mod) => mod.name === name && mod.fixed), `${name} is fixed`);
   // Ranked best first.
@@ -148,7 +148,7 @@ test('all combinations ignores the budget: every candidate, exhaustive', () => {
 
 test('progress counts pruned branches, so it ends exactly at the planned total', async () => {
   const snapshot = testSnapshot(pool);
-  const seen: Array<[number, number]> = [];
+  const seen: [number, number][] = [];
   // 30 capacity, no Forma: many branches are pruned, which used to leave the count short.
   await bruteForce(snapshot, { weapon: 'Test Rifle', enemy: 'Heavy', capacity: 30, maxForma: 0, workers: 1, onProgress: (done, total) => seen.push([done, total]) });
   const [done, total] = seen.at(-1)!;
@@ -221,7 +221,7 @@ test('real weapon: Steel Path makes the same target take longer to kill', async 
 });
 
 test('an arch-gun takes a Primary and a Secondary arcane at once (wiki: Archgun Arcane Adapter)', () => {
-  const scaled = scaleEnemy(snapshot, snapshot.enemies['Bombard'], 100);
+  const scaled = scaleEnemy(snapshot, snapshot.enemies.Bombard, 100);
   const one = resolveBuild(snapshot, { weapon: 'Fluctus', mods: [], arcanes: ['Primary Merciless'], conditions: { onKill: 12 } });
   const two = resolveBuild(snapshot, {
     weapon: 'Fluctus', mods: [], arcanes: ['Primary Merciless', 'Secondary Merciless'], conditions: { onKill: 12 },
@@ -253,7 +253,7 @@ test('the simulated re-rank reports the fight: stacks at the kill and damage by 
   });
   const top = result.builds[0];
   assert.ok(top.statusAtKill && top.damageBySource);
-  assert.ok((top.damageBySource!.direct ?? 0) > 0);
+  assert.ok((top.damageBySource.direct ?? 0) > 0);
   assert.ok(result.notes.some((note) => note.includes('simulated')));
 });
 
@@ -284,7 +284,7 @@ test('sniper zoom buffs and the Shot Combo Counter follow the wiki table and for
 
 test('a beam ramps up from 20%: the simulated kill is slower than the steady state for a non-status beam', () => {
   const resolved = resolveBuild(snapshot, { weapon: 'Amprex', mods: ['Serration'] });
-  const scaled = scaleEnemy(snapshot, snapshot.enemies['Bombard'], 30);
+  const scaled = scaleEnemy(snapshot, snapshot.enemies.Bombard, 30);
   const steady = hitEnemy(snapshot, resolved, scaled);
   const simulated = hitEnemy(snapshot, resolved, scaled, { simulate: true });
   assert.ok((simulated.timeToKill ?? 0) > (steady.timeToKill ?? Infinity));
@@ -304,8 +304,8 @@ test('a riven with its card values: exact stats, a slot and its drain in the bru
   for (const build of result.builds) {
     // Seven searched mods plus the riven, which takes a madurai slot at half drain (Soma has two).
     const rivenRow = build.mods.find((mod) => mod.name === 'Riven');
-    assert.ok(rivenRow && rivenRow.fixed);
-    assert.equal(rivenRow!.drain, 9);
+    assert.ok(rivenRow?.fixed);
+    assert.equal(rivenRow.drain, 9);
     assert.equal(build.mods.length, 8);
     assert.ok(build.capacityUsed <= build.capacity);
     assert.ok(build.riven.some((line) => line.includes('142.3')));
@@ -350,7 +350,7 @@ test('brute force uses the Incarnon evolutions picked on the Build tab', async (
   assert.ok(evolved.assumptions.some((line) => line.includes('EVO4:Fatal Affliction')));
   // The Incarnon form profile plus the perk change what the best build does.
   assert.notEqual(evolved.builds[0].timeToKill, plain.builds[0].timeToKill);
-  assert.ok(evolved.builds[0].warnings.every((warning) => !/unknown Incarnon option/.test(warning)));
+  assert.ok(evolved.builds[0].warnings.every((warning) => !warning.includes('unknown Incarnon option')));
 });
 
 test('every Incarnon evolution has its wiki icon and a real name', () => {
@@ -489,7 +489,7 @@ test('blast radius mods are searched: they feed Primary Compression', () => {
 test('real weapon: arcanes brute forced with the mods fill both arch-gun slots and keep a given one', async () => {
   // One kill at a time: this tests the arcane slots, not the run of kills (which costs ten simulated fights a build).
   const request = { weapon: 'Fluctus', enemy: 'Bombard', level: 150, maxEvaluations: 5_000, limit: 1, workers: 2, chooseArcane: true, kills: 1 };
-  const slots = (arcanes: Array<{ name: string }>) => arcanes.map((arcane) => snapshot.arcanes[arcane.name]?.slot).sort();
+  const slots = (arcanes: { name: string }[]) => arcanes.map((arcane) => snapshot.arcanes[arcane.name]?.slot).sort();
   const result = await bruteForce(snapshot, request);
   assert.deepEqual(slots(result.builds[0].arcanes), ['primary', 'secondary'], JSON.stringify(result.builds[0].arcanes));
   assert.match(result.notes[0], /^Arcanes chosen with the mods/);

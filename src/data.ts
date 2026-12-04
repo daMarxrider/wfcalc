@@ -92,7 +92,7 @@ export function augmentFits(weapon: WeaponData, modClass: string): boolean {
   if (key === 'assault rifle') return weapon.category === 'primary' && weapon.type === 'Rifle';
   // Glaive mods (Power Throw, Whirlwind, Rebound) fit every weapon the data gives a throw.
   if (key === 'thrown melee' || key === 'thrown') return weapon.modes.some((mode) => mode.trigger === 'Thrown');
-  return name === key || name.match(VARIANT)?.[1] === key;
+  return name === key || (VARIANT.exec(name))?.[1] === key;
 }
 
 /** Mods that fit a weapon, cheapest filter to build pickers from. */
@@ -114,7 +114,7 @@ export function modsForWeapon(snap: Snapshot, weapon: WeaponData): ModData[] {
 
   return Object.values(snap.mods).filter((mod) =>
     // Flawed mods are obsolete beginner variants and only clutter the picker.
-    !/^Flawed /.test(mod.name) &&
+    !mod.name.startsWith("Flawed ") &&
     mod.classes.some((c) => {
       const key = c.toLowerCase();
       return classes.has(key) || wildcards.has(key) || extra.includes(key) || augmentFits(weapon, c);

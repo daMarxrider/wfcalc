@@ -6,7 +6,7 @@ import { resolveBuild, type Build } from '../src/engine/build.ts';
 import { COMBO, NEXT_SHOT, necrophagicVigor, spoolSeconds } from '../src/engine/traits.ts';
 
 const snapshot = loadSnapshot();
-const close = (actual: number, expected: number, tolerance = 1e-6) => assert.ok(Math.abs(actual - expected) <= tolerance, `${actual} != ${expected}`);
+const close = (actual: number, expected: number, tolerance = 1e-6) => { assert.ok(Math.abs(actual - expected) <= tolerance, `${actual} != ${expected}`); };
 const resolve = (weapon: string, extra: Partial<Build> = {}) => resolveBuild(snapshot, { weapon, mods: [], ...extra });
 
 test('every weapon named in the trait tables exists (a typo would silently drop its trait)', () => {
@@ -66,11 +66,11 @@ test('shell-by-shell reload (wiki): Strun 0.75s + 0.5s per shell, so magazine mo
   for (const name of ['Corinth', 'Felarx', 'Zarr', 'Kuva Zarr', 'Strun', 'Mk1-Strun', 'Strun Prime', 'Strun Wraith']) {
     const build = resolve(name);
     assert.ok(build.shellReload, `${name} reloads by shell`);
-    close(build.reloadTime, snapshot.weapons[name].stats.reloadTime!);
+    close(build.reloadTime, snapshot.weapons[name].stats.reloadTime);
   }
   close(resolve('Strun', { mods: [{ name: 'Ammo Stock' }] }).reloadTime, 0.75 + 0.5 * 10);
   close(resolve('Strun', { mods: [{ name: 'Tactical Pump' }] }).reloadTime, 3.75 / 1.6);
-  close(resolve('Hek', { mods: [{ name: 'Ammo Stock' }] }).reloadTime, snapshot.weapons.Hek.stats.reloadTime!);
+  close(resolve('Hek', { mods: [{ name: 'Ammo Stock' }] }).reloadTime, snapshot.weapons.Hek.stats.reloadTime);
   assert.equal(resolve('Strun', { incarnon: ['form'] }).shellReload, null);
 });
 
@@ -94,7 +94,7 @@ test('Necrophagic Vigor: +20% crit chance and damage per 20 Health drained (half
   const { resolveBuild } = await import('../src/engine/build.ts');
   const { loadSnapshot } = await import('../src/data.ts');
   const snap = loadSnapshot();
-  const build = (frame: string, mods: Array<{ name: string; rank: number }>) => resolveBuild(snap, { weapon: 'Coda Hema', frame, mods });
+  const build = (frame: string, mods: { name: string; rank: number }[]) => resolveBuild(snap, { weapon: 'Coda Hema', frame, mods });
   const vigor = [{ name: 'Necrophagic Vigor', rank: 5 }];
   // Ash 455 health: floor(227.5 / 20) = 11 chunks x 20% = +220%.
   assert.ok(Math.abs(build('Ash', vigor).critChance / build('Ash', []).critChance - 3.2) < 1e-9);

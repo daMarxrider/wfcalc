@@ -8,7 +8,7 @@ import { hitEnemy } from '../src/engine/damage.ts';
 import { scaleEnemy } from '../src/engine/enemy.ts';
 
 const snapshot = loadSnapshot();
-const close = (actual: number, expected: number, tolerance = 1e-9) => assert.ok(Math.abs(actual - expected) <= tolerance, `${actual} != ${expected}`);
+const close = (actual: number, expected: number, tolerance = 1e-9) => { assert.ok(Math.abs(actual - expected) <= tolerance, `${actual} != ${expected}`); };
 const resolve = (weapon: string, extra: Partial<Build> = {}) => resolveBuild(snapshot, { weapon, mods: [], ...extra });
 
 test('ammo per shot: sources add up to the 75% cap, Energized Munitions multiplies on top (wiki)', () => {
@@ -88,10 +88,10 @@ test('Athodai Overdrive: fire rate and Infinite Ammo by uptime, 8 s per wait at 
   const athodai = resolve('Athodai', { stackMode: 'max', hit: 'head' });
   assert.equal(athodai.timedBuff?.seconds, 8);
   assert.equal(athodai.ammo.cost, 0);
-  const off = athodai.timedBuff!.off!;
+  const off = athodai.timedBuff.off!;
   close(athodai.fireRate, 2 * off.fireRate);
   assert.equal(off.ammo.cost, 1);
-  const scaled = scaleEnemy(snapshot, snapshot.enemies['Bombard'], 100);
+  const scaled = scaleEnemy(snapshot, snapshot.enemies.Bombard, 100);
   const on = hitEnemy(snapshot, { ...athodai, timedBuff: undefined }, scaled);
   const plain = hitEnemy(snapshot, off, scaled);
   const blended = hitEnemy(snapshot, athodai, scaled);

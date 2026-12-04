@@ -6,8 +6,7 @@ import assert from 'node:assert/strict';
 import { parseModEffects } from '../src/mods/parse.ts';
 import type { AbilityData, ArcaneData, EnemyData, ModData, Snapshot, WeaponData, WeaponStats } from '../src/types.ts';
 
-export const close = (actual: number, expected: number, tolerance = 1e-6) =>
-  assert.ok(Math.abs(actual - expected) <= tolerance * Math.max(1, Math.abs(expected)), `${actual} != ${expected}`);
+export const close = (actual: number, expected: number, tolerance = 1e-6) => { assert.ok(Math.abs(actual - expected) <= tolerance * Math.max(1, Math.abs(expected)), `${actual} != ${expected}`); };
 
 export function stats(overrides: Partial<WeaponStats> = {}): WeaponStats {
   const base: WeaponStats = {

@@ -57,7 +57,7 @@ export interface BruteForceRequest {
   /** How many Forma the player is willing to spend; null means as many as needed. */
   maxForma?: number | null;
   /** Mods that are always equipped, optionally under-ranked. An Exilus mod goes in the Exilus slot. */
-  fixed?: Array<string | BuildMod>;
+  fixed?: (string | BuildMod)[];
   /** Mods the player does not own. */
   exclude?: string[];
   /** Damage types every build must carry (blast for Blast procs, viral...): builds without them are dropped. */
@@ -146,7 +146,7 @@ export interface ShardResult {
 }
 
 export interface BruteForceBuild {
-  mods: Array<{ name: string; rank: number; drain: number; polarity: string | null; halvedByPolarity: boolean; fixed: boolean }>;
+  mods: { name: string; rank: number; drain: number; polarity: string | null; halvedByPolarity: boolean; fixed: boolean }[];
   exilus: { name: string; rank: number } | null;
   capacityUsed: number;
   capacity: number;
@@ -167,11 +167,11 @@ export interface BruteForceBuild {
   statusChance: number;
   multishot: number;
   /** Damage composition per projectile, largest first. */
-  elements: Array<{ type: DamageType; share: number }>;
+  elements: { type: DamageType; share: number }[];
   /** The riven's stat lines, when the build has one. */
   riven: string[];
   /** Weapon arcanes the build was searched with. */
-  arcanes: Array<{ name: string; rank?: number }>;
+  arcanes: { name: string; rank?: number }[];
   /** From the fight simulation: status stacks on the target when it died, and damage by source. */
   statusAtKill: SimulationResult['atEnd'] | null;
   damageBySource: Record<string, number> | null;
@@ -627,7 +627,7 @@ export function runShard(
     if (chosen.length === plan.freeSlots) { visit(chosen); return; }
     let extended = false;
     for (let i = start; i < mods.length; i++) {
-      const pruned = (): void => advance(binomial(mods.length - i - 1, size - chosen.length - 1));
+      const pruned = (): void => { advance(binomial(mods.length - i - 1, size - chosen.length - 1)); };
       if (chosen.some((j) => clashes[i].has(j) || clashes[j].has(i))) { pruned(); continue; }
       const next = [...chosen, i];
       if (!fits(next)) { pruned(); continue; }
@@ -762,7 +762,7 @@ function describe(snapshot: Snapshot, plan: BruteForcePlan, scaled: ScaledEnemy,
     critMultiplier: resolved.critMultiplier,
     statusChance: resolved.statusChance,
     multishot: resolved.multishot,
-    elements: (Object.entries(resolved.damage.perProjectile) as Array<[DamageType, number]>)
+    elements: (Object.entries(resolved.damage.perProjectile) as [DamageType, number][])
       .filter(([, amount]) => amount > 0)
       .map(([type, amount]) => ({ type, share: amount / total }))
       .sort((a, b) => b.share - a.share),
@@ -821,7 +821,7 @@ export const ARCANE_SETS = 3;
  * arcanes kept and every free slot filled. Ranked on the quick search's mods, so the mods each set
  * really wants are found by the brute force that follows.
  */
-export function arcaneSetsFor(snapshot: Snapshot, request: BruteForceRequest, keep = ARCANE_SETS): Array<Array<{ name: string; rank?: number }>> {
+export function arcaneSetsFor(snapshot: Snapshot, request: BruteForceRequest, keep = ARCANE_SETS): { name: string; rank?: number }[][] {
   return rankArcaneSets(snapshot, {
     weapon: request.weapon, objective: request.objective, enemy: request.enemy, level: request.level,
     steelPath: request.steelPath, eximus: request.eximus, overguard: request.overguard, attenuation: request.attenuation,
@@ -854,7 +854,7 @@ export async function bruteForce(snapshot: Snapshot, request: BruteForceRequest)
     results.push(await bruteForceOnce(snapshot, {
       ...request,
       base: { ...(request.base ?? {}), arcanes },
-      onProgress: request.onProgress && ((done, total) => request.onProgress!(index * total + done, sets.length * total)),
+      onProgress: request.onProgress && ((done, total) => { request.onProgress!(index * total + done, sets.length * total); }),
     }));
   }
   return bestArcaneSet(results, performance.now() - started);
@@ -870,7 +870,7 @@ async function bruteForceOnce(snapshot: Snapshot, request: BruteForceRequest): P
   const loadable = request.snapshotPath !== undefined || snapshot === loadSnapshot();
   const workers = !loadable || plan.plannedCombinations < 2000 ? 1 : Math.max(1, Math.min(wanted, 64));
   const progress = request.onProgress
-    ? (done: number) => request.onProgress!(Math.min(done, plan.plannedCombinations), plan.plannedCombinations)
+    ? (done: number) => { request.onProgress!(Math.min(done, plan.plannedCombinations), plan.plannedCombinations); }
     : undefined;
 
   // Ranking uses the fast build-up estimate; the best few are then simulated shot by shot,

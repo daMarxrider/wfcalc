@@ -104,7 +104,7 @@ const server = createServer(async (req, res) => {
   const url = new URL(req.url ?? '/', `http://${req.headers.host ?? 'localhost'}`);
   try {
     if (url.pathname.startsWith('/api/')) {
-      if (foreignOrigin(req)) return json(res, 403, { error: 'cross-origin request refused', code: 'bad_origin' });
+      if (foreignOrigin(req)) { json(res, 403, { error: 'cross-origin request refused', code: 'bad_origin' }); return; }
       // A dropped connection (the Find tab's stop button) stops the search behind it.
       const stopped = new AbortController();
       res.on('close', () => { if (!res.writableFinished) stopped.abort(new Error('stopped by the client')); });
@@ -115,7 +115,7 @@ const server = createServer(async (req, res) => {
       });
       if (answer) {
         if (!answer.status) return;
-        if (!answer.stream) return json(res, answer.status, answer.body);
+        if (!answer.stream) { json(res, answer.status, answer.body); return; }
         ndjson();
         res.write(`${JSON.stringify(answer.body)}\n`);
         return res.end();
@@ -130,7 +130,7 @@ const server = createServer(async (req, res) => {
       let file = '';
       try { file = decodeURIComponent(url.pathname.slice(6)); } catch { /* malformed escape: rejected below */ }
       if (!/^[A-Za-z0-9._'()-]+\.(png|jpe?g|webp)$/i.test(file) || file.startsWith('.')) {
-        return json(res, 400, { error: 'bad card name' });
+        json(res, 400, { error: 'bad card name' }); return;
       }
       await mkdir(CARD_ROOT, { recursive: true });
       const cached = join(CARD_ROOT, file);
@@ -159,7 +159,7 @@ const server = createServer(async (req, res) => {
     if (url.pathname.startsWith('/img/')) {
       const file = url.pathname.slice(5);
       if (!/^[A-Za-z0-9._-]+\.(png|jpe?g|webp)$/i.test(file)) {
-        return json(res, 400, { error: 'bad image name' });
+        json(res, 400, { error: 'bad image name' }); return;
       }
       await mkdir(IMG_ROOT, { recursive: true });
       const cached = join(IMG_ROOT, file);
@@ -195,9 +195,9 @@ const server = createServer(async (req, res) => {
       return res.end('not found');
     }
     // Bad input from any route (a level of "abc") is the caller's mistake, not a server fault.
-    if (error instanceof InputError) return json(res, 400, { error: error.message, code: error.code });
+    if (error instanceof InputError) { json(res, 400, { error: error.message, code: error.code }); return; }
     console.error(error);
-    return json(res, 500, { error: 'internal error' });
+    json(res, 500, { error: 'internal error' }); return;
   }
 });
 

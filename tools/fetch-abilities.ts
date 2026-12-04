@@ -20,7 +20,7 @@ const OUT_DIR = join(ROOT, 'data/raw/abilities');
 const OUT_JSON = join(ROOT, 'data/raw/ability-stats.json');
 
 /** Abilities and augments that add or multiply weapon damage. */
-const ABILITIES: Array<{ page: string; frame: string; ability: string; kind: 'ability' | 'augment' }> = [
+const ABILITIES: { page: string; frame: string; ability: string; kind: 'ability' | 'augment' }[] = [
   { page: 'Roar', frame: 'Rhino', ability: 'Roar', kind: 'ability' },
   { page: 'Eclipse', frame: 'Mirage', ability: 'Eclipse', kind: 'ability' },
   { page: 'Vex_Armor', frame: 'Chroma', ability: 'Vex Armor', kind: 'ability' },
@@ -104,7 +104,7 @@ function augmentTable(wikitext: string): { segments: Segment[]; duration: number
 
   const headerCells = body
     .split('\n')
-    .filter((line) => /^!/.test(line.trim()))
+    .filter((line) => line.trim().startsWith("!"))
     .map((line) => stripTemplates(line.replace(/^!+\s*/, '')).trim().toLowerCase());
   const cells = rows[rows.length - 1]
     .split('||')

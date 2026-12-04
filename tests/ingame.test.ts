@@ -15,8 +15,7 @@ import { scaleEnemy } from '../src/engine/enemy.ts';
 import { hitEnemy } from '../src/engine/damage.ts';
 
 const snapshot = loadSnapshot();
-const close = (actual: number, expected: number, tolerance = 1e-6) =>
-  assert.ok(Math.abs(actual - expected) <= tolerance * Math.max(1, Math.abs(expected)), `${actual} != ${expected}`);
+const close = (actual: number, expected: number, tolerance = 1e-6) => { assert.ok(Math.abs(actual - expected) <= tolerance * Math.max(1, Math.abs(expected)), `${actual} != ${expected}`); };
 
 /** The game shows the sum of integers per damage type. */
 function displayed(hit: ReturnType<typeof hitEnemy>, crit = 1): number {
@@ -32,7 +31,7 @@ test('Damage 3.0: Soma Prime + Serration + Stormbringer vs a level 102 Bombard s
     weapon: 'Soma Prime',
     mods: ['Serration', 'Stormbringer'],
   });
-  const bombard = scaleEnemy(snapshot, snapshot.enemies['Bombard'], 102);
+  const bombard = scaleEnemy(snapshot, snapshot.enemies.Bombard, 102);
   const hit = hitEnemy(snapshot, resolved, bombard);
 
   close(displayed(hit), 5);
@@ -61,7 +60,7 @@ test('a level 80 Lancer uses the Grineer curve, not the neutral one', () => {
   // Beta review, 2026-10-20: WFCD reports the weapon class ("Rifle") as `type` for a handful
   // of enemies, which left Lancer, Trooper, Crewman and Corrupted Lancer without a faction.
   // They fell back to the neutral curve and read 9,635 hp at level 80 instead of 24,791.
-  const lancer = snapshot.enemies['Lancer'];
+  const lancer = snapshot.enemies.Lancer;
   assert.equal(lancer.faction, 'grineer');
   assert.equal(lancer.healthClass, 'Grineer');
   close(scaleEnemy(snapshot, lancer, 80).health, 24791.427612304688, 1e-9);

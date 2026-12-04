@@ -57,8 +57,7 @@ class Failure extends Error {}
 const check = (condition: unknown, message: string): void => {
   if (!condition) throw new Failure(message);
 };
-const contains = (text: string, needle: string): void =>
-  check(text.includes(needle), `expected ${JSON.stringify(needle)} in:\n${text.trim()}`);
+const contains = (text: string, needle: string): void => { check(text.includes(needle), `expected ${JSON.stringify(needle)} in:\n${text.trim()}`); };
 
 interface Case {
   name: string;
@@ -126,7 +125,7 @@ const cases: Case[] = [
       };
       check(Math.abs(payload.projectileTotal - GOLDEN.ceramicIncarnonHit) < 1e-6,
         `expected the spectral hit at ${GOLDEN.ceramicIncarnonHit}, got ${payload.projectileTotal}`);
-      check(payload.inactiveConditions.some((line) => /spectral hits ignore melee damage/.test(line)),
+      check(payload.inactiveConditions.some((line) => line.includes('spectral hits ignore melee damage')),
         'Pressure Point must be reported as ignored on a spectral hit');
       check(payload.warnings.length === 0, `unexpected warnings: ${payload.warnings.join(', ')}`);
     },

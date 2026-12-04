@@ -34,7 +34,7 @@ test('no Forma available still yields a build that fits', () => {
 
 test('a semi-auto trigger lock is never put on an automatic weapon', () => {
   const result = search(snapshot, { weapon: 'Soma Prime', enemy: 'Bombard', level: 150, limit: 3 });
-  const locked = result.builds.flatMap((build) => build.mods.map((mod) => mod.name)).filter((name) => /Cannonade/.test(name));
+  const locked = result.builds.flatMap((build) => build.mods.map((mod) => mod.name)).filter((name) => name.includes('Cannonade'));
   assert.deepEqual(locked, [], 'Cannonade mods lock the trigger to semi-auto');
   // The same mods are fair game on a weapon that really is semi-auto.
   const latron = search(snapshot, { weapon: 'Latron Prime', enemy: 'Bombard', level: 150, limit: 1 });
@@ -75,7 +75,7 @@ test('two mods of the same family never end up together', () => {
   const result = search(snapshot, { weapon: 'Nikana Prime', objective: 'dps', enemy: 'Bombard', level: 150, limit: 3 });
   for (const build of result.builds) {
     const names = build.mods.map((mod) => mod.name);
-    const pressure = names.filter((name) => /Pressure Point$/.test(name));
+    const pressure = names.filter((name) => name.endsWith("Pressure Point"));
     assert.ok(pressure.length <= 1, `found ${pressure.join(' and ')}`);
     for (const name of names) {
       const mod = snapshot.mods[name];
@@ -87,7 +87,7 @@ test('two mods of the same family never end up together', () => {
 
 test('a melee search assumes the combo multiplier players fight at', () => {
   const result = search(snapshot, { weapon: 'Nikana Prime', enemy: 'Bombard', level: 150, limit: 1 });
-  assert.ok(result.assumptions.some((line) => /combo assumed at 12x/.test(line)));
+  assert.ok(result.assumptions.some((line) => line.includes('combo assumed at 12x')));
   // Blood Rush is worth nothing at 1x, so it only shows up because the combo is assumed.
   const withCombo = search(snapshot, { weapon: 'Nikana Prime', objective: 'dps', enemy: 'Bombard', level: 150, limit: 1 });
   const without = search(snapshot, { weapon: 'Nikana Prime', objective: 'dps', enemy: 'Bombard', level: 150, limit: 1, base: { comboHits: 0 } });
@@ -104,7 +104,7 @@ test('Incarnon evolutions are chosen only when asked for', () => {
   // The Incarnon form is an endgame unlock, so the search leaves it alone unless asked.
   const byDefault = search(snapshot, { weapon: 'Torid', objective: 'dps', enemy: 'Bombard', level: 150, limit: 1 });
   assert.deepEqual(byDefault.builds[0].incarnon, []);
-  assert.ok(byDefault.notes.some((note) => /Incarnon evolutions are not assumed/.test(note)));
+  assert.ok(byDefault.notes.some((note) => note.includes('Incarnon evolutions are not assumed')));
 
   const withChoice = search(snapshot, { weapon: 'Torid', objective: 'dps', enemy: 'Bombard', level: 150, limit: 1, chooseIncarnon: true });
   const build = withChoice.builds[0];
@@ -115,14 +115,14 @@ test('Incarnon evolutions are chosen only when asked for', () => {
   // The chosen set must be the best of every combination of the same mods, not merely better
   // than nothing: brute force all of them through the engine and compare.
   const mods = build.mods.map((mod) => ({ name: mod.name }));
-  const tiers = [...new Set(snapshot.incarnons['Torid'].map((option) => option.tier))];
+  const tiers = [...new Set(snapshot.incarnons.Torid.map((option) => option.tier))];
   const choices = tiers.map((tier) => {
-    const all = snapshot.incarnons['Torid'].filter((option) => option.tier === tier);
+    const all = snapshot.incarnons.Torid.filter((option) => option.tier === tier);
     return all.map((option) => `${tier}:${all.indexOf(option)}`);
   });
   const scoreOf = (selection: string[]): number => {
     const resolved = resolveBuild(snapshot, { weapon: 'Torid', mods, incarnon: selection });
-    return hitEnemy(snapshot, resolved, scaleEnemy(snapshot, snapshot.enemies['Bombard'], 150), {}).totalDps;
+    return hitEnemy(snapshot, resolved, scaleEnemy(snapshot, snapshot.enemies.Bombard, 150), {}).totalDps;
   };
   let bestScore = -1;
   const walk = (index: number, selection: string[]): void => {
@@ -143,12 +143,12 @@ test('a weapon without Incarnon data is unaffected', () => {
 test('the Incarnon form replaces the weapon profile, not just its perks', () => {
   // WFCD does not export the transformed weapon; the wiki does. Without it a Torid Incarnon
   // was a 140 Toxin grenade at 1.5/s with 15% crit instead of a 51 Toxin beam at 8/s with 29%.
-  const form = snapshot.weapons['Torid'].incarnonForm;
+  const form = snapshot.weapons.Torid.incarnonForm;
   assert.ok(form, 'Torid should carry an Incarnon profile');
-  assert.equal(form!.toxin, 51);
-  assert.ok(Math.abs(form!.critChance - 0.29) < 1e-6);
-  assert.ok(Math.abs(form!.statusChance - 0.39) < 1e-6);
-  assert.equal(form!.fireRate, 8);
+  assert.equal(form.toxin, 51);
+  assert.ok(Math.abs(form.critChance - 0.29) < 1e-6);
+  assert.ok(Math.abs(form.statusChance - 0.39) < 1e-6);
+  assert.equal(form.fireRate, 8);
 
   // Most Genesis weapons should have one, so a missing profile is a data bug, not a norm.
   const withForm = Object.values(snapshot.weapons).filter((weapon) => weapon.incarnonForm).length;

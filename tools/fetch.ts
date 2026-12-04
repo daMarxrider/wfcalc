@@ -73,7 +73,7 @@ async function fetchCategory(category: string, out: string): Promise<void> {
       signal: AbortSignal.timeout(60_000),
     });
     if (!res.ok) throw new Error(`${res.status} ${res.statusText} for ${url}`);
-    const body = (await res.json()) as { query?: { categorymembers?: Array<{ title: string }> }; continue?: { cmcontinue?: string } };
+    const body = (await res.json()) as { query?: { categorymembers?: { title: string }[] }; continue?: { cmcontinue?: string } };
     for (const member of body.query?.categorymembers ?? []) titles.push(member.title);
     cont = body.continue?.cmcontinue;
   } while (cont);
@@ -86,7 +86,7 @@ async function fetchCategory(category: string, out: string): Promise<void> {
 async function main(): Promise<void> {
   await mkdir(RAW, { recursive: true });
 
-  const jobs: Array<Promise<void>> = [];
+  const jobs: Promise<void>[] = [];
   for (const item of WFCD_ITEMS) {
     jobs.push(
       fetchTo(`${WFCD}/${item}.json`, join(RAW, `wfcd-${item}.json`), (text) => {
@@ -110,7 +110,7 @@ async function main(): Promise<void> {
 
   const results = await Promise.allSettled(jobs);
   const failed = results.filter((r) => r.status === 'rejected');
-  for (const f of failed) console.error(`FAIL   ${(f as PromiseRejectedResult).reason.message}`);
+  for (const f of failed) console.error(`FAIL   ${(f).reason.message}`);
   if (failed.length) {
     console.error(`\n${failed.length} source(s) failed. Re-run 'node tools/fetch.ts' to retry missing files.`);
     process.exitCode = 1;
@@ -120,4 +120,4 @@ async function main(): Promise<void> {
 }
 
 await main();
-void dirname;
+dirname;

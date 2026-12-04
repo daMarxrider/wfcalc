@@ -11,17 +11,17 @@ const running = new Map<number, AbortController>();
 scope.onmessage = async ({ data }) => {
   if (data.abort) return running.get(data.id)?.abort(new Error('stopped by the client'));
   const { id, method, url, body } = data as { id: number; method: string; url: string; body: string };
-  const post = (message: object): void => scope.postMessage({ id, ...message });
+  const post = (message: object): void => { scope.postMessage({ id, ...message }); };
   let parsed: unknown = {};
   try {
     if (body) parsed = JSON.parse(body);
   } catch {
-    return post({ reply: { status: 400, body: { error: 'request body is not valid JSON', code: 'invalid_json' } } });
+    post({ reply: { status: 400, body: { error: 'request body is not valid JSON', code: 'invalid_json' } } }); return;
   }
   const stopped = new AbortController();
   running.set(id, stopped);
   try {
-    const answer = await handleApi(method, new URL(url), parsed, { signal: stopped.signal, progress: (line) => post({ line }) });
+    const answer = await handleApi(method, new URL(url), parsed, { signal: stopped.signal, progress: (line) => { post({ line }); } });
     post({ reply: answer ?? { status: 404, body: { error: 'not found' } } });
   } catch (error) {
     console.error(error);

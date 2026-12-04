@@ -23,7 +23,7 @@ const MIME: Record<string, string> = { '.html': 'text/html', '.js': 'text/javasc
 
 /** Evaluates an async expression in the page at `url` over the DevTools protocol. */
 async function evaluate(port: number, url: string, expression: string): Promise<any> {
-  let targets: Array<{ type: string; webSocketDebuggerUrl: string }> = [];
+  let targets: { type: string; webSocketDebuggerUrl: string }[] = [];
   // The port can answer before the first page is listed (busy runner): wait on a time budget, not on errors only.
   for (const until = Date.now() + 15000; !targets.length && Date.now() < until;) {
     try { targets = ((await (await fetch(`http://127.0.0.1:${port}/json`)).json()) as any[]).filter((t: any) => t.type === 'page'); }
@@ -32,7 +32,7 @@ async function evaluate(port: number, url: string, expression: string): Promise<
   }
   if (!targets.length) throw new Error(`${browser} exposed no page (did it start?)`);
   const socket = new WebSocket(targets[0].webSocketDebuggerUrl);
-  await new Promise((resolve) => socket.addEventListener('open', resolve));
+  await new Promise((resolve) => { socket.addEventListener('open', resolve); });
   let id = 0;
   const pending = new Map<number, (message: any) => void>();
   socket.addEventListener('message', (event) => {
@@ -66,7 +66,7 @@ const CALC = { weapon: 'Soma Prime', mods: ['Serration', 'Split Chamber', 'Point
 const SEARCH = { weapon: 'Hek', enemy: 'Corpus Tech', level: 150, limit: 1 };
 const BRUTE = { weapon: 'Soma Prime', enemy: 'Bombard', level: 150, pool: 14, simulate: false, limit: 1, form: 'normal' };
 const RIVEN = { weapon: 'Soma Prime', form: 'normal', mods: [{ name: 'Serration' }, { name: 'Split Chamber' }, { name: 'Point Strike' }], enemy: 'Bombard', level: 150, stats: [], limit: 1 };
-const names = (build: { mods: Array<{ name: string }> }) => build.mods.map((mod) => mod.name).sort();
+const names = (build: { mods: { name: string }[] }) => build.mods.map((mod) => mod.name).sort();
 
 test('GitHub Pages build answers every API kind from the Web Worker like the Node API', { skip: (!browser && 'no Chromium-family browser installed'), timeout: 300_000 }, async () => {
   const out = mkdtempSync(join(tmpdir(), 'wfcalc-pages-'));

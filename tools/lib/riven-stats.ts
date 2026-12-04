@@ -51,7 +51,7 @@ function upper(cell: string): number | null {
   const number = Math.abs(Number(text.replace(/[^\d.-]/g, '')));
   if (!Number.isFinite(number)) return null;
   if (/^-?x/i.test(text)) return number - 1;
-  if (/%$/.test(text)) return number / 100;
+  if (text.endsWith("%")) return number / 100;
   return number; // seconds, metres, flat counts
 }
 

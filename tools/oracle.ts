@@ -158,13 +158,13 @@ const near = (actual: number, expected: number): boolean =>
   Math.abs(actual - expected) <= Math.max(1e-3, Math.abs(expected) * 3e-3);
 const diff = (expected: Record<string, number>, resolved: ReturnType<typeof resolveBuild>): string[] => {
   const failures: string[] = [];
-  if (expected['multishot'] !== undefined && !near(resolved.multishot, expected['multishot'])) failures.push('multishot');
+  if (expected.multishot !== undefined && !near(resolved.multishot, expected.multishot)) failures.push('multishot');
   if (expected['crit chance'] !== undefined && !near(resolved.critChance, expected['crit chance'])) failures.push('crit');
   if (expected['crit damage'] !== undefined && !near(resolved.critMultiplier, expected['crit damage'])) failures.push('cd');
   if (expected['status chance'] !== undefined && !near(resolved.statusChance, expected['status chance'])) failures.push('status');
   if (expected['fire rate'] !== undefined && !near(resolved.fireRate, expected['fire rate'])) failures.push('fire');
-  if (expected['magazine'] !== undefined && !near(resolved.magazineSize, expected['magazine'])) failures.push('magazine');
-  if (expected['reload'] !== undefined && !near(resolved.reloadTime, expected['reload'])) failures.push('reload');
+  if (expected.magazine !== undefined && !near(resolved.magazineSize, expected.magazine)) failures.push('magazine');
+  if (expected.reload !== undefined && !near(resolved.reloadTime, expected.reload)) failures.push('reload');
   return failures;
 };
 

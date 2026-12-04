@@ -31,7 +31,7 @@ test('weapon mods the wiki module lacks come from WFCD (issue #31)', () => {
   const blunderbuss = snapshot.mods['Primed Blunderbuss'];
   assert.deepEqual(blunderbuss.effects.map((e) => [e.target, e.value]), [['critChance', 1.65]]);
   assert.equal(blunderbuss.maxRank, 10);
-  assert.ok(blunderbuss.incompatible.includes('Blunderbuss') && snapshot.mods['Blunderbuss'].incompatible.includes('Primed Blunderbuss'));
+  assert.ok(blunderbuss.incompatible.includes('Blunderbuss') && snapshot.mods.Blunderbuss.incompatible.includes('Primed Blunderbuss'));
   assert.ok(snapshot.mods['Critical Deceleration'].incompatible.includes('Primed Blunderbuss'));
   const chamber = snapshot.mods['Primed Charged Chamber'];
   assert.deepEqual(chamber.effects.map((e) => [e.target, e.value, e.condition]), [['baseDamage', 1.1, 'firstShot']]);

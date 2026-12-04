@@ -53,7 +53,7 @@ export function rivenAsMod(spec: RivenSpec): ModData {
     id: 'Riven', name: 'Riven', category: 'Riven Mod', classes: [], polarity: spec.polarity ?? null, rarity: 'Riven',
     baseDrain: Math.max(0, drain), maxRank: 0, description: '', effects: [], cardImage: null, partial: false,
     outOfScopeLines: [], incompatible: [], set: null, upgradeTypes: [], isAugment: false, isRiven: true, conclave: false,
-  } as unknown as ModData;
+  };
 }
 
 export interface RivenAttribute {
@@ -74,7 +74,7 @@ export interface RivenAttribute {
 const ELEMENT_ATTRIBUTES = ['heat', 'cold', 'electricity', 'toxin'] as const;
 const PHYSICAL_ATTRIBUTES = ['impact', 'puncture', 'slash'] as const;
 const COMBINED_ATTRIBUTES = ['blast', 'corrosive', 'gas', 'magnetic', 'radiation', 'viral'] as const;
-const FACTION_ATTRIBUTES: Array<[string, Faction]> = [
+const FACTION_ATTRIBUTES: [string, Faction][] = [
   ['corpus', 'corpus'],
   ['grineer', 'grineer'],
   ['infested', 'infested'],
@@ -105,7 +105,7 @@ export const RIVEN_ATTRIBUTES: RivenAttribute[] = [
     id: element,
     label: `${element[0].toUpperCase()}${element.slice(1)} Damage`,
     target: 'element',
-    element: element as DamageType,
+    element: element,
     noMalus: true,
   })),
   // Spliced stats (wiki: Riven Mods, Splicing): always positive, one per riven.
@@ -113,7 +113,7 @@ export const RIVEN_ATTRIBUTES: RivenAttribute[] = [
     id: element,
     label: `${element[0].toUpperCase()}${element.slice(1)} Damage`,
     target: 'element',
-    element: element as DamageType,
+    element: element,
     noMalus: true,
     spliced: true,
   })),
@@ -125,7 +125,7 @@ export const RIVEN_ATTRIBUTES: RivenAttribute[] = [
     id: type,
     label: `${type[0].toUpperCase()}${type.slice(1)} Damage`,
     target: 'element',
-    element: type as DamageType,
+    element: type,
   })),
   ...FACTION_ATTRIBUTES.map(([id, faction]) => ({
     id: `faction-${id}`,

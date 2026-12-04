@@ -468,7 +468,7 @@ test('a riven negative stat is always a drawback: a recoil malus adds recoil', (
   // Elemental stats never roll negative.
   const heat = rivenEffects(snap, test, { stats: ['damage', 'multishot'], malus: 'heat' });
   assert.equal(heat.effects.length, 2);
-  assert.ok(heat.warnings.some((warning) => /cannot be a riven's negative stat/.test(warning)));
+  assert.ok(heat.warnings.some((warning) => warning.includes('cannot be a riven\'s negative stat')));
 });
 
 test('riven stat rank scales from rank 0 to rank 8', () => {
@@ -495,8 +495,8 @@ test('slash bleed is True damage: it ignores the 90% armour reduction', () => {
   const bleed = hit.dot.find((entry) => entry.type === 'slash');
   assert.ok(bleed, 'expected a bleed proc');
   // Faction 1, status damage 1: tick = (100 + 1) × 0.35 = 35.35, no armour applied.
-  close(bleed!.tickDamage, (100 + 1) * 0.35, 1e-6);
-  close(bleed!.ticks, 6);
+  close(bleed.tickDamage, (100 + 1) * 0.35, 1e-6);
+  close(bleed.ticks, 6);
 });
 
 test('heat DoT is reduced by armour, bleed is not', () => {
@@ -505,7 +505,7 @@ test('heat DoT is reduced by armour, bleed is not', () => {
   const hit = hitEnemy(snap, resolved, scaleEnemy(snap, bombard, 100));
   const heat = hit.dot.find((entry) => entry.type === 'heat');
   assert.ok(heat);
-  assert.ok(heat!.tickDamage < (100 + 1) * 0.5, 'heat DoT must suffer armour DR');
+  assert.ok(heat.tickDamage < (100 + 1) * 0.5, 'heat DoT must suffer armour DR');
 });
 
 test('Corrosive stacks reduce armour and therefore raise direct damage', () => {
@@ -723,7 +723,7 @@ test('wiki DoT example: Heat, 40 seed with +60% Heat -> 32.8 per tick', () => {
   const hit = hitEnemy(snap, resolved, scaleEnemy(snap, dummy, 1));
   const heat = hit.dot.find((entry) => entry.type === 'heat');
   assert.ok(heat);
-  close(heat!.tickDamage, 32.8, 1e-3);
+  close(heat.tickDamage, 32.8, 1e-3);
 });
 
 test('wiki DoT example: the seed is the whole modded base damage, not the type share', () => {
@@ -874,7 +874,7 @@ test('wiki DoT example: Toxin, 40 seed, +225% Toxin and +55% faction -> 158.68 p
   const hit = hitEnemy(snap, resolved, scaleEnemy(snap, dummy, 1));
   const toxin = hit.dot.find((entry) => entry.type === 'toxin');
   assert.ok(toxin);
-  close(toxin!.tickDamage, 158.68, 1e-2);
+  close(toxin.tickDamage, 158.68, 1e-2);
 });
 
 test('wiki DoT example: Slash bleed, 40 seed with +55% faction -> 34.18 per tick', () => {
@@ -890,7 +890,7 @@ test('wiki DoT example: Slash bleed, 40 seed with +55% faction -> 34.18 per tick
   const hit = hitEnemy(snap, resolved, scaleEnemy(snap, dummy, 1));
   const bleed = hit.dot.find((entry) => entry.type === 'slash');
   assert.ok(bleed);
-  close(bleed!.tickDamage, 34.18, 1e-3);
+  close(bleed.tickDamage, 34.18, 1e-3);
 });
 
 test('wiki DoT example: Gas, 40 seed with no bonuses -> 20.5 per tick', () => {
@@ -901,7 +901,7 @@ test('wiki DoT example: Gas, 40 seed with no bonuses -> 20.5 per tick', () => {
   const hit = hitEnemy(snap, resolved, scaleEnemy(snap, dummy, 1));
   const gas = hit.dot.find((entry) => entry.type === 'gas');
   assert.ok(gas);
-  close(gas!.tickDamage, 20.5, 1e-3);
+  close(gas.tickDamage, 20.5, 1e-3);
 });
 
 test('compound conditions use the stack count, not the boolean gate', () => {
@@ -1061,7 +1061,7 @@ test('Eximus Overguard is a separate layer, neutral except Void', () => {
   close(hit.overguardDps, 250);
   // 1000 / 250 = 4 s of Overguard, then 1e6 health at 200/s.
   close(hit.timeToKill!, 4 + 1_000_000 / 200);
-  assert.ok(hit.warnings.some((line) => /Overguard/.test(line)));
+  assert.ok(hit.warnings.some((line) => line.includes('Overguard')));
 });
 
 test('Archon attenuation caps damage per hit and per second', () => {
@@ -1075,7 +1075,7 @@ test('Archon attenuation caps damage per hit and per second', () => {
   // Wiki per-hit formula: 1M x 460k / (1M + 460k) = 315,068; x 0.8 flat DR = 252,054.
   close(capped.timeToKill!, 1_000_000 / ((1_000_000 * 460_000 / (1_000_000 + 460_000)) * 0.8));
   assert.equal(capped.attenuation?.id, 'archon');
-  assert.ok(capped.warnings.some((line) => /attenuation archon/.test(line)));
+  assert.ok(capped.warnings.some((line) => line.includes('attenuation archon')));
 });
 
 test('Eidolon attenuation is automatic and health-relative', () => {
@@ -1294,7 +1294,7 @@ test('simulation: Viral stacks build up and shorten the kill versus a fight with
   assert.ok(simulated.simulation);
   assert.ok((simulated.timeToKill ?? Infinity) < (plain.timeToKill ?? Infinity));
   // 10 procs a second for 6 s saturates Viral at its cap of 10.
-  close(simulated.simulation!.atEnd.viral, 10);
+  close(simulated.simulation.atEnd.viral, 10);
 });
 
 test('simulation: Corrosive and Heat strip armour during the fight, Heat multiplicatively', () => {
@@ -1615,7 +1615,7 @@ test('the ranking estimate follows the simulation across reload cliffs (#62)', (
   // Steps near a whole magazine cycle sampled the state at one phase of it: 17% off on Acceltra,
   // and a kill placed inside Hek's reload. Pools scaled by 3% push each kill over a reload.
   const real = loadSnapshot();
-  const cases: Array<[string, string, string[]]> = [
+  const cases: [string, string, string[]][] = [
     ['Hek', 'Treasurer', ['Chilling Reload', 'Primed Charged Shell', 'Primed Ravage', "Hell's Chamber", 'Primed Point Blank', 'Scattered Justice', 'Semi-Shotgun Cannonade', 'Atomic Fallout']],
     ['Acceltra', 'Kela De Thaym', ['Primed Cryo Rounds', 'Infected Clip', 'Thermite Rounds', 'Critical Delay', 'Serration', 'Split Chamber', 'Vital Sense', 'Vile Acceleration']],
   ];
@@ -1656,7 +1656,7 @@ test('weapon augments fit their weapon and its variants, not other weapons (#35)
   const real = loadSnapshot();
   const offered = (weapon: string, mod: string) => modsForWeapon(real, real.weapons[weapon]).some((m) => m.name === mod);
   const fitWarning = (weapon: string, mod: string) =>
-    resolveBuild(real, { weapon, mods: [mod] }).warnings.some((line) => /does not fit/.test(line));
+    resolveBuild(real, { weapon, mods: [mod] }).warnings.some((line) => line.includes('does not fit'));
   for (const weapon of ['Ballistica', 'Ballistica Prime', 'Rakta Ballistica']) {
     assert.ok(offered(weapon, 'Soaring Truth'), weapon);
     assert.equal(fitWarning(weapon, 'Soaring Truth'), false, weapon);

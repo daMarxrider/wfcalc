@@ -90,7 +90,7 @@ export function assembleZaw(source: ModularSource, strikeName: string, gripName:
   const link = source.Zaw.Link[linkName];
   const base = sum(strike.Damage);
   const total = (base + grip.Damage + link.Damage) * strike.Multi[grip.Type].Base;
-  const plague = /^Plague /.test(strikeName);
+  const plague = strikeName.startsWith("Plague ");
   const split = (amount: number): Record<string, number> => Object.fromEntries(Object.entries<number>(strike.Damage).map(([type, value]) => [
     type,
     plague ? value + (amount - base) / 4 : (value * amount) / base,
@@ -226,7 +226,7 @@ export function modularParts(source: ModularSource): Record<ModularKind, string[
     zaw: [names(source.Zaw.Strike), names(source.Zaw.Grip), names(source.Zaw.Link)],
     'kitgun-primary': [names(source.KitgunPrimary.Chamber), names(source.KitgunPrimary.Grip), names(source.KitgunPrimary.Loader)],
     'kitgun-secondary': [names(source.KitgunSecondary.Chamber), names(source.KitgunSecondary.Grip), names(source.KitgunSecondary.Loader)],
-    amp: [amps.filter((name) => / Prism$/.test(name)), amps.filter((name) => / Scaffold$/.test(name)), Object.keys(AMP_BRACES)],
+    amp: [amps.filter((name) => name.endsWith(" Prism")), amps.filter((name) => name.endsWith(" Scaffold")), Object.keys(AMP_BRACES)],
   };
 }
 

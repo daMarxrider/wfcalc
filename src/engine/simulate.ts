@@ -305,8 +305,8 @@ export function simulateKill(snapshot: Snapshot, initial: ResolvedBuild, scaled:
     heat: type === 'heat',
     blast: type === 'blast',
   });
-  let typeTargets: Array<ReturnType<typeof procTargets>> = [];
-  let forced: Array<ReturnType<typeof procTargets> & { chance: number; requiresCrit?: boolean }> = [];
+  let typeTargets: ReturnType<typeof procTargets>[] = [];
+  let forced: (ReturnType<typeof procTargets> & { chance: number; requiresCrit?: boolean })[] = [];
 
   const stackProcs = new Float64Array(STACK_TYPES.length);
   const tickWeight = new Float64Array(TICKING.length);
@@ -591,7 +591,7 @@ export function simulateKill(snapshot: Snapshot, initial: ResolvedBuild, scaled:
         procHit('heat', procs);
       }
       // Internal Bleeding / Hemorrhage / Magnetic Welt (dot.ts arcaneProcRates): one roll per hit with an Impact proc, with that hit's crit.
-      const impactAdds = Object.entries(build.impactProcs ?? {}) as Array<[DamageType, number]>;
+      const impactAdds = Object.entries(build.impactProcs ?? {}) as [DamageType, number][];
       if (impactProcs > 0 && impactAdds.length) {
         const forcedImpact = forced.filter((proc) => proc.type === 'impact').map((proc) => proc.chance * (proc.requiresCrit ? pCrit : 1));
         const hits = ownImpactProcs * impactHitRatio(statusChance, shares[types.indexOf('impact')] ?? 0, forcedImpact) + (impactProcs - ownImpactProcs);
@@ -703,7 +703,7 @@ export function simulateKill(snapshot: Snapshot, initial: ResolvedBuild, scaled:
       blastFresh.clear();
     }
     heatWindow.put(next, heatProcs);
-    combinedWindows.forEach((window, c) => window.put(next, combinedProcs[c]));
+    combinedWindows.forEach((window, c) => { window.put(next, combinedProcs[c]); });
     heatSeedWindow.put(next, heatWeight * heatSeed);
     if (heatWindow.total > 1e-9) {
       if (heatChainStart === null) {

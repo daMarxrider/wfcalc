@@ -91,12 +91,12 @@ async function collect(count: number): Promise<any[]> {
  */
 function pickMode(input: NonNullable<ReturnType<typeof resolveBuildInput>>, oracle: NonNullable<ReturnType<typeof oracleOf>>) {
   const weapon = snapshot.weapons[input.weapon];
-  const variants: Array<string | undefined> = [undefined, ...(weapon?.modes ?? []).map((mode) => mode.name)];
+  const variants: (string | undefined)[] = [undefined, ...(weapon?.modes ?? []).map((mode) => mode.name)];
   let best: { mode?: string; resolved: ReturnType<typeof resolveBuild>; diffs: ReturnType<typeof diffOracle> } | null = null;
   for (const mode of variants) {
     let resolved;
     try {
-      resolved = resolveBuild(snapshot, { weapon: input!.weapon, mods: input!.mods, arcanes: input!.arcanes, mode });
+      resolved = resolveBuild(snapshot, { weapon: input.weapon, mods: input.mods, arcanes: input.arcanes, mode });
     } catch {
       continue;
     }
@@ -116,8 +116,8 @@ interface PinnedBuild {
   id: number;
   title: string;
   weapon: string;
-  mods: Array<{ name: string; rank: number }>;
-  arcanes: Array<{ name: string; rank: number }>;
+  mods: { name: string; rank: number }[];
+  arcanes: { name: string; rank: number }[];
   oracle: Oracle;
 }
 
@@ -243,7 +243,7 @@ if (!fixture) {
 const builds = fixture.builds.slice(0, count);
 console.log(`${fixture.builds.length} pinned builds (${fixture.generatedAt}), comparing ${builds.length}\n`);
 
-const mismatches: Array<{ build: PinnedBuild; weapon: string; diffs: ReturnType<typeof diffOracle>; unknown: string[] }> = [];
+const mismatches: { build: PinnedBuild; weapon: string; diffs: ReturnType<typeof diffOracle>; unknown: string[] }[] = [];
 const byCategory = new Map<string, { total: number; matched: number }>();
 let matched = 0;
 let skipped = 0;

@@ -16,17 +16,17 @@ export interface CapacityResult {
   capacity: number;
   formaNeeded: number;
   fits: boolean;
-  mods: Array<{ name: string; rank: number; drain: number; polarity: string | null; halvedByPolarity: boolean }>;
+  mods: { name: string; rank: number; drain: number; polarity: string | null; halvedByPolarity: boolean }[];
 }
 
 export function capacityOf(
   snapshot: Snapshot,
   weapon: WeaponData,
-  mods: Array<string | BuildMod>,
+  mods: (string | BuildMod)[],
   capacity = 60,
   riven?: RivenSpec,
 ): CapacityResult {
-  const resolved: Array<{ mod: NonNullable<ReturnType<typeof findMod>['item']>; rank: number }> = [];
+  const resolved: { mod: NonNullable<ReturnType<typeof findMod>['item']>; rank: number }[] = [];
   for (const entry of mods) {
     const name = typeof entry === 'string' ? entry : entry.name;
     const rank = typeof entry === 'string' ? undefined : entry.rank;

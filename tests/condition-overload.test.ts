@@ -53,7 +53,7 @@ const MULTIPLYING = { rifle: 2.65, shotgun: 2.65, pistol: 2.65, melee: 2.65, arc
 const ADDING = { rifle: 3.45 / 1.8, shotgun: 3.45 / 1.8, pistol: 3.45 / 1.8, melee: 3.45 / 1.8, archgun: 2.45 / 1.45 } as const;
 
 /** [weapon, snapshot mode, kit, wiki attack name] for every catalog row marked "Multiplying". */
-const MULTIPLYING_ATTACKS: Array<[string, string, Kit, string]> = [
+const MULTIPLYING_ATTACKS: [string, string, Kit, string][] = [
   // Primaries
   ['Aeolak', 'Normal Attack', 'rifle', 'Normal Attack'],
   ['Aeolak', 'Alt-Fire', 'rifle', 'Alt-fire'],
@@ -162,7 +162,7 @@ for (const [weapon, mode, kit, wikiAttack] of MULTIPLYING_ATTACKS) {
 }
 
 /** [weapon, snapshot mode, kit, why it adds] for attacks the catalog marks "Adding", and the default. */
-const ADDING_ATTACKS: Array<[string, string, Kit, string]> = [
+const ADDING_ATTACKS: [string, string, Kit, string][] = [
   ['Kunai', 'Normal Attack', 'pistol', 'wiki: Normal Attack, Adding (only the Incarnon form multiplies)'],
   ['Acrid', 'Normal Attack', 'pistol', 'wiki: Normal Attack, Adding'],
   ['Mara Detron', 'Normal Attack', 'pistol', 'wiki: Normal Attack, Adding'],
