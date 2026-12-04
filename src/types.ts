@@ -216,18 +216,77 @@ export interface WeaponData {
 
 export type ModularKind = 'zaw' | 'kitgun-primary' | 'kitgun-secondary' | 'amp';
 
-/** A wiki Lua table as parsed (field names as the wiki writes them: Damage, CritChance, ...). */
-export type WikiTable = Record<string, any>;
+/** Damage by type as the wiki writes it (Impact, Heat, ...). */
+export type WikiDamage = Record<string, number>;
+
+/** Wiki Module:Modular/data parts (field names as the wiki writes them). */
+export interface ZawStrike {
+  Name: string;
+  Damage: WikiDamage;
+  CritChance: number;
+  CritMultiplier: number;
+  StatusChance: number;
+  Speed: number;
+  /** Per hand type (OneHanded, TwoHanded): the damage multiplier and the Slide multiplier. */
+  Multi: Record<string, { Base: number; Slide: number }>;
+  /** The weapon type per hand type (Dagger, Staff...). */
+  Type: Record<string, string>;
+}
+export interface ZawGrip { Name: string; Damage: number; Speed: number; Type: string }
+export interface ZawLink { Name: string; Damage: number; Speed: number; CritChance?: number; CritMultiplier?: number; StatusChance?: number }
+export interface KitgunChamber {
+  Name: string;
+  /** Per grip, and `Base` for a grip the table does not list. */
+  Damage: Record<string, WikiDamage>;
+  FireRate: Record<string, number>;
+  /** Per loader magazine class (Med, GigaHighest...). */
+  Magazine: Record<string, number>;
+  CritChance: number;
+  CritMultiplier: number;
+  StatusChance: number;
+  Multishot?: number;
+  Trigger: string;
+  ShotType?: string;
+  Falloff?: { StartRange: number; EndRange: number; Reduction: number };
+  ChargeTime?: Record<string, number>;
+  ForcedProcs?: string[];
+}
+export interface KitgunGrip { Name: string }
+export interface KitgunLoader { Name: string; CritChance: number; CritMultiplier: number; StatusChance: number; Magazine: string; Reload: number }
+/** One attack of a Module:Weapons/data entry. */
+export interface WikiAttack {
+  AttackName?: string;
+  Damage: WikiDamage;
+  CritChance: number;
+  CritMultiplier: number;
+  StatusChance: number;
+  FireRate: number;
+  Multishot?: number;
+  ShotType?: string;
+  AmmoCost?: number;
+}
+/** An amp part's Module:Weapons/data entry. */
+export interface AmpPart {
+  Name: string;
+  Attacks: WikiAttack[];
+  Trigger: string;
+  Magazine?: number;
+  Reload?: number;
+  ReloadDelay?: number;
+  ReloadRate?: number;
+}
 
 /**
  * Modular weapon parts, kept in the wiki's own layout (tools/fetch-modular.ts):
  * Module:Modular/data for zaws and kitguns, Module:Weapons/data/modular entries for amp parts.
  */
+export interface KitgunParts { Chamber: Record<string, KitgunChamber>; Grip: Record<string, KitgunGrip>; Loader: Record<string, KitgunLoader> }
+
 export interface ModularSource {
-  Zaw: { Strike: Record<string, WikiTable>; Grip: Record<string, WikiTable>; Link: Record<string, WikiTable> };
-  KitgunPrimary: { Chamber: Record<string, WikiTable>; Grip: Record<string, WikiTable>; Loader: Record<string, WikiTable> };
-  KitgunSecondary: { Chamber: Record<string, WikiTable>; Grip: Record<string, WikiTable>; Loader: Record<string, WikiTable> };
-  Amp: Record<string, WikiTable>;
+  Zaw: { Strike: Record<string, ZawStrike>; Grip: Record<string, ZawGrip>; Link: Record<string, ZawLink> };
+  KitgunPrimary: KitgunParts;
+  KitgunSecondary: KitgunParts;
+  Amp: Record<string, AmpPart>;
 }
 
 /**

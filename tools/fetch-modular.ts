@@ -30,18 +30,30 @@ function plain(value: unknown): unknown {
   return Object.fromEntries(Object.entries(value).map(([key, inner]) => [key, plain(inner)]));
 }
 
+/** Keys of the table at `path` in parsed wiki data; 0 when a step is missing. */
+function sizeAt(value: unknown, ...path: string[]): number {
+  let current = value;
+  for (const key of path) current = current && typeof current === 'object' ? (current as Record<string, unknown>)[key] : undefined;
+  return current && typeof current === 'object' ? Object.keys(current).length : 0;
+}
+
+/** The amp parts of Module:Weapons/data/modular. */
+function ampEntries(weapons: LuaTable): Record<string, unknown> {
+  const amps: Record<string, unknown> = {};
+  for (const [name, entry] of Object.entries(weapons)) {
+    if (entry && typeof entry === 'object' && entry.Class === 'Amp') amps[name] = entry;
+  }
+  return amps;
+}
+
 export function parseModular(modularData: string, weaponsModular: string): ModularSource {
   const parts = parseLuaModule(modularData) as LuaTable;
   const weapons = parseLuaModule(weaponsModular) as LuaTable;
-  const amps: Record<string, unknown> = {};
-  for (const [name, entry] of Object.entries(weapons)) {
-    if ((entry as LuaTable)?.Class === 'Amp') amps[name] = entry;
-  }
-  const source = plain({ Zaw: parts.Zaw, KitgunPrimary: parts.KitgunPrimary, KitgunSecondary: parts.KitgunSecondary, Amp: amps }) as ModularSource;
-  if (!Object.keys(source.Zaw?.Strike ?? {}).length || !Object.keys(source.KitgunSecondary?.Chamber ?? {}).length || !Object.keys(source.Amp).length) {
+  const source = plain({ Zaw: parts.Zaw, KitgunPrimary: parts.KitgunPrimary, KitgunSecondary: parts.KitgunSecondary, Amp: ampEntries(weapons) });
+  if (!sizeAt(source, 'Zaw', 'Strike') || !sizeAt(source, 'KitgunSecondary', 'Chamber') || !sizeAt(source, 'Amp')) {
     throw new Error('modular data: a section came back empty (wiki module layout changed?)');
   }
-  return source;
+  return source as ModularSource;
 }
 
 async function download(page: string): Promise<string> {
@@ -79,7 +91,7 @@ async function main(): Promise<void> {
 }
 
 if (import.meta.main) {
-  main().catch((error) => {
+  main().catch((error: unknown) => {
     console.error(error instanceof Error ? error.message : error);
     process.exitCode = 1;
   });
