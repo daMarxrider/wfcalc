@@ -51,7 +51,8 @@ import { DAMAGE_TYPES, type DamageType, type Snapshot } from '../types.ts';
 import type { ResolvedBuild } from './build.ts';
 import { armorDamageReduction, type ScaledEnemy } from './enemy.ts';
 import { atLeastTen, COMBINED_DURATION, COMBINED_PARTS, dotTicks, effectiveArmor, ENCUMBER_TYPES, GAS_CAP, healthModifier, impactHitRatio, MERGED_TICKS, shieldTakes, TICK_COEFFICIENT, TICK_DAMAGE_TYPE, type DotContext } from './dot.ts';
-import { critAverages, hitProfile } from './hit.ts';
+import { critAverages, hitProfile, type HitProfile } from './hit.ts';
+import { lookup } from '../lookup.ts';
 import type { BuildUpSource } from './arcanes.ts';
 import { isPeacemaker, peacemakerDamageShare, peacemakerRateShare } from './exalted.ts';
 
@@ -102,8 +103,8 @@ const BEAM_START: Record<string, number> = { Phage: 0.7, Embolist: 0.3, Convectr
 export function beamStart(build: Pick<ResolvedBuild, 'weapon' | 'mode'>): number | null {
   if (build.weapon.trigger !== 'Held') return null;
   const base = build.weapon.name.replace(/ (Prime|Prisma|Wraith|Vandal)$/, '');
-  if (build.mode && /alt/i.test(build.mode.name) && BEAM_START[`${base} Alt-Fire`] !== undefined) return BEAM_START[`${base} Alt-Fire`];
-  return BEAM_START[base] ?? 0.2;
+  const altFire = build.mode && /alt/i.test(build.mode.name) ? lookup(BEAM_START, `${base} Alt-Fire`) : undefined;
+  return altFire ?? lookup(BEAM_START, base) ?? 0.2;
 }
 const BLAST_DELAY = 1.5;
 
@@ -212,548 +213,819 @@ class Window {
   }
 }
 
-export function simulateKill(snapshot: Snapshot, initial: ResolvedBuild, scaled: ScaledEnemy, options: SimulationOptions): SimulationResult {
-  // Changes when build-up arcanes gain or lose stacks; fight-long settings (status duration,
-  // Corrosive cap, Debilitate, Encumber, Cryogenic, Overguard, beam ramp) are read from `initial`.
-  let build = initial;
-  const estimate = options.estimate && Number.isFinite(options.estimate) ? options.estimate : 30;
-  // Statuses only shorten a fight, but the steady-state guess can be off early on: allow four
-  // times the estimate (at least 10 minutes, at most two hours) before calling it unkillable.
-  const maxSeconds = options.maxSeconds ?? Math.min(7200, Math.max(600, estimate * 4));
-  // About 20,000 steps per kill, never coarser than 10 ms nor finer than 1 ms. Coarser steps
-  // moved kill times by up to 1.6% (Soma Prime vs Bombard: 0.6 s steps 126.37 s, 0.65 s 127.27 s,
-  // 10 ms and finer 126.51 s); at 10 ms the error is under 0.05%.
-  const dt = options.step ?? Math.min(0.01, Math.max(0.001, estimate / 20000));
-  const durationScale = 1 + Math.max(-0.9, build.statusDurationBonus);
-  const slots = (seconds: number): number => Math.max(1, Math.round((seconds * durationScale) / dt));
+const STACK_TYPES = Object.keys(STACKING);
+const STACK_INDEX = new Map(STACK_TYPES.map((type, i) => [type, i]));
+const TICK_INDEX = new Map<string, number>(TICKING.map((type, i) => [type, i]));
 
-  const healthClass = scaled.enemy.healthClass;
-  const faction = options.factionMultiplier;
-  const debuffs = options.debuffs;
-  const hasArmor = scaled.pools.some((pool) => pool.category === 'armor') && scaled.armor > 0;
-  const hasShieldPool = scaled.pools.some((pool) => pool.category === 'shield');
-  const toxinBypass = Boolean(scaled.enemy.toxinBypassesShields);
-  const modOf = (type: DamageType, against = healthClass): number => 1 + healthModifier(snapshot, type, against);
+function indexIn(index: Map<string, number>, type: string): number {
+  const found = index.get(type);
+  if (found === undefined) throw new Error(`no status slot for ${type}`);
+  return found;
+}
+
+const I_VIRAL = indexIn(STACK_INDEX, 'viral');
+const I_CORROSIVE = indexIn(STACK_INDEX, 'corrosive');
+const I_MAGNETIC = indexIn(STACK_INDEX, 'magnetic');
+const I_COLD = indexIn(STACK_INDEX, 'cold');
+const I_PUNCTURE = indexIn(STACK_INDEX, 'puncture');
+const I_TAU = indexIn(STACK_INDEX, 'tau');
+const T_TOXIN = indexIn(TICK_INDEX, 'toxin');
+const T_GAS = indexIn(TICK_INDEX, 'gas');
+const T_ELECTRICITY = indexIn(TICK_INDEX, 'electricity');
+/** Damage by source: the ticking types, then Heat, Blast and direct hits. */
+const HEAT_SOURCE = TICKING.length;
+const BLAST_SOURCE = TICKING.length + 1;
+const DIRECT_SOURCE = TICKING.length + 2;
+
+/** Which status (if any) a damage type's procs feed: [stack index, tick index]. */
+const procTargets = (type: string): ProcTarget => ({
+  type,
+  stack: STACK_INDEX.get(type) ?? -1,
+  tick: TICK_INDEX.get(type) ?? -1,
+  heat: type === 'heat',
+  blast: type === 'blast',
+});
+
+/**
+ * Statuses only shorten a fight, but the steady-state guess can be off early on: allow four
+ * times the estimate (at least 10 minutes, at most two hours) before calling it unkillable.
+ * About 20,000 steps per kill, never coarser than 10 ms nor finer than 1 ms. Coarser steps
+ * moved kill times by up to 1.6% (Soma Prime vs Bombard: 0.6 s steps 126.37 s, 0.65 s 127.27 s,
+ * 10 ms and finer 126.51 s); at 10 ms the error is under 0.05%.
+ */
+function simulationTiming(options: SimulationOptions): { estimate: number; maxSeconds: number; dt: number } {
+  const estimate = options.estimate && Number.isFinite(options.estimate) ? options.estimate : 30;
+  return {
+    estimate,
+    maxSeconds: options.maxSeconds ?? Math.min(7200, Math.max(600, estimate * 4)),
+    dt: options.step ?? Math.min(0.01, Math.max(0.001, estimate / 20000)),
+  };
+}
+
+/** The target's state at the start of a step: what every hit and tick in it lands through. */
+interface StepState {
+  immune: boolean;
+  frozen: boolean;
+  viral: number;
+  corrosive: number;
+  tau: number;
+  heatAlive: number;
+  strip: number;
+  armor: number;
+  armorFactor: number;
+  viralMultiplier: number;
+  magneticMultiplier: number;
+  averageCrit: number;
+  critOnCrit: number;
+  pCrit: number;
+}
+
+/** Direct damage per unit of volley on each layer. */
+interface DirectHit { toHealth: number; toxinHealth: number; toShield: number; toOverguard: number }
+/** Damage over time this step: on health, on shields, bypassing Toxin, and dealt by source. */
+interface DotHit { health: number; shield: number; toxin: number; dealt: Float64Array }
+interface StepDamage { shot: DirectHit; volley: number; dot: DotHit }
+
+type ForcedTarget = ProcTarget & { chance: number; requiresCrit?: boolean };
+
+/** One fight, stepped (simulateKill). */
+class KillSimulation {
+  readonly snapshot: Snapshot;
+  readonly scaled: ScaledEnemy;
+  readonly options: SimulationOptions;
+  /**
+   * Changes when build-up arcanes gain or lose stacks; fight-long settings (status duration,
+   * Corrosive cap, Debilitate, Encumber, Cryogenic, Overguard, beam ramp) are read from the first.
+   */
+  build: ResolvedBuild;
+  readonly estimate: number;
+  readonly maxSeconds: number;
+  readonly dt: number;
+  readonly durationScale: number;
+  readonly healthClass: string;
+  readonly faction: number;
+  readonly debuffs: DotContext;
+  readonly hasArmor: boolean;
+  readonly hasShieldPool: boolean;
+  readonly toxinBypass: boolean;
 
   // ---- what the build gives, as flat arrays; derive() redoes them when the build changes
-  let hit = hitProfile(build, scaled.enemy.faction);
-  let perProjectile = build.damage.perProjectile;
-  let total = 1;
-  let types: DamageType[] = [];
-  let landed: number[] = [];
-  let healthMod: number[] = [];
-  let overguardMod: number[] = [];
-  let shieldShare: number[] = [];
-  let bypass: boolean[] = [];
-  let shares: number[] = [];
-  let statusDamage = 1;
-  const elementBonus = (type: string): number =>
-    type === 'gas' || type === 'blast' ? 0 : (build.elementBonuses as Record<string, number | undefined>)[type] ?? 0;
-  // Attacker-side seed of one tick, before crit (wiki DoT formula, as in dot.ts): the hit's
-  // modded base damage, whatever the type. Merged stacks (Heat, Gas) leave the +1 to the tick.
-  const tickScale = (type: string, coefficient: number): number =>
-    coefficient * (1 + elementBonus(type)) * statusDamage * (type === 'toxin' ? 1 + (build.toxinStatusDamageBonus) : 1) * faction * hit.location;
-  const tickSeed = (type: string, coefficient: number): number =>
-    ((build.dotSeed) * faction + (MERGED_TICKS.has(type) ? 0 : 1)) * tickScale(type, coefficient);
+  hit: HitProfile;
+  perProjectile: ResolvedBuild['damage']['perProjectile'];
+  total = 1;
+  types: DamageType[] = [];
+  landed: number[] = [];
+  healthMod: number[] = [];
+  overguardMod: number[] = [];
+  shieldShare: number[] = [];
+  bypass: boolean[] = [];
+  shares: number[] = [];
+  statusDamage = 1;
+  tickSeeds: number[] = [];
+  gasOne = 0;
+  heatOne = 0;
+  heatSeed = 0;
+  blastSeed = 0;
+  typeTargets: ProcTarget[] = [];
+  forced: ForcedTarget[] = [];
+  /** Ammo Efficiency stretches a magazine; at cost 0 (Infinite Ammo) the weapon never reloads. */
+  magazine = Infinity;
 
-  // Statuses by index: stacking ones, ticking ones, heat and blast.
-  const STACK_TYPES = Object.keys(STACKING);
-  const stackIndex = new Map(STACK_TYPES.map((type, i) => [type, i]));
-  const stackWindows = STACK_TYPES.map((type) => new Window(slots(STACKING[type].duration)));
-  // Emerald shards raise the Corrosion cap above 10.
-  const stackCaps = STACK_TYPES.map((type) => STACKING[type].cap + (type === 'corrosive' ? build.corrosiveCapBonus : 0));
-  const ticks = dotTicks(durationScale);
-  const tickLines = TICKING.map((type) => new TickLine(Array.from({ length: ticks }, (_, k) => Math.round((FIRST_TICK[type] + k) / dt))));
-  const tickIndex = new Map<string, number>(TICKING.map((type, i) => [type, i]));
-  let tickSeeds: number[] = [];
-  // Enemy-side multipliers of each ticking type: [health with armour, shield, is True damage].
-  const tickHealthMod = TICKING.map((type) => (TICK_DAMAGE_TYPE[type] === 'true' ? 1 : modOf(TICK_DAMAGE_TYPE[type] ?? type)));
-  // Shields that ignore some types or have damage reduction of their own (Treasurer).
-  const tickShieldShare = TICKING.map((type) => shieldTakes(scaled.enemy, TICK_DAMAGE_TYPE[type] ?? type));
-  const tickTrue = TICKING.map((type) => TICK_DAMAGE_TYPE[type] === 'true');
-  const toxinTick = tickIndex.get('toxin')!;
-  const gasTick = tickIndex.get('gas')!;
-  // Gas stacks on the target, for the 10-stack cap and the merged tick's +1.
-  const gasWindow = new Window(slots(DOT_DURATION));
-  let gasOne = 0;
-  let heatOne = 0;
-  let heatSeed = 0;
-  const heatMod = modOf('heat');
-  let blastSeed = 0;
-  const blastMod = modOf('blast');
-  const blastLine = new Window(Math.round(BLAST_DELAY / dt));
-  // Blast stacks on the target and their damage at 30%, emptied by a 10-stack burst; `blastBurst`
-  // is what those bursts (300% per stack) dealt to the neighbours.
-  const blastStacks = new Window(Math.round(BLAST_DELAY / dt));
-  const blastFresh = new Window(Math.round(BLAST_DELAY / dt));
-  let blastBurst = 0;
-  const heatWindow = new Window(slots(HEAT_DURATION));
-  // Primary Debilitate: procs of each combined status still on the target, as a stack count.
-  const debilitate = Math.min(1, build.debilitateChance);
-  const combined = debilitate > 0 ? (Object.keys(COMBINED_PARTS) as DamageType[]) : [];
-  const combinedWindows = combined.map((type) => new Window(slots(COMBINED_DURATION[type] ?? 6)));
-  const combinedProcs = new Float64Array(combined.length);
-  const encumber = Math.min(1, build.encumberChance);
-  const cryogenic = build.cryogenicStacks;
-  const heatSeedWindow = new Window(slots(HEAT_DURATION));
+  // ---- statuses by index: stacking ones, ticking ones, heat and blast
+  readonly stackWindows: Window[];
+  /** Emerald shards raise the Corrosion cap above 10. */
+  readonly stackCaps: number[];
+  readonly ticks: number;
+  readonly tickLines: TickLine[];
+  /** Enemy-side multipliers of each ticking type: health with armour, shield share (Treasurer), True damage. */
+  readonly tickHealthMod: number[];
+  readonly tickShieldShare: number[];
+  readonly tickTrue: boolean[];
+  /** Gas stacks on the target, for the 10-stack cap and the merged tick's +1. */
+  readonly gasWindow: Window;
+  readonly heatMod: number;
+  readonly blastMod: number;
+  readonly blastLine: Window;
+  /**
+   * Blast stacks on the target and their damage at 30%, emptied by a 10-stack burst; `blastBurst`
+   * is what those bursts (300% per stack) dealt to the neighbours.
+   */
+  readonly blastStacks: Window;
+  readonly blastFresh: Window;
+  blastBurst = 0;
+  readonly heatWindow: Window;
+  /** Primary Debilitate: procs of each combined status still on the target, as a stack count. */
+  readonly debilitate: number;
+  readonly combined: DamageType[];
+  readonly combinedWindows: Window[];
+  readonly combinedProcs: Float64Array;
+  readonly encumber: number;
+  readonly cryogenic: number;
+  readonly heatSeedWindow: Window;
+  readonly stackProcs: Float64Array;
+  readonly tickWeight: Float64Array;
+  readonly boss: boolean;
+  /** Cold's freeze: until when the target is frozen (null: not frozen). */
+  frozenUntil: number | null = null;
+  /** Electricity damage per tick from a Magnetic break proc, put on the next step's ticks. */
+  breakRate = 0;
 
-  // Which status (if any) a damage type's procs feed: [stack index, tick index].
-  const procTargets = (type: string): ProcTarget => ({
-    type,
-    stack: stackIndex.get(type) ?? -1,
-    tick: tickIndex.get(type) ?? -1,
-    heat: type === 'heat',
-    blast: type === 'blast',
-  });
-  let typeTargets: ReturnType<typeof procTargets>[] = [];
-  let forced: (ReturnType<typeof procTargets> & { chance: number; requiresCrit?: boolean })[] = [];
+  overguard: number;
+  shield: number;
+  health: number;
+  /** Ticking types, Heat, Blast, direct. */
+  readonly bySource = new Float64Array(TICKING.length + 3);
+  readonly timeline: SimulationSample[] = [];
+  readonly sampleEvery: number;
 
-  const stackProcs = new Float64Array(STACK_TYPES.length);
-  const tickWeight = new Float64Array(TICKING.length);
-  const iViral = stackIndex.get('viral')!;
-  const iCorrosive = stackIndex.get('corrosive')!;
-  const iMagnetic = stackIndex.get('magnetic')!;
-  const iCold = stackIndex.get('cold')!;
-  const iPuncture = stackIndex.get('puncture')!;
-  const iTau = stackIndex.get('tau')!;
-  const iElectricity = tickIndex.get('electricity')!;
-  const boss = scaled.enemy.boss === true;
-  // Cold's freeze: until when the target is frozen (null: not frozen).
-  let frozenUntil: number | null = null;
-  // Electricity damage per tick from a Magnetic break proc, put on the next step's ticks.
-  let breakRate = 0;
+  // ---- build-up arcanes: each one's triggers in its last timer window, stacks gained since its
+  // chain began (refresh-all, like Heat), and the stacks now. The build is cached per 1/40th of a cap.
+  readonly buildUp: BuildUpSource[];
+  readonly upWindows: Window[];
+  readonly upGained: Float64Array;
+  readonly upStacks: number[];
+  readonly statusProcs = new Map<string, number>();
+  readonly builds = new Map<string, ResolvedBuild>();
+  buildKey = '';
 
-  let overguard = scaled.overguard;
-  let shield = scaled.shield;
-  let health = scaled.health;
-  const bySource = new Float64Array(TICKING.length + 3); // ticking..., heat, blast, direct
-  const timeline: SimulationSample[] = [];
-  const sampleEvery = Math.max(1, Math.round(Math.min(maxSeconds, estimate * 1.5) / dt / 60));
+  // ---- the trigger: pulls left in the magazine and seconds left without fire
+  ammoLeft: number;
+  waitLeft = 0;
 
-  // Ammo Efficiency stretches a magazine; at cost 0 (Infinite Ammo) the weapon never reloads.
-  let magazine = Infinity;
-  const derive = (): void => {
-    hit = hitProfile(build, scaled.enemy.faction);
-    perProjectile = build.damage.perProjectile;
-    total = build.damage.projectileTotal || 1;
-    types = DAMAGE_TYPES.filter((type) => (perProjectile[type] ?? 0) > 0);
-    landed = types.map((type) => (perProjectile[type] ?? 0) * hit.location);
-    healthMod = types.map((type) => modOf(type));
-    overguardMod = types.map((type) => modOf(type, 'Overguard') * (build.overguardDamageMultiplier));
-    bypass = types.map((type) => type === 'toxin' && toxinBypass);
-    shieldShare = types.map((type) => shieldTakes(scaled.enemy, type));
-    shares = types.map((type) => (perProjectile[type] ?? 0) / total);
-    statusDamage = 1 + (build.statusDamageBonus);
-    tickSeeds = TICKING.map((type) => tickSeed(type, TICK_COEFFICIENT[type] ?? 0.5));
-    gasOne = tickScale('gas', TICK_COEFFICIENT.gas ?? 0.5);
-    heatOne = tickScale('heat', TICK_COEFFICIENT.heat ?? 0.5);
-    heatSeed = tickSeed('heat', TICK_COEFFICIENT.heat ?? 0.5);
-    blastSeed = (build.dotSeed) * faction * BLAST_COEFFICIENT * statusDamage * faction * hit.location;
-    typeTargets = types.map(procTargets);
-    forced = (build.forcedProcs).map((proc) => ({ ...procTargets(proc.type), chance: proc.chance, requiresCrit: proc.requiresCrit }));
-    const ammoCost = build.ammo.cost ?? 1;
-    magazine = ammoCost > 1e-9 ? Math.max(1, build.magazineSize) / ammoCost : Infinity;
-  };
-  derive();
-  // The trigger: a magazine at the fire rate, then spool-up (traits.ts: shots it costs at the
-  // start of each magazine, counted as time without fire) and the reload. Pulls left in the
-  // magazine and seconds left without fire carry across steps and build changes.
-  // Build-up arcanes: each one's triggers in its last timer window, stacks gained since its chain
-  // began (refresh-all, like Heat), and the stacks now. The build is cached per 1/40th of a cap.
-  const buildUp = options.buildUp?.sources ?? [];
-  const upWindows = buildUp.map((source) => new Window(Math.round(source.seconds / dt)));
-  const upGained = new Float64Array(buildUp.length);
-  const upStacks = buildUp.map((source) => (source.trigger === 'kill' ? source.stacks : 0));
-  const statusProcs = new Map<string, number>();
-  const builds = new Map<string, ResolvedBuild>();
-  let buildKey = '';
-  const rebuild = (): void => {
-    const steps = upStacks.map((stacks, i) => Math.round((stacks / buildUp[i].stacks) * 40));
-    const key = steps.join(',');
-    if (key === buildKey) return;
-    buildKey = key;
-    let next = builds.get(key);
-    if (!next) {
-      next = options.buildUp!.resolveAt(Object.fromEntries(buildUp.map((source, i) => [source.name, (steps[i] / 40) * source.stacks])));
-      builds.set(key, next);
+  // ---- Heat chain: when it began, everything it accumulated, and the strip left when it ended
+  heatChainStart: number | null = null;
+  heatEndedAt: number | null = null;
+  heatStripAtEnd = 0;
+  heatAccumulated = 0;
+  readonly rampStep: number;
+  readonly decayStep: number;
+
+  /** Beam ramp: the share of full damage the beam is at, and how long it has been off target. */
+  readonly rampStart: number | null;
+  ramp: number;
+  idle = 0;
+  /** Peacemaker: damage per burst and fire rate both ramp from the cast (exalted.ts). */
+  readonly peacemaker: boolean;
+  firedFor = 0;
+
+  t = 0;
+  step = 0;
+  shots = 0;
+  killedAt: number | null = null;
+  end: SimulationResult['atEnd'];
+
+  // ---- procs this step (resetProcs)
+  gasProcs = 0;
+  heatProcs = 0;
+  heatWeight = 0;
+  toxinProcs = 0;
+  impactProcs = 0;
+  impactWeight = 0;
+  blastWeight = 0;
+  blastProcs = 0;
+  /** Cascadia Empowered: flat damage of the proc's type, no crit, through resistances and armour. */
+  procHealth = 0;
+  procShield = 0;
+
+  constructor(snapshot: Snapshot, initial: ResolvedBuild, scaled: ScaledEnemy, options: SimulationOptions) {
+    this.snapshot = snapshot;
+    this.scaled = scaled;
+    this.options = options;
+    this.build = initial;
+    const { estimate, maxSeconds, dt } = simulationTiming(options);
+    this.estimate = estimate;
+    this.maxSeconds = maxSeconds;
+    this.dt = dt;
+    this.durationScale = 1 + Math.max(-0.9, initial.statusDurationBonus);
+    this.healthClass = scaled.enemy.healthClass;
+    this.faction = options.factionMultiplier;
+    this.debuffs = options.debuffs;
+    this.hasArmor = scaled.pools.some((pool) => pool.category === 'armor') && scaled.armor > 0;
+    this.hasShieldPool = scaled.pools.some((pool) => pool.category === 'shield');
+    this.toxinBypass = scaled.enemy.toxinBypassesShields;
+    this.hit = hitProfile(initial, scaled.enemy.faction);
+    this.perProjectile = initial.damage.perProjectile;
+
+    this.stackWindows = STACK_TYPES.map((type) => new Window(this.slots(STACKING[type].duration)));
+    this.stackCaps = STACK_TYPES.map((type) => STACKING[type].cap + (type === 'corrosive' ? initial.corrosiveCapBonus : 0));
+    this.ticks = dotTicks(this.durationScale);
+    this.tickLines = TICKING.map((type) => new TickLine(Array.from({ length: this.ticks }, (_, k) => Math.round((FIRST_TICK[type] + k) / dt))));
+    this.tickHealthMod = TICKING.map((type) => (TICK_DAMAGE_TYPE[type] === 'true' ? 1 : this.modOf(lookup(TICK_DAMAGE_TYPE, type) ?? type)));
+    this.tickShieldShare = TICKING.map((type) => shieldTakes(scaled.enemy, lookup(TICK_DAMAGE_TYPE, type) ?? type));
+    this.tickTrue = TICKING.map((type) => TICK_DAMAGE_TYPE[type] === 'true');
+    this.gasWindow = new Window(this.slots(DOT_DURATION));
+    this.heatMod = this.modOf('heat');
+    this.blastMod = this.modOf('blast');
+    this.blastLine = new Window(Math.round(BLAST_DELAY / dt));
+    this.blastStacks = new Window(Math.round(BLAST_DELAY / dt));
+    this.blastFresh = new Window(Math.round(BLAST_DELAY / dt));
+    this.heatWindow = new Window(this.slots(HEAT_DURATION));
+    this.debilitate = Math.min(1, initial.debilitateChance);
+    this.combined = this.debilitate > 0 ? (Object.keys(COMBINED_PARTS) as DamageType[]) : [];
+    this.combinedWindows = this.combined.map((type) => new Window(this.slots(lookup(COMBINED_DURATION, type) ?? 6)));
+    this.combinedProcs = new Float64Array(this.combined.length);
+    this.encumber = Math.min(1, initial.encumberChance);
+    this.cryogenic = initial.cryogenicStacks;
+    this.heatSeedWindow = new Window(this.slots(HEAT_DURATION));
+    this.stackProcs = new Float64Array(STACK_TYPES.length);
+    this.tickWeight = new Float64Array(TICKING.length);
+    this.boss = scaled.enemy.boss === true;
+    this.overguard = scaled.overguard;
+    this.shield = scaled.shield;
+    this.health = scaled.health;
+    this.sampleEvery = Math.max(1, Math.round(Math.min(maxSeconds, estimate * 1.5) / dt / 60));
+    this.derive();
+
+    this.buildUp = options.buildUp?.sources ?? [];
+    this.upWindows = this.buildUp.map((source) => new Window(Math.round(source.seconds / dt)));
+    this.upGained = new Float64Array(this.buildUp.length);
+    this.upStacks = this.buildUp.map((source) => (source.trigger === 'kill' ? source.stacks : 0));
+    if (this.buildUp.length) this.rebuild();
+
+    // The trigger: a magazine at the fire rate, then spool-up (traits.ts: shots it costs at the
+    // start of each magazine, counted as time without fire) and the reload. Pulls left in the
+    // magazine and seconds left without fire carry across steps and build changes.
+    this.ammoLeft = this.magazine;
+    if (options.trigger) {
+      this.ammoLeft = Math.min(this.magazine, options.trigger.ammoLeft);
+      this.waitLeft = options.trigger.waitLeft;
     }
-    build = next;
-    derive();
-  };
-  if (buildUp.length) rebuild();
-
-  let ammoLeft = magazine;
-  let waitLeft = 0;
-  if (options.trigger) {
-    ammoLeft = Math.min(magazine, options.trigger.ammoLeft);
-    waitLeft = options.trigger.waitLeft;
+    this.rampStep = 0.5 * this.durationScale;
+    this.decayStep = 1.5 * this.durationScale;
+    this.rampStart = beamStart(this.build);
+    this.ramp = this.rampStart ?? 1;
+    this.peacemaker = isPeacemaker(this.build.weapon);
+    this.end = { viral: 0, corrosive: 0, heatStrip: 0, magnetic: 0, cold: 0, puncture: 0, armor: scaled.armor };
   }
+
+  slots(seconds: number): number {
+    return Math.max(1, Math.round((seconds * this.durationScale) / this.dt));
+  }
+
+  modOf(type: DamageType, against = this.healthClass): number {
+    return 1 + healthModifier(this.snapshot, type, against);
+  }
+
+  elementBonus(type: string): number {
+    return type === 'gas' || type === 'blast' ? 0 : (this.build.elementBonuses as Record<string, number | undefined>)[type] ?? 0;
+  }
+
+  /**
+   * Attacker-side seed of one tick, before crit (wiki DoT formula, as in dot.ts): the hit's
+   * modded base damage, whatever the type. Merged stacks (Heat, Gas) leave the +1 to the tick.
+   */
+  tickScale(type: string, coefficient: number): number {
+    return coefficient * (1 + this.elementBonus(type)) * this.statusDamage * (type === 'toxin' ? 1 + (this.build.toxinStatusDamageBonus) : 1) * this.faction * this.hit.location;
+  }
+
+  tickSeed(type: string, coefficient: number): number {
+    return ((this.build.dotSeed) * this.faction + (MERGED_TICKS.has(type) ? 0 : 1)) * this.tickScale(type, coefficient);
+  }
+
+  derive(): void {
+    const { build, scaled } = this;
+    this.hit = hitProfile(build, scaled.enemy.faction);
+    const perProjectile = build.damage.perProjectile;
+    this.perProjectile = perProjectile;
+    this.total = build.damage.projectileTotal || 1;
+    const types = DAMAGE_TYPES.filter((type) => (perProjectile[type] ?? 0) > 0);
+    this.types = types;
+    this.landed = types.map((type) => (perProjectile[type] ?? 0) * this.hit.location);
+    this.healthMod = types.map((type) => this.modOf(type));
+    this.overguardMod = types.map((type) => this.modOf(type, 'Overguard') * (build.overguardDamageMultiplier));
+    this.bypass = types.map((type) => type === 'toxin' && this.toxinBypass);
+    this.shieldShare = types.map((type) => shieldTakes(scaled.enemy, type));
+    this.shares = types.map((type) => (perProjectile[type] ?? 0) / this.total);
+    this.statusDamage = 1 + (build.statusDamageBonus);
+    this.tickSeeds = TICKING.map((type) => this.tickSeed(type, lookup(TICK_COEFFICIENT, type) ?? 0.5));
+    this.gasOne = this.tickScale('gas', lookup(TICK_COEFFICIENT, 'gas') ?? 0.5);
+    this.heatOne = this.tickScale('heat', lookup(TICK_COEFFICIENT, 'heat') ?? 0.5);
+    this.heatSeed = this.tickSeed('heat', lookup(TICK_COEFFICIENT, 'heat') ?? 0.5);
+    this.blastSeed = (build.dotSeed) * this.faction * BLAST_COEFFICIENT * this.statusDamage * this.faction * this.hit.location;
+    this.typeTargets = types.map(procTargets);
+    this.forced = (build.forcedProcs).map((proc) => ({ ...procTargets(proc.type), chance: proc.chance, requiresCrit: proc.requiresCrit }));
+    const ammoCost = build.ammo.cost;
+    this.magazine = ammoCost > 1e-9 ? Math.max(1, build.magazineSize) / ammoCost : Infinity;
+  }
+
+  /** The build at the build-up arcanes' current stacks (cached per 1/40th of each cap). */
+  rebuild(): void {
+    const steps = this.upStacks.map((stacks, i) => Math.round((stacks / this.buildUp[i].stacks) * 40));
+    const key = steps.join(',');
+    if (key === this.buildKey) return;
+    this.buildKey = key;
+    let next = this.builds.get(key);
+    if (!next) {
+      const resolveAt = this.options.buildUp?.resolveAt;
+      if (!resolveAt) throw new Error('build-up arcanes without a resolver');
+      next = resolveAt(Object.fromEntries(this.buildUp.map((source, i) => [source.name, (steps[i] / 40) * source.stacks])));
+      this.builds.set(key, next);
+    }
+    this.build = next;
+    this.derive();
+  }
+
   /** Seconds spent firing in the next `span` seconds. */
-  const firing = (span: number): number => {
+  firing(span: number): number {
+    let left = span;
     let seconds = 0;
-    while (span > 1e-12) {
-      if (waitLeft > 0) {
-        const wait = Math.min(waitLeft, span);
-        waitLeft -= wait;
-        span -= wait;
-        if (waitLeft <= 1e-12) { waitLeft = 0; ammoLeft = magazine; }
+    while (left > 1e-12) {
+      if (this.waitLeft > 0) {
+        const wait = Math.min(this.waitLeft, left);
+        this.waitLeft -= wait;
+        left -= wait;
+        if (this.waitLeft <= 1e-12) { this.waitLeft = 0; this.ammoLeft = this.magazine; }
         continue;
       }
-      const rate = Math.max(0.01, build.fireRate);
-      const fire = Math.min(span, ammoLeft / rate);
+      const rate = Math.max(0.01, this.build.fireRate);
+      const fire = Math.min(left, this.ammoLeft / rate);
       seconds += fire;
-      ammoLeft -= fire * rate;
-      span -= fire;
-      if (ammoLeft <= 1e-9) {
-        waitLeft = Math.max(0, build.spoolSeconds) + Math.max(0, build.reloadTime);
-        ammoLeft = waitLeft > 0 ? 0 : magazine;
-      }
+      this.ammoLeft -= fire * rate;
+      left -= fire;
+      if (this.ammoLeft <= 1e-9) this.reload();
     }
     return seconds;
-  };
+  }
 
-  // Heat chain: when it began, everything it accumulated, and the strip left when it ended.
-  let heatChainStart: number | null = null;
-  let heatEndedAt: number | null = null;
-  let heatStripAtEnd = 0;
-  let heatAccumulated = 0;
-  const rampStep = 0.5 * durationScale;
-  const decayStep = 1.5 * durationScale;
-  const heatRamp = (t: number): number => {
-    if (heatChainStart !== null) {
-      const index = Math.floor((t - heatChainStart) / rampStep) - 1;
+  reload(): void {
+    this.waitLeft = Math.max(0, this.build.spoolSeconds) + Math.max(0, this.build.reloadTime);
+    this.ammoLeft = this.waitLeft > 0 ? 0 : this.magazine;
+  }
+
+  heatRamp(t: number): number {
+    if (this.heatChainStart !== null) {
+      const index = Math.floor((t - this.heatChainStart) / this.rampStep) - 1;
       return index < 0 ? 0 : HEAT_RAMP_UP[Math.min(index, HEAT_RAMP_UP.length - 1)];
     }
-    if (heatEndedAt !== null && heatStripAtEnd > 0) {
-      const index = Math.floor((t - heatEndedAt) / decayStep);
-      return index < 0 ? heatStripAtEnd : Math.min(heatStripAtEnd, HEAT_RAMP_DOWN[Math.min(index, HEAT_RAMP_DOWN.length - 1)]);
+    if (this.heatEndedAt !== null && this.heatStripAtEnd > 0) {
+      const index = Math.floor((t - this.heatEndedAt) / this.decayStep);
+      return index < 0 ? this.heatStripAtEnd : Math.min(this.heatStripAtEnd, HEAT_RAMP_DOWN[Math.min(index, HEAT_RAMP_DOWN.length - 1)]);
     }
     return 0;
-  };
+  }
 
-  // Beam ramp: the share of full damage the beam is at, and how long it has been off target.
-  const rampStart = beamStart(build);
-  let ramp = rampStart ?? 1;
-  let idle = 0;
-  // Peacemaker: damage per burst and fire rate both ramp from the cast (exalted.ts).
-  const peacemaker = isPeacemaker(build.weapon);
-  let firedFor = 0;
+  stackCount(i: number, immune: boolean): number {
+    return Math.min(i === I_COLD && (immune || this.boss) ? COLD_OVERGUARD_CAP : this.stackCaps[i], this.stackWindows[i].total);
+  }
 
-  let t = 0;
-  let step = 0;
-  let shots = 0;
-  let killedAt: number | null = null;
-  let end = { viral: 0, corrosive: 0, heatStrip: 0, magnetic: 0, cold: 0, puncture: 0, armor: scaled.armor };
-
-  while (t < maxSeconds) {
-    // ---- target state at the start of this step
-    const immune = overguard > 0;
-    const stacks = (i: number): number => Math.min(i === iCold && (immune || boss) ? COLD_OVERGUARD_CAP : stackCaps[i], stackWindows[i].total);
-    // The 10th Cold stack freezes the target; the stacks are spent and 3 come back afterwards.
-    if (frozenUntil !== null && t >= frozenUntil) {
-      frozenUntil = null;
-      stackWindows[iCold].put(step, COLD_AFTER_FREEZE);
+  /** The 10th Cold stack freezes the target; the stacks are spent and 3 come back afterwards. */
+  updateFreeze(immune: boolean): void {
+    const cold = this.stackWindows[I_COLD];
+    if (this.frozenUntil !== null && this.t >= this.frozenUntil) {
+      this.frozenUntil = null;
+      cold.put(this.step, COLD_AFTER_FREEZE);
     }
-    if (frozenUntil === null && !immune && !boss && stackWindows[iCold].total >= COLD_FREEZE_STACKS) {
-      frozenUntil = t + COLD_FREEZE_SECONDS * durationScale;
-      stackWindows[iCold].clear();
+    if (this.frozenUntil === null && !immune && !this.boss && cold.total >= COLD_FREEZE_STACKS) {
+      this.frozenUntil = this.t + COLD_FREEZE_SECONDS * this.durationScale;
+      cold.clear();
     }
-    const frozen = frozenUntil !== null;
-    const viral = Math.max(stacks(iViral), debuffs.viralStacks ?? 0);
-    const corrosive = Math.max(stacks(iCorrosive), debuffs.corrosiveStacks ?? 0);
-    const magnetic = stacks(iMagnetic);
-    const cold = stacks(iCold);
-    const puncture = stacks(iPuncture);
-    const tau = stacks(iTau);
-    const heatAlive = 1 - Math.exp(-heatWindow.total);
-    const strip = heatAlive * heatRamp(t);
-    const armor = hasArmor ? effectiveArmor(scaled.armor, { ...debuffs, corrosiveStacks: corrosive }) * (1 - strip) : 0;
-    const armorFactor = hasArmor ? 1 - armorDamageReduction(armor) : 1;
-    const viralMultiplier = amplifier(viral);
-    const magneticMultiplier = amplifier(magnetic);
-    end = { viral, corrosive, heatStrip: strip, magnetic, cold: frozen ? COLD_FREEZE_STACKS : cold, puncture, armor };
+  }
 
+  armorNow(corrosive: number, strip: number): { armor: number; armorFactor: number } {
+    if (!this.hasArmor) return { armor: 0, armorFactor: 1 };
+    const armor = effectiveArmor(this.scaled.armor, { ...this.debuffs, corrosiveStacks: corrosive }) * (1 - strip);
+    return { armor, armorFactor: 1 - armorDamageReduction(armor) };
+  }
+
+  /** The target state at the start of this step. */
+  stateNow(): StepState {
+    const immune = this.overguard > 0;
+    this.updateFreeze(immune);
+    const frozen = this.frozenUntil !== null;
+    const viral = Math.max(this.stackCount(I_VIRAL, immune), this.debuffs.viralStacks ?? 0);
+    const corrosive = Math.max(this.stackCount(I_CORROSIVE, immune), this.debuffs.corrosiveStacks ?? 0);
+    const magnetic = this.stackCount(I_MAGNETIC, immune);
+    const cold = this.stackCount(I_COLD, immune);
+    const puncture = this.stackCount(I_PUNCTURE, immune);
+    const tau = this.stackCount(I_TAU, immune);
+    const heatAlive = 1 - Math.exp(-this.heatWindow.total);
+    const strip = heatAlive * this.heatRamp(this.t);
+    const { armor, armorFactor } = this.armorNow(corrosive, strip);
+    this.end = { viral, corrosive, heatStrip: strip, magnetic, cold: frozen ? COLD_FREEZE_STACKS : cold, puncture, armor };
     // Crit with Cold and Puncture, additive after mods; critical headshots double the multiplier.
-    const critChance = hit.critChance + punctureCritBonus(puncture);
-    const critDamage = Math.max(0, build.critMultiplier + (frozen ? COLD_FROZEN_BONUS : coldCritBonus(cold)));
-    const { averageCrit, critOnCrit } = critAverages(build, critChance, critDamage, hit.critHeadshot);
-    const pCrit = Math.min(1, critChance);
+    const critChance = this.hit.critChance + punctureCritBonus(puncture);
+    const critDamage = Math.max(0, this.build.critMultiplier + (frozen ? COLD_FROZEN_BONUS : coldCritBonus(cold)));
+    const { averageCrit, critOnCrit } = critAverages(this.build, critChance, critDamage, this.hit.critHeadshot);
+    return {
+      immune, frozen, viral, corrosive, tau, heatAlive, strip, armor, armorFactor,
+      viralMultiplier: amplifier(viral), magneticMultiplier: amplifier(magnetic), averageCrit, critOnCrit, pCrit: Math.min(1, critChance),
+    };
+  }
 
-    // ---- direct damage this step, per layer
-    const firingSeconds = firing(dt);
-    let pulls = firingSeconds * build.fireRate;
-    if (peacemaker) {
-      pulls *= peacemakerRateShare(firedFor);
-      firedFor += firingSeconds;
-      ramp = peacemakerDamageShare(shots);
+  updateBeam(firingSeconds: number): void {
+    const { rampStart } = this;
+    if (rampStart === null) return;
+    if (firingSeconds > 0) {
+      this.idle = 0;
+      this.ramp = Math.min(1, this.ramp + ((1 - rampStart) * firingSeconds) / BEAM_RAMP_TIME);
+      return;
     }
-    shots += pulls;
-    if (rampStart !== null) {
-      if (firingSeconds > 0) {
-        idle = 0;
-        ramp = Math.min(1, ramp + ((1 - rampStart) * firingSeconds) / BEAM_RAMP_TIME);
-      } else {
-        idle += dt;
-        if (idle > BEAM_DECAY_DELAY) ramp = Math.max(rampStart, ramp - ((1 - rampStart) * dt) / BEAM_DECAY_TIME);
-      }
+    this.idle += this.dt;
+    if (this.idle > BEAM_DECAY_DELAY) this.ramp = Math.max(rampStart, this.ramp - ((1 - rampStart) * this.dt) / BEAM_DECAY_TIME);
+  }
+
+  /** The trigger pulls of this step, with Peacemaker's ramp and the beam's. */
+  fire(): number {
+    const firingSeconds = this.firing(this.dt);
+    let pulls = firingSeconds * this.build.fireRate;
+    if (this.peacemaker) {
+      pulls *= peacemakerRateShare(this.firedFor);
+      this.firedFor += firingSeconds;
+      this.ramp = peacemakerDamageShare(this.shots);
     }
+    this.shots += pulls;
+    this.updateBeam(firingSeconds);
+    return pulls;
+  }
+
+  directHit(state: StepState): DirectHit {
     let toHealth = 0;
     let toxinHealth = 0;
     let toShield = 0;
     let toOverguard = 0;
-    for (let i = 0; i < types.length; i++) {
-      const healthHit = Math.max(landed[i] * healthMod[i] * armorFactor * viralMultiplier, hasArmor ? 1 : 0);
-      if (bypass[i]) toxinHealth += healthHit;
+    for (let i = 0; i < this.types.length; i++) {
+      const healthHit = Math.max(this.landed[i] * this.healthMod[i] * state.armorFactor * state.viralMultiplier, this.hasArmor ? 1 : 0);
+      if (this.bypass[i]) toxinHealth += healthHit;
       else {
         toHealth += healthHit;
-        if (hasShieldPool) toShield += landed[i] * healthMod[i] * magneticMultiplier * shieldShare[i];
+        if (this.hasShieldPool) toShield += this.landed[i] * this.healthMod[i] * state.magneticMultiplier * this.shieldShare[i];
       }
-      toOverguard += landed[i] * overguardMod[i] * magneticMultiplier;
+      toOverguard += this.landed[i] * this.overguardMod[i] * state.magneticMultiplier;
     }
-    const volley = pulls * build.multishot * averageCrit * faction * ramp;
-
-    // ---- procs this step (under Overguard only Magnetic and Cold land; no Cold while frozen)
-    stackProcs.fill(0);
-    statusProcs.clear();
-    tickWeight.fill(0);
-    let gasProcs = 0;
-    let heatProcs = 0;
-    let heatWeight = 0;
-    let toxinProcs = 0;
-    let impactProcs = 0;
-    let impactWeight = 0;
-    let blastWeight = 0;
-    let blastProcs = 0;
-    // Cascadia Empowered: flat damage of the proc's type, no crit, through resistances and armour.
-    let procHealth = 0;
-    let procShield = 0;
-    const procHit = (type: DamageType, procs: number): void => {
-      if (!build.procDamage || procs <= 0 || immune) return;
-      const amount = build.procDamage * procs * faction * modOf(type);
-      procHealth += amount * armorFactor * viralMultiplier;
-      if (hasShieldPool && !(type === 'toxin' && toxinBypass)) procShield += amount * magneticMultiplier * shieldTakes(scaled.enemy, type);
-    };
-    if (pulls > 0) {
-      const pellets = pulls * build.multishot;
-      const statusChance = build.statusChance * (1 + tauStatusBonus(tau));
-      const add = (target: ProcTarget, procs: number, crit: number): void => {
-        if (target.stack === iCold && frozen) return;
-        if (immune && target.stack !== iMagnetic && target.stack !== iCold) return;
-        if (buildUp.length) statusProcs.set(target.type, (statusProcs.get(target.type) ?? 0) + procs);
-        if (target.stack >= 0) stackProcs[target.stack] += procs;
-        if (target.tick >= 0) tickWeight[target.tick] += procs * crit;
-        if (target.tick === gasTick) gasProcs += procs;
-        if (target.heat) { heatProcs += procs; heatWeight += procs * crit; }
-        if (target.type === 'toxin') toxinProcs += procs;
-        if (target.type === 'impact') { impactProcs += procs; impactWeight += procs * crit; }
-        if (target.blast) { blastWeight += procs * crit; blastProcs += procs; }
-      };
-      // A proc's ticks scale with its hit's damage, so a ramping beam's early procs are weaker.
-      for (let i = 0; i < types.length; i++) {
-        add(typeTargets[i], pellets * statusChance * shares[i], averageCrit * ramp);
-        procHit(types[i], pellets * statusChance * shares[i]);
-      }
-      for (const proc of build.forcedProcs) procHit(proc.type, pellets * proc.chance * (proc.requiresCrit ? pCrit : 1));
-      for (const proc of forced) add(proc, pellets * proc.chance * (proc.requiresCrit ? pCrit : 1), (proc.requiresCrit ? critOnCrit : averageCrit) * ramp);
-      // The weapon's own Impact procs so far; what the arcanes add below counts as hits of its own.
-      const ownImpactProcs = impactProcs;
-      // Secondary Encumber: at most one extra random status per pull (dot.ts arcaneProcRates).
-      if (encumber > 0 && statusChance > 0) {
-        const procs = (pulls * (1 - Math.pow(1 - encumber * Math.min(1, statusChance), Math.max(1, build.multishot)))) / ENCUMBER_TYPES.length;
-        for (const type of ENCUMBER_TYPES) {
-          add(procTargets(type), procs, averageCrit * ramp);
-          procHit(type, procs);
-        }
-      }
-      // Debilitate: the share of combined procs landing on 10+ stacks adds one of its base statuses.
-      combinedProcs.fill(0);
-      if (!immune) combined.forEach((type, c) => {
-        const i = types.indexOf(type);
-        combinedProcs[c] = (i >= 0 ? pellets * statusChance * shares[i] : 0)
-          + (build.forcedProcs).filter((proc) => proc.type === type).reduce((sum, proc) => sum + pellets * proc.chance * (proc.requiresCrit ? pCrit : 1), 0);
-        const extra = (combinedProcs[c] * debilitate * atLeastTen(combinedWindows[c].total)) / 2;
-        if (extra <= 0) return;
-        for (const part of COMBINED_PARTS[type]!) {
-          add(procTargets(part), extra, averageCrit * ramp);
-          procHit(part, extra);
-        }
-      });
-      // Secondary Cryogenic: every Puncture proc that landed adds Cold stacks.
-      if (cryogenic > 0 && stackProcs[iPuncture] > 0) add(procTargets('cold'), stackProcs[iPuncture] * cryogenic, 0);
-      // Archon Continuity / Vitality (dot.ts arcaneProcRates): Corrosive per Toxin proc, a second Heat per Heat proc.
-      if (build.archonContinuity && toxinProcs > 0) {
-        add(procTargets('corrosive'), toxinProcs, 0);
-        procHit('corrosive', toxinProcs);
-      }
-      if (build.archonVitality && heatProcs > 0) {
-        const procs = heatProcs;
-        add(procTargets('heat'), procs, heatWeight / procs);
-        procHit('heat', procs);
-      }
-      // Internal Bleeding / Hemorrhage / Magnetic Welt (dot.ts arcaneProcRates): one roll per hit with an Impact proc, with that hit's crit.
-      const impactAdds = Object.entries(build.impactProcs) as [DamageType, number][];
-      if (impactProcs > 0 && impactAdds.length) {
-        const forcedImpact = forced.filter((proc) => proc.type === 'impact').map((proc) => proc.chance * (proc.requiresCrit ? pCrit : 1));
-        const hits = ownImpactProcs * impactHitRatio(statusChance, shares[types.indexOf('impact')] ?? 0, forcedImpact) + (impactProcs - ownImpactProcs);
-        for (const [type, chance] of impactAdds) {
-          add(procTargets(type), hits * chance, impactWeight / impactProcs);
-          procHit(type, hits * chance);
-        }
-      }
-    } else combinedProcs.fill(0);
-
-    // ---- damage over time this step, through the current target state (per second x dt)
-    let dotHealth = 0;
-    let dotShield = 0;
-    let toxinDot = 0;
-    const tickDealt = new Float64Array(TICKING.length + 2);
-    const gasStacks = gasWindow.total;
-    for (let i = 0; i < TICKING.length; i++) {
-      let rate = tickLines[i].due(step);
-      // Past 10 Gas stacks the oldest are replaced: only 10 of them keep ticking. Their merged
-      // tick adds its +1 while any stack is up (P(at least one) on random procs, spread per second).
-      if (i === gasTick) rate = rate * Math.min(1, GAS_CAP / Math.max(gasStacks, 1e-12)) + (1 - Math.exp(-gasStacks)) * gasOne * dt;
-      if (rate <= 0) continue;
-      const toH = rate * tickHealthMod[i] * (tickTrue[i] ? 1 : armorFactor) * viralMultiplier;
-      tickDealt[i] = toH;
-      if (i === toxinTick && toxinBypass) toxinDot += toH;
-      else {
-        dotHealth += toH;
-        dotShield += rate * tickHealthMod[i] * magneticMultiplier * tickShieldShare[i];
-      }
-    }
-    // Heat: alive chains tick from a second after they began; stacks blend from the window's
-    // procs (no refresh) to the whole chain (refreshing).
-    if (heatChainStart !== null && t - heatChainStart >= HEAT_FIRST_TICK) {
-      const stacked = heatSeedWindow.total + heatAlive * Math.max(0, heatAccumulated - heatSeedWindow.total);
-      const rate = (stacked + heatAlive * heatOne) * dt;
-      const toH = rate * heatMod * armorFactor * viralMultiplier;
-      tickDealt[TICKING.length] = toH;
-      dotHealth += toH;
-      dotShield += rate * heatMod * magneticMultiplier * shieldTakes(scaled.enemy, 'heat');
-    }
-    // Blast: lands a fixed delay after its proc.
-    const blastDue = blastLine.due(step);
-    if (blastDue > 0) {
-      const toH = blastDue * blastMod * armorFactor * viralMultiplier;
-      tickDealt[TICKING.length + 1] = toH;
-      dotHealth += toH;
-      dotShield += blastDue * blastMod * magneticMultiplier * shieldTakes(scaled.enemy, 'blast');
-    }
-
-    // ---- apply: Overguard, then shields, then health (Toxin skips shields)
-    const overguardBefore = overguard;
-    const shieldBefore = shield;
-    let fraction = 1;
-    if (overguard > 0) {
-      const dealt = toOverguard * volley;
-      const spent = dealt >= overguard && dealt > 0 ? overguard / dealt : 1;
-      overguard = spent < 1 ? 0 : overguard - dealt;
-      bySource[TICKING.length + 2] += dealt * spent;
-      fraction = spent < 1 ? 1 - spent : 0;
-    }
-    if (fraction > 0 && shield > 0) {
-      const dealt = (toShield * volley + dotShield + procShield) * fraction;
-      const spent = dealt >= shield && dealt > 0 ? fraction * (shield / dealt) : fraction;
-      // Toxin reaches health for exactly the share of the step spent on shields.
-      health -= (toxinHealth * volley + toxinDot) * spent;
-      bySource[TICKING.length + 2] += toxinHealth * volley * spent;
-      bySource[toxinTick] += toxinDot * spent;
-      shield = spent < fraction ? 0 : shield - dealt;
-      fraction -= spent;
-    }
-    if (fraction > 0) {
-      const direct = ((toHealth + toxinHealth) * volley + procHealth) * fraction;
-      const dot = (dotHealth + toxinDot) * fraction;
-      bySource[TICKING.length + 2] += direct;
-      for (let i = 0; i < tickDealt.length; i++) bySource[i] += tickDealt[i] * fraction;
-      const dealt = direct + dot;
-      if (dealt >= health && dealt > 0) {
-        killedAt = t + dt * (1 - fraction) + dt * fraction * (health / dealt);
-        health = 0;
-      } else {
-        health -= dealt;
-      }
-    }
-    if (health <= 0 && killedAt === null) killedAt = t + dt;
-    // Magnetic: a pool that broke this step deals 3% of its maximum per stack as Electricity over 6 s,
-    // through the target's state at each tick like any other Electricity proc.
-    const broken = (overguardBefore > 0 && overguard <= 0 ? scaled.overguard : 0) + (shieldBefore > 0 && shield <= 0 ? scaled.shield : 0);
-    // The hits that broke the pool count their own Magnetic procs too (a step can be seconds long).
-    const magneticAtBreak = Math.min(stackCaps[iMagnetic], stackWindows[iMagnetic].total + stackProcs[iMagnetic]);
-    breakRate = broken > 0 && magneticAtBreak > 0 ? (MAGNETIC_BREAK_SHARE * magneticAtBreak * broken) / ticks : 0;
-
-    if (step % sampleEvery === 0 || killedAt !== null) {
-      timeline.push({ t, overguard, shield, health: Math.max(0, health), viral, corrosive, heatStrip: strip, armor });
-    }
-    if (killedAt !== null) break;
-
-    // ---- advance status timers into the next step
-    const next = step + 1;
-    for (let i = 0; i < stackWindows.length; i++) stackWindows[i].put(next, stackProcs[i]);
-    // Each proc carries its own hit's crit multiplier into its ticks.
-    for (let i = 0; i < tickLines.length; i++) tickLines[i].put(next, tickWeight[i] * tickSeeds[i] + (i === iElectricity ? breakRate : 0));
-    gasWindow.put(next, gasProcs);
-    blastLine.put(step, blastWeight * blastSeed);
-    blastStacks.put(step, blastProcs);
-    blastFresh.put(step, blastWeight * blastSeed);
-    if (blastStacks.total >= 10 - 1e-9) {
-      blastBurst += blastFresh.total * blastMod * 10;
-      blastStacks.clear();
-      blastFresh.clear();
-    }
-    heatWindow.put(next, heatProcs);
-    combinedWindows.forEach((window, c) => { window.put(next, combinedProcs[c]); });
-    heatSeedWindow.put(next, heatWeight * heatSeed);
-    if (heatWindow.total > 1e-9) {
-      if (heatChainStart === null) {
-        heatChainStart = t + dt;
-        heatEndedAt = null;
-      }
-      heatAccumulated += heatWeight * heatSeed;
-    } else if (heatChainStart !== null) {
-      heatStripAtEnd = heatRamp(t);
-      heatChainStart = null;
-      heatEndedAt = t + dt;
-      heatAccumulated = 0;
-    }
-
-    // Build-up arcanes: this step's triggers, then the stacks the next step fights with.
-    if (buildUp.length) {
-      buildUp.forEach((source, i) => {
-        // On kill: no kills while this target lives, so a stack drops each time the timer runs out.
-        if (source.trigger === 'kill') {
-          upStacks[i] = Math.max(0, source.stacks - Math.floor((t + dt) / source.seconds));
-          return;
-        }
-        let triggers = 0;
-        if (source.trigger === 'crit') triggers = pulls * build.multishot * pCrit;
-        else if (source.trigger === 'hit') triggers = pulls * build.multishot;
-        else if (pulls > 0) {
-          const { status } = source.trigger;
-          const procs = status === 'any' ? [...statusProcs.values()].reduce((sum, value) => sum + value, 0) : statusProcs.get(status) ?? 0;
-          // One stack per hit however many pellets proc (wiki: Cascadia Flare).
-          triggers = pulls * (1 - Math.exp(-procs / pulls));
-        }
-        triggers *= source.chance;
-        upWindows[i].put(next, triggers);
-        // The chain ends when a whole timer passes without a trigger: every stack is lost.
-        upGained[i] = upWindows[i].total > 1e-9 ? upGained[i] + triggers : 0;
-        upStacks[i] = (1 - Math.exp(-upWindows[i].total)) * Math.min(source.stacks, Math.max(1, upGained[i]));
-      });
-      rebuild();
-    }
-
-    t += dt;
-    step++;
+    return { toHealth, toxinHealth, toShield, toOverguard };
   }
 
-  const damageBySource: Record<string, number> = { direct: bySource[TICKING.length + 2] };
-  TICKING.forEach((type, i) => { if (bySource[i] > 0) damageBySource[type] = bySource[i]; });
-  if (bySource[TICKING.length] > 0) damageBySource.heat = bySource[TICKING.length];
-  if (bySource[TICKING.length + 1] > 0) damageBySource.blast = bySource[TICKING.length + 1];
-  const arcaneStacks = buildUp.length ? Object.fromEntries(buildUp.map((source, i) => [source.name, Math.round(upStacks[i] * 100) / 100])) : undefined;
-  const spreadDamage = (damageBySource.electricity ?? 0) + (damageBySource.gas ?? 0)
-    + (killedAt === null ? 0 : blastBurst + blastFresh.total * blastMod * 10);
-  return { timeToKill: killedAt, shots, damageBySource, atEnd: end, timeline, step: dt, arcaneStacks, trigger: { ammoLeft, waitLeft }, spreadDamage };
+  resetProcs(): void {
+    this.stackProcs.fill(0);
+    this.statusProcs.clear();
+    this.tickWeight.fill(0);
+    this.gasProcs = 0;
+    this.heatProcs = 0;
+    this.heatWeight = 0;
+    this.toxinProcs = 0;
+    this.impactProcs = 0;
+    this.impactWeight = 0;
+    this.blastWeight = 0;
+    this.blastProcs = 0;
+    this.procHealth = 0;
+    this.procShield = 0;
+  }
+
+  /** Cascadia Empowered: flat damage of the proc's type, no crit, through resistances and armour. */
+  procHit(state: StepState, type: DamageType, procs: number): void {
+    if (!this.build.procDamage || procs <= 0 || state.immune) return;
+    const amount = this.build.procDamage * procs * this.faction * this.modOf(type);
+    this.procHealth += amount * state.armorFactor * state.viralMultiplier;
+    if (this.hasShieldPool && !(type === 'toxin' && this.toxinBypass)) this.procShield += amount * state.magneticMultiplier * shieldTakes(this.scaled.enemy, type);
+  }
+
+  /** Procs of a status: under Overguard only Magnetic and Cold land; no Cold while frozen. */
+  addProcs(state: StepState, target: ProcTarget, procs: number, crit: number): void {
+    if (target.stack === I_COLD && state.frozen) return;
+    if (state.immune && target.stack !== I_MAGNETIC && target.stack !== I_COLD) return;
+    if (this.buildUp.length) this.statusProcs.set(target.type, (this.statusProcs.get(target.type) ?? 0) + procs);
+    if (target.stack >= 0) this.stackProcs[target.stack] += procs;
+    if (target.tick >= 0) this.tickWeight[target.tick] += procs * crit;
+    this.countTyped(target, procs, crit);
+  }
+
+  countTyped(target: ProcTarget, procs: number, crit: number): void {
+    if (target.tick === T_GAS) this.gasProcs += procs;
+    if (target.heat) { this.heatProcs += procs; this.heatWeight += procs * crit; }
+    if (target.type === 'toxin') this.toxinProcs += procs;
+    if (target.type === 'impact') { this.impactProcs += procs; this.impactWeight += procs * crit; }
+    if (target.blast) { this.blastWeight += procs * crit; this.blastProcs += procs; }
+  }
+
+  /** A status proc and its Cascadia damage. */
+  addProcHit(state: StepState, type: DamageType, procs: number, crit: number): void {
+    this.addProcs(state, procTargets(type), procs, crit);
+    this.procHit(state, type, procs);
+  }
+
+  /** Secondary Encumber: at most one extra random status per pull (dot.ts arcaneProcRates). */
+  encumberProcs(state: StepState, pulls: number, statusChance: number): void {
+    if (this.encumber > 0 && statusChance > 0) {
+      const procs = (pulls * (1 - Math.pow(1 - this.encumber * Math.min(1, statusChance), Math.max(1, this.build.multishot)))) / ENCUMBER_TYPES.length;
+      for (const type of ENCUMBER_TYPES) this.addProcHit(state, type, procs, state.averageCrit * this.ramp);
+    }
+  }
+
+  /** Debilitate: the share of combined procs landing on 10+ stacks adds one of its base statuses. */
+  debilitateProcs(state: StepState, pellets: number, statusChance: number): void {
+    this.combinedProcs.fill(0);
+    if (state.immune) return;
+    this.combined.forEach((type, c) => {
+      const i = this.types.indexOf(type);
+      this.combinedProcs[c] = (i >= 0 ? pellets * statusChance * this.shares[i] : 0)
+        + (this.build.forcedProcs).filter((proc) => proc.type === type).reduce((sum, proc) => sum + pellets * proc.chance * (proc.requiresCrit ? state.pCrit : 1), 0);
+      const extra = (this.combinedProcs[c] * this.debilitate * atLeastTen(this.combinedWindows[c].total)) / 2;
+      if (extra <= 0) return;
+      for (const part of lookup(COMBINED_PARTS, type) ?? []) this.addProcHit(state, part, extra, state.averageCrit * this.ramp);
+    });
+  }
+
+  /**
+   * Secondary Cryogenic: every Puncture proc that landed adds Cold stacks. Archon Continuity /
+   * Vitality (dot.ts arcaneProcRates): Corrosive per Toxin proc, a second Heat per Heat proc.
+   */
+  arcaneProcs(state: StepState): void {
+    if (this.cryogenic > 0 && this.stackProcs[I_PUNCTURE] > 0) this.addProcs(state, procTargets('cold'), this.stackProcs[I_PUNCTURE] * this.cryogenic, 0);
+    if (this.build.archonContinuity && this.toxinProcs > 0) this.addProcHit(state, 'corrosive', this.toxinProcs, 0);
+    if (this.build.archonVitality && this.heatProcs > 0) {
+      const procs = this.heatProcs;
+      this.addProcHit(state, 'heat', procs, this.heatWeight / procs);
+    }
+  }
+
+  /** Internal Bleeding / Hemorrhage / Magnetic Welt (dot.ts arcaneProcRates): one roll per hit with an Impact proc, with that hit's crit. */
+  impactArcaneProcs(state: StepState, ownImpactProcs: number, statusChance: number): void {
+    const impactAdds = Object.entries(this.build.impactProcs) as [DamageType, number][];
+    if (this.impactProcs > 0 && impactAdds.length) {
+      const forcedImpact = this.forced.filter((proc) => proc.type === 'impact').map((proc) => proc.chance * (proc.requiresCrit ? state.pCrit : 1));
+      const hits = ownImpactProcs * impactHitRatio(statusChance, lookup(this.shares, this.types.indexOf('impact')) ?? 0, forcedImpact) + (this.impactProcs - ownImpactProcs);
+      for (const [type, chance] of impactAdds) {
+        this.addProcs(state, procTargets(type), hits * chance, this.impactWeight / this.impactProcs);
+        this.procHit(state, type, hits * chance);
+      }
+    }
+  }
+
+  /** The procs of this step's pulls. A proc's ticks scale with its hit's damage, so a ramping beam's early procs are weaker. */
+  rollProcs(state: StepState, pulls: number): void {
+    const pellets = pulls * this.build.multishot;
+    const statusChance = this.build.statusChance * (1 + tauStatusBonus(state.tau));
+    for (let i = 0; i < this.types.length; i++) {
+      this.addProcs(state, this.typeTargets[i], pellets * statusChance * this.shares[i], state.averageCrit * this.ramp);
+      this.procHit(state, this.types[i], pellets * statusChance * this.shares[i]);
+    }
+    for (const proc of this.build.forcedProcs) this.procHit(state, proc.type, pellets * proc.chance * (proc.requiresCrit ? state.pCrit : 1));
+    for (const proc of this.forced) {
+      this.addProcs(state, proc, pellets * proc.chance * (proc.requiresCrit ? state.pCrit : 1), (proc.requiresCrit ? state.critOnCrit : state.averageCrit) * this.ramp);
+    }
+    // The weapon's own Impact procs so far; what the arcanes add below counts as hits of its own.
+    const ownImpactProcs = this.impactProcs;
+    this.encumberProcs(state, pulls, statusChance);
+    this.debilitateProcs(state, pellets, statusChance);
+    this.arcaneProcs(state);
+    this.impactArcaneProcs(state, ownImpactProcs, statusChance);
+  }
+
+  /** A ticking type's damage due this step. Past 10 Gas stacks the oldest are replaced: only 10 of them keep ticking; their merged tick adds its +1 while any stack is up. */
+  tickRate(i: number, gasStacks: number): number {
+    const rate = this.tickLines[i].due(this.step);
+    if (i !== T_GAS) return rate;
+    return rate * Math.min(1, GAS_CAP / Math.max(gasStacks, 1e-12)) + (1 - Math.exp(-gasStacks)) * this.gasOne * this.dt;
+  }
+
+  /** Heat: alive chains tick from a second after they began; stacks blend from the window's procs (no refresh) to the whole chain (refreshing). */
+  heatDot(state: StepState, dot: DotHit): void {
+    if (this.heatChainStart === null || this.t - this.heatChainStart < HEAT_FIRST_TICK) return;
+    const stacked = this.heatSeedWindow.total + state.heatAlive * Math.max(0, this.heatAccumulated - this.heatSeedWindow.total);
+    const rate = (stacked + state.heatAlive * this.heatOne) * this.dt;
+    const toH = rate * this.heatMod * state.armorFactor * state.viralMultiplier;
+    dot.dealt[HEAT_SOURCE] = toH;
+    dot.health += toH;
+    dot.shield += rate * this.heatMod * state.magneticMultiplier * shieldTakes(this.scaled.enemy, 'heat');
+  }
+
+  /** Blast: lands a fixed delay after its proc. */
+  blastDot(state: StepState, dot: DotHit): void {
+    const blastDue = this.blastLine.due(this.step);
+    if (blastDue > 0) {
+      const toH = blastDue * this.blastMod * state.armorFactor * state.viralMultiplier;
+      dot.dealt[BLAST_SOURCE] = toH;
+      dot.health += toH;
+      dot.shield += blastDue * this.blastMod * state.magneticMultiplier * shieldTakes(this.scaled.enemy, 'blast');
+    }
+  }
+
+  /** Damage over time this step, through the current target state (per second x dt). */
+  dotHit(state: StepState): DotHit {
+    const dot: DotHit = { health: 0, shield: 0, toxin: 0, dealt: new Float64Array(TICKING.length + 2) };
+    const gasStacks = this.gasWindow.total;
+    for (let i = 0; i < TICKING.length; i++) {
+      const rate = this.tickRate(i, gasStacks);
+      if (rate <= 0) continue;
+      const toH = rate * this.tickHealthMod[i] * (this.tickTrue[i] ? 1 : state.armorFactor) * state.viralMultiplier;
+      dot.dealt[i] = toH;
+      if (i === T_TOXIN && this.toxinBypass) dot.toxin += toH;
+      else {
+        dot.health += toH;
+        dot.shield += rate * this.tickHealthMod[i] * state.magneticMultiplier * this.tickShieldShare[i];
+      }
+    }
+    this.heatDot(state, dot);
+    this.blastDot(state, dot);
+    return dot;
+  }
+
+  /** Overguard takes the direct hits first; the share of the step left over. */
+  hitOverguard(dealt: number): number {
+    if (this.overguard > 0) {
+      const spent = dealt >= this.overguard && dealt > 0 ? this.overguard / dealt : 1;
+      this.overguard = spent < 1 ? 0 : this.overguard - dealt;
+      this.bySource[DIRECT_SOURCE] += dealt * spent;
+      return spent < 1 ? 1 - spent : 0;
+    }
+    return 1;
+  }
+
+  /** Shields next; Toxin reaches health for exactly the share of the step spent on shields. The share left over. */
+  hitShield(d: StepDamage, fraction: number): number {
+    const dealt = (d.shot.toShield * d.volley + d.dot.shield + this.procShield) * fraction;
+    const spent = dealt >= this.shield && dealt > 0 ? fraction * (this.shield / dealt) : fraction;
+    this.health -= (d.shot.toxinHealth * d.volley + d.dot.toxin) * spent;
+    this.bySource[DIRECT_SOURCE] += d.shot.toxinHealth * d.volley * spent;
+    this.bySource[T_TOXIN] += d.dot.toxin * spent;
+    this.shield = spent < fraction ? 0 : this.shield - dealt;
+    return fraction - spent;
+  }
+
+  hitHealth(d: StepDamage, fraction: number): void {
+    const direct = ((d.shot.toHealth + d.shot.toxinHealth) * d.volley + this.procHealth) * fraction;
+    const dot = (d.dot.health + d.dot.toxin) * fraction;
+    this.bySource[DIRECT_SOURCE] += direct;
+    for (let i = 0; i < d.dot.dealt.length; i++) this.bySource[i] += d.dot.dealt[i] * fraction;
+    const dealt = direct + dot;
+    if (dealt >= this.health && dealt > 0) {
+      this.killedAt = this.t + this.dt * (1 - fraction) + this.dt * fraction * (this.health / dealt);
+      this.health = 0;
+    } else {
+      this.health -= dealt;
+    }
+  }
+
+  /**
+   * Magnetic: a pool that broke this step deals 3% of its maximum per stack as Electricity over 6 s,
+   * through the target's state at each tick like any other Electricity proc. The hits that broke
+   * the pool count their own Magnetic procs too (a step can be seconds long).
+   */
+  magneticBreak(overguardBefore: number, shieldBefore: number): void {
+    const broken = (overguardBefore > 0 && this.overguard <= 0 ? this.scaled.overguard : 0) + (shieldBefore > 0 && this.shield <= 0 ? this.scaled.shield : 0);
+    const magneticAtBreak = Math.min(this.stackCaps[I_MAGNETIC], this.stackWindows[I_MAGNETIC].total + this.stackProcs[I_MAGNETIC]);
+    this.breakRate = broken > 0 && magneticAtBreak > 0 ? (MAGNETIC_BREAK_SHARE * magneticAtBreak * broken) / this.ticks : 0;
+  }
+
+  /** Overguard, then shields, then health (Toxin skips shields). */
+  applyDamage(d: StepDamage): void {
+    const overguardBefore = this.overguard;
+    const shieldBefore = this.shield;
+    let fraction = this.hitOverguard(d.shot.toOverguard * d.volley);
+    if (fraction > 0 && this.shield > 0) fraction = this.hitShield(d, fraction);
+    if (fraction > 0) this.hitHealth(d, fraction);
+    if (this.health <= 0 && this.killedAt === null) this.killedAt = this.t + this.dt;
+    this.magneticBreak(overguardBefore, shieldBefore);
+  }
+
+  advanceBlast(): void {
+    this.blastLine.put(this.step, this.blastWeight * this.blastSeed);
+    this.blastStacks.put(this.step, this.blastProcs);
+    this.blastFresh.put(this.step, this.blastWeight * this.blastSeed);
+    if (this.blastStacks.total >= 10 - 1e-9) {
+      this.blastBurst += this.blastFresh.total * this.blastMod * 10;
+      this.blastStacks.clear();
+      this.blastFresh.clear();
+    }
+  }
+
+  advanceHeatChain(): void {
+    if (this.heatWindow.total > 1e-9) {
+      if (this.heatChainStart === null) {
+        this.heatChainStart = this.t + this.dt;
+        this.heatEndedAt = null;
+      }
+      this.heatAccumulated += this.heatWeight * this.heatSeed;
+    } else if (this.heatChainStart !== null) {
+      this.heatStripAtEnd = this.heatRamp(this.t);
+      this.heatChainStart = null;
+      this.heatEndedAt = this.t + this.dt;
+      this.heatAccumulated = 0;
+    }
+  }
+
+  /** A build-up arcane's triggers this step; one stack per hit however many pellets proc (wiki: Cascadia Flare). */
+  triggersOf(source: BuildUpSource, pulls: number, pCrit: number): number {
+    if (source.trigger === 'crit') return pulls * this.build.multishot * pCrit;
+    if (source.trigger === 'hit') return pulls * this.build.multishot;
+    if (source.trigger !== 'kill' && pulls > 0) {
+      const { status } = source.trigger;
+      const procs = status === 'any' ? [...this.statusProcs.values()].reduce((sum, value) => sum + value, 0) : this.statusProcs.get(status) ?? 0;
+      return pulls * (1 - Math.exp(-procs / pulls));
+    }
+    return 0;
+  }
+
+  /** Build-up arcanes: this step's triggers, then the stacks the next step fights with. */
+  advanceBuildUp(pulls: number, pCrit: number, next: number): void {
+    this.buildUp.forEach((source, i) => {
+      // On kill: no kills while this target lives, so a stack drops each time the timer runs out.
+      if (source.trigger === 'kill') {
+        this.upStacks[i] = Math.max(0, source.stacks - Math.floor((this.t + this.dt) / source.seconds));
+        return;
+      }
+      const triggers = this.triggersOf(source, pulls, pCrit) * source.chance;
+      this.upWindows[i].put(next, triggers);
+      // The chain ends when a whole timer passes without a trigger: every stack is lost.
+      this.upGained[i] = this.upWindows[i].total > 1e-9 ? this.upGained[i] + triggers : 0;
+      this.upStacks[i] = (1 - Math.exp(-this.upWindows[i].total)) * Math.min(source.stacks, Math.max(1, this.upGained[i]));
+    });
+    this.rebuild();
+  }
+
+  /** Status timers into the next step. */
+  advance(pulls: number, pCrit: number): void {
+    const next = this.step + 1;
+    for (let i = 0; i < this.stackWindows.length; i++) this.stackWindows[i].put(next, this.stackProcs[i]);
+    // Each proc carries its own hit's crit multiplier into its ticks.
+    for (let i = 0; i < this.tickLines.length; i++) this.tickLines[i].put(next, this.tickWeight[i] * this.tickSeeds[i] + (i === T_ELECTRICITY ? this.breakRate : 0));
+    this.gasWindow.put(next, this.gasProcs);
+    this.advanceBlast();
+    this.heatWindow.put(next, this.heatProcs);
+    this.combinedWindows.forEach((window, c) => { window.put(next, this.combinedProcs[c]); });
+    this.heatSeedWindow.put(next, this.heatWeight * this.heatSeed);
+    this.advanceHeatChain();
+    if (this.buildUp.length) this.advanceBuildUp(pulls, pCrit, next);
+  }
+
+  run(): SimulationResult {
+    while (this.t < this.maxSeconds) {
+      const state = this.stateNow();
+      const pulls = this.fire();
+      const shot = this.directHit(state);
+      const volley = pulls * this.build.multishot * state.averageCrit * this.faction * this.ramp;
+      this.resetProcs();
+      if (pulls > 0) this.rollProcs(state, pulls);
+      else this.combinedProcs.fill(0);
+      this.applyDamage({ shot, volley, dot: this.dotHit(state) });
+      if (this.step % this.sampleEvery === 0 || this.killedAt !== null) {
+        const { viral, corrosive, strip, armor } = state;
+        this.timeline.push({ t: this.t, overguard: this.overguard, shield: this.shield, health: Math.max(0, this.health), viral, corrosive, heatStrip: strip, armor });
+      }
+      if (this.killedAt !== null) break;
+      this.advance(pulls, state.pCrit);
+      this.t += this.dt;
+      this.step++;
+    }
+    return this.result();
+  }
+
+  result(): SimulationResult {
+    const { bySource, killedAt } = this;
+    const damageBySource: Record<string, number> = { direct: bySource[DIRECT_SOURCE] };
+    TICKING.forEach((type, i) => { if (bySource[i] > 0) damageBySource[type] = bySource[i]; });
+    if (bySource[HEAT_SOURCE] > 0) damageBySource.heat = bySource[HEAT_SOURCE];
+    if (bySource[BLAST_SOURCE] > 0) damageBySource.blast = bySource[BLAST_SOURCE];
+    const arcaneStacks = this.buildUp.length ? Object.fromEntries(this.buildUp.map((source, i) => [source.name, Math.round(this.upStacks[i] * 100) / 100])) : undefined;
+    const spreadDamage = (lookup(damageBySource, 'electricity') ?? 0) + (lookup(damageBySource, 'gas') ?? 0)
+      + (killedAt === null ? 0 : this.blastBurst + this.blastFresh.total * this.blastMod * 10);
+    return {
+      timeToKill: killedAt, shots: this.shots, damageBySource, atEnd: this.end, timeline: this.timeline, step: this.dt, arcaneStacks,
+      trigger: { ammoLeft: this.ammoLeft, waitLeft: this.waitLeft }, spreadDamage,
+    };
+  }
+}
+
+export function simulateKill(snapshot: Snapshot, initial: ResolvedBuild, scaled: ScaledEnemy, options: SimulationOptions): SimulationResult {
+  return new KillSimulation(snapshot, initial, scaled, options).run();
 }
