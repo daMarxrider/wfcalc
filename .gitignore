@@ -10,3 +10,6 @@ dist/
 firefox.md
 data/snapshot.prev.json
 .claude/
+
+# Creator builds read from YouTube videos (local research data)
+creator-builds/
