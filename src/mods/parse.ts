@@ -438,7 +438,7 @@ function conditionOf(num: NumberMatch, header: ConditionInfo | null): string | u
  */
 function maxStacksOf(num: NumberMatch, header: ConditionInfo | null): number | undefined {
   const stacks = /stacks? up to (\d+) ?([x%])?/i.exec(num.rest);
-  if (!stacks) return header?.maxStacks ? header.maxStacks : undefined;
+  if (!stacks) return header?.maxStacks;
   if (stacks[2] === '%' && num.unit === '%' && num.value > 0) return Math.max(1, Math.round(Number(stacks[1]) / num.value));
   return Number(stacks[1]);
 }
