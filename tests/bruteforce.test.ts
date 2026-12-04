@@ -108,7 +108,7 @@ void test('brute force finds the same optimum as every subset in every slot orde
   const top = result.builds[0];
   assert.ok(top.timeToKill !== null);
   const found = 1 / top.timeToKill;
-  assert.ok(Math.abs(found - best) <= 1e-9 * best, `brute force ${found} vs naive ${best}`);
+  assert.ok(Math.abs(found - best) <= 1e-9 * best, `brute force ${String(found)} vs naive ${String(best)}`);
   for (const name of fixed) assert.ok(top.mods.some((mod) => mod.name === name && mod.fixed), `${name} is fixed`);
   // Ranked best first.
   for (let i = 1; i < result.builds.length; i++) {
@@ -162,7 +162,7 @@ void test('aborting the signal stops the worker threads and rejects at once', as
   const run = bruteForce(loadSnapshot(), { weapon: 'Lex Prime', enemy: 'Heavy Gunner', level: 100, workers: 2, signal: stop.signal, onProgress: () => { aborted ||= performance.now(); stop.abort(new Error('stopped')); } });
   await assert.rejects(run, /stopped/);
   // Timed from the abort, not the start: loading and worker start-up vary with the runner (#77). A full run takes far longer.
-  assert.ok(performance.now() - aborted < 2000, `rejected ${performance.now() - aborted} ms after the abort`);
+  assert.ok(performance.now() - aborted < 2000, `rejected ${String(performance.now() - aborted)} ms after the abort`);
 });
 
 void test('capacity prunes: with 30 capacity and no Forma every result fits', async () => {
@@ -170,7 +170,7 @@ void test('capacity prunes: with 30 capacity and no Forma every result fits', as
   const result = await bruteForce(snapshot, { weapon: 'Test Rifle', enemy: 'Heavy', capacity: 30, maxForma: 0, limit: 5 });
   assert.ok(result.builds.length > 0);
   for (const build of result.builds) {
-    assert.ok(build.capacityUsed <= 30, `${build.capacityUsed} > 30`);
+    assert.ok(build.capacityUsed <= 30, `${String(build.capacityUsed)} > 30`);
     assert.equal(build.formaNeeded, 0);
   }
 });
@@ -208,7 +208,7 @@ void test('real weapon: the brute force is never worse than the greedy search it
   const greedy = search(snapshot, { ...request, limit: 1 });
   const brute = await bruteForce(snapshot, { ...request, maxEvaluations: 20_000, limit: 1 });
   assert.ok(brute.builds[0].totalDps >= greedy.builds[0].totalDps * (1 - 1e-9),
-    `brute ${brute.builds[0].totalDps} < greedy ${greedy.builds[0].totalDps}`);
+    `brute ${String(brute.builds[0].totalDps)} < greedy ${String(greedy.builds[0].totalDps)}`);
 });
 
 void test('real weapon: Steel Path makes the same target take longer to kill', async () => {
@@ -356,7 +356,7 @@ void test('brute force uses the Incarnon evolutions picked on the Build tab', as
 void test('every Incarnon evolution has its wiki icon and a real name', () => {
   for (const [weapon, options] of Object.entries(snapshot.incarnons)) {
     for (const option of options) {
-      assert.ok(option.image && /^[A-Za-z0-9._'()-]+\.(png|jpe?g|webp)$/i.test(option.image), `${weapon} ${option.name}: icon ${option.image}`);
+      assert.ok(option.image && /^[A-Za-z0-9._'()-]+\.(png|jpe?g|webp)$/i.test(option.image), `${weapon} ${option.name}: icon ${String(option.image)}`);
       // A name the parser took from a bullet ("+100%") instead of the perk's cell.
       assert.ok(/^[A-Za-z]/.test(option.name), `${weapon} ${option.tier}: name "${option.name}"`);
     }
@@ -401,11 +401,11 @@ void test('the ranking estimate follows the simulated build-up: Acceltra Prime k
   const resolved = resolveBuild(snapshot, { ...base, weapon: 'Acceltra Prime', mods: mods.map((name) => ({ name })) });
   const estimate = hitEnemy(snapshot, resolved, scaled, { steadyStatus: true }).timeToKill!;
   const simulated = hitEnemy(snapshot, resolved, scaled, { simulate: true }).timeToKill!;
-  assert.ok(Math.abs(estimate / simulated - 1) < 0.1, `estimate ${estimate} vs simulated ${simulated}`);
+  assert.ok(Math.abs(estimate / simulated - 1) < 0.1, `estimate ${String(estimate)} vs simulated ${String(simulated)}`);
 
   // A shortlist of 18 is enough: stacks at their cap from the first shot already chose the 0.47 s build there.
   const result = await bruteForce(snapshot, { weapon: 'Acceltra Prime', enemy: 'Bombard', level: 150, base, limit: 1, pool: 18 });
-  assert.ok(result.builds[0].timeToKill! < 0.32, `best ${result.builds[0].timeToKill}`);
+  assert.ok(result.builds[0].timeToKill! < 0.32, `best ${String(result.builds[0].timeToKill)}`);
 });
 
 void test('the ranking estimate sees Cold freeze inside each magazine: Soma Prime Gas + Cold within 0.5% of the simulation (#68)', () => {
@@ -418,7 +418,7 @@ void test('the ranking estimate sees Cold freeze inside each magazine: Soma Prim
   const resolved = resolveBuild(snapshot, { weapon: 'Soma Prime', mods: mods.map((name) => ({ name })) });
   const estimate = hitEnemy(snapshot, resolved, scaled, { steadyStatus: true }).timeToKill!;
   const simulated = hitEnemy(snapshot, resolved, scaled, { simulate: true }).timeToKill!;
-  assert.ok(Math.abs(estimate / simulated - 1) < 0.005, `estimate ${estimate} vs simulated ${simulated}`);
+  assert.ok(Math.abs(estimate / simulated - 1) < 0.005, `estimate ${String(estimate)} vs simulated ${String(simulated)}`);
 });
 
 void test('Blast is 0.3 x the modded base damage, no +1, in the estimate and the simulation: Soma Prime Heat + Cold within 0.5% (#73)', () => {
@@ -430,7 +430,7 @@ void test('Blast is 0.3 x the modded base damage, no +1, in the estimate and the
   const resolved = resolveBuild(snapshot, { weapon: 'Soma Prime', mods: mods.map((name) => ({ name })) });
   const estimate = hitEnemy(snapshot, resolved, scaled, { steadyStatus: true, kills: 1 }).timeToKill!;
   const simulated = hitEnemy(snapshot, resolved, scaled, { simulate: true, kills: 1 }).timeToKill!;
-  assert.ok(Math.abs(estimate / simulated - 1) < 0.005, `estimate ${estimate} vs simulated ${simulated}`);
+  assert.ok(Math.abs(estimate / simulated - 1) < 0.005, `estimate ${String(estimate)} vs simulated ${String(simulated)}`);
 });
 
 void test('a run of kills shares the reloads: no reload cliff between the estimate and the simulation (#74)', () => {
@@ -451,8 +451,8 @@ void test('a run of kills shares the reloads: no reload cliff between the estima
   };
   const single = worst(1);
   const run = worst(10);
-  assert.ok(single > 0.05, `one kill: worst ${single}`);
-  assert.ok(run < 0.03, `ten kills: worst ${run}`);
+  assert.ok(single > 0.05, `one kill: worst ${String(single)}`);
+  assert.ok(run < 0.03, `ten kills: worst ${String(run)}`);
 });
 
 void test('a run of kills is the mean time per kill, and one kill alone is unchanged', () => {
@@ -464,8 +464,8 @@ void test('a run of kills is the mean time per kill, and one kill alone is uncha
     assert.equal(hitEnemy(snapshot, resolved, scaled, { [mode]: true, kills: 1 }).timeToKill, once);
     const run = hitEnemy(snapshot, resolved, scaled, { [mode]: true, kills: 10 });
     // Between the cheapest kill (a fresh magazine) and one that pays a whole reload on top of it.
-    assert.ok(run.timeToKill! > once * 0.5 && run.timeToKill! < once + resolved.reloadTime, `${mode}: ${run.timeToKill} vs single ${once}`);
-    assert.ok(Math.abs(run.killsPerMinute - 60 / run.timeToKill!) < 1e-6, `${mode}: ${run.killsPerMinute} kills/min`);
+    assert.ok(run.timeToKill! > once * 0.5 && run.timeToKill! < once + resolved.reloadTime, `${mode}: ${String(run.timeToKill)} vs single ${String(once)}`);
+    assert.ok(Math.abs(run.killsPerMinute - 60 / run.timeToKill!) < 1e-6, `${mode}: ${String(run.killsPerMinute)} kills/min`);
   }
 });
 

@@ -149,7 +149,7 @@ async function main(): Promise<void> {
   }
 
   await writeFile(OUT_JSON, JSON.stringify(out, null, 2) + '\n');
-  console.log(`\n${Object.keys(out).length} set bonus(es) -> data/raw/set-bonuses.json${failures ? ` (${failures} failed)` : ''}`);
+  console.log(`\n${String(Object.keys(out).length)} set bonus(es) -> data/raw/set-bonuses.json${failures ? ` (${String(failures)} failed)` : ''}`);
 }
 
 await main();

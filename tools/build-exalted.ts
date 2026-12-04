@@ -67,7 +67,7 @@ export function exaltedFromModules(modules: [module: Loose, category: string][])
       // The wiki repeats a name now and then (Artemis Bow's two headshot explosions); modes need unique names.
       const seen = new Map<string, number>();
       const modes: WeaponMode[] = attacks.map((attack) => ({
-        name: ((base) => { const n = (seen.get(base) ?? 0) + 1; seen.set(base, n); return n > 1 ? `${base} ${n}` : base; })(String(attack.AttackName ?? 'Attack')),
+        name: ((base) => { const n = (seen.get(base) ?? 0) + 1; seen.set(base, n); return n > 1 ? `${base} ${String(n)}` : base; })(String(attack.AttackName ?? 'Attack')),
         stats: statsOf(attack, entry),
         trigger: typeof attack.ShotType === 'string' ? attack.ShotType : null,
         ...(attack.Falloff?.EndRange > 0
@@ -107,8 +107,8 @@ function main(): void {
   const modules = FILES.map(([file, category]) => [parseLuaModule(readFileSync(join(ROOT, 'data/raw', file), 'utf8')) as Loose, category] as [Loose, string]);
   const exalted = exaltedFromModules(modules);
   const names = Object.keys(exalted);
-  if (names.length < 30) throw new Error(`exalted weapons: only ${names.length} found (wiki module layout changed?)`);
-  console.log(`exalted weapons: ${names.length}`);
+  if (names.length < 30) throw new Error(`exalted weapons: only ${String(names.length)} found (wiki module layout changed?)`);
+  console.log(`exalted weapons: ${String(names.length)}`);
   if (check) return;
   const snapshot = JSON.parse(readFileSync(SNAPSHOT, 'utf8')) as Snapshot;
   for (const name of names) {

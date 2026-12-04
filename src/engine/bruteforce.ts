@@ -342,9 +342,9 @@ export function planBruteForce(snapshot: Snapshot, request: BruteForceRequest): 
   // A riven occupies one of the eight slots.
   const rivenSlot = base.riven ? 1 : 0;
   const freeSlots = STANDARD_SLOTS - fixed.length - rivenSlot;
-  if (freeSlots < 0) throw new InputError(`too many fixed mods: ${fixed.length} (+${rivenSlot} riven) for ${STANDARD_SLOTS} slots`, 'too_many_mods');
+  if (freeSlots < 0) throw new InputError(`too many fixed mods: ${String(fixed.length)} (+${String(rivenSlot)} riven) for ${String(STANDARD_SLOTS)} slots`, 'too_many_mods');
   const rivenMod = base.riven ? rivenAsMod(base.riven) : null;
-  if (rivenMod) assumptions.push(`Riven in one slot: drain ${rivenMod.baseDrain}${rivenMod.polarity ? `, ${rivenMod.polarity}` : ''}`);
+  if (rivenMod) assumptions.push(`Riven in one slot: drain ${String(rivenMod.baseDrain)}${rivenMod.polarity ? `, ${rivenMod.polarity}` : ''}`);
 
   const exilusDrain = exilusCost(snapshot, weapon, exilus, maxForma).drain;
   const fixedFit = fitMods([
@@ -352,7 +352,7 @@ export function planBruteForce(snapshot: Snapshot, request: BruteForceRequest): 
     ...(rivenMod ? [{ mod: rivenMod, rank: 0 }] : []),
   ], weapon, capacity - exilusDrain);
   if (fixedFit.drain + exilusDrain > capacity || (maxForma !== null && fixedFit.formaNeeded > maxForma)) {
-    throw new InputError(`the fixed mods alone do not fit in ${capacity} capacity${maxForma !== null ? ` with ${maxForma} Forma` : ''}`, 'does_not_fit');
+    throw new InputError(`the fixed mods alone do not fit in ${String(capacity)} capacity${maxForma !== null ? ` with ${String(maxForma)} Forma` : ''}`, 'does_not_fit');
   }
 
   const excluded = new Set((request.exclude ?? []).map((name) => name.toLowerCase()));
@@ -455,28 +455,28 @@ export function planBruteForce(snapshot: Snapshot, request: BruteForceRequest): 
   }
   const leftOut = ranked.filter((name) => !candidates.includes(name));
 
-  assumptions.push(`${capacity} capacity${capacity === 60 ? ' (Orokin Catalyst)' : ''}${maxForma !== null ? `, at most ${maxForma} Forma` : ''}`);
+  assumptions.push(`${String(capacity)} capacity${capacity === 60 ? ' (Orokin Catalyst)' : ''}${maxForma !== null ? `, at most ${String(maxForma)} Forma` : ''}`);
   assumptions.push({
-    ttk: `Objective: kill ${enemy.name} at level ${level} as fast as possible`,
-    dps: `Objective: highest damage per second against ${enemy.name} at level ${level}, status damage included`,
-    group: `Objective: fastest clear of ${GROUP_SIZE} ${enemy.name} at level ${level} in range of each other (Electricity, Gas and Blast spread to the others)`,
-    kpm: `Objective: most kills per minute of ${enemy.name} at level ${level}, one after the other (reloads between kills count)`,
+    ttk: `Objective: kill ${enemy.name} at level ${String(level)} as fast as possible`,
+    dps: `Objective: highest damage per second against ${enemy.name} at level ${String(level)}, status damage included`,
+    group: `Objective: fastest clear of ${String(GROUP_SIZE)} ${enemy.name} at level ${String(level)} in range of each other (Electricity, Gas and Blast spread to the others)`,
+    kpm: `Objective: most kills per minute of ${enemy.name} at level ${String(level)}, one after the other (reloads between kills count)`,
   }[objective]);
   if (request.steelPath) assumptions.push('Steel Path: target health and shields x2.5 (armour unchanged)');
   if (request.eximus) assumptions.push('Eximus target: raised base health/shields and Overguard');
   if (requireStatus.length) assumptions.push(`Every build carries ${requireStatus.join(', ')} damage`);
   const pinned = [...fixed, ...(exilus && !exilusPicked ? [exilus] : [])];
-  if (pinned.length) assumptions.push(`Fixed mods: ${pinned.map((mod) => `${mod.name} R${mod.rank}`).join(', ')}`);
-  if (base.buffs?.length) assumptions.push(`Buffs: ${base.buffs.join(', ')}${base.abilityStrength ? ` at ${base.abilityStrength}% Ability Strength` : ''}`);
+  if (pinned.length) assumptions.push(`Fixed mods: ${pinned.map((mod) => `${mod.name} R${String(mod.rank)}`).join(', ')}`);
+  if (base.buffs?.length) assumptions.push(`Buffs: ${base.buffs.join(', ')}${base.abilityStrength ? ` at ${String(base.abilityStrength)}% Ability Strength` : ''}`);
   if (base.incarnon?.length) assumptions.push(`Incarnon: ${base.incarnon.join(', ')}`);
   if (base.arcanes?.length) assumptions.push(`Arcanes: ${base.arcanes.map((entry) => (typeof entry === 'string' ? entry : entry.name)).join(', ')}`);
   if (!exhaustive) {
     notes.push(
-      `Exhaustive over the ${candidates.length} best-ranked of ${ranked.length} candidate mods `
+      `Exhaustive over the ${String(candidates.length)} best-ranked of ${String(ranked.length)} candidate mods `
       + `(budget ${maxEvaluations.toLocaleString('en-US')}); raise --max-evals or --pool to widen it.`,
     );
   }
-  if (exilusPicked) assumptions.push(`Exilus: ${exilus!.name} R${exilus!.rank}, the best Exilus mod on the greedy builds; pin one with --fixed to choose`);
+  if (exilusPicked) assumptions.push(`Exilus: ${exilus!.name} R${String(exilus!.rank)}, the best Exilus mod on the greedy builds; pin one with --fixed to choose`);
   else if (!exilus) notes.push('No Exilus mod adds damage here, so the Exilus slot stays empty.');
   if (aimingOnly.length) assumptions.push(`Not aiming: ${aimingOnly.join(', ')} left out`);
   if (needsAiming(base)) assumptions.push(COMPRESSION_NOT_AIMING);
@@ -808,7 +808,7 @@ function runInWorkers(
       }
     });
     worker.on('error', reject);
-    worker.on('exit', (code) => { if (code !== 0) reject(new Error(`brute-force worker ${shard} exited with code ${code}`)); });
+    worker.on('exit', (code) => { if (code !== 0) reject(new Error(`brute-force worker ${String(shard)} exited with code ${String(code)}`)); });
   })));
 }
 
@@ -841,7 +841,7 @@ export function bestArcaneSet(results: BruteForceResult[], elapsedMs: number): B
     elapsedMs: Math.round(elapsedMs),
     combinations: results.reduce((sum, result) => sum + result.combinations, 0),
     evaluated: results.reduce((sum, result) => sum + result.evaluated, 0),
-    notes: [`Arcanes chosen with the mods: the quick search's best ${results.length} arcane set${results.length === 1 ? '' : 's'} (${results.map(label).join('; ')}) each got a full brute force; ${label(best)} won.`, ...best.notes],
+    notes: [`Arcanes chosen with the mods: the quick search's best ${String(results.length)} arcane set${results.length === 1 ? '' : 's'} (${results.map(label).join('; ')}) each got a full brute force; ${label(best)} won.`, ...best.notes],
   };
 }
 
@@ -1051,7 +1051,7 @@ function report(
   }
   winners = winners.slice(0, limit);
   const notes = [...plan.notes];
-  if (plan.simulate) notes.push(`Ranked with a fast estimate of the status build-up; the best ${pool} were simulated over the fight for the final order.`);
+  if (plan.simulate) notes.push(`Ranked with a fast estimate of the status build-up; the best ${String(pool)} were simulated over the fight for the final order.`);
   if (!winners.length) {
     notes.push(plan.requireStatus.length
       ? `No combination of the candidates fits the capacity and Forma limits and carries ${plan.requireStatus.join(', ')}.`

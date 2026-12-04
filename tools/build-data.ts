@@ -166,7 +166,7 @@ function addWfcdOnlyMods(mods: Record<string, Loose>, wfcd: Map<string, Loose>):
       Description: last.join('\r\n'),
       Incompatible: [...incompatible],
     };
-    console.log(`mods: ${source.name} taken from WFCD (not in the wiki module)`);
+    console.log(`mods: ${String(source.name)} taken from WFCD (not in the wiki module)`);
   }
 }
 
@@ -244,7 +244,7 @@ function buildMods(unmatchedReport: string[]): Record<string, ModData> {
     out[name] = mod;
   }
 
-  console.log(`mods: ${Object.keys(out).length} (${partialCount} partial, ${((100 * partialCount) / Object.keys(out).length).toFixed(0)}%)`);
+  console.log(`mods: ${String(Object.keys(out).length)} (${String(partialCount)} partial, ${((100 * partialCount) / Object.keys(out).length).toFixed(0)}%)`);
   return out;
 }
 
@@ -480,7 +480,7 @@ function readIncarnonForms(): Record<string, RawIncarnonForm> {
       };
     }
   }
-  console.log(`incarnon forms: ${Object.keys(out).length} weapon(s) with a transformed profile`);
+  console.log(`incarnon forms: ${String(Object.keys(out).length)} weapon(s) with a transformed profile`);
   return out;
 }
 
@@ -580,7 +580,7 @@ function buildWeapons(): Record<string, WeaponData> {
       };
     }
   }
-  console.log(`weapons: ${Object.keys(out).length}`);
+  console.log(`weapons: ${String(Object.keys(out).length)}`);
   return out;
 }
 
@@ -768,8 +768,8 @@ function buildEnemies(healthTypes: Record<string, HealthPool['category']>): Reco
     out[enemy.name] = { ...enemy, ...(boss ? { boss: true } : {}) };
   }
   if (out.Treasurer) Object.assign(out.Treasurer, { shieldDamageReduction: 0.99, shieldIgnores: ['toxin', 'true'] });
-  console.log(`enemies from the wiki modules: ${fromWiki.length}`);
-  console.log(`enemies: ${Object.keys(out).length} (${Object.values(out).filter((enemy) => enemy.boss).length} bosses)`);
+  console.log(`enemies from the wiki modules: ${String(fromWiki.length)}`);
+  console.log(`enemies: ${String(Object.keys(out).length)} (${String(Object.values(out).filter((enemy) => enemy.boss).length)} bosses)`);
   return out;
 }
 
@@ -819,7 +819,7 @@ function buildArcanes(): Record<string, ArcaneData> {
       slot: arcaneSlot(String(arcane.type ?? '')),
     };
   }
-  console.log(`arcanes: ${Object.keys(out).length}`);
+  console.log(`arcanes: ${String(Object.keys(out).length)}`);
   return out;
 }
 
@@ -839,7 +839,7 @@ function buildWarframes(): Record<string, WarframeData> {
       abilities: Array.isArray(frame.abilities) ? frame.abilities.map((a: Loose) => String(a.name ?? '')) : [],
     };
   }
-  console.log(`warframes: ${Object.keys(out).length}`);
+  console.log(`warframes: ${String(Object.keys(out).length)}`);
   return out;
 }
 
@@ -851,7 +851,7 @@ function buildRivenStats(): Record<string, Record<string, number>> {
   // tools/fetch-riven-stats.ts, so a rebuild keeps the disposition-1.2 tables.
   const table = parseRivenStats(readFileSync(join(RAW, 'wiki-riven-mods.wiki'), 'utf8'));
   if (!Object.keys(table.rifle ?? {}).length) throw new Error('riven stats: no attribute table parsed from wiki-riven-mods.wiki');
-  console.log(`riven stats: ${Object.keys(table.rifle).length} attributes x ${Object.keys(table).length} classes`);
+  console.log(`riven stats: ${String(Object.keys(table.rifle).length)} attributes x ${String(Object.keys(table).length)} classes`);
   return table;
 }
 
@@ -922,7 +922,7 @@ function buildDamageAbilities(): Record<string, DamageAbilityData> {
       ...(entry.distanceFalloff ? { distanceFalloff: entry.distanceFalloff } : {}),
     };
   }
-  console.log(`damage abilities: ${Object.keys(out).length}`);
+  console.log(`damage abilities: ${String(Object.keys(out).length)}`);
   return out;
 }
 
@@ -945,7 +945,7 @@ function buildIncarnons(weapons: Record<string, WeaponData>): Record<string, any
       candidate = next;
     }
   }
-  console.log(`incarnons: ${Object.keys(raw).length} weapon(s) (${inherited} inherited from a base variant)`);
+  console.log(`incarnons: ${String(Object.keys(raw).length)} weapon(s) (${String(inherited)} inherited from a base variant)`);
   return raw;
 }
 
@@ -959,7 +959,7 @@ function buildSetBonuses(): Record<string, any> {
     return {};
   }
   const amplify = Object.values(raw).filter((entry) => entry.kind === 'amplify').length;
-  console.log(`set bonuses: ${Object.keys(raw).length} (${amplify} amplify mod stats)`);
+  console.log(`set bonuses: ${String(Object.keys(raw).length)} (${String(amplify)} amplify mod stats)`);
   return raw;
 }
 
@@ -996,7 +996,7 @@ function buildAbilities(): Record<string, AbilityData> {
       subsumable: subsumable.has(entry.ability),
     };
   }
-  console.log(`abilities: ${Object.keys(out).length}`);
+  console.log(`abilities: ${String(Object.keys(out).length)}`);
   return out;
 }
 
@@ -1034,7 +1034,7 @@ function main(): void {
 
   const bytes = readFileSync(OUT).length;
   console.log(`\nsnapshot: ${(bytes / 1024 / 1024).toFixed(1)}MB -> data/snapshot.json`);
-  console.log(`partial mods listed in docs/unmatched-mods.txt (${unmatched.length} lines)`);
+  console.log(`partial mods listed in docs/unmatched-mods.txt (${String(unmatched.length)} lines)`);
 }
 
 main();

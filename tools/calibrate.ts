@@ -153,7 +153,7 @@ async function refreshFixture(count: number): Promise<CalibrationFixture> {
   // Overframe builds can carry mods or a weapon the snapshot does not know; collect extra so
   // the pinned battery still reaches `count` after filtering.
   const wanted = Math.max(count * 4, count + 50);
-  console.log(`fetching up to ${wanted} Overframe builds for a battery of ${count}…`);
+  console.log(`fetching up to ${String(wanted)} Overframe builds for a battery of ${String(count)}…`);
   const raw = await collect(wanted);
   const seen = new Set<number>();
   const builds: PinnedBuild[] = [];
@@ -184,8 +184,8 @@ async function refreshFixture(count: number): Promise<CalibrationFixture> {
     builds: builds.slice(0, count),
   };
   writeFileSync(FIXTURE, `${JSON.stringify(fixture, null, 2)}\n`);
-  console.log(`  rejected: ${noOracle} without an oracle, ${noWeapon} without a known weapon, ${unknownMods} with unknown mods`);
-  console.log(`pinned ${fixture.builds.length} builds (from ${raw.length} fetched) -> ${FIXTURE.slice(ROOT.length)}`);
+  console.log(`  rejected: ${String(noOracle)} without an oracle, ${String(noWeapon)} without a known weapon, ${String(unknownMods)} with unknown mods`);
+  console.log(`pinned ${String(fixture.builds.length)} builds (from ${String(raw.length)} fetched) -> ${FIXTURE.slice(ROOT.length)}`);
   return fixture;
 }
 
@@ -200,10 +200,10 @@ if (one) {
     console.log('could not resolve this build (missing oracle, weapon or mods)');
     process.exit(1);
   }
-  console.log(`${build.title}`);
+  console.log(`${String(build.title)}`);
   console.log(`  weapon : ${input.weapon}`);
-  console.log(`  mods   : ${input.mods.map((mod) => `${mod.name} R${mod.rank}`).join(', ')}`);
-  if (input.arcanes.length) console.log(`  arcanes: ${input.arcanes.map((a) => `${a.name} R${a.rank}`).join(', ')}`);
+  console.log(`  mods   : ${input.mods.map((mod) => `${mod.name} R${String(mod.rank)}`).join(', ')}`);
+  if (input.arcanes.length) console.log(`  arcanes: ${input.arcanes.map((a) => `${a.name} R${String(a.rank)}`).join(', ')}`);
   if (input.unknown.length) console.log(`  unknown: ${input.unknown.join(', ')}`);
 
   const picked = pickMode(input, oracle);
@@ -228,7 +228,7 @@ if (one) {
     if (skip.has(key)) { console.log(`  ${FIELD_LABEL[key].padEnd(20)} ${expected.toFixed(4).padStart(10)} ${actual.toFixed(4).padStart(12)}  n/a`); continue; }
     console.log(`  ${FIELD_LABEL[key].padEnd(20)} ${expected.toFixed(4).padStart(10)} ${actual.toFixed(4).padStart(12)}  ${hit ? 'ok' : 'MISMATCH'}`);
   }
-  console.log(`\n  ${diffs.length === 0 ? 'MATCH' : `${diffs.length} mismatch(es)`}`);
+  console.log(`\n  ${diffs.length === 0 ? 'MATCH' : `${String(diffs.length)} mismatch(es)`}`);
   process.exitCode = diffs.length ? 1 : 0;
   process.exit();
 }
@@ -241,7 +241,7 @@ if (!fixture) {
   process.exit(1);
 }
 const builds = fixture.builds.slice(0, count);
-console.log(`${fixture.builds.length} pinned builds (${fixture.generatedAt}), comparing ${builds.length}\n`);
+console.log(`${String(fixture.builds.length)} pinned builds (${fixture.generatedAt}), comparing ${String(builds.length)}\n`);
 
 const mismatches: { build: PinnedBuild; weapon: string; diffs: ReturnType<typeof diffOracle>; unknown: string[] }[] = [];
 const byCategory = new Map<string, { total: number; matched: number }>();
@@ -264,16 +264,16 @@ for (const entry of builds) {
   if (diffs.length === 0) {
     matched++;
     bucket.matched++;
-    if (verbose) console.log(`  ok   ${entry.id} ${input.weapon}`);
+    if (verbose) console.log(`  ok   ${String(entry.id)} ${input.weapon}`);
   } else {
     mismatches.push({ build: entry, weapon: input.weapon, diffs, unknown: [] });
     if (verbose) {
-      console.log(`  FAIL ${entry.id} ${input.weapon}: ${diffs.map((d) => `${FIELD_LABEL[d.field]} ${d.actual.toFixed(3)} vs ${d.expected.toFixed(3)}`).join('; ')}`);
+      console.log(`  FAIL ${String(entry.id)} ${input.weapon}: ${diffs.map((d) => `${FIELD_LABEL[d.field]} ${d.actual.toFixed(3)} vs ${d.expected.toFixed(3)}`).join('; ')}`);
     }
   }
 }
 
-console.log(`\nmatched: ${matched}/${matched + mismatches.length}${skipped ? ` (${skipped} skipped)` : ''}`);
+console.log(`\nmatched: ${String(matched)}/${String(matched + mismatches.length)}${skipped ? ` (${String(skipped)} skipped)` : ''}`);
 if (mismatches.length) {
   // Group by signature so systematic errors stand out from one-off data problems.
   const groups = new Map<string, number>();
@@ -288,7 +288,7 @@ if (mismatches.length) {
   for (const [key, n] of [...groups].sort((a, b) => b[1] - a[1]).slice(0, 15)) console.log(`  ${String(n).padStart(4)}  ${key}`);
   console.log('\nworst offenders:');
   for (const failure of mismatches.slice(0, 10)) {
-    console.log(`  ${failure.build.id} ${failure.weapon}: ${failure.diffs.map((d) => d.field).join(', ')}`);
+    console.log(`  ${String(failure.build.id)} ${failure.weapon}: ${failure.diffs.map((d) => d.field).join(', ')}`);
   }
 }
 
@@ -297,18 +297,18 @@ writeFileSync(
   [
     '# Calibration results',
     '',
-    `Pinned battery of ${fixture.builds.length} public builds, fetched ${fixture.generatedAt}.`,
+    `Pinned battery of ${String(fixture.builds.length)} public builds, fetched ${fixture.generatedAt}.`,
     'Every row is a public build compared field by field (multishot, critical chance, critical',
     'damage, status chance, fire rate, magazine, reload) against wfcalc, using the game\'s own',
     'modifier keys from the external build database. The battery is local',
     '(`data/calibration-builds.json`, gitignored); refresh it with `npm run calibrate:refresh`.',
     '',
-    `- builds compared: **${matched + mismatches.length}**`,
-    `- matching: **${matched}**`,
-    `- mismatching: **${mismatches.length}**`,
+    `- builds compared: **${String(matched + mismatches.length)}**`,
+    `- matching: **${String(matched)}**`,
+    `- mismatching: **${String(mismatches.length)}**`,
     `- by category: **${[...byCategory]
       .sort((a, b) => b[1].total - a[1].total)
-      .map(([category, value]) => `${category} ${value.matched}/${value.total}`)
+      .map(([category, value]) => `${category} ${String(value.matched)}/${String(value.total)}`)
       .join(' · ')}**`,
     '',
     ...(mismatches.length
@@ -321,7 +321,7 @@ writeFileSync(
             .slice(0, 100)
             .map(
               (failure) =>
-                `| ${failure.build.id} | ${failure.weapon} | ${failure.diffs
+                `| ${String(failure.build.id)} | ${failure.weapon} | ${failure.diffs
                   .map((d) => `${d.field} ${d.actual.toFixed(3)} vs ${d.expected.toFixed(3)}`)
                   .join('<br>')} |`,
             ),

@@ -227,7 +227,7 @@ export async function rivenPicker(snapshot: Snapshot, request: RivenPickerReques
 
   const every = enumerateRivens(snapshot, weapon.name);
   // GPU finish: only the rivens the GPU ranked best, checked against what the weapon can roll.
-  const known = new Map(every.map((riven) => [`${riven.stats.join(',')}/${riven.malus}`, riven]));
+  const known = new Map(every.map((riven) => [`${riven.stats.join(',')}/${String(riven.malus)}`, riven]));
   const rivens = request.rivens
     ? request.rivens.map((riven) => known.get(`${riven.stats.join(',')}/${riven.malus}`)).filter((riven): riven is RivenSpec => Boolean(riven))
     : every;
@@ -253,10 +253,10 @@ export async function rivenPicker(snapshot: Snapshot, request: RivenPickerReques
   const replacedCounts: Record<string, number> = Object.fromEntries(mods.map((mod) => [mod.name, 0]));
   const wanted = (riven: RivenSpec): boolean => (request.stats ?? []).every((id) => riven.stats.includes(id))
     && (!request.malus || riven.malus === request.malus);
-  const label = (riven: RivenSpec): string => `+${riven.stats.join(' +')} -${riven.malus}`;
+  const label = (riven: RivenSpec): string => `+${riven.stats.join(' +')} -${String(riven.malus)}`;
   const rows: RivenPick[] = [];
   for (const members of groups.values()) {
-    const result = byRepresentative.get(`${members[0].stats.join(',')}/${members[0].malus}`);
+    const result = byRepresentative.get(`${members[0].stats.join(',')}/${String(members[0].malus)}`);
     if (!result) continue;
     replacedCounts[result.replaces] = (replacedCounts[result.replaces] ?? 0) + members.length;
     const matching = members.filter(wanted);
@@ -279,7 +279,7 @@ export async function rivenPicker(snapshot: Snapshot, request: RivenPickerReques
   const assumptions = [
     'Riven values: +3 -1 layout, best roll, rank 8, disposition 1.2 (wiki); the negative stat at its worst',
     'At most one spliced stat per riven; capacity is not checked (the riven takes the replaced slot)',
-    `Scored with a fast estimate of the status build-up against ${enemyName} level ${request.level ?? 150}`,
+    `Scored with a fast estimate of the status build-up against ${enemyName} level ${String(request.level ?? 150)}`,
   ];
   if (request.gpu) {
     assumptions.unshift(`GPU pre-filter${request.gpu.adapter ? ` on ${request.gpu.adapter}` : ''}: all ${request.gpu.rivens.toLocaleString('en-US')} rivens `
@@ -356,7 +356,7 @@ export function rivenGpuModel(snapshot: Snapshot, request: RivenPickerRequest): 
   return {
     ...model,
     slots: mods.length,
-    rivenIndex: rivens.flatMap((riven) => [...riven.stats.map((id) => position.get(`+${id}`)!), position.get(`-${riven.malus}`)!]),
+    rivenIndex: rivens.flatMap((riven) => [...riven.stats.map((id) => position.get(`+${id}`)!), position.get(`-${String(riven.malus)}`)!]),
     rivenSpecs: rivens.map((riven) => ({ stats: riven.stats, malus: riven.malus! })),
   };
 }

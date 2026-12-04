@@ -147,7 +147,7 @@ export function scaleEnemy(
   // Every caller passes user input through here; a NaN or overflowing level used to come out as
   // a target with no health, killed in 0 s. The game caps enemy level at 9999.
   if (!Number.isFinite(level) || level < 1 || level > 9999) {
-    throw new InputError(`enemy level must be a number from 1 to 9999, got ${level}`, 'invalid_level');
+    throw new InputError(`enemy level must be a number from 1 to 9999, got ${String(level)}`, 'invalid_level');
   }
   const faction = (enemy.faction ?? 'neutral').toLowerCase();
   const q = Math.max(0, level - enemy.baseLevel);

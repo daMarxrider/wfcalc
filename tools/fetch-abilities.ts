@@ -119,7 +119,7 @@ function augmentTable(wikitext: string): { segments: Segment[]; duration: number
   return {
     // Column order differs between augments, so label each value with its table header.
     segments: values.map((max, index) => ({
-      label: headerCells[index + 1] ?? `column ${index}`,
+      label: headerCells[index + 1] ?? `column ${String(index)}`,
       max,
       raw: stats[index] ?? '',
     })),
@@ -158,7 +158,7 @@ async function main(): Promise<void> {
         signal: AbortSignal.timeout(60_000),
       });
       if (!response.ok) {
-        console.error(`FAIL  ${entry.ability}: ${response.status}`);
+        console.error(`FAIL  ${entry.ability}: ${String(response.status)}`);
         failures++;
         continue;
       }
@@ -200,15 +200,15 @@ async function main(): Promise<void> {
       range: numbers?.length ? Number(numbers[numbers.length - 1].replace(',', '.')) : null,
     });
     console.log(
-      `${entry.ability.padEnd(18)} ${String(value).padStart(6)} ${duration ? `${duration}s` : '  -'}  ${segments
-        .map((s) => `${s.label}=${s.max}`)
+      `${entry.ability.padEnd(18)} ${String(value).padStart(6)} ${duration ? `${String(duration)}s` : '  -'}  ${segments
+        .map((s) => `${s.label}=${String(s.max)}`)
         .slice(0, 3)
         .join(' | ')}`,
     );
   }
 
   await writeFile(OUT_JSON, JSON.stringify(out, null, 2) + '\n');
-  console.log(`\n${out.length} entries -> data/raw/ability-stats.json${failures ? `, ${failures} failed` : ''}`);
+  console.log(`\n${String(out.length)} entries -> data/raw/ability-stats.json${failures ? `, ${String(failures)} failed` : ''}`);
 }
 
 await main();

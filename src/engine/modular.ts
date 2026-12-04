@@ -112,7 +112,7 @@ export function assembleZaw(source: ModularSource, strikeName: string, gripName:
     type: 'Melee',
     modClasses: ['Melee'],
     trigger: '',
-    description: `Zaw: ${strike.Type[grip.Type]} (${grip.Type === 'TwoHanded' ? 'two' : 'one'}-handed).`,
+    description: `Zaw: ${String(strike.Type[grip.Type])} (${grip.Type === 'TwoHanded' ? 'two' : 'one'}-handed).`,
     stats: own,
     modes: [
       { name: 'Normal Attack', stats: own, trigger: null },

@@ -41,9 +41,9 @@ async function fetchTo(url: string, out: string, validate?: (text: string) => vo
     // A stalled upstream must fail and be retryable, not hang the whole update forever.
     signal: AbortSignal.timeout(60_000),
   });
-  if (!res.ok) throw new Error(`${res.status} ${res.statusText} for ${url}`);
+  if (!res.ok) throw new Error(`${String(res.status)} ${res.statusText} for ${url}`);
   const text = await res.text();
-  if (text.length < 200) throw new Error(`suspiciously small response (${text.length} bytes) for ${url}`);
+  if (text.length < 200) throw new Error(`suspiciously small response (${String(text.length)} bytes) for ${url}`);
   validate?.(text);
   await writeFile(out, text);
   console.log(`ok     ${out.slice(ROOT.length)}  ${(text.length / 1024).toFixed(0)}KB`);
@@ -72,15 +72,15 @@ async function fetchCategory(category: string, out: string): Promise<void> {
       headers: { 'user-agent': 'wfcalc/0.1 (personal offline damage calculator)' },
       signal: AbortSignal.timeout(60_000),
     });
-    if (!res.ok) throw new Error(`${res.status} ${res.statusText} for ${url}`);
+    if (!res.ok) throw new Error(`${String(res.status)} ${res.statusText} for ${String(url)}`);
     const body = (await res.json()) as { query?: { categorymembers?: { title: string }[] }; continue?: { cmcontinue?: string } };
     for (const member of body.query?.categorymembers ?? []) titles.push(member.title);
     cont = body.continue?.cmcontinue;
   } while (cont);
-  if (titles.length < 10) throw new Error(`category ${category} returned only ${titles.length} members`);
+  if (titles.length < 10) throw new Error(`category ${category} returned only ${String(titles.length)} members`);
   const text = `${JSON.stringify([...new Set(titles)].sort(), null, 0)}\n`;
   await writeFile(out, text);
-  console.log(`ok     ${out.slice(ROOT.length)}  ${titles.length} members`);
+  console.log(`ok     ${out.slice(ROOT.length)}  ${String(titles.length)} members`);
 }
 
 async function main(): Promise<void> {
@@ -110,12 +110,12 @@ async function main(): Promise<void> {
 
   const results = await Promise.allSettled(jobs);
   const failed = results.filter((r) => r.status === 'rejected');
-  for (const f of failed) console.error(`FAIL   ${(f).reason.message}`);
+  for (const f of failed) console.error(`FAIL   ${String((f).reason.message)}`);
   if (failed.length) {
-    console.error(`\n${failed.length} source(s) failed. Re-run 'node tools/fetch.ts' to retry missing files.`);
+    console.error(`\n${String(failed.length)} source(s) failed. Re-run 'node tools/fetch.ts' to retry missing files.`);
     process.exitCode = 1;
   } else {
-    console.log(`\nall ${jobs.length} sources present in data/raw/`);
+    console.log(`\nall ${String(jobs.length)} sources present in data/raw/`);
   }
 }
 

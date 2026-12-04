@@ -20,7 +20,7 @@ import type { AmmoBuffSpec, Effect, WeaponData } from '../types.ts';
 
 export const AMMO_EFFICIENCY_CAP = 0.75;
 
-const pct = (value: number): string => `${Math.round(value * 1000) / 10}%`;
+const pct = (value: number): string => `${String(Math.round(value * 1000) / 10)}%`;
 const efficiency = (value: number, raw: string, extra: Partial<Effect> = {}): Effect => ({ target: 'ammoEfficiency', op: 'add', value, raw, ...extra });
 /** The condition a timed buff's event stands for: the weak-point ones need head hits. */
 export const TRIGGER_CONDITION: Record<AmmoBuffSpec['trigger'], string> = { hit: 'onHit', headshot: 'onWeakPointHit', weakPointKill: 'onWeakPointKill' };
@@ -31,8 +31,8 @@ const infinite = (seconds: number, trigger: AmmoBuffSpec['trigger'], refresh: bo
 /** Weapon augments, by rank (wiki tables; Brain Storm and Skull Shots since Update 44.1.3). */
 const MODS: Record<string, (r: number) => Effect[]> = {
   // Brain Storm refreshes on headshots (wiki); Skull Shots is the same mod for the Viper.
-  'Brain Storm': (r) => [timed(0.1 * (r + 1), infinite([0.5, 1, 2, 2][r], 'headshot', true), `On Headshot: ${pct(0.1 * (r + 1))} chance for Infinite Ammo for ${[0.5, 1, 2, 2][r]}s`)],
-  'Skull Shots': (r) => [timed(0.1 * (r + 1), infinite([0.5, 1, 2, 2][r], 'headshot', true), `On Headshot: ${pct(0.1 * (r + 1))} chance for Infinite Ammo for ${[0.5, 1, 2, 2][r]}s`)],
+  'Brain Storm': (r) => [timed(0.1 * (r + 1), infinite([0.5, 1, 2, 2][r], 'headshot', true), `On Headshot: ${pct(0.1 * (r + 1))} chance for Infinite Ammo for ${String([0.5, 1, 2, 2][r])}s`)],
+  'Skull Shots': (r) => [timed(0.1 * (r + 1), infinite([0.5, 1, 2, 2][r], 'headshot', true), `On Headshot: ${pct(0.1 * (r + 1))} chance for Infinite Ammo for ${String([0.5, 1, 2, 2][r])}s`)],
   'Zazvat-Kar': (r) => [efficiency(0.125 * (r + 1), `+${pct(0.125 * (r + 1))} Ammo Efficiency while Airborne`, { condition: 'airborne' })],
 };
 

@@ -53,7 +53,7 @@ void test('an unarmoured target takes the full modified damage', () => {
 
 void test('the ability list is data, not guesses', () => {
   const abilities = Object.values(snapshot.damageAbilities ?? {});
-  assert.ok(abilities.length >= 15, `only ${abilities.length} damage abilities`);
+  assert.ok(abilities.length >= 15, `only ${String(abilities.length)} damage abilities`);
   for (const ability of abilities) {
     assert.ok((ability.baseDamage ?? 0) >= 10 || ability.armorStrip, `${ability.ability} has an implausible amount`);
     assert.ok(ability.damageType || ability.armorStrip, `${ability.ability} has neither damage nor strip`);
@@ -151,7 +151,7 @@ void test('ticks make a damage ability kill in fewer casts', () => {
   const ticking = abilityCast(snapshot, 'Inferno', { enemy: 'Bombard', level: 150, strength: 200 });
   assert.ok(ticking.target);
   assert.ok(ticking.target.perCast > single.target!.perCast,
-    `Inferno (${ticking.target.perCast}) should out-damage a single-hit nuke (${single.target!.perCast})`);
+    `Inferno (${String(ticking.target.perCast)}) should out-damage a single-hit nuke (${String(single.target!.perCast)})`);
   assert.ok(ticking.target.castsToKill! < single.target!.castsToKill!);
 });
 

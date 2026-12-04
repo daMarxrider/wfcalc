@@ -84,7 +84,7 @@ async function main(): Promise<void> {
   const snapshot = loadSnapshot();
   if (!quiet) console.log('loading Overframe’s item mirror…');
   const chunks = await loadOverframeChunks();
-  if (!quiet) console.log(`  ${Object.keys(chunks.itemsByPath).length} items`);
+  if (!quiet) console.log(`  ${String(Object.keys(chunks.itemsByPath).length)} items`);
 
   // Join the raw export (which carries the Lotus path) to Overframe's mirror.
   const rawFiles = ['Primary', 'Secondary', 'Melee', 'Arch-Gun', 'Arch-Melee', 'SentinelWeapons'];
@@ -122,7 +122,7 @@ async function main(): Promise<void> {
     }
   }
 
-  if (!quiet) console.log(`joined ${joined} weapons (${missing} not in the mirror)\n`);
+  if (!quiet) console.log(`joined ${String(joined)} weapons (${String(missing)} not in the mirror)\n`);
 
   // A stable median ratio per field means a unit difference; outliers are drift.
   const byField = new Map<string, Sample[]>();
@@ -136,11 +136,11 @@ async function main(): Promise<void> {
       if (Math.abs(ratio - base) / base > tolerance) drift.push({ ...sample, ratio });
     }
     if (!quiet) {
-      console.log(`${field.padEnd(16)} ${list.length} samples, unit ratio ${base.toFixed(4)}, ${drift.filter((d) => d.field === field).length} deviating`);
+      console.log(`${field.padEnd(16)} ${String(list.length)} samples, unit ratio ${base.toFixed(4)}, ${String(drift.filter((d) => d.field === field).length)} deviating`);
     }
   }
 
-  console.log(`\n${drift.length} divergence(s) over ${samples.length} comparisons`);
+  console.log(`\n${String(drift.length)} divergence(s) over ${String(samples.length)} comparisons`);
   if (drift.length) {
     const shown = new Map<string, typeof drift>();
     for (const entry of drift) shown.set(entry.weapon, [...(shown.get(entry.weapon) ?? []), entry]);
@@ -148,7 +148,7 @@ async function main(): Promise<void> {
     for (const [weapon, entries] of shown) {
       console.log(
         `  ${weapon.padEnd(24)} ${entries
-          .map((entry) => `${entry.field} ours ${entry.ours} vs export ${entry.theirs}`)
+          .map((entry) => `${entry.field} ours ${String(entry.ours)} vs export ${String(entry.theirs)}`)
           .join('; ')}`,
       );
     }

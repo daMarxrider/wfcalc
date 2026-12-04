@@ -173,7 +173,7 @@ export function abilityCast(snapshot: Snapshot, abilityName: string, options: Ab
     notes.push(
       armorStrip.mode === 'percent'
         ? `Removes ${(armorStrip.fraction! * 100).toFixed(1)}% of the target's armour; it is the weapon that benefits.`
-        : `Drains ${Math.round(armorStrip.points!)} armour points; it is the weapon that benefits.`,
+        : `Drains ${String(Math.round(armorStrip.points!))} armour points; it is the weapon that benefits.`,
     );
   }
 
@@ -204,7 +204,7 @@ export function abilityCast(snapshot: Snapshot, abilityName: string, options: Ab
     let corrosiveFinalMultiplier = 1;
     let rampedArmor = armorAmount;
     if (falloff) {
-      notes.push(`Distance ${distance} m: damage x${distanceFactor.toFixed(2)} (linear falloff to ${(1 - falloff.reduction) * 100}% at ${falloff.end} m).`);
+      notes.push(`Distance ${String(distance)} m: damage x${distanceFactor.toFixed(2)} (linear falloff to ${String((1 - falloff.reduction) * 100)}% at ${String(falloff.end)} m).`);
     }
     if (ramp) {
       const window = durationSeconds ?? 10;
@@ -326,27 +326,27 @@ export function abilityCast(snapshot: Snapshot, abilityName: string, options: Ab
       castsToKill,
     };
     if (armor) {
-      notes.push(`Target armour ${Math.round(rampedArmor)} reduces this type by ${(dr * 100).toFixed(1)}%${ramp ? ' (average after the Corrosive ramp)' : ''}.`);
+      notes.push(`Target armour ${String(Math.round(rampedArmor))} reduces this type by ${(dr * 100).toFixed(1)}%${ramp ? ' (average after the Corrosive ramp)' : ''}.`);
     }
     if (ramp) {
-      notes.push(`Corrosive ramp: ~${ramp.procsPerSecond}/s, ${Math.round(corrosiveStacks)} stacks (${((1 - corrosiveFinalMultiplier) * 100).toFixed(0)}% armour strip); price the weapon with --corrosive ${Math.round(corrosiveStacks)}.`);
+      notes.push(`Corrosive ramp: ~${String(ramp.procsPerSecond)}/s, ${String(Math.round(corrosiveStacks))} stacks (${((1 - corrosiveFinalMultiplier) * 100).toFixed(0)}% armour strip); price the weapon with --corrosive ${String(Math.round(corrosiveStacks))}.`);
     }
     if (components.length > 1) {
-      notes.push(`Damage split: ${components.map((component) => `${Math.round(component.amount)} ${component.type}`).join(' + ')}.`);
+      notes.push(`Damage split: ${components.map((component) => `${String(Math.round(component.amount))} ${component.type}`).join(' + ')}.`);
     }
     if (declaredProcs.length) {
       const lines = resolvedProcs.map((proc) => proc.total > 0
-        ? `${proc.stacks}x ${proc.type}: ${Math.round(proc.total)} damage per cast`
-        : `${proc.stacks}x ${proc.type}: no direct damage, health damage x${viralMultiplier(viralStacks).toFixed(2)}`);
+        ? `${String(proc.stacks)}x ${proc.type}: ${String(Math.round(proc.total))} damage per cast`
+        : `${String(proc.stacks)}x ${proc.type}: no direct damage, health damage x${viralMultiplier(viralStacks).toFixed(2)}`);
       notes.push(`Guaranteed status: ${lines.join('; ')}.`);
     }
     if (scaled.shield > 0) {
       notes.push(bypassesShield
-        ? `${active.damageType} bypasses shields: ${Math.round(scaled.shield)} shield remains untouched.`
-        : `Shields ${Math.round(scaled.shield)}: ${Math.round(shieldPerCast)} per cast; castsToKill includes them.`);
+        ? `${active.damageType} bypasses shields: ${String(Math.round(scaled.shield))} shield remains untouched.`
+        : `Shields ${String(Math.round(scaled.shield))}: ${String(Math.round(shieldPerCast))} per cast; castsToKill includes them.`);
     }
     if (scaled.overguard > 0) {
-      notes.push(`Overguard ${Math.round(scaled.overguard)} is a separate layer: status DoT and Magnetic amplification are not modelled.`);
+      notes.push(`Overguard ${String(Math.round(scaled.overguard))} is a separate layer: status DoT and Magnetic amplification are not modelled.`);
     }
   }
 

@@ -202,14 +202,14 @@ const server = createServer(async (req, res) => {
 });
 
 server.listen(PORT, HOST, () => {
-  console.log(`wfcalc web UI: http://${HOST === '0.0.0.0' ? '127.0.0.1' : HOST}:${PORT}`);
+  console.log(`wfcalc web UI: http://${HOST === '0.0.0.0' ? '127.0.0.1' : HOST}:${String(PORT)}`);
   if (HOST === '0.0.0.0') {
     // Print every reachable address, so opening the UI from the phone is copy-paste.
     for (const [name, addrs] of Object.entries(networkInterfaces())) {
       for (const address of addrs ?? []) {
-        if (address.family === 'IPv4' && !address.internal) console.log(`  also on http://${address.address}:${PORT}  (${name})`);
+        if (address.family === 'IPv4' && !address.internal) console.log(`  also on http://${address.address}:${String(PORT)}  (${name})`);
       }
     }
   }
-  console.log(`data: ${Object.keys(snapshot.weapons).length} weapons, ${Object.keys(snapshot.mods).length} mods, ${Object.keys(snapshot.enemies).length} enemies`);
+  console.log(`data: ${String(Object.keys(snapshot.weapons).length)} weapons, ${String(Object.keys(snapshot.mods).length)} mods, ${String(Object.keys(snapshot.enemies).length)} enemies`);
 });

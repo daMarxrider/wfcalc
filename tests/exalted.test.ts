@@ -11,7 +11,7 @@ import { arcaneProcRates } from '../src/engine/dot.ts';
 import { scaleEnemy } from '../src/engine/enemy.ts';
 
 const snapshot = loadSnapshot();
-const close = (actual: number, expected: number) => { assert.ok(Math.abs(actual - expected) < 1e-6 * Math.max(1, expected), `${actual} != ${expected}`); };
+const close = (actual: number, expected: number) => { assert.ok(Math.abs(actual - expected) < 1e-6 * Math.max(1, expected), `${String(actual)} != ${String(expected)}`); };
 const shot = (build: Parameters<typeof resolveBuild>[1]) => resolveBuild(snapshot, { quantize: false, ...build });
 
 void test('all 33 exalted weapons are in the snapshot, without riven slot; only Regulators take arcanes', () => {
@@ -60,7 +60,7 @@ void test('Peacemaker ramps from the cast: the first burst +7.5%, full at the 20
   const target = scaleEnemy(snapshot, snapshot.enemies['Heavy Gunner'], 30);
   const steady = hitEnemy(snapshot, regulators, target).timeToKill!;
   const fight = hitEnemy(snapshot, regulators, target, { simulate: true }).timeToKill!;
-  assert.ok(fight > steady * 1.5, `${fight} vs ${steady}`);
+  assert.ok(fight > steady * 1.5, `${String(fight)} vs ${String(steady)}`);
 });
 
 void test('primary: Artemis Bow fires 7 arrows of 240 at 100% Ability Strength, Concentrated Arrow picks its mode', () => {
@@ -107,7 +107,7 @@ void test('Dex Pixia: Archon Continuity strips armour with its Toxin procs, Arch
   const continuity = toxin(['Archon Continuity']);
   assert.equal(plain.simulation!.atEnd.corrosive, 0);
   assert.ok(continuity.simulation!.atEnd.corrosive > 0);
-  assert.ok(continuity.timeToKill! < plain.timeToKill!, `${continuity.timeToKill} vs ${plain.timeToKill}`);
+  assert.ok(continuity.timeToKill! < plain.timeToKill!, `${String(continuity.timeToKill)} vs ${String(plain.timeToKill)}`);
   const heatProcs = (frameMods: string[]) => hitEnemy(snapshot, shot({ weapon: 'Dex Pixia', mods: [{ name: 'Heated Charge' }], frameMods }), target)
     .dot.find((entry) => entry.type === 'heat')!.procsPerSecond;
   close(heatProcs(['Archon Vitality']), 2 * heatProcs([]));

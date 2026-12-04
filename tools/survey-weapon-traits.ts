@@ -111,5 +111,5 @@ for (const name of onlyNew ? changed : Object.keys(out)) {
   console.log(`## ${name}${review[name] ? (changed.includes(name) ? '  (changed since review)' : '') : '  (new)'}${covered(name) ? '  [in traits.ts/ammo.ts]' : ''}`);
   for (const line of out[name]) console.log(`  - ${line.slice(0, 220)}`);
 }
-console.log(`\n${readdirSync(PAGES).length} pages, ${Object.keys(out).length} weapons with candidates (${Object.values(out).reduce((sum, lines) => sum + lines.length, 0)} lines), `
-  + `${changed.length} new or changed since the last review${markReviewed ? ' (now recorded as reviewed)' : ''}${missing.length ? `; no page: ${missing.join(', ')}` : ''} -> data/raw/weapon-trait-candidates.json`);
+console.log(`\n${String(readdirSync(PAGES).length)} pages, ${String(Object.keys(out).length)} weapons with candidates (${String(Object.values(out).reduce((sum, lines) => sum + lines.length, 0))} lines), `
+  + `${String(changed.length)} new or changed since the last review${markReviewed ? ' (now recorded as reviewed)' : ''}${missing.length ? `; no page: ${missing.join(', ')}` : ''} -> data/raw/weapon-trait-candidates.json`);

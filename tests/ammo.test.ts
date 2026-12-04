@@ -8,7 +8,7 @@ import { hitEnemy } from '../src/engine/damage.ts';
 import { scaleEnemy } from '../src/engine/enemy.ts';
 
 const snapshot = loadSnapshot();
-const close = (actual: number, expected: number, tolerance = 1e-9) => { assert.ok(Math.abs(actual - expected) <= tolerance, `${actual} != ${expected}`); };
+const close = (actual: number, expected: number, tolerance = 1e-9) => { assert.ok(Math.abs(actual - expected) <= tolerance, `${String(actual)} != ${String(expected)}`); };
 const resolve = (weapon: string, extra: Partial<Build> = {}) => resolveBuild(snapshot, { weapon, mods: [], ...extra });
 
 void test('ammo per shot: sources add up to the 75% cap, Energized Munitions multiplies on top (wiki)', () => {

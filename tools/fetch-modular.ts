@@ -47,7 +47,7 @@ export function parseModular(modularData: string, weaponsModular: string): Modul
 async function download(page: string): Promise<string> {
   const url = `https://wiki.warframe.com/w/${page}?action=raw`;
   const res = await fetch(url, { headers: { 'user-agent': 'wfcalc/0.1 (personal offline damage calculator)' }, signal: AbortSignal.timeout(60_000) });
-  if (!res.ok) throw new Error(`${res.status} for ${url}`);
+  if (!res.ok) throw new Error(`${String(res.status)} for ${url}`);
   const text = await res.text();
   if (/<!DOCTYPE html>/i.test(text)) throw new Error(`${page} is missing on the wiki (HTML error page)`);
   return text;
@@ -68,9 +68,9 @@ async function main(): Promise<void> {
   }
   const modular = parseModular(texts[0], texts[1]);
   const count = (table: Record<string, unknown> | undefined): number => Object.keys(table ?? {}).length;
-  console.log(`modular: ${count(modular.Zaw.Strike)} strikes, ${count(modular.Zaw.Grip)} grips, ${count(modular.Zaw.Link)} links; `
-    + `kitgun ${count(modular.KitgunPrimary.Chamber)}+${count(modular.KitgunSecondary.Chamber)} chambers, `
-    + `${count(modular.KitgunPrimary.Loader)} loaders; ${count(modular.Amp)} amp parts`);
+  console.log(`modular: ${String(count(modular.Zaw.Strike))} strikes, ${String(count(modular.Zaw.Grip))} grips, ${String(count(modular.Zaw.Link))} links; `
+    + `kitgun ${String(count(modular.KitgunPrimary.Chamber))}+${String(count(modular.KitgunSecondary.Chamber))} chambers, `
+    + `${String(count(modular.KitgunPrimary.Loader))} loaders; ${String(count(modular.Amp))} amp parts`);
   if (check) return;
   const snapshot = JSON.parse(readFileSync(SNAPSHOT, 'utf8')) as Snapshot;
   snapshot.modular = modular;

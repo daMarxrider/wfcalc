@@ -379,7 +379,7 @@ async function main(): Promise<void> {
     if (options.length) {
       // Every variant column of the page (Braton, Mk1-Braton, Braton Vandal, Braton Prime) has its own values.
       for (const [variant, variantOptions] of Object.entries(byVariant)) if (variantOptions.length) out[variant] = variantOptions;
-      console.log(`${weapon.padEnd(22)} ${options.length} option(s), ${options.reduce((n, o) => n + o.effects.length, 0)} parsed effect(s), variants: ${Object.keys(byVariant).join(', ')}`);
+      console.log(`${weapon.padEnd(22)} ${String(options.length)} option(s), ${String(options.reduce((n, o) => n + o.effects.length, 0))} parsed effect(s), variants: ${Object.keys(byVariant).join(', ')}`);
     } else {
       missing++;
     }
@@ -387,7 +387,7 @@ async function main(): Promise<void> {
   }
 
   await writeFile(OUT_JSON, JSON.stringify(out, null, 2) + '\n');
-  console.log(`\n${Object.keys(out).length} weapon(s) with evolutions -> data/raw/incarnon-stats.json (${missing} without data)`);
+  console.log(`\n${String(Object.keys(out).length)} weapon(s) with evolutions -> data/raw/incarnon-stats.json (${String(missing)} without data)`);
 }
 
 // Run as a script only: the tests import the parser.

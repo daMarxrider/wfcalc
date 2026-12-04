@@ -653,7 +653,7 @@ function resolveOnce(snapshot: Snapshot, build: Build): ResolvedBuild {
         if (!(key in stats) || typeof value !== 'number') continue;
         stats[key] = (stats[key] ?? 0) + value * factor;
       }
-      incarnonLines.push(`${extra.name} included${build.aoeDistance !== undefined ? ` at ${build.aoeDistance} m` : ' at the blast centre'}`);
+      incarnonLines.push(`${extra.name} included${build.aoeDistance !== undefined ? ` at ${String(build.aoeDistance)} m` : ' at the blast centre'}`);
     }
   }
 
@@ -830,7 +830,7 @@ function resolveOnce(snapshot: Snapshot, build: Build): ResolvedBuild {
         ? `${arcane.name}: an arch-gun holds one ${group} arcane, and ${taken[0]} already fills it`
         : size > 1
           ? `${arcane.name}: only two ${group} arcanes fit, and ${taken.join(' and ')} already fill them`
-          : `${arcane.name}: a weapon holds one ${group === 'modular' ? `${arcane.slot} ` : ''}arcane, and ${taken[0]} already fills the slot`);
+          : `${arcane.name}: a weapon holds one ${group === 'modular' ? `${String(arcane.slot)} ` : ''}arcane, and ${taken[0]} already fills the slot`);
     }
     usedArcaneGroups.set(group, [...taken, arcane.name]);
     if (arcane.name === 'Primary Compression') compressionRank = Math.min(rank ?? arcane.maxRank, arcane.maxRank);
@@ -920,7 +920,7 @@ function resolveOnce(snapshot: Snapshot, build: Build): ResolvedBuild {
   if (build.zoom && build.zoom > 0) {
     const level = sniper?.zooms[Math.min(build.zoom, sniper.zooms.length) - 1];
     if (!level) collected.warnings.push(`${weapon.name} has no zoom levels in the data; zoom ignored`);
-    else sources.push({ name: `Zoom ${level.zoom}x`, maxRank: 0, effects: level.effects, partial: false, incompatible: [], kind: 'zoom' });
+    else sources.push({ name: `Zoom ${String(level.zoom)}x`, maxRank: 0, effects: level.effects, partial: false, incompatible: [], kind: 'zoom' });
   }
 
   // The Residual arcane on the weapon decides the zone's element unless one is given.
@@ -935,7 +935,7 @@ function resolveOnce(snapshot: Snapshot, build: Build): ResolvedBuild {
       continue;
     }
     if (arcane.slot !== 'warframe') {
-      collected.warnings.push(`${arcane.name} is a ${arcane.slot} arcane, not a Warframe arcane`);
+      collected.warnings.push(`${arcane.name} is a ${String(arcane.slot)} arcane, not a Warframe arcane`);
       continue;
     }
     const outOfScope = arcaneScopeMiss(arcane.name, weapon);
@@ -1152,7 +1152,7 @@ function resolveOnce(snapshot: Snapshot, build: Build): ResolvedBuild {
     if (bonus(strongest) > 0 && strongest !== 'puncture') {
       const [target, value] = strongest === 'impact' ? ['fireRate', 0.4] : ['statusChance', 1];
       collected.byTarget.set(target, bonus(target) + value);
-      motovoreLine = `${strongest[0].toUpperCase()}${strongest.slice(1)} wheel (strongest physical mod): +${value * 100}% ${strongest === 'impact' ? 'Attack Speed' : 'Status Chance'}`;
+      motovoreLine = `${strongest[0].toUpperCase()}${strongest.slice(1)} wheel (strongest physical mod): +${String(value * 100)}% ${strongest === 'impact' ? 'Attack Speed' : 'Status Chance'}`;
     }
   }
   // Base-stat bonuses (Incarnon) go into the profile the mods then multiply.

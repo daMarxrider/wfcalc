@@ -236,7 +236,7 @@ export function rivenEffects(snapshot: Snapshot, weapon: WeaponData, spec: Riven
   };
 
   const spliced = [...stats, spec.malus ?? ''].filter((id) => findRivenAttribute(id)?.spliced);
-  if (spliced.length > 1) warnings.push(`a riven carries one spliced stat; this one has ${spliced.length}`);
+  if (spliced.length > 1) warnings.push(`a riven carries one spliced stat; this one has ${String(spliced.length)}`);
   for (const id of stats) build(id, false);
   if (spec.malus) build(spec.malus, true);
 

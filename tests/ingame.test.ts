@@ -15,7 +15,7 @@ import { scaleEnemy } from '../src/engine/enemy.ts';
 import { hitEnemy } from '../src/engine/damage.ts';
 
 const snapshot = loadSnapshot();
-const close = (actual: number, expected: number, tolerance = 1e-6) => { assert.ok(Math.abs(actual - expected) <= tolerance * Math.max(1, Math.abs(expected)), `${actual} != ${expected}`); };
+const close = (actual: number, expected: number, tolerance = 1e-6) => { assert.ok(Math.abs(actual - expected) <= tolerance * Math.max(1, Math.abs(expected)), `${String(actual)} != ${String(expected)}`); };
 
 /** The game shows the sum of integers per damage type. */
 function displayed(hit: ReturnType<typeof hitEnemy>, crit = 1): number {

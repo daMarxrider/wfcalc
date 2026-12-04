@@ -213,7 +213,7 @@ export function hitEnemy(snapshot: Snapshot, build: ResolvedBuild, scaled: Scale
     shotsToKill: timeToKill === null ? Infinity : timeToKill * blend(on.shotsToKill / on.timeToKill, off.timeToKill ? off.shotsToKill / off.timeToKill : 0),
     totalDps: blend(on.totalDps, off.totalDps),
     killsPerMinute: blend(on.killsPerMinute, off.killsPerMinute),
-    warnings: [...on.warnings, `${timed.name}: ${timed.seconds}s buff up ${(uptime * 100).toFixed(0)}% of the fight${timed.refresh ? '' : ' (no refresh)'}`],
+    warnings: [...on.warnings, `${timed.name}: ${String(timed.seconds)}s buff up ${(uptime * 100).toFixed(0)}% of the fight${timed.refresh ? '' : ' (no refresh)'}`],
   };
 }
 
@@ -657,7 +657,7 @@ function hitOnce(snapshot: Snapshot, build: ResolvedBuild, scaled: ScaledEnemy, 
       trigger = next.trigger;
     }
     const stacks = Object.entries(simulation.arcaneStacks ?? {});
-    if (stacks.length) warnings.push(`arcane stacks build up in the fight: ${stacks.map(([name, value]) => `${name} ${value} at the kill`).join(', ')}`);
+    if (stacks.length) warnings.push(`arcane stacks build up in the fight: ${stacks.map(([name, value]) => `${name} ${String(value)} at the kill`).join(', ')}`);
     if (simulation.timeToKill !== null) {
       timeToKill = runSeconds / done;
       shotsToKill = runPulls / done;
@@ -687,7 +687,7 @@ function hitOnce(snapshot: Snapshot, build: ResolvedBuild, scaled: ScaledEnemy, 
       multiTargetFactor += share;
     }
     multiTargetDps = totalDps * multiTargetFactor;
-    warnings.push(`Chain: ${links} extra target(s) at 75% per link, same profile assumed`);
+    warnings.push(`Chain: ${String(links)} extra target(s) at 75% per link, same profile assumed`);
   } else if (requestedTargets > 1) {
     // One AoE shot: the primary target takes the whole profile, the others only the radial
     // share (the direct hit is a single point). Same target profile and distance assumed.
@@ -719,9 +719,9 @@ function hitOnce(snapshot: Snapshot, build: ResolvedBuild, scaled: ScaledEnemy, 
     if (secondaryShare > 0) {
       multiTargetFactor = 1 + (requestedTargets - 1) * secondaryShare;
       multiTargetDps = totalDps * multiTargetFactor;
-      warnings.push(`AoE group: ${requestedTargets - 1} extra target(s) at the same distance, radial share ${(secondaryShare * 100).toFixed(0)}%`);
+      warnings.push(`AoE group: ${String(requestedTargets - 1)} extra target(s) at the same distance, radial share ${(secondaryShare * 100).toFixed(0)}%`);
     } else if (!build.irradiateShare) {
-      warnings.push(`multi-target is not modelled for this weapon; ${requestedTargets} targets ignored`);
+      warnings.push(`multi-target is not modelled for this weapon; ${String(requestedTargets)} targets ignored`);
     }
   }
   // Secondary Irradiate (wiki): a direct hit on a target with 10 Radiation stacks deals the
@@ -736,7 +736,7 @@ function hitOnce(snapshot: Snapshot, build: ResolvedBuild, scaled: ScaledEnemy, 
     if (up > 0) {
       multiTargetDps = totalDps * multiTargetFactor + (requestedTargets - 1) * build.irradiateShare * up * directHealthDps;
       multiTargetFactor = multiTargetDps / totalDps;
-      warnings.push(`Secondary Irradiate: ${requestedTargets - 1} nearby target(s) take ${(build.irradiateShare * 100).toFixed(0)}% of the direct hit, ${(up * 100).toFixed(0)}% of hits on 10 Radiation stacks`);
+      warnings.push(`Secondary Irradiate: ${String(requestedTargets - 1)} nearby target(s) take ${(build.irradiateShare * 100).toFixed(0)}% of the direct hit, ${(up * 100).toFixed(0)}% of hits on 10 Radiation stacks`);
     }
   }
   // Electricity chain, Gas cloud and Blast burst: each kill leaves the others with a share c of
@@ -766,7 +766,7 @@ function hitOnce(snapshot: Snapshot, build: ResolvedBuild, scaled: ScaledEnemy, 
     if (spread > 0) {
       multiTargetDps = (multiTargetDps ?? totalDps) + (requestedTargets - 1) * spread / spreadSeconds;
       multiTargetFactor = multiTargetDps / totalDps;
-      warnings.push(`Spread: Electricity/Gas/Blast take ${(carried * 100).toFixed(0)}% of each neighbour's health per kill; ${requestedTargets} enemies cleared in ${groupTimeToKill.toFixed(1)} s`);
+      warnings.push(`Spread: Electricity/Gas/Blast take ${(carried * 100).toFixed(0)}% of each neighbour's health per kill; ${String(requestedTargets)} enemies cleared in ${groupTimeToKill.toFixed(1)} s`);
     }
   }
   const num = (value: number): string => value.toLocaleString('en-US', { maximumFractionDigits: 0 });

@@ -96,7 +96,7 @@ function bestMatch(input: NonNullable<ReturnType<typeof resolveBuildInput>>, ora
 }
 
 async function main(): Promise<void> {
-  console.log(`collecting up to ${sample} builds…`);
+  console.log(`collecting up to ${String(sample)} builds…`);
   const builds: any[] = [];
   let page = 1;
   let skippedWeapon = 0;
@@ -120,7 +120,7 @@ async function main(): Promise<void> {
     }
     page++;
   }
-  console.log(`${builds.length} builds with a usable oracle (${skippedWeapon} skipped: weapon not in our data)\n`);
+  console.log(`${String(builds.length)} builds with a usable oracle (${String(skippedWeapon)} skipped: weapon not in our data)\n`);
 
   const evaluated: Evaluated[] = [];
   let unresolvable = 0;
@@ -152,10 +152,10 @@ async function main(): Promise<void> {
     (sum, entry) => sum + Object.keys(exceptions[entry.weapon] ?? {}).length,
     0,
   );
-  if (skippedFields) console.log(`note: ${skippedFields} field comparison(s) skipped — verified oracle errors, see data/oracle-exceptions.json\n`);
+  if (skippedFields) console.log(`note: ${String(skippedFields)} field comparison(s) skipped — verified oracle errors, see data/oracle-exceptions.json\n`);
   const ok = evaluated.filter((entry) => entry.ok);
   const bad = evaluated.filter((entry) => !entry.ok);
-  console.log(`${evaluated.length} builds evaluated: ${ok.length} match, ${bad.length} mismatch (${unresolvable} unresolvable)\n`);
+  console.log(`${String(evaluated.length)} builds evaluated: ${String(ok.length)} match, ${String(bad.length)} mismatch (${String(unresolvable)} unresolvable)\n`);
 
   // ---------------------------------------------------------------- by category
   console.log('mismatch rate by weapon category:');
@@ -213,11 +213,11 @@ async function main(): Promise<void> {
     [
       '# Validation audit',
       '',
-      `Generated ${new Date().toISOString().slice(0, 10)} by \`npm run audit\` on ${evaluated.length} public Overframe builds.`,
+      `Generated ${new Date().toISOString().slice(0, 10)} by \`npm run audit\` on ${String(evaluated.length)} public Overframe builds.`,
       '',
-      `- matching: **${ok.length}**`,
-      `- mismatching: **${bad.length}**`,
-      `- could not evaluate (missing data): **${unresolvable}**`,
+      `- matching: **${String(ok.length)}**`,
+      `- mismatching: **${String(bad.length)}**`,
+      `- could not evaluate (missing data): **${String(unresolvable)}**`,
       '',
       '## Failure rate by weapon category',
       '',
@@ -225,20 +225,20 @@ async function main(): Promise<void> {
       '|---|---|---|',
       ...[...categories].sort((a, b) => b[1].bad - a[1].bad).map(([category, bucket]) => {
         const total = bucket.ok + bucket.bad;
-        return `| ${category} | ${bucket.bad}/${total} | ${((bucket.bad / total) * 100).toFixed(0)}% |`;
+        return `| ${category} | ${String(bucket.bad)}/${String(total)} | ${((bucket.bad / total) * 100).toFixed(0)}% |`;
       }),
       '',
       '## Failing fields',
       '',
       '| field | count |',
       '|---|---|',
-      ...[...fields].sort((a, b) => b[1] - a[1]).map(([field, count]) => `| ${FIELD_LABEL[field] ?? field} | ${count} |`),
+      ...[...fields].sort((a, b) => b[1] - a[1]).map(([field, count]) => `| ${FIELD_LABEL[field] ?? field} | ${String(count)} |`),
       '',
       '## Suspect mods (over-represented in failures)',
       '',
       '| mod | builds | failing | lift |',
       '|---|---|---|---|',
-      ...suspects.slice(0, 20).map((s) => `| ${s.mod} | ${s.total} | ${(s.rate * 100).toFixed(0)}% | x${s.lift.toFixed(2)} |`),
+      ...suspects.slice(0, 20).map((s) => `| ${s.mod} | ${String(s.total)} | ${(s.rate * 100).toFixed(0)}% | x${s.lift.toFixed(2)} |`),
       '',
     ].join('\n'),
   );

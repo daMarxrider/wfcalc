@@ -6,7 +6,7 @@ import { resolveBuild, type Build } from '../src/engine/build.ts';
 import { COMBO, NEXT_SHOT, necrophagicVigor, spoolSeconds } from '../src/engine/traits.ts';
 
 const snapshot = loadSnapshot();
-const close = (actual: number, expected: number, tolerance = 1e-6) => { assert.ok(Math.abs(actual - expected) <= tolerance, `${actual} != ${expected}`); };
+const close = (actual: number, expected: number, tolerance = 1e-6) => { assert.ok(Math.abs(actual - expected) <= tolerance, `${String(actual)} != ${String(expected)}`); };
 const resolve = (weapon: string, extra: Partial<Build> = {}) => resolveBuild(snapshot, { weapon, mods: [], ...extra });
 
 void test('every weapon named in the trait tables exists (a typo would silently drop its trait)', () => {
@@ -14,12 +14,12 @@ void test('every weapon named in the trait tables exists (a typo would silently 
   const names = new Set([...source.matchAll(/^\s+'([^']+)': (?:always|signature|both|\{ (?:start|trigger|hitsPerStep))/gm), ...source.matchAll(/^\s+([A-Z][A-Za-z]+): (?:always|\{ start)/gm)].map((match) => match[1]));
   for (const match of source.matchAll(/variants\(\[([^\]]+)\]/g)) for (const name of match[1].matchAll(/'([^']+)'/g)) names.add(name[1]);
   for (const name of [...Object.keys(NEXT_SHOT), ...Object.keys(COMBO)]) names.add(name);
-  assert.ok(names.size > 40, `found ${names.size} names`);
+  assert.ok(names.size > 40, `found ${String(names.size)} names`);
   for (const name of names) assert.ok(snapshot.weapons[name], `not in the data: ${name}`);
 });
 
 void test('guaranteed procs of the attack fired: Daikyu Impact, Epitaph Prime Impact + Cold, Hystrix per quill', () => {
-  const procs = (weapon: string, extra: Partial<Build> = {}) => resolve(weapon, extra).forcedProcs.map((proc) => `${proc.type}:${proc.chance}`);
+  const procs = (weapon: string, extra: Partial<Build> = {}) => resolve(weapon, extra).forcedProcs.map((proc) => `${proc.type}:${String(proc.chance)}`);
   assert.deepEqual(procs('Daikyu'), ['impact:1']);
   assert.deepEqual(procs('Epitaph Prime'), ['impact:1', 'cold:1']);
   assert.deepEqual(procs('Hystrix', { mode: 'Fire Quill' }), ['heat:1']);
@@ -86,7 +86,7 @@ void test('Coda Motovore: physical mods x6, the strongest picks the wheel', () =
   const slash = resolve('Coda Motovore', { mods: ['Buzz Kill'] });
   const base = snapshot.weapons['Coda Motovore'].stats.slash ?? 0;
   // Buzz Kill: +120% Slash, x6 = +720%.
-  assert.ok((slash.damage.perProjectile.slash ?? 0) > base * 7, `${slash.damage.perProjectile.slash} vs ${base}`);
+  assert.ok((slash.damage.perProjectile.slash ?? 0) > base * 7, `${String(slash.damage.perProjectile.slash)} vs ${String(base)}`);
   close(slash.statusChance - plain.statusChance, snapshot.weapons['Coda Motovore'].stats.statusChance, 1e-6);
 });
 

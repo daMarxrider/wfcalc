@@ -42,7 +42,7 @@ if (!buildId) {
 const build = await fetch(`https://overframe.gg/api/v1/builds/${buildId}`, {
   headers: { 'user-agent': 'Mozilla/5.0' },
 }).then((response) => {
-  if (!response.ok) throw new Error(`Overframe API ${response.status} for build ${buildId}`);
+  if (!response.ok) throw new Error(`Overframe API ${String(response.status)} for build ${buildId}`);
   return response.json() as Promise<any>;
 });
 
@@ -66,13 +66,13 @@ for (const [label, key] of Object.entries(ORACLE_KEYS)) {
 }
 const heatBonus = build.stats?.['WEAPON_PERCENT_BASE_DAMAGE_ADDED,DT_FIRE'];
 
-console.log(`Overframe build ${buildId}: ${build.title}`);
-console.log(`  author ${build.author?.username ?? '-'}  updated ${build.updated?.slice(0, 10)}  item ${build.item_data?.locTag ?? '-'}`);
-console.log(`  slots: ${build.slots.map((slot: any) => `${slot.mod}@R${slot.rank}`).join(' ')}`);
+console.log(`Overframe build ${buildId}: ${String(build.title)}`);
+console.log(`  author ${String(build.author?.username ?? '-')}  updated ${String(build.updated?.slice(0, 10))}  item ${String(build.item_data?.locTag ?? '-')}`);
+console.log(`  slots: ${String(build.slots.map((slot: any) => `${slot.mod}@R${slot.rank}`).join(' '))}`);
 console.log('  oracle:');
-for (const [label, value] of Object.entries(oracle)) console.log(`    ${label.padEnd(18)} ${value}`);
+for (const [label, value] of Object.entries(oracle)) console.log(`    ${label.padEnd(18)} ${String(value)}`);
 if (typeof heatBonus === 'number') console.log(`    ${'heat bonus'.padEnd(18)} ${(heatBonus * 100).toFixed(0)}%`);
-if (typeof build.total_damage === 'number') console.log(`    ${'total damage'.padEnd(18)} ${build.total_damage}`);
+if (typeof build.total_damage === 'number') console.log(`    ${'total damage'.padEnd(18)} ${String(build.total_damage)}`);
 
 const mods = list('mods');
 if (!mods.length) {
@@ -196,8 +196,8 @@ if (typeof build.total_damage === 'number') {
   const diff = mine - build.total_damage;
   const ok = Math.abs(diff) <= Math.max(0.5, build.total_damage * 3e-3);
   if (!ok) mismatches++;
-  console.log(`  ${'total damage'.padEnd(20)} ${build.total_damage.toFixed(2).padStart(10)} ${mine.toFixed(2).padStart(12)} ${(ok ? 'ok' : `${diff > 0 ? '+' : ''}${diff.toFixed(2)}`).padStart(8)}`);
+  console.log(`  ${'total damage'.padEnd(20)} ${String(build.total_damage.toFixed(2).padStart(10))} ${mine.toFixed(2).padStart(12)} ${(ok ? 'ok' : `${diff > 0 ? '+' : ''}${diff.toFixed(2)}`).padStart(8)}`);
 }
 
-console.log(`\n  ${mismatches === 0 ? 'MATCH' : `${mismatches} mismatch(es)`}`);
+console.log(`\n  ${mismatches === 0 ? 'MATCH' : `${String(mismatches)} mismatch(es)`}`);
 process.exitCode = mismatches === 0 ? 0 : 1;

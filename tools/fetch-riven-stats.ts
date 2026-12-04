@@ -30,7 +30,7 @@ let text: string;
 if (offline || check) text = readFileSync(RAW, 'utf8');
 else {
   const response = await fetch(URL_RAW, { headers: { 'user-agent': 'wfcalc/0.1 (personal damage calculator)' } });
-  if (!response.ok) throw new Error(`Riven_Mods: HTTP ${response.status}`);
+  if (!response.ok) throw new Error(`Riven_Mods: HTTP ${String(response.status)}`);
   text = await response.text();
   writeFileSync(RAW, text);
 }
@@ -43,11 +43,11 @@ for (const klass of CLASSES) {
     const after = parsed[klass]?.[key];
     if (before === undefined || after === undefined || Math.abs(before - after) > 2e-3 * Math.max(1, Math.abs(before))) {
       differences++;
-      console.log(`${klass} ${key}: ${before ?? '(none)'} -> ${after ?? '(kept)'}`);
+      console.log(`${klass} ${key}: ${String(before ?? '(none)')} -> ${String(after ?? '(kept)')}`);
     }
   }
 }
-console.log(`${differences} difference(s) against the snapshot`);
+console.log(`${String(differences)} difference(s) against the snapshot`);
 if (!check) {
   // Attributes the table no longer has are kept, so a page edit cannot silently delete a stat.
   for (const klass of CLASSES) snapshot.rivenStats[klass] = { ...snapshot.rivenStats[klass], ...parsed[klass] };

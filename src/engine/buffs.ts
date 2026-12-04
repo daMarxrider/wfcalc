@@ -147,16 +147,16 @@ export function buffEffects(
   context: BuffContext = {},
 ): Effect[] {
   if (definition.fixed && definition.kind === 'ammoEfficiency') {
-    return [{ target: 'ammoEfficiencyMult', op: 'add', value: definition.fixed.value, raw: `${definition.ability}: ${definition.fixed.value * 100}% Ammo Efficiency, multiplicative` }];
+    return [{ target: 'ammoEfficiencyMult', op: 'add', value: definition.fixed.value, raw: `${definition.ability}: ${String(definition.fixed.value * 100)}% Ammo Efficiency, multiplicative` }];
   }
   if (definition.fixed && definition.kind === 'ammoEfficiencyAdd') {
-    return [{ target: 'ammoEfficiency', op: 'add', value: definition.fixed.value, raw: `${definition.ability}: +${definition.fixed.value * 100}% Ammo Efficiency` }];
+    return [{ target: 'ammoEfficiency', op: 'add', value: definition.fixed.value, raw: `${definition.ability}: +${String(definition.fixed.value * 100)}% Ammo Efficiency` }];
   }
   if (definition.fixed && definition.kind === 'damage') {
-    return [{ target: 'baseDamage', op: 'add', value: definition.fixed.value, raw: `${definition.ability}: +${definition.fixed.value * 100}% weapon damage` }];
+    return [{ target: 'baseDamage', op: 'add', value: definition.fixed.value, raw: `${definition.ability}: +${String(definition.fixed.value * 100)}% weapon damage` }];
   }
   if (definition.fixed && definition.kind === 'maduraiPhysical') {
-    return [{ target: 'maduraiPhysical', op: 'add', value: definition.fixed.value, raw: `${definition.ability}: +${definition.fixed.value * 100}% of base damage as physical` }];
+    return [{ target: 'maduraiPhysical', op: 'add', value: definition.fixed.value, raw: `${definition.ability}: +${String(definition.fixed.value * 100)}% of base damage as physical` }];
   }
   const ability = snapshot.abilities[definition.ability];
   if (!ability) return [];
@@ -165,7 +165,7 @@ export function buffEffects(
 
   const scale = strength / 100;
   const isMultiplier = definition.unit === 'multiplier';
-  const raw = `${definition.ability} ${base}${isMultiplier ? 'x' : '%'} × ${strength}% strength`;
+  const raw = `${definition.ability} ${String(base)}${isMultiplier ? 'x' : '%'} × ${String(strength)}% strength`;
   // Bonuses are fractions (+50% -> 0.5); multipliers are factors (x2.5 -> 2.5).
   const magnitude = isMultiplier ? base * scale : (base / 100) * scale;
   const value = magnitude;
@@ -200,7 +200,7 @@ export function buffEffects(
         target: 'critChance',
         op: 'flat',
         value: capped / 100,
-        raw: `Covenant ${capped.toFixed(0)}% flat crit chance (${damagePrevented} damage prevented, cap ${cap}%)`,
+        raw: `Covenant ${capped.toFixed(0)}% flat crit chance (${String(damagePrevented)} damage prevented, cap ${String(cap)}%)`,
       }];
     }
     default:
@@ -235,7 +235,7 @@ export function abilityStrengthFromMods(
       continue;
     }
     if (arcane.slot !== 'warframe') {
-      warnings.push(`${arcane.name} is a ${arcane.slot} arcane, not a Warframe arcane`);
+      warnings.push(`${arcane.name} is a ${String(arcane.slot)} arcane, not a Warframe arcane`);
       continue;
     }
     for (const effect of arcaneEffectsAt(arcane, rank)) {

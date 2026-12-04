@@ -310,7 +310,7 @@ function searchOnce(snapshot: Snapshot, request: SearchRequest): SearchResult {
   // A riven takes one of the eight slots and its card drain, as in brute force.
   const rivenMod = base.riven ? rivenAsMod(base.riven) : null;
   const slots = SEARCH_SLOTS - (rivenMod ? 1 : 0);
-  if (mustInclude.length > slots) throw new InputError(`too many fixed mods: ${mustInclude.length} (+${rivenMod ? 1 : 0} riven) for ${SEARCH_SLOTS} slots`, 'too_many_mods');
+  if (mustInclude.length > slots) throw new InputError(`too many fixed mods: ${String(mustInclude.length)} (+${String(rivenMod ? 1 : 0)} riven) for ${String(SEARCH_SLOTS)} slots`, 'too_many_mods');
 
   const pool = new Map(fitsWeapon.map((mod) => [mod.name, mod]));
   for (const name of mustInclude) {
@@ -471,7 +471,7 @@ function searchOnce(snapshot: Snapshot, request: SearchRequest): SearchResult {
         .filter((entry) => entry.tier === option.tier)
         .indexOf(option);
       index;
-      const selection = `${option.tier}:${tierIndex}`;
+      const selection = `${option.tier}:${String(tierIndex)}`;
       if (existing) existing.options.push({ index: tierIndex, selection });
       else tiers.push({ tier: option.tier, options: [{ index: tierIndex, selection }] });
       return tiers;
@@ -638,25 +638,25 @@ function searchOnce(snapshot: Snapshot, request: SearchRequest): SearchResult {
     : objective === 'kpm' ? b.killsPerMinute - a.killsPerMinute : b.totalDps - a.totalDps));
 
   const assumptions: string[] = [
-    `All mods at max rank, ${capacity} capacity${capacity === 60 ? ' (Orokin Catalyst)' : ''}`,
+    `All mods at max rank, ${String(capacity)} capacity${capacity === 60 ? ' (Orokin Catalyst)' : ''}`,
     {
-      ttk: `Objective: kill ${enemy.name} at level ${level} in the fewest shots`,
-      dps: `Objective: highest damage per second against ${enemy.name} at level ${level}, status damage included`,
-      group: `Objective: fastest clear of ${GROUP_SIZE} ${enemy.name} at level ${level} in range of each other (Electricity, Gas and Blast spread to the others)`,
-      kpm: `Objective: most kills per minute of ${enemy.name} at level ${level}, one after the other (reloads between kills count)`,
+      ttk: `Objective: kill ${enemy.name} at level ${String(level)} in the fewest shots`,
+      dps: `Objective: highest damage per second against ${enemy.name} at level ${String(level)}, status damage included`,
+      group: `Objective: fastest clear of ${String(GROUP_SIZE)} ${enemy.name} at level ${String(level)} in range of each other (Electricity, Gas and Blast spread to the others)`,
+      kpm: `Objective: most kills per minute of ${enemy.name} at level ${String(level)}, one after the other (reloads between kills count)`,
     }[objective],
   ];
   if (base.conditions && Object.keys(base.conditions).length) {
-    assumptions.push(`Conditions: ${Object.entries(base.conditions).map(([k, v]) => `${k}=${v}`).join(', ')}`);
+    assumptions.push(`Conditions: ${Object.entries(base.conditions).map(([k, v]) => `${k}=${String(v)}`).join(', ')}`);
   }
   if (assumedCombo) assumptions.push('Melee combo assumed at 12x (220 hits)');
   if (base.arcanes?.length) {
-    assumptions.push(`Arcane: ${base.arcanes.map((entry) => (typeof entry === 'string' ? entry : `${entry.name}${entry.rank !== undefined ? ` R${entry.rank}` : ''}`)).join(', ')}`);
+    assumptions.push(`Arcane: ${base.arcanes.map((entry) => (typeof entry === 'string' ? entry : `${entry.name}${entry.rank !== undefined ? ` R${String(entry.rank)}` : ''}`)).join(', ')}`);
     if (needsAiming(base)) assumptions.push(COMPRESSION_NOT_AIMING);
   }
   if (request.steelPath) assumptions.push('Steel Path: target health and shields x2.5');
-  if (scaled.overguard > 0) assumptions.push(`Target Overguard: ${Math.round(scaled.overguard)}`);
-  if (attenuation) assumptions.push(`Damage attenuation: ${attenuation.id} (${Math.round(attenuation.mdpi)} per hit, ${Math.round(attenuation.mdps)} per second)`);
+  if (scaled.overguard > 0) assumptions.push(`Target Overguard: ${String(Math.round(scaled.overguard))}`);
+  if (attenuation) assumptions.push(`Damage attenuation: ${attenuation.id} (${String(Math.round(attenuation.mdpi))} per hit, ${String(Math.round(attenuation.mdps))} per second)`);
   if (base.buffs?.length) assumptions.push(`Buffs: ${base.buffs.join(', ')}`);
   if (base.frame) assumptions.push(`Warframe: ${base.frame}`);
   // Ability Strength decides how much a Roar or Eclipse is worth, so it is stated, not implied.
@@ -670,7 +670,7 @@ function searchOnce(snapshot: Snapshot, request: SearchRequest): SearchResult {
   ];
   if (incarnonTiers.length && base.incarnon === undefined) {
     notes.push(
-      `Incarnon evolutions are not assumed: ${weapon.name} has ${incarnonTiers.length} tier(s) of perks, `
+      `Incarnon evolutions are not assumed: ${weapon.name} has ${String(incarnonTiers.length)} tier(s) of perks, `
       + 'and the transformed profile plus those perks is modelled. Ask for them with --incarnon auto, '
       + 'or pick them with --incarnon "EVO2:0".',
     );
@@ -686,7 +686,7 @@ function searchOnce(snapshot: Snapshot, request: SearchRequest): SearchResult {
     const names = [...new Set(builds.flatMap((build) => build.partialMods))];
     notes.push(`Lower bound: ${names.join(', ')} have lines this calculator does not model.`);
   }
-  if (maxForma !== null) notes.push(`At most ${maxForma} Forma assumed.`);
+  if (maxForma !== null) notes.push(`At most ${String(maxForma)} Forma assumed.`);
 
   return {
     weapon: weapon.name,

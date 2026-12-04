@@ -426,7 +426,7 @@ function simulatedKill(mods: string[]): number {
 void test('Internal Bleeding: the simulated fight bleeds the target, so it dies sooner than without', () => {
   const bleeding = simulatedKill(['Internal Bleeding']);
   const plain = simulatedKill([]);
-  assert.ok(bleeding < plain, `${bleeding} s is not below ${plain} s`);
+  assert.ok(bleeding < plain, `${String(bleeding)} s is not below ${String(plain)} s`);
 });
 
 // ------------------------------------------------------------- Hunter Munitions with Internal Bleeding

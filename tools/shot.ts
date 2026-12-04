@@ -60,7 +60,7 @@ try {
     [
       '--headless', '--no-sandbox', '--disable-gpu', '--hide-scrollbars',
       '--force-device-scale-factor=1.5',
-      `--window-size=${width},${height}`,
+      `--window-size=${String(width)},${String(height)}`,
       '--virtual-time-budget=8000',
       `--screenshot=${out}`,
       url,
@@ -68,7 +68,7 @@ try {
     // dbus warnings are noise on a phone; the screenshot still lands.
     { stdio: ['ignore', 'ignore', 'ignore'] },
   );
-  console.log(`screenshot: ${out} (${width}x${height})`);
+  console.log(`screenshot: ${out} (${String(width)}x${String(height)})`);
 } catch (error) {
   console.error(`chromium failed: ${String(error)}`);
   console.error('install it with: pacman -S chromium');

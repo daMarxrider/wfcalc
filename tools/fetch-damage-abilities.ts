@@ -242,7 +242,7 @@ async function main(): Promise<void> {
         signal: AbortSignal.timeout(60_000),
       });
       if (!response.ok) {
-        console.error(`FAIL  ${entry.ability}: ${response.status}`);
+        console.error(`FAIL  ${entry.ability}: ${String(response.status)}`);
         failures++;
         continue;
       }
@@ -287,7 +287,7 @@ async function main(): Promise<void> {
     // A "strength" of 1 or 1.25 is a multiplier or a percentage, not damage; the infobox mixes
     // quantities. Only entries that name a damage type and carry a plausible amount are kept.
     if (!armorStrip && (!damageType || baseDamage === null || baseDamage < 10)) {
-      console.error(`SKIP  ${entry.ability}: strength is not a damage amount (${baseDamage})`);
+      console.error(`SKIP  ${entry.ability}: strength is not a damage amount (${String(baseDamage)})`);
       failures++;
       continue;
     }
@@ -301,14 +301,14 @@ async function main(): Promise<void> {
     });
     console.log(
       `${entry.frame.padEnd(11)} ${entry.ability.padEnd(20)} ${String(baseDamage).padStart(6)}${perSecond ? '/s' : '  '} ${String(damageType ?? '?').padEnd(11)} r=${String(radius ?? '-').padEnd(5)} `
-        + (armorStrip ? `strip ${armorStrip.value}${armorStrip.mode === 'percent' ? '%' : 'pts'} ` : '')
-        + (extraDot ? `+ ${extraDot.perSecond}/s ${extraDot.damageType} x${extraDot.seconds}s` : '')
-        + (statusProcs.length ? ` status ${statusProcs.map((p) => `${p.stacks}x${p.type}`).join('+')}` : ''),
+        + (armorStrip ? `strip ${String(armorStrip.value)}${armorStrip.mode === 'percent' ? '%' : 'pts'} ` : '')
+        + (extraDot ? `+ ${String(extraDot.perSecond)}/s ${String(extraDot.damageType)} x${String(extraDot.seconds)}s` : '')
+        + (statusProcs.length ? ` status ${statusProcs.map((p) => `${String(p.stacks)}x${p.type}`).join('+')}` : ''),
     );
   }
 
   await writeFile(OUT_JSON, `${JSON.stringify(out, null, 2)}\n`);
-  console.log(`\n${out.length} damage abilities -> data/raw/damage-abilities.json${failures ? `, ${failures} skipped` : ''}`);
+  console.log(`\n${String(out.length)} damage abilities -> data/raw/damage-abilities.json${failures ? `, ${String(failures)} skipped` : ''}`);
 }
 
 await main();

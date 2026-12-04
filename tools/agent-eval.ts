@@ -71,14 +71,14 @@ const cases: Case[] = [
     question: 'What should I put on a Soma Prime for a level 150 Bombard?',
     run: () => {
       const result = run(['search', 'Soma Prime', '--enemy', 'Bombard', '--level', '150', '--top', '1', '--brief']);
-      check(result.status === 0, `exit ${result.status}: ${result.stderr}`);
+      check(result.status === 0, `exit ${String(result.status)}: ${result.stderr}`);
       contains(result.stdout, `1. ${GOLDEN.somaSearchTtk}`);
       contains(result.stdout, GOLDEN.somaSearchDps);
       contains(result.stdout, 'Serration R10');
       contains(result.stdout, 'Hammer Shot R3');
       contains(result.stdout, 'assumptions:');
       // The token promise: the whole answer is cheaper than one JSON dump.
-      check(result.stdout.length < 1600, `brief search is ${result.stdout.length} chars, expected < 1600`);
+      check(result.stdout.length < 1600, `brief search is ${String(result.stdout.length)} chars, expected < 1600`);
     },
   },
   {
@@ -86,10 +86,10 @@ const cases: Case[] = [
     question: 'Is a Serration-only Kuva Bramma good against a level 150 Bombard?',
     run: () => {
       const result = run(['calc', 'Kuva Bramma', '--mod', 'Serration', '--enemy', 'Bombard', '--level', '150', '--brief']);
-      check(result.status === 0, `exit ${result.status}: ${result.stderr}`);
+      check(result.status === 0, `exit ${String(result.status)}: ${result.stderr}`);
       contains(result.stdout, GOLDEN.brammaTotal);
       contains(result.stdout, GOLDEN.brammaTtk);
-      check(result.stdout.length < 400, `brief calc is ${result.stdout.length} chars, expected < 400`);
+      check(result.stdout.length < 400, `brief calc is ${String(result.stdout.length)} chars, expected < 400`);
     },
   },
   {
@@ -100,7 +100,7 @@ const cases: Case[] = [
         'calc', 'Soma Prime', '--mod', 'Serration', '--strip-from', 'Avalanche', '--strength', '200',
         '--enemy', 'Bombard', '--level', '150', '--brief',
       ]);
-      check(result.status === 0, `exit ${result.status}: ${result.stderr}`);
+      check(result.status === 0, `exit ${String(result.status)}: ${result.stderr}`);
       contains(result.stdout, GOLDEN.somaStrippedTtk);
       contains(result.stdout, 'armour 0');
       // The same build without the strip must be much slower: the model must price it.
@@ -117,14 +117,14 @@ const cases: Case[] = [
         'calc', 'Ceramic Dagger', '--mod', 'Pressure Point', '--mod', 'Condition Overload', '--status-types', '3',
         '--incarnon', 'form', '--enemy', 'Bombard', '--level', '150', '--json',
       ]);
-      check(result.status === 0, `exit ${result.status}: ${result.stderr}`);
+      check(result.status === 0, `exit ${String(result.status)}: ${result.stderr}`);
       const payload = JSON.parse(result.stdout) as {
         projectileTotal: number;
         inactiveConditions: string[];
         warnings: string[];
       };
       check(Math.abs(payload.projectileTotal - GOLDEN.ceramicIncarnonHit) < 1e-6,
-        `expected the spectral hit at ${GOLDEN.ceramicIncarnonHit}, got ${payload.projectileTotal}`);
+        `expected the spectral hit at ${String(GOLDEN.ceramicIncarnonHit)}, got ${String(payload.projectileTotal)}`);
       check(payload.inactiveConditions.some((line) => line.includes('spectral hits ignore melee damage')),
         'Pressure Point must be reported as ignored on a spectral hit');
       check(payload.warnings.length === 0, `unexpected warnings: ${payload.warnings.join(', ')}`);
@@ -135,7 +135,7 @@ const cases: Case[] = [
     question: 'How much armour does Avalanche remove at 200% strength?',
     run: () => {
       const result = run(['ability', 'Avalanche', '--strength', '200', '--brief']);
-      check(result.status === 0, `exit ${result.status}: ${result.stderr}`);
+      check(result.status === 0, `exit ${String(result.status)}: ${result.stderr}`);
       contains(result.stdout, GOLDEN.avalancheCast);
       contains(result.stdout, 'strip 100%');
     },
@@ -145,9 +145,9 @@ const cases: Case[] = [
     question: 'Same Bramma question, assumptions already known.',
     run: () => {
       const result = run(['calc', 'Kuva Bramma', '--mod', 'Serration', '--enemy', 'Bombard', '--level', '150', '--brief=answer']);
-      check(result.status === 0, `exit ${result.status}: ${result.stderr}`);
+      check(result.status === 0, `exit ${String(result.status)}: ${result.stderr}`);
       const lines = result.stdout.trim().split('\n');
-      check(lines.length === 1, `expected one line, got ${lines.length}`);
+      check(lines.length === 1, `expected one line, got ${String(lines.length)}`);
       for (const word of ['burst', 'sustained', 'armour']) {
         check(!lines[0].includes(word), `answer mode should omit ${word}: ${lines[0]}`);
       }
@@ -159,7 +159,7 @@ const cases: Case[] = [
     question: 'A typo must be fixable, not a stack trace.',
     run: () => {
       const result = run(['calc', 'NoSuchWeapon', '--json']);
-      check(result.status === 2, `expected exit 2, got ${result.status}`);
+      check(result.status === 2, `expected exit 2, got ${String(result.status)}`);
       check(result.stdout.trim() === '', `stdout should be empty, got ${result.stdout}`);
       const payload = JSON.parse(result.stderr) as { error: { code: string } };
       check(payload.error.code === 'weapon_not_found', `unexpected code ${payload.error.code}`);
@@ -171,7 +171,7 @@ const cases: Case[] = [
     question: 'Does the answer include an Eximus overguard layer?',
     run: () => {
       const result = run(['calc', 'Soma Prime', '--mod', 'Serration', '--eximus', '--enemy', 'Bombard', '--level', '150', '--brief']);
-      check(result.status === 0, `exit ${result.status}: ${result.stderr}`);
+      check(result.status === 0, `exit ${String(result.status)}: ${result.stderr}`);
       contains(result.stdout, `overguard ${GOLDEN.eximusOverguard}`);
       const bare = run(['calc', 'Soma Prime', '--mod', 'Serration', '--enemy', 'Bombard', '--level', '150', '--brief']);
       const ttk = (line: string) => Number(/ttk ([\d,.]+)s/.exec(line)![1].replace(/,/g, ''));
@@ -183,7 +183,7 @@ const cases: Case[] = [
     question: 'Does Miasma apply Viral, and does Shuriken apply Bleed?',
     run: () => {
       const miasma = run(['ability', 'Miasma', '--strength', '100', '--enemy', 'Bombard', '--level', '150', '--brief']);
-      check(miasma.status === 0, `exit ${miasma.status}: ${miasma.stderr}`);
+      check(miasma.status === 0, `exit ${String(miasma.status)}: ${miasma.stderr}`);
       contains(miasma.stdout, GOLDEN.miasmaCast);
       contains(miasma.stdout, '1 viral');
       const shuriken = run(['ability', 'Shuriken', '--strength', '100', '--enemy', 'Bombard', '--level', '150', '--brief']);
@@ -195,7 +195,7 @@ const cases: Case[] = [
     question: 'Does an ability answer account for Corpus shields?',
     run: () => {
       const result = run(['ability', 'Avalanche', '--strength', '200', '--enemy', 'Corpus Tech', '--level', '150', '--brief']);
-      check(result.status === 0, `exit ${result.status}: ${result.stderr}`);
+      check(result.status === 0, `exit ${String(result.status)}: ${result.stderr}`);
       contains(result.stdout, 'shields 3,000/cast');
       contains(result.stdout, '58 casts');
     },
@@ -205,7 +205,7 @@ const cases: Case[] = [
     question: 'Does an Eidolon answer cap damage, and can it be turned off?',
     run: () => {
       const result = run(['calc', 'Rubico Prime', '--mod', 'Serration', '--enemy', 'Eidolon Teralyst', '--level', '30', '--brief']);
-      check(result.status === 0, `exit ${result.status}: ${result.stderr}`);
+      check(result.status === 0, `exit ${String(result.status)}: ${result.stderr}`);
       contains(result.stdout, 'attenuation eidolon');
       const off = run(['calc', 'Rubico Prime', '--mod', 'Serration', '--enemy', 'Eidolon Teralyst', '--level', '30', '--attenuation', 'none', '--brief']);
       check(!off.stdout.includes('attenuation'), `--attenuation none must suppress it: ${off.stdout}`);
@@ -216,7 +216,7 @@ const cases: Case[] = [
     question: 'Spectral Serration on a Soma Prime: is the number exact?',
     run: () => {
       const result = run(['calc', 'Soma Prime', '--mod', 'Spectral Serration', '--enemy', 'Bombard', '--level', '150', '--brief']);
-      check(result.status === 0, `exit ${result.status}: ${result.stderr}`);
+      check(result.status === 0, `exit ${String(result.status)}: ${result.stderr}`);
       contains(result.stdout, 'lower bound');
       contains(result.stdout, 'warning(s)');
     },
@@ -231,9 +231,9 @@ const cases: Case[] = [
         JSON.stringify({ label: 'avalanche', ability: 'Avalanche', strength: 200 }),
       ].join('\n');
       const result = run(['batch', '--json'], input);
-      check(result.status === 0, `exit ${result.status}: ${result.stderr}`);
+      check(result.status === 0, `exit ${String(result.status)}: ${result.stderr}`);
       const lines = result.stdout.trim().split('\n').map((line) => JSON.parse(line));
-      check(lines.length === 3, `expected 3 lines, got ${lines.length}`);
+      check(lines.length === 3, `expected 3 lines, got ${String(lines.length)}`);
       check(lines[0].label === 'bramma' && lines[0].totalDps === 784.8, `bad bramma line: ${JSON.stringify(lines[0])}`);
       check(lines[1].armor === 2700 && typeof lines[1].timeToKill === 'number', `bad dagger line: ${JSON.stringify(lines[1])}`);
       check(lines[2].ability === 'Avalanche' && lines[2].armorStrip.fraction === 1, `bad ability line: ${JSON.stringify(lines[2])}`);
@@ -248,7 +248,7 @@ const cases: Case[] = [
         JSON.stringify({ label: 'typo', weapon: 'NoSuchWeapon', enemy: 'Bombard', level: 150 }),
       ].join('\n');
       const result = run(['batch'], input);
-      check(result.status === 1, `expected exit 1 when a record failed, got ${result.status}`);
+      check(result.status === 1, `expected exit 1 when a record failed, got ${String(result.status)}`);
       contains(result.stdout, 'ok: Kuva Bramma vs Bombard 150');
       contains(result.stdout, 'typo: error: weapon not found: NoSuchWeapon');
     },
@@ -268,5 +268,5 @@ for (const entry of cases) {
   }
 }
 
-console.log(`\n${cases.length - failed}/${cases.length} agent cases pass`);
+console.log(`\n${String(cases.length - failed)}/${String(cases.length)} agent cases pass`);
 process.exitCode = failed ? 1 : 0;

@@ -82,7 +82,7 @@ class Parser {
 
   private fail(msg: string): never {
     const line = this.src.slice(0, this.i).split('\n').length;
-    throw new Error(`Lua parse error at line ${line}: ${msg}`);
+    throw new Error(`Lua parse error at line ${String(line)}: ${msg}`);
   }
 
   private skipTrivia(): void {

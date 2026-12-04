@@ -18,8 +18,8 @@ void test('real riven base values are percentages, not near-zero cells', () => {
   assert.deepEqual(riven.warnings, []);
   const [damage, multishot] = riven.effects;
   // Base Damage 165% x disposition (Soma Prime ~1.1) x 0.99 for two bonuses.
-  assert.ok(damage.value > 1 && damage.value < 2.5, `damage value ${damage.value}`);
-  assert.ok(multishot.value > 0.5 && multishot.value < 1.5, `multishot value ${multishot.value}`);
+  assert.ok(damage.value > 1 && damage.value < 2.5, `damage value ${String(damage.value)}`);
+  assert.ok(multishot.value > 0.5 && multishot.value < 1.5, `multishot value ${String(multishot.value)}`);
   assert.match(riven.lines[0], /Damage \+\d+(\.\d+)?%/);
 });
 

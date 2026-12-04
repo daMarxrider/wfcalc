@@ -41,7 +41,7 @@ void test('GPU pre-filter blends Athodai Overdrive by uptime, like the exact pas
   const best = cpuSearch(model)[0];
   const exactTtk = exact.builds[0].timeToKill!;
   const ratio = 1 / proxyScore(model, best.combo) / exactTtk;
-  assert.ok(ratio > 0.97 && ratio < 1.03, `proxy/exact kill time ${ratio}`);
+  assert.ok(ratio > 0.97 && ratio < 1.03, `proxy/exact kill time ${String(ratio)}`);
 });
 
 void test('GPU pre-filter scores kills per minute like the exact ranking, not 1 / kill time', () => {
@@ -51,7 +51,7 @@ void test('GPU pre-filter scores kills per minute like the exact ranking, not 1 
   const best = cpuSearch(model)[0];
   const exact = scoreCombinations(snapshot, gpuPlan(snapshot, request), [best.combo.map((i: number) => model.candidates[i])], 1).top[0];
   const ratio = (60 * best.score) / exact.score;
-  assert.ok(ratio > 0.99 && ratio < 1.01, `proxy/exact kills per minute ${ratio}`);
+  assert.ok(ratio > 0.99 && ratio < 1.01, `proxy/exact kills per minute ${String(ratio)}`);
 });
 
 void test('the reduced model refuses incompatible pairs and builds over the drain bound', () => {
@@ -87,7 +87,7 @@ void test('GPU pre-filter reloads shell by shell like the exact ranking (Strun w
   assert.ok(!combo.includes(-1), 'all mods are candidates');
   const exact = scoreCombinations(snapshot, gpuPlan(snapshot, request), [combo.map((i) => model.candidates[i])], 1).top[0];
   const ratio = (60 * proxyScore(model, combo)) / exact.score;
-  assert.ok(ratio > 0.99 && ratio < 1.01, `proxy/exact kills per minute ${ratio}`);
+  assert.ok(ratio > 0.99 && ratio < 1.01, `proxy/exact kills per minute ${String(ratio)}`);
 });
 
 // Mechanics the proxy mirrors from the exact ranking: its 20 best builds score within 1% of it (one kill
@@ -134,7 +134,7 @@ for (const [name, extra] of mirrored) {
       .map((build) => [build.mods.map((mod) => mod.name).filter((name) => !fixed.has(name)).sort().join(), build.score]));
     top.forEach(({ score }, i) => {
       const ratio = score / exact.get([...names[i]].sort().join())!;
-      assert.ok(ratio > 0.99 && ratio < 1.01, `proxy/exact ${ratio}: ${names[i].join(', ')}`);
+      assert.ok(ratio > 0.99 && ratio < 1.01, `proxy/exact ${String(ratio)}: ${names[i].join(', ')}`);
     });
   });
 }
@@ -168,7 +168,7 @@ void test('GPU pre-filter matches the exact static score: quantization and spool
     const combo = mods.map((name) => model.candidates.indexOf(name)).sort((a, b) => a - b);
     const exact = scoreCombinations(snapshot, gpuPlan(snapshot, request), [[...mods]], 1).top[0];
     const ratio = proxyScore(model, combo) / exact.score;
-    assert.ok(Math.abs(ratio - 1) < 1e-3, `${weapon}: proxy/exact ${ratio}`);
+    assert.ok(Math.abs(ratio - 1) < 1e-3, `${weapon}: proxy/exact ${String(ratio)}`);
   }
 });
 
@@ -201,6 +201,6 @@ void test('GPU pre-filter orders builds by the run of kills like the exact ranki
   };
   const run = agreement(10);
   const single = agreement(1);
-  assert.ok(run > 0.93, `run of kills: Spearman ${run}`);
-  assert.ok(run > single + 0.05, `run ${run} vs single kill ${single}`);
+  assert.ok(run > 0.93, `run of kills: Spearman ${String(run)}`);
+  assert.ok(run > single + 0.05, `run ${String(run)} vs single kill ${String(single)}`);
 });

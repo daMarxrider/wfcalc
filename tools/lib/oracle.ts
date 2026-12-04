@@ -29,18 +29,18 @@ export function loadOverframeDb(): OverframeDb {
 const API = 'https://overframe.gg/api/v1';
 
 export async function getBuild(id: number | string): Promise<any> {
-  const response = await fetch(`${API}/builds/${id}`, {
+  const response = await fetch(`${API}/builds/${String(id)}`, {
     headers: { 'user-agent': 'Mozilla/5.0 wfcalc/0.1', accept: 'application/json' },
   });
-  if (!response.ok) throw new Error(`Overframe API ${response.status} for build ${id}`);
+  if (!response.ok) throw new Error(`Overframe API ${String(response.status)} for build ${String(id)}`);
   return response.json();
 }
 
 export async function listBuilds(page = 1, limit = 100): Promise<{ results: any[]; next: string | null }> {
-  const response = await fetch(`${API}/builds?limit=${limit}&page=${page}`, {
+  const response = await fetch(`${API}/builds?limit=${String(limit)}&page=${String(page)}`, {
     headers: { 'user-agent': 'Mozilla/5.0 wfcalc/0.1', accept: 'application/json' },
   });
-  if (!response.ok) throw new Error(`Overframe API ${response.status} for the build list`);
+  if (!response.ok) throw new Error(`Overframe API ${String(response.status)} for the build list`);
   const data: any = await response.json();
   return { results: data.results ?? [], next: data.next ?? null };
 }

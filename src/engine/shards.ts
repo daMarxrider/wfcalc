@@ -74,7 +74,7 @@ const CLASS_OF: Record<string, 'primary' | 'secondary' | 'melee' | null> = {
 export function shardEffects(shards: ShardSpec[] | undefined, weaponCategory: string): ShardResult {
   const result: ShardResult = { effects: [], electricity: 0, toxinStatusDamage: 0, corrosiveStacks: 0, abilityStrength: 0, warnings: [] };
   const list = (shards ?? []).filter((shard) => shard && shard.color);
-  if (list.length > 5) result.warnings.push(`${list.length} Archon Shards: a Warframe has 5 slots, the first 5 are used`);
+  if (list.length > 5) result.warnings.push(`${String(list.length)} Archon Shards: a Warframe has 5 slots, the first 5 are used`);
   const used = list.slice(0, 5);
   const weaponClass = CLASS_OF[weaponCategory] ?? null;
   // Violet Electricity counts every Crimson, Azure and Violet shard, itself included.
@@ -115,7 +115,7 @@ export function shardEffects(shards: ShardSpec[] | undefined, weaponCategory: st
         break;
       case 'topaz:secondaryHeatKillCrit':
         if (weaponClass === 'secondary') {
-          result.effects.push(effect('critChance', 0.01 * k, `${label}: +${k}% Secondary Critical Chance per Heat kill`, { condition: 'onHeatKill', maxStacks: 50 }));
+          result.effects.push(effect('critChance', 0.01 * k, `${label}: +${String(k)}% Secondary Critical Chance per Heat kill`, { condition: 'onHeatKill', maxStacks: 50 }));
         }
         break;
       case 'emerald:toxinStatusDamage':

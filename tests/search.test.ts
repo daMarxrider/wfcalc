@@ -18,9 +18,9 @@ void test('a found build is legal: eight slots, capacity respected, formes withi
   const result = search(snapshot, { weapon: 'Soma Prime', objective: 'dps', enemy: 'Bombard', level: 150, maxForma: 2 });
   assert.ok(result.builds.length > 0);
   for (const build of result.builds) {
-    assert.ok(build.mods.length <= 8, `${build.mods.length} mods does not fit eight slots`);
-    assert.ok(build.capacityUsed <= build.capacity, `used ${build.capacityUsed} of ${build.capacity}`);
-    assert.ok(build.formaNeeded <= 2, `spent ${build.formaNeeded} Forma with a budget of 2`);
+    assert.ok(build.mods.length <= 8, `${String(build.mods.length)} mods does not fit eight slots`);
+    assert.ok(build.capacityUsed <= build.capacity, `used ${String(build.capacityUsed)} of ${String(build.capacity)}`);
+    assert.ok(build.formaNeeded <= 2, `spent ${String(build.formaNeeded)} Forma with a budget of 2`);
     assert.equal(build.fits, true);
   }
 });
@@ -110,7 +110,7 @@ void test('Incarnon evolutions are chosen only when asked for', () => {
   const build = withChoice.builds[0];
   assert.ok(build.incarnon.length > 0, 'asking for evolutions should pick some');
   assert.ok(build.totalDps > byDefault.builds[0].totalDps,
-    `choosing evolutions should help: ${build.totalDps} vs ${byDefault.builds[0].totalDps}`);
+    `choosing evolutions should help: ${String(build.totalDps)} vs ${String(byDefault.builds[0].totalDps)}`);
 
   // The chosen set must be the best of every combination of the same mods, not merely better
   // than nothing: brute force all of them through the engine and compare.
@@ -118,7 +118,7 @@ void test('Incarnon evolutions are chosen only when asked for', () => {
   const tiers = [...new Set(snapshot.incarnons.Torid.map((option) => option.tier))];
   const choices = tiers.map((tier) => {
     const all = snapshot.incarnons.Torid.filter((option) => option.tier === tier);
-    return all.map((option) => `${tier}:${all.indexOf(option)}`);
+    return all.map((option) => `${tier}:${String(all.indexOf(option))}`);
   });
   const scoreOf = (selection: string[]): number => {
     const resolved = resolveBuild(snapshot, { weapon: 'Torid', mods, incarnon: selection });
@@ -131,7 +131,7 @@ void test('Incarnon evolutions are chosen only when asked for', () => {
   };
   walk(0, []);
   assert.ok(build.totalDps >= bestScore - 1e-6,
-    `search found ${build.totalDps}, brute force found ${bestScore}`);
+    `search found ${String(build.totalDps)}, brute force found ${String(bestScore)}`);
 });
 
 void test('a weapon without Incarnon data is unaffected', () => {
@@ -152,7 +152,7 @@ void test('the Incarnon form replaces the weapon profile, not just its perks', (
 
   // Most Genesis weapons should have one, so a missing profile is a data bug, not a norm.
   const withForm = Object.values(snapshot.weapons).filter((weapon) => weapon.incarnonForm).length;
-  assert.ok(withForm > 60, `only ${withForm} weapons carry an Incarnon profile`);
+  assert.ok(withForm > 60, `only ${String(withForm)} weapons carry an Incarnon profile`);
 });
 
 void test('search names the mods whose value is conditional', () => {
@@ -186,7 +186,7 @@ void test('kills per minute is its own objective: Tigris Prime trades a slower f
   const request = { weapon: 'Tigris Prime', enemy: 'Bombard', level: 150, simulate: true, kills: 1 };
   const fastest = search(snapshot, { ...request, objective: 'ttk' }).builds[0];
   const most = search(snapshot, { ...request, objective: 'kpm' }).builds[0];
-  assert.ok(most.killsPerMinute > fastest.killsPerMinute, `${most.killsPerMinute} <= ${fastest.killsPerMinute}`);
+  assert.ok(most.killsPerMinute > fastest.killsPerMinute, `${String(most.killsPerMinute)} <= ${String(fastest.killsPerMinute)}`);
   assert.ok(most.timeToKill! >= fastest.timeToKill!);
 });
 
@@ -196,10 +196,10 @@ void test('quick search keeps the riven slot and pays its drain (#5)', () => {
   const withRiven = search(snapshot, { ...request, base: { riven: { stats: ['critChance', 'multishot'], drain: 18 } } });
   assert.ok(plain.builds[0].mods.length === 8);
   for (const build of withRiven.builds) {
-    assert.ok(build.mods.length <= 7, `${build.mods.length} mods next to the riven`);
+    assert.ok(build.mods.length <= 7, `${String(build.mods.length)} mods next to the riven`);
     assert.ok(!build.mods.some((mod) => mod.name === 'Riven'));
     const modsDrain = build.mods.reduce((sum, mod) => sum + mod.drain, 0);
-    assert.ok(build.capacityUsed >= modsDrain + 9, `riven drain missing: ${build.capacityUsed} vs mods ${modsDrain}`);
+    assert.ok(build.capacityUsed >= modsDrain + 9, `riven drain missing: ${String(build.capacityUsed)} vs mods ${String(modsDrain)}`);
     assert.ok(build.capacityUsed <= 60);
   }
   assert.throws(() => search(snapshot, { ...request, mustInclude: ['Serration', 'Split Chamber', 'Point Strike', 'Vital Sense', 'Hellfire', 'Cryo Rounds', 'Stormbringer', 'Infected Clip'], base: { riven: { stats: ['critChance'] } } }), /too many fixed mods/);

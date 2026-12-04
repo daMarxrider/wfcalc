@@ -7,7 +7,7 @@ import { handleApi } from '../src/api.ts';
 import { search } from '../src/engine/search.ts';
 
 const snapshot = loadSnapshot();
-const close = (actual: number, expected: number, tolerance = 1e-6) => { assert.ok(Math.abs(actual - expected) <= tolerance, `${actual} != ${expected}`); };
+const close = (actual: number, expected: number, tolerance = 1e-6) => { assert.ok(Math.abs(actual - expected) <= tolerance, `${String(actual)} != ${String(expected)}`); };
 const resolve = (weapon: string, extra: Partial<Build> = {}) => resolveBuild(snapshot, { weapon, mods: [], ...extra });
 
 void test('zaw: (strike + grip + link) x hand multiplier, split by the strike\'s damage types (wiki Module:Modular)', () => {
@@ -61,7 +61,7 @@ void test('arcane slots: kitguns add a Pax/Residual slot, amps take two amp arca
   assert.deepEqual(amp.warnings, []);
   // 98% of the Void becomes Heat, and Magus Melt's 7 stacks multiply it by 1 + 7 x 30%.
   const heat = amp.damage.perProjectile.heat ?? 0;
-  assert.ok(heat > 3000 * 0.98 * 3.1 * 0.98 && heat < 3000 * 0.98 * 3.1 * 1.02, `heat ${heat}`);
+  assert.ok(heat > 3000 * 0.98 * 3.1 * 0.98 && heat < 3000 * 0.98 * 3.1 * 1.02, `heat ${String(heat)}`);
 });
 
 void test('part search ranks owned parts and picks the amp scaffold by its own alt-fire', () => {
@@ -95,7 +95,7 @@ void test('Virtuos Null raises the amp\'s energy regeneration only: the recharge
   const arcane = resolve(name, { arcanes: ['Virtuos Null'], conditions: { onKill: 1 } });
   const refill = arcane.reloadTime - 2;
   // The 2 s delay is untouched; only the 100 / 30 s refill shrinks (it used to shrink with the delay: reload / (1 + bonus)).
-  assert.ok(refill < 100 / 30 - 0.1 && refill > 0, `refill ${refill}`);
+  assert.ok(refill < 100 / 30 - 0.1 && refill > 0, `refill ${String(refill)}`);
   assert.ok(arcane.reloadTime > 2 + (100 / 30) / 1.5);
 });
 
@@ -108,7 +108,7 @@ void test('Eternal Onslaught is up for the share of the amp\'s energy cycle spen
   const fire = stats.magazineSize / stats.fireRate;
   const below = fire * 0.25 + 2 + (100 / 30) * 0.25;
   const uptime = Math.min(1, (below + 8) / (fire + 2 + 100 / 30));
-  assert.ok(uptime > 0.5 && uptime <= 1, `uptime ${uptime}`);
+  assert.ok(uptime > 0.5 && uptime <= 1, `uptime ${String(uptime)}`);
   // +180% crit chance at max rank, multiplicative on the base (wiki: 36% base reaches 100%).
   close(on.critChance / plain.critChance, 1 + 1.8 * uptime, 1e-6);
 });

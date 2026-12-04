@@ -40,8 +40,8 @@ const both = (...parts: ((context: TraitContext) => Effect[])[]) => (context: Tr
 const overdrive = (seconds: number) => {
   const extra: Partial<Effect> = { condition: 'onWeakPointKill', timed: { seconds, trigger: 'weakPointKill', refresh: false } };
   return always([
-    add('fireRate', 1, `Overdrive (weak point kill): +100% Fire Rate for ${seconds}s`, extra),
-    add('ammoEfficiencyMult', 1, `Overdrive (weak point kill): Infinite Ammo for ${seconds}s`, extra),
+    add('fireRate', 1, `Overdrive (weak point kill): +100% Fire Rate for ${String(seconds)}s`, extra),
+    add('ammoEfficiencyMult', 1, `Overdrive (weak point kill): Infinite Ammo for ${String(seconds)}s`, extra),
   ]);
 };
 /**
@@ -54,7 +54,7 @@ export function necrophagicVigor(rank: number, health: number, atCap = false): E
   const bonus = atCap ? 3.6 : Math.min(3.6, Math.floor(health / 2 / 20) * (0.1 + 0.02 * rank));
   const raw = atCap
     ? 'Necrophagic Vigor (max stacks): +360% Critical Chance and Critical Damage'
-    : `Necrophagic Vigor (reload drains ${Math.round(health / 2)} Health): +${Math.round(bonus * 100)}% Critical Chance and Critical Damage`;
+    : `Necrophagic Vigor (reload drains ${String(Math.round(health / 2))} Health): +${String(Math.round(bonus * 100))}% Critical Chance and Critical Damage`;
   return [add('critChance', bonus, raw), add('critDamage', bonus, raw)];
 }
 /** The same traits on several variants. */
@@ -68,7 +68,7 @@ const knell = always([
 const sprintReload = (value: number) => (context: TraitContext): Effect[] => {
   const gauss = /^Gauss( Prime)?$/i.test(context.frame ?? '');
   const amount = gauss ? 2 * value : value;
-  return [add('reloadSpeed', amount, `Reloading while sprinting: +${amount * 100}% Reload Speed${gauss ? ' (Gauss)' : ''}`, { condition: 'sprinting' })];
+  return [add('reloadSpeed', amount, `Reloading while sprinting: +${String(amount * 100)}% Reload Speed${gauss ? ' (Gauss)' : ''}`, { condition: 'sprinting' })];
 };
 
 const TRAITS: Record<string, (context: TraitContext) => Effect[]> = {

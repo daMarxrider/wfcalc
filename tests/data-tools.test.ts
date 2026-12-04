@@ -14,14 +14,14 @@ void test('the riven parser reproduces the snapshot\'s riven tables', { skip: !e
   const stored = loadSnapshot().rivenStats;
   for (const klass of Object.keys(stored)) {
     for (const [label, value] of Object.entries(stored[klass])) {
-      assert.ok(Math.abs((parsed[klass]?.[label] ?? NaN) - value) <= 2e-3 * Math.max(1, Math.abs(value)), `${klass} ${label}: ${parsed[klass]?.[label]} vs ${value}`);
+      assert.ok(Math.abs((parsed[klass]?.[label] ?? NaN) - value) <= 2e-3 * Math.max(1, Math.abs(value)), `${klass} ${label}: ${String(parsed[klass]?.[label])} vs ${String(value)}`);
     }
   }
 });
 
 // tools/guard-snapshot.ts restores the previous snapshot when compareSnapshots says bad.
 void test('the snapshot guard blocks empty or shrunk sections and allows small changes', () => {
-  const previous = { version: 1, weapons: Object.fromEntries(Array.from({ length: 100 }, (_, i) => [`w${i}`, {}])), mods: { a: { effects: [1] }, b: { effects: [1] } }, rivenStats: { rifle: { x: 1, y: 2 } } };
+  const previous = { version: 1, weapons: Object.fromEntries(Array.from({ length: 100 }, (_, i) => [`w${String(i)}`, {}])), mods: { a: { effects: [1] }, b: { effects: [1] } }, rivenStats: { rifle: { x: 1, y: 2 } } };
   const ok = compareSnapshots(previous, { ...previous, weapons: Object.fromEntries(Object.entries(previous.weapons).slice(1)) });
   assert.equal(ok.bad, false);
   assert.deepEqual(ok.lines, ['   weapons: 100 -> 99 (-1)']);

@@ -59,8 +59,8 @@ void test('the pinned battery covers melee and secondary weapons', { skip }, () 
   const category = (weapon: string) => snapshot.weapons[weapon]?.category;
   const melee = data.builds.filter((entry) => category(entry.weapon) === 'melee');
   const secondary = data.builds.filter((entry) => category(entry.weapon) === 'secondary');
-  assert.ok(melee.length >= 5, `only ${melee.length} melee builds in the battery`);
-  assert.ok(secondary.length >= 5, `only ${secondary.length} secondary builds in the battery`);
+  assert.ok(melee.length >= 5, `only ${String(melee.length)} melee builds in the battery`);
+  assert.ok(secondary.length >= 5, `only ${String(secondary.length)} secondary builds in the battery`);
 });
 
 void test('every pinned melee and secondary build matches the external oracle', { skip }, () => {
@@ -69,6 +69,6 @@ void test('every pinned melee and secondary build matches the external oracle', 
   const relevant = data.builds.filter((entry) => ['melee', 'secondary'].includes(category(entry.weapon) ?? ''));
   for (const entry of relevant) {
     const diffs = matches(entry);
-    assert.deepEqual(diffs, [], `${entry.id} ${entry.weapon}: ${diffs.join('; ')}`);
+    assert.deepEqual(diffs, [], `${String(entry.id)} ${entry.weapon}: ${diffs.join('; ')}`);
   }
 });

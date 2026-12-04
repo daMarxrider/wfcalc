@@ -59,7 +59,7 @@ const snapshot = JSON.parse(readFileSync(SNAPSHOT, 'utf8')) as Snapshot;
 const unknown = Object.keys(table).filter((name) => !snapshot.weapons[name]);
 for (const name of unknown) delete table[name];
 const withDefault = Object.values(table).filter((entry) => entry['']).length;
-console.log(`${Object.keys(table).length} weapons with forced damage procs (${withDefault} on the default profile); ${unknown.length} not in the snapshot`);
+console.log(`${String(Object.keys(table).length)} weapons with forced damage procs (${String(withDefault)} on the default profile); ${String(unknown.length)} not in the snapshot`);
 if (!check) {
   snapshot.forcedProcs = table;
   writeFileSync(SNAPSHOT, JSON.stringify(snapshot));

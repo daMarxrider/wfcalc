@@ -76,11 +76,11 @@ void test('spectral direct hits ignore melee damage bonuses but keep Condition O
     heavyAttack: true,
   });
   assert.ok(Math.abs(resolved.damage.projectileTotal - 1540) < 1e-6,
-    `expected 1540 per dagger, got ${resolved.damage.projectileTotal}`);
+    `expected 1540 per dagger, got ${String(resolved.damage.projectileTotal)}`);
   assert.ok(resolved.inactiveConditions.some((line) => line.includes('Pressure Point')),
     `Pressure Point should be reported as inactive: ${JSON.stringify(resolved.inactiveConditions)}`);
   // No 12x heavy multiplier, but the pair of daggers still counts.
-  assert.ok(Math.abs(resolved.shotDamage - 3080) < 1e-6, `expected 3080 per attack, got ${resolved.shotDamage}`);
+  assert.ok(Math.abs(resolved.shotDamage - 3080) < 1e-6, `expected 3080 per attack, got ${String(resolved.shotDamage)}`);
 });
 
 void test('the Incarnon second hit follows falloff', () => {

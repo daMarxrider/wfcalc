@@ -78,7 +78,7 @@ async function wfcdHead(): Promise<{ sha: string; date: string }> {
     'https://api.github.com/repos/WFCD/warframe-items/commits?path=data/json&per_page=1',
     { headers: { 'user-agent': 'wfcalc-sync', accept: 'application/vnd.github+json' }, signal: AbortSignal.timeout(20_000) },
   );
-  if (!response.ok) throw new Error(`GitHub API ${response.status}`);
+  if (!response.ok) throw new Error(`GitHub API ${String(response.status)}`);
   const commits: any = await response.json();
   const latest = commits[0];
   if (!latest) throw new Error('no commits found');
@@ -201,7 +201,7 @@ async function main(): Promise<void> {
   outgoing.categoryHashes = wiki.categoryHashes;
   if (wiki.changed.length) {
     upstreamChanged = true;
-    console.log(`  ${wiki.changed.length} wiki page(s) changed or new:`);
+    console.log(`  ${String(wiki.changed.length)} wiki page(s) changed or new:`);
     for (const page of wiki.changed.slice(0, 10)) console.log(`    ${page}`);
   } else {
     console.log('  wiki pages unchanged');
@@ -270,14 +270,14 @@ async function main(): Promise<void> {
     '',
     `- WFCD export: ${outgoing.wfcd?.sha?.slice(0, 8) ?? '?'} (${outgoing.wfcd?.date ?? '?'})`,
     `- wiki pages changed: ${wiki.changed.length ? wiki.changed.join(', ') : 'none'}`,
-    `- calibration sample: **${score.matched}/${score.total}**`,
+    `- calibration sample: **${String(score.matched)}/${String(score.total)}**`,
     ...(driftLines.length ? [`- \`tools/drift.ts\`: ${driftLines.join(' ')}`] : []),
     ...(score.failing.length ? ['- failing builds:', ...score.failing.slice(0, 10).map((line) => `  - ${line}`)] : []),
     '',
   ].join('\n');
   if (!existsSync(LOG_FILE)) writeFileSync(LOG_FILE, '# Sync log\n\nOne entry per run: what changed upstream and how calibration moved.');
   writeFileSync(LOG_FILE, readFileSync(LOG_FILE, 'utf8') + entry);
-  console.log(`\nlogged to docs/sync-log.md (calibration ${score.matched}/${score.total})`);
+  console.log(`\nlogged to docs/sync-log.md (calibration ${String(score.matched)}/${String(score.total)})`);
 }
 
 await main();

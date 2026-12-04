@@ -27,7 +27,7 @@ void test('Primary Blight builds up from 0: slower than full stacks from the fir
   const built = fight(blight, 'Bombard', 150);
   const full = fight(blight, 'Bombard', 150, false).timeToKill!;
   const none = fight({ ...blight, sourceStacks: { 'Primary Blight': 0 } }, 'Bombard', 150).timeToKill!;
-  assert.ok(built.timeToKill! > full && built.timeToKill! < none, `${full} < ${built.timeToKill} < ${none}`);
+  assert.ok(built.timeToKill! > full && built.timeToKill! < none, `${String(full)} < ${String(built.timeToKill)} < ${String(none)}`);
   assert.equal(built.simulation!.arcaneStacks!['Primary Blight'], 40);
 });
 

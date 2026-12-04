@@ -77,7 +77,7 @@ async function download(url: string): Promise<Uint8Array> {
     headers: { 'user-agent': 'wfcalc/0.1 (personal offline damage calculator)' },
     signal: AbortSignal.timeout(60_000),
   });
-  if (!res.ok) throw new Error(`${res.status} ${res.statusText} for ${url}`);
+  if (!res.ok) throw new Error(`${String(res.status)} ${res.statusText} for ${url}`);
   return new Uint8Array(await res.arrayBuffer());
 }
 
@@ -101,7 +101,7 @@ async function main(): Promise<void> {
   mkdirSync(RAW, { recursive: true });
   writeFileSync(join(RAW, 'ExportWeapons_en.json'), text);
   const exported = parseExport(text).ExportWeapons;
-  console.log(`Public Export: ${exported.length} weapons (${entry.trim()})`);
+  console.log(`Public Export: ${String(exported.length)} weapons (${entry.trim()})`);
 
   const snapshot = JSON.parse(readFileSync(SNAPSHOT, 'utf8')) as Snapshot & { publicExport?: unknown };
   const overrides = JSON.parse(readFileSync(OVERRIDES, 'utf8')) as Record<string, Record<string, unknown>>;
@@ -208,20 +208,20 @@ async function main(): Promise<void> {
           stackChanges.push({ item: item.name, effect: effect.raw, from: effect.maxStacks ?? null, to: match.maxStacks });
           effect.maxStacks = match.maxStacks;
         } else if (match && match.maxStacks === undefined && effect.maxStacks !== undefined) {
-          stackUnconfirmed.push(`${item.name}: ${effect.raw} (snapshot ${effect.maxStacks}x, DE states no cap)`);
+          stackUnconfirmed.push(`${item.name}: ${effect.raw} (snapshot ${String(effect.maxStacks)}x, DE states no cap)`);
         }
       }
     }
   }
-  for (const change of stackChanges) console.log(`  ${change.item}: ${change.effect} stacks ${change.from ?? 'none'} -> ${change.to}`);
-  console.log(`stack caps: ${stackChanges.length} set from DE text, ${stackUnconfirmed.length} not stated by DE (kept)`);
+  for (const change of stackChanges) console.log(`  ${change.item}: ${change.effect} stacks ${String(change.from ?? 'none')} -> ${String(change.to)}`);
+  console.log(`stack caps: ${String(stackChanges.length)} set from DE text, ${String(stackUnconfirmed.length)} not stated by DE (kept)`);
   changes.push(...stackChanges.map((change) => ({ weapon: change.item, field: 'maxStacks', from: change.from ?? 0, to: change.to })));
 
-  for (const change of changes) console.log(`  ${change.weapon}: ${change.field} ${change.from} -> ${change.to}`);
-  console.log(`${changes.length} field(s) differ across ${new Set(changes.map((change) => change.weapon)).size} weapon(s)`);
-  if (profileMismatch.length) console.log(`kept (different attack profile): ${profileMismatch.length}, see data/public-export-report.json`);
-  if (unmatched.length) console.log(`not in the export under the same name: ${unmatched.length}`);
-  if (missing.length) console.log(`in the export but not in the snapshot: ${missing.length}`);
+  for (const change of changes) console.log(`  ${change.weapon}: ${change.field} ${String(change.from)} -> ${String(change.to)}`);
+  console.log(`${String(changes.length)} field(s) differ across ${String(new Set(changes.map((change) => change.weapon)).size)} weapon(s)`);
+  if (profileMismatch.length) console.log(`kept (different attack profile): ${String(profileMismatch.length)}, see data/public-export-report.json`);
+  if (unmatched.length) console.log(`not in the export under the same name: ${String(unmatched.length)}`);
+  if (missing.length) console.log(`in the export but not in the snapshot: ${String(missing.length)}`);
 
   writeFileSync(join(ROOT, 'data/public-export-report.json'), JSON.stringify({
     source: entry.trim(), checkedAt: new Date().toISOString(), changes, profileMismatch, unmatched, missing, stackUnconfirmed,

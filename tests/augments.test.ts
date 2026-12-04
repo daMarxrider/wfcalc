@@ -14,7 +14,7 @@ const snapshot = loadSnapshot();
 // every condition on; aiming is a played switch that "max" never assumes (Lasting Purity needs it)
 const resolve = (weapon: string, mods: string[], quantize?: boolean) =>
   resolveBuild(snapshot, { weapon, mods, stackMode: 'max', conditions: { aiming: true }, quantize });
-const close = (actual: number, expected: number, label: string) => { assert.ok(Math.abs(actual - expected) <= 1e-6 * Math.max(1, Math.abs(expected)), `${label}: ${actual} vs ${expected}`); };
+const close = (actual: number, expected: number, label: string) => { assert.ok(Math.abs(actual - expected) <= 1e-6 * Math.max(1, Math.abs(expected)), `${label}: ${String(actual)} vs ${String(expected)}`); };
 
 void test('Gilded Truth: +80% fire rate on Burston Prime, more than Speed Trigger, additive with it', () => {
   const base = resolve('Burston Prime', []).fireRate;
@@ -26,7 +26,7 @@ void test('Gilded Truth: +80% fire rate on Burston Prime, more than Speed Trigge
 
   const enemy = scaleEnemy(snapshot, snapshot.enemies.Bombard, 100);
   const ttk = (build: ResolvedBuild) => hitEnemy(snapshot, build, enemy).timeToKill!;
-  assert.ok(ttk(gilded) < ttk(speed), `Gilded Truth ${ttk(gilded)} s should kill faster than Speed Trigger ${ttk(speed)} s`);
+  assert.ok(ttk(gilded) < ttk(speed), `Gilded Truth ${String(ttk(gilded))} s should kill faster than Speed Trigger ${String(ttk(speed))} s`);
   assert.ok(gilded.sustainedDps > speed.sustainedDps);
 
   const offered = (weapon: string) => modsForWeapon(snapshot, snapshot.weapons[weapon]).some((mod) => mod.name === 'Gilded Truth');
@@ -47,7 +47,7 @@ const SCALED: [string, string, 'fireRate' | 'multishot' | 'critChance' | 'critMu
 ];
 
 for (const [weapon, augment, stat, factor] of SCALED) {
-  void test(`${augment} scales ${weapon}'s ${stat} by ${factor}`, () => {
+  void test(`${augment} scales ${weapon}'s ${stat} by ${String(factor)}`, () => {
     close(resolve(weapon, [augment])[stat], resolve(weapon, [])[stat] * factor, augment);
   });
 }
@@ -72,7 +72,7 @@ void test('every weapon-specific mod with a damage effect fits its weapon and ch
     assert.notEqual(numbers(resolve(weapon.name, [mod.name])), numbers(resolve(weapon.name, [])), `${mod.name} does nothing on ${weapon.name}`);
     checked++;
   }
-  assert.ok(checked >= 25, `only ${checked} weapon-specific mods checked`);
+  assert.ok(checked >= 25, `only ${String(checked)} weapon-specific mods checked`);
 });
 
 void test('the quick search takes an augment where it wins: Scattered Justice on Hek, Deadly Sequence on Grinlok', () => {

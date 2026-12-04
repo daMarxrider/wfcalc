@@ -378,7 +378,7 @@ void test('arcane values come from the equipped rank text, not a straight line',
   const merciless: ArcaneData = {
     id: 'Primary Merciless', name: 'Primary Merciless', category: 'Primary Arcane', rarity: 'Rare', maxRank: 5, slot: 'primary',
     description: '', effects: parseModEffects([['On Kill:', '+30% Damage for 4s. Stacks up to 12x.', '+30% Reload Speed']]).effects,
-    levels: [5, 10, 15, 20, 25].map((v) => `On Kill: / +${v}% Damage for 4s. Stacks up to 12x.`).concat('On Kill: / +30% Damage for 4s. Stacks up to 12x. / +30% Reload Speed'),
+    levels: [5, 10, 15, 20, 25].map((v) => `On Kill: / +${String(v)}% Damage for 4s. Stacks up to 12x.`).concat('On Kill: / +30% Damage for 4s. Stacks up to 12x. / +30% Reload Speed'),
   };
   const at = (rank: number) => Object.fromEntries(arcaneEffectsAt(merciless, rank).map((e) => [e.target, e.value]));
   assert.deepEqual(at(5), { baseDamage: 0.3, reloadSpeed: 0.3 });
@@ -830,7 +830,7 @@ void test('Arcane Pistoleer: Infinite Ammo uptime from the kill time, only on we
   // The reported uptime is the no-refresh renewal one, at the kill time it produced.
   const uptime = 12 / (12 + head.timeToKill! / 0.6);
   const note = head.warnings.find((line) => line.startsWith('Ammo:'))!;
-  assert.match(note, new RegExp(`Arcane Pistoleer Infinite Ammo up ${Math.round(uptime * 100)}%`));
+  assert.match(note, new RegExp(`Arcane Pistoleer Infinite Ammo up ${String(Math.round(uptime * 100))}%`));
   // Only secondary weapons: on a rifle it is inactive.
   const rifle = snapshot([weapon({ impact: 100, fireRate: 5, magazineSize: 10, reloadTime: 4 })], [], [target], { arcanes: [pistoleer] });
   const onRifle = build(rifle, [], { stackMode: 'max', hit: 'head', warframeArcanes: ['Arcane Pistoleer'] });
@@ -1326,7 +1326,7 @@ void test('simulation: the 10th Cold stack freezes the target at +1.0 crit multi
     return hitEnemy(snap, build(snap, []), scaleEnemy(snap, dummy, 1), { simulate: true }).timeToKill!;
   };
   const ratio = fight(0) / fight(1);
-  assert.ok(ratio > 2.7 && ratio <= 3, `crit gain ${ratio}`);
+  assert.ok(ratio > 2.7 && ratio <= 3, `crit gain ${String(ratio)}`);
 });
 
 void test('Treasurer-style shields: 99% damage reduction, Toxin and True do nothing to them (wiki: Treasurer)', () => {
@@ -1342,7 +1342,7 @@ void test('Treasurer-style shields: 99% damage reduction, Toxin and True do noth
   };
   for (const mode of ['simulate', 'steadyStatus'] as const) {
     const toxin = fight(vault, { toxin: 50 }, mode);
-    assert.ok(toxin === null || toxin > 3600, `${mode}: Toxin never breaks the shields (${toxin})`);
+    assert.ok(toxin === null || toxin > 3600, `${mode}: Toxin never breaks the shields (${String(toxin)})`);
     assert.ok(fight(plain, { toxin: 50 }, mode)! < 10, `${mode}: ordinary shields take Toxin`);
   }
   // Shields 1000 at 1% of 500 dps, then 100 health at 500 dps: 200.2 s, not 2.2 s.
@@ -1357,8 +1357,8 @@ void test('the ranking estimate amplifies shield damage with Magnetic stacks, li
   const snap = snapshot([weapon({ magnetic: 100, statusChance: 1, fireRate: 10, magazineSize: 1000 })], [], [shielded]);
   const fight = (mode: 'simulate' | 'steadyStatus') => hitEnemy(snap, build(snap, []), scaleEnemy(snap, shielded, 1), { [mode]: true }).timeToKill!;
   // 10 Magnetic stacks: +325% to shields, so ~4.25x faster than the 200 s without them.
-  assert.ok(fight('steadyStatus') < 60, `estimate ${fight('steadyStatus')}`);
-  assert.ok(Math.abs(fight('steadyStatus') / fight('simulate') - 1) < 0.05, `estimate ${fight('steadyStatus')}, simulation ${fight('simulate')}`);
+  assert.ok(fight('steadyStatus') < 60, `estimate ${String(fight('steadyStatus'))}`);
+  assert.ok(Math.abs(fight('steadyStatus') / fight('simulate') - 1) < 0.05, `estimate ${String(fight('steadyStatus'))}, simulation ${String(fight('simulate'))}`);
 });
 
 void test('the ranking estimate spends each second on the layer that is up, not on a blend of all of them', () => {
@@ -1372,7 +1372,7 @@ void test('the ranking estimate spends each second on the layer that is up, not 
   const snap = snapshot([weapon({ magnetic: 20, impact: 20, statusChance: 0.3, fireRate: 5, magazineSize: 1000 })], [], [vault]);
   const fight = (mode: 'simulate' | 'steadyStatus') => hitEnemy(snap, build(snap, []), scaleEnemy(snap, vault, 1), { [mode]: true }).timeToKill!;
   const ratio = fight('steadyStatus') / fight('simulate');
-  assert.ok(Math.abs(ratio - 1) < 0.01, `estimate ${fight('steadyStatus')}, simulation ${fight('simulate')}`);
+  assert.ok(Math.abs(ratio - 1) < 0.01, `estimate ${String(fight('steadyStatus'))}, simulation ${String(fight('simulate'))}`);
 });
 
 void test('bosses take at most 4 Cold stacks and never freeze (wiki: Cold Damage)', () => {
@@ -1385,7 +1385,7 @@ void test('bosses take at most 4 Cold stacks and never freeze (wiki: Cold Damage
   for (const mode of ['simulate', 'steadyStatus'] as const) {
     // 4 stacks: +0.25 on a 2x crit, so a full-crit build is 2.25x, not the ~2.9x the freeze gives.
     const ratio = fight(boss, 0, mode).timeToKill! / fight(boss, 1, mode).timeToKill!;
-    assert.ok(Math.abs(ratio - 2.25) < 0.02, `${mode}: crit gain ${ratio}`);
+    assert.ok(Math.abs(ratio - 2.25) < 0.02, `${mode}: crit gain ${String(ratio)}`);
     assert.ok(fight(dummy, 0, mode).timeToKill! / fight(dummy, 1, mode).timeToKill! > 2.7, `${mode}: a normal enemy freezes`);
   }
 });
@@ -1397,7 +1397,7 @@ void test('the ranking estimate freezes on the 10th Cold stack too (wiki: Cold D
     return hitEnemy(snap, build(snap, []), scaleEnemy(snap, dummy, 1), { steadyStatus: true }).timeToKill!;
   };
   const ratio = fight(0) / fight(1);
-  assert.ok(ratio > 2.8 && ratio <= 3, `crit gain ${ratio}`);
+  assert.ok(ratio > 2.8 && ratio <= 3, `crit gain ${String(ratio)}`);
 });
 
 void test('the ranking estimate follows the simulation through a beam ramp, reloads and a freeze', () => {
@@ -1409,7 +1409,7 @@ void test('the ranking estimate follows the simulation through a beam ramp, relo
     const scaled = scaleEnemy(snap, enemy, level);
     const estimate = hitEnemy(snap, build(snap, []), scaled, { steadyStatus: true }).timeToKill!;
     const simulated = hitEnemy(snap, build(snap, []), scaled, { simulate: true }).timeToKill!;
-    assert.ok(Math.abs(estimate / simulated - 1) < 0.01, `${enemy.name} ${level}: estimate ${estimate}, simulation ${simulated}`);
+    assert.ok(Math.abs(estimate / simulated - 1) < 0.01, `${enemy.name} ${String(level)}: estimate ${String(estimate)}, simulation ${String(simulated)}`);
   }
 });
 
@@ -1421,7 +1421,7 @@ void test('simulation: the automatic time step is fine enough that a finer one c
   const options = { factionMultiplier: 1, debuffs: {}, estimate: hitEnemy(snap, resolved, scaled, { simulate: false }).timeToKill };
   const auto = simulateKill(snap, resolved, scaled, options).timeToKill!;
   const fine = simulateKill(snap, resolved, scaled, { ...options, step: 0.001 }).timeToKill!;
-  assert.ok(Math.abs(auto / fine - 1) < 5e-4, `auto ${auto}, fine ${fine}`);
+  assert.ok(Math.abs(auto / fine - 1) < 5e-4, `auto ${String(auto)}, fine ${String(fine)}`);
 });
 
 void test('simulation: Magnetic deals 3% of max shields per stack as Electricity when shields break (wiki: Magnetic Damage)', () => {
@@ -1437,7 +1437,7 @@ void test('simulation: Magnetic deals 3% of max shields per stack as Electricity
   const simulated = hitEnemy(snap, build(snap, []), scaled, { simulate: true }).simulation!;
   // 10 Magnetic stacks when the shields break: 30% of the maximum, as Electricity, nothing else deals Electricity.
   assert.ok(Math.abs((simulated.damageBySource.electricity ?? 0) - 0.3 * scaled.shield) < 0.01 * scaled.shield,
-    `electricity ${simulated.damageBySource.electricity}`);
+    `electricity ${String(simulated.damageBySource.electricity)}`);
 });
 
 void test('simulation: Electricity ticks at 0-5 s, Slash at 1-6 s (wiki: Damage over Time)', () => {
@@ -1627,7 +1627,7 @@ void test('the ranking estimate follows the simulation across reload cliffs (#62
       const scaled = { ...base, overguard: base.overguard * scale, shield: base.shield * scale, health: base.health * scale };
       const estimate = hitEnemy(real, resolved, scaled, { steadyStatus: true, input }).timeToKill!;
       const simulated = hitEnemy(real, resolved, scaled, { simulate: true, input }).timeToKill!;
-      assert.ok(Math.abs(estimate / simulated - 1) < 0.01, `${weapon} x${scale}: estimate ${estimate}, simulation ${simulated}`);
+      assert.ok(Math.abs(estimate / simulated - 1) < 0.01, `${weapon} x${String(scale)}: estimate ${String(estimate)}, simulation ${String(simulated)}`);
     }
   }
 });
@@ -1644,7 +1644,7 @@ void test('the ranking estimate lets DoTs finish a kill in the last reload, like
     const ratio = hitEnemy(snap, resolved, scaled, { steadyStatus: true }).timeToKill! / hitEnemy(snap, resolved, scaled, { simulate: true }).timeToKill!;
     if (Math.abs(ratio - 1) > Math.abs(worst - 1)) worst = ratio;
   }
-  assert.ok(Math.abs(worst - 1) < 0.02, `worst estimate / simulation ${worst}`);
+  assert.ok(Math.abs(worst - 1) < 0.02, `worst estimate / simulation ${String(worst)}`);
 });
 
 void test('a shared "for 12s. Stacks up to 40x." tail caps both stats of an "A and B" line (Primary Blight)', () => {

@@ -55,14 +55,14 @@ export function parseCompressionTable(wikitext: string): Record<string, Compress
 
 async function main(): Promise<void> {
   const res = await fetch(URL_RAW, { headers: { 'user-agent': 'wfcalc/0.1 (personal offline damage calculator)' }, signal: AbortSignal.timeout(60_000) });
-  if (!res.ok) throw new Error(`${res.status} for ${URL_RAW}`);
+  if (!res.ok) throw new Error(`${String(res.status)} for ${URL_RAW}`);
   const text = await res.text();
   mkdirSync(join(ROOT, 'data/raw'), { recursive: true });
   writeFileSync(join(ROOT, 'data/raw/wiki-primary-compression.wiki'), text);
   const table = parseCompressionTable(text);
   const snapshot = JSON.parse(readFileSync(SNAPSHOT, 'utf8')) as Snapshot;
   const unknown = Object.keys(table).filter((name) => !snapshot.weapons[name]);
-  console.log(`Primary Compression: ${Object.keys(table).length} weapons, ${Object.values(table).flat().length} attacks`);
+  console.log(`Primary Compression: ${String(Object.keys(table).length)} weapons, ${String(Object.values(table).flat().length)} attacks`);
   if (unknown.length) console.log(`not in the snapshot under that name: ${unknown.join(', ')}`);
   if (check) return;
   snapshot.compression = table;

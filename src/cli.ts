@@ -326,7 +326,7 @@ function attenuationFromArgs(args: Args): string | AttenuationProfile | null | u
   };
   const idLower = id?.trim().toLowerCase();
   if (idLower && !['custom', 'archon', 'eidolon', 'none'].includes(idLower)) {
-    throw new CliError(`unknown attenuation profile: ${id} (use archon, eidolon, custom or none)`, 'invalid_argument');
+    throw new CliError(`unknown attenuation profile: ${String(id)} (use archon, eidolon, custom or none)`, 'invalid_argument');
   }
   const preset = idLower ? attenuationProfile(idLower) : null;
   const overrides = {
@@ -356,7 +356,7 @@ function calcBriefLine(
   fit?: ReturnType<typeof capacityOf>,
   arcanes?: { name: string; rank?: number }[],
 ): string {
-  const head = `${label ? `${label}: ` : ''}${resolved.weapon.name} vs ${enemyName} ${level}`;
+  const head = `${label ? `${label}: ` : ''}${resolved.weapon.name} vs ${enemyName} ${String(level)}`;
   const ttk = hit.timeToKill === null ? 'cannot kill' : `ttk ${num(hit.timeToKill, 2)}s (${num(hit.shotsToKill, 1)} shots)`;
   if (mode === 'answer') {
     return `${head} · ${num(hit.totalDps)} dps · ${ttk}${hit.overguard > 0 ? ` · overguard ${num(hit.overguard)}` : ''}`;
@@ -371,13 +371,13 @@ function calcBriefLine(
     `armour ${num(hit.armor)}`,
     ...(hit.overguard > 0 ? [`overguard ${num(hit.overguard)}`] : []),
     ...(hit.attenuation ? [`attenuation ${hit.attenuation.id}`] : []),
-    ...(hit.multiTargetDps !== null ? [`${hit.multiTargetTargets} targets = ${num(hit.multiTargetDps)} dps`] : []),
-    ...(fit?.mods.length ? [`${fit.capacityUsed}/${fit.capacity} cap${fit.fits ? '' : ' OVER'}`, `${fit.formaNeeded}F`] : []),
+    ...(hit.multiTargetDps !== null ? [`${String(hit.multiTargetTargets)} targets = ${num(hit.multiTargetDps)} dps`] : []),
+    ...(fit?.mods.length ? [`${String(fit.capacityUsed)}/${String(fit.capacity)} cap${fit.fits ? '' : ' OVER'}`, `${String(fit.formaNeeded)}F`] : []),
     ...(arcanes?.length ? [`arcane ${arcanes.map((arcane) => arcane.name).join(' + ')}`] : []),
-    ...(resolved.usesStatusTypes ? [`statusTypes ${resolved.statusTypes}`] : []),
+    ...(resolved.usesStatusTypes ? [`statusTypes ${String(resolved.statusTypes)}`] : []),
   ];
   const warnings = resolved.warnings.length + hit.warnings.length + resolved.unsupportedMods.length;
-  if (warnings) parts.push(`${warnings} warning(s)`);
+  if (warnings) parts.push(`${String(warnings)} warning(s)`);
   if (resolved.unsupportedMods.length) parts.push('lower bound');
   return parts.join(' · ');
 }
@@ -388,15 +388,15 @@ function abilityBriefLine(result: ReturnType<typeof abilityCast>, mode: 'full' |
     ? `strip ${result.armorStrip.fraction !== null ? `${(result.armorStrip.fraction * 100).toFixed(0)}%` : `${num(result.armorStrip.points ?? 0)} pts`}`
     : '';
   const target = result.target
-    ? `vs ${result.target.enemy} ${result.target.level}: ${num(result.target.perCast)}/cast`
+    ? `vs ${result.target.enemy} ${String(result.target.level)}: ${num(result.target.perCast)}/cast`
       + (result.target.statusPerCast > 0 ? ` (+${num(result.target.statusPerCast)} status)` : '')
       + ` · ${result.target.castsToKill === null ? 'cannot kill' : `${num(result.target.castsToKill)} casts`}`
       + (result.target.shield > 0 && !result.target.bypassesShield ? ` · shields ${num(result.target.shieldPerCast)}/cast` : '')
-      + (result.target.viralStacks > 0 ? ` · ${result.target.viralStacks} viral` : '')
-      + (result.target.corrosiveStacks > 0 ? ` · corrosive ${result.target.corrosiveStacks} (${((1 - result.target.corrosiveArmorMultiplier) * 100).toFixed(0)}% strip)` : '')
-      + (result.distance > 0 ? ` · ${result.distance} m (x${result.distanceFactor.toFixed(2)})` : '')
+      + (result.target.viralStacks > 0 ? ` · ${String(result.target.viralStacks)} viral` : '')
+      + (result.target.corrosiveStacks > 0 ? ` · corrosive ${String(result.target.corrosiveStacks)} (${((1 - result.target.corrosiveArmorMultiplier) * 100).toFixed(0)}% strip)` : '')
+      + (result.distance > 0 ? ` · ${String(result.distance)} m (x${result.distanceFactor.toFixed(2)})` : '')
       + (result.target.overguard > 0 ? ` · overguard ${num(result.target.overguard)}` : '')
-      + (result.target.targets > 1 ? ` · ${result.target.targets} targets = ${num(result.target.totalPerCast)}` : '')
+      + (result.target.targets > 1 ? ` · ${String(result.target.targets)} targets = ${num(result.target.totalPerCast)}` : '')
     : '';
   const damageTypes = [...new Set(result.damageComponents.map((component) => component.type))];
   return [
@@ -409,7 +409,7 @@ function abilityBriefLine(result: ReturnType<typeof abilityCast>, mode: 'full' |
 }
 
 function report(snapshot: Snapshot, args: Args, mods: BuildMod[], label: string): void {
-  const build = buildFromArgs(snapshot, args, mods.map((m) => (m.rank ? `${m.name}=R${m.rank}` : m.name)));
+  const build = buildFromArgs(snapshot, args, mods.map((m) => (m.rank ? `${m.name}=R${String(m.rank)}` : m.name)));
   // Re-apply ranks lost by the string round-trip above.
   build.mods = mods;
   const resolved = resolveBuild(snapshot, build);
@@ -506,7 +506,7 @@ function report(snapshot: Snapshot, args: Args, mods: BuildMod[], label: string)
   }
 
   const w = resolved.weapon;
-  console.log(`\n${label}  —  ${w.name} (${w.type}${resolved.mode ? `, ${resolved.mode.name}` : ''}) vs ${enemy.name} lv${level}${scaled.steelPath ? ' (Steel Path)' : ''}`);
+  console.log(`\n${label}  —  ${w.name} (${w.type}${resolved.mode ? `, ${resolved.mode.name}` : ''}) vs ${enemy.name} lv${String(level)}${scaled.steelPath ? ' (Steel Path)' : ''}`);
   console.log('─'.repeat(78));
   console.log(
     `  damage/shot  ${num(resolved.damage.projectileTotal, 2).padStart(9)}  ` +
@@ -530,10 +530,10 @@ function report(snapshot: Snapshot, args: Args, mods: BuildMod[], label: string)
       `   avg hit ${num(resolved.averageShotDamage)}`,
   );
   if (fit.mods.length) {
-    console.log(`  capacity     ${fit.capacityUsed}/${fit.capacity}${fit.fits ? '' : ' over'}${fit.formaNeeded ? `   ${fit.formaNeeded} forma` : ''}`);
+    console.log(`  capacity     ${String(fit.capacityUsed)}/${String(fit.capacity)}${fit.fits ? '' : ' over'}${fit.formaNeeded ? `   ${String(fit.formaNeeded)} forma` : ''}`);
   }
   if (resolved.usesStatusTypes) {
-    console.log(`  status types ${resolved.statusTypes}${build.conditions?.statusTypes === undefined ? ' (the build\'s own + extra)' : ''}`);
+    console.log(`  status types ${String(resolved.statusTypes)}${build.conditions?.statusTypes === undefined ? ' (the build\'s own + extra)' : ''}`);
   }
   console.log(
     `  target       hp ${num(scaled.health)}  shields ${num(scaled.shield)}  armor ${num(hit.armor)}` +
@@ -543,7 +543,7 @@ function report(snapshot: Snapshot, args: Args, mods: BuildMod[], label: string)
   );
   console.log(`  hit          ${resolved.hitZone === 'head' ? 'headshots' : 'bodyshots'} x${num(hit.hit.location, 2)}`
     + `  crit ${pct(hit.hit.critChance)} avg x${num(hit.hit.averageCrit, 2)}`
-    + `  stacks ${build.stackMode ?? 'custom'}${build.sourceStacks ? ` (${Object.entries(build.sourceStacks).map(([name, value]) => `${name} ${value}`).join(', ')})` : ''}`);
+    + `  stacks ${build.stackMode ?? 'custom'}${build.sourceStacks ? ` (${Object.entries(build.sourceStacks).map(([name, value]) => `${name} ${String(value)}`).join(', ')})` : ''}`);
   if (hit.simulation) {
     const end = hit.simulation.atEnd;
     const dealt = Object.entries(hit.simulation.damageBySource).filter(([, value]) => value > 0);
@@ -556,7 +556,7 @@ function report(snapshot: Snapshot, args: Args, mods: BuildMod[], label: string)
     console.log(`  multi-target  ${num(hit.multiTargetFactor, 2)}x across the chain -> ${num(hit.multiTargetDps)} dps`);
   }
   if (hit.groupTimeToKill !== null) {
-    console.log(`  group clear   ${num(hit.groupTimeToKill, 2)} s for ${hit.multiTargetTargets} enemies (${num(hit.groupTimeToKill / hit.multiTargetTargets, 2)} s each, spread counted)`);
+    console.log(`  group clear   ${num(hit.groupTimeToKill, 2)} s for ${String(hit.multiTargetTargets)} enemies (${num(hit.groupTimeToKill / hit.multiTargetTargets, 2)} s each, spread counted)`);
   }
   if (hit.attenuation) {
     console.log(`  attenuation  ${hit.attenuation.id}  caps ${num(hit.attenuation.mdpi)}/hit · ${num(hit.attenuation.mdps)}/s`
@@ -564,7 +564,7 @@ function report(snapshot: Snapshot, args: Args, mods: BuildMod[], label: string)
   }
   if (hit.factionMultiplier !== 1) console.log(`  faction      x${hit.factionMultiplier.toFixed(2)} vs ${enemy.faction ?? 'unknown'}`);
   if (build.arcanes?.length) {
-    console.log(`  arcane       ${build.arcanes.map((entry) => (typeof entry === 'string' ? entry : `${entry.name}${entry.rank !== undefined ? ` R${entry.rank}` : ''}`)).join(', ')}`);
+    console.log(`  arcane       ${build.arcanes.map((entry) => (typeof entry === 'string' ? entry : `${entry.name}${entry.rank !== undefined ? ` R${String(entry.rank)}` : ''}`)).join(', ')}`);
   }
   if (resolved.activeBuffs.length) console.log(`  buffs        ${resolved.activeBuffs.join(', ')} @ ${num(resolved.abilityStrength)}% strength`);
   if (resolved.rivenLines.length) console.log(`  riven        ${resolved.rivenLines.join(', ')}`);
@@ -575,14 +575,14 @@ function report(snapshot: Snapshot, args: Args, mods: BuildMod[], label: string)
     console.log(`  element      +${(resolved.elementBonus.value * 100).toFixed(0)}% ${resolved.elementBonus.type} (Kuva/Tenet/Coda bonus${picked})`);
   }
   if (resolved.comboMultiplier > 1) {
-    console.log(`  combo        ${num(resolved.comboMultiplier, 1)}x at ${build.comboHits} hits${build.heavyAttack ? ' (heavy attack)' : ''}`);
+    console.log(`  combo        ${num(resolved.comboMultiplier, 1)}x at ${String(build.comboHits)} hits${build.heavyAttack ? ' (heavy attack)' : ''}`);
   }
   if (hit.dot.length) {
     console.log('  ── status damage ──');
     for (const entry of hit.dot.sort((a, b) => b.dps - a.dps)) {
       console.log(
         `   ${entry.type.padEnd(12)} ${num(entry.procsPerSecond, 2).padStart(5)} proc/s  ` +
-          `tick ${num(entry.tickDamage, 1).padStart(7)} × ${entry.ticks}  → ${num(entry.dps).padStart(8)} dps`,
+          `tick ${num(entry.tickDamage, 1).padStart(7)} × ${String(entry.ticks)}  → ${num(entry.dps).padStart(8)} dps`,
       );
     }
     console.log(`   ${'total'.padEnd(12)} ${num(hit.totalDps).padStart(34)} dps including status`);
@@ -606,7 +606,7 @@ function report(snapshot: Snapshot, args: Args, mods: BuildMod[], label: string)
   }
   for (const warning of allWarnings) console.log(`  ! ${warning}`);
   if (resolved.unsupportedMods.length) console.log(`  ! mods with unknown effects (result is a lower bound): ${resolved.unsupportedMods.join(', ')}`);
-  if (resolved.inactiveConditions.length) console.log(`  · inactive conditions: ${resolved.inactiveConditions.length} (use --stacks to enable)`);
+  if (resolved.inactiveConditions.length) console.log(`  · inactive conditions: ${String(resolved.inactiveConditions.length)} (use --stacks to enable)`);
 }
 
 /** Machine-readable output for the listing commands; the human table stays the default. */
@@ -688,9 +688,9 @@ async function main(): Promise<void> {
         break;
       }
       for (const weapon of list.slice(0, 60)) {
-        console.log(`${weapon.name.padEnd(30)} ${weapon.category.padEnd(10)} ${weapon.type.padEnd(14)} MR${weapon.masteryRank}`);
+        console.log(`${weapon.name.padEnd(30)} ${weapon.category.padEnd(10)} ${weapon.type.padEnd(14)} MR${String(weapon.masteryRank)}`);
       }
-      console.log(`\n${list.length} weapon(s)`);
+      console.log(`\n${String(list.length)} weapon(s)`);
       break;
     }
     case 'mods': {
@@ -720,7 +720,7 @@ async function main(): Promise<void> {
       for (const mod of sorted) {
         console.log(`${mod.name.padEnd(28)} ${String(mod.maxRank).padStart(2)}  ${mod.polarity ?? '-'.padEnd(8)}  ${mod.description.split('\n')[0]}`);
       }
-      console.log(`\n${list.length} mod(s) fit ${item.name}`);
+      console.log(`\n${String(list.length)} mod(s) fit ${item.name}`);
       break;
     }
     case 'enemies': {
@@ -735,9 +735,9 @@ async function main(): Promise<void> {
         break;
       }
       for (const enemy of list.slice(0, 60)) {
-        console.log(`${enemy.name.padEnd(32)} ${(enemy.healthClass ?? '-').padEnd(16)} hp${enemy.health} sh${enemy.shield} ar${enemy.armor}  ${enemy.pools.map((p) => p.type).join('+')}`);
+        console.log(`${enemy.name.padEnd(32)} ${(enemy.healthClass ?? '-').padEnd(16)} hp${String(enemy.health)} sh${String(enemy.shield)} ar${String(enemy.armor)}  ${enemy.pools.map((p) => p.type).join('+')}`);
       }
-      console.log(`\n${list.length} enemy(ies)`);
+      console.log(`\n${String(list.length)} enemy(ies)`);
       break;
     }
     case 'incarnon': {
@@ -770,9 +770,9 @@ async function main(): Promise<void> {
         console.log(tier);
         list.forEach((option, index) => {
           const effects = option.effects
-            .map((e) => `${e.target}${e.element ? `:${e.element}` : ''} ${e.flat ? `+${e.value}` : `+${(e.value * 100).toFixed(0)}%`}`)
+            .map((e) => `${e.target}${e.element ? `:${e.element}` : ''} ${e.flat ? `+${String(e.value)}` : `+${(e.value * 100).toFixed(0)}%`}`)
             .join(', ');
-          console.log(`  ${index}. ${option.name.padEnd(26)} ${effects || '(mechanic, no stats parsed)'}`);
+          console.log(`  ${String(index)}. ${option.name.padEnd(26)} ${effects || '(mechanic, no stats parsed)'}`);
         });
       }
       console.log(`\nPick with: --incarnon "${[...byTier.keys()].slice(0, 2).map((t) => `${t}:0`).join(',')}"`);
@@ -788,7 +788,7 @@ async function main(): Promise<void> {
       for (const attribute of attributes) {
         console.log(`${attribute.id.padEnd(18)} ${attribute.label}`);
       }
-      console.log(`\n${RIVEN_ATTRIBUTES.length} attribute(s). Usage: --riven damage,multishot,-zoom`);
+      console.log(`\n${String(RIVEN_ATTRIBUTES.length)} attribute(s). Usage: --riven damage,multishot,-zoom`);
       break;
     }
     case 'buffs': {
@@ -814,7 +814,7 @@ async function main(): Promise<void> {
             `${definition.kind.padEnd(18)}${buff.augments ? '(augment)' : buff.subsumable ? '(subsumable)' : ''}  ${definition.note ?? ''}`,
         );
       }
-      console.log(`\n${BUFFS.length} buff(s) modelled. Use --buff <id> --strength <percent>.`);
+      console.log(`\n${String(BUFFS.length)} buff(s) modelled. Use --buff <id> --strength <percent>.`);
       break;
     }
     case 'arcanes': {
@@ -830,9 +830,9 @@ async function main(): Promise<void> {
         break;
       }
       for (const arcane of sortedArcanes) {
-        console.log(`${arcane.name.padEnd(26)} ${String(arcane.slot).padEnd(10)} R${arcane.maxRank}  ${arcane.description.slice(0, 60)}`);
+        console.log(`${arcane.name.padEnd(26)} ${String(arcane.slot).padEnd(10)} R${String(arcane.maxRank)}  ${arcane.description.slice(0, 60)}`);
       }
-      console.log(`\n${list.length} weapon arcane(s)`);
+      console.log(`\n${String(list.length)} weapon arcane(s)`);
       break;
     }
     case 'search': {
@@ -846,7 +846,7 @@ async function main(): Promise<void> {
       const brief = briefMode(args);
       if (brief !== 'off') {
         if (brief === 'full') {
-          console.log(`${result.weapon} vs ${result.enemy} ${result.level}${result.overguard > 0 ? ` (overguard ${num(result.overguard)})` : ''} · ${result.builds.length} of ${result.evaluated} builds`);
+          console.log(`${result.weapon} vs ${result.enemy} ${String(result.level)}${result.overguard > 0 ? ` (overguard ${num(result.overguard)})` : ''} · ${String(result.builds.length)} of ${String(result.evaluated)} builds`);
         }
         result.builds.forEach((build, index) => {
           const ttk = build.timeToKill === null ? 'cannot kill' : `${num(build.timeToKill, 2)}s`;
@@ -859,22 +859,22 @@ async function main(): Promise<void> {
             ...(build.incarnonNames.length ? [`incarnon ${build.incarnonNames.join(' + ')}`] : []),
             ...(build.partialMods.length ? ['lower bound'] : []),
           ];
-          console.log(`${index + 1}. ${ttk} · ${facts.join(' · ')} · ${build.formaNeeded}F · ${build.capacityUsed}/${build.capacity} cap`);
-          console.log(`   ${build.mods.map((mod) => `${mod.name}${mod.rank < 99 ? ` R${mod.rank}` : ''}`).join(', ')}`);
+          console.log(`${String(index + 1)}. ${ttk} · ${facts.join(' · ')} · ${String(build.formaNeeded)}F · ${String(build.capacityUsed)}/${String(build.capacity)} cap`);
+          console.log(`   ${build.mods.map((mod) => `${mod.name}${mod.rank < 99 ? ` R${String(mod.rank)}` : ''}`).join(', ')}`);
         });
         if (brief === 'full' && result.assumptions.length) console.log(`assumptions: ${result.assumptions.join(' · ')}`);
         if (brief === 'full' && result.notes.length) console.log(`notes: ${result.notes.join(' · ')}`);
         break;
       }
-      console.log(`${result.weapon} vs ${result.enemy} level ${result.level} — best ${result.builds.length} of ${result.evaluated} builds tried (${result.elapsedMs}ms)\n`);
+      console.log(`${result.weapon} vs ${result.enemy} level ${String(result.level)} — best ${String(result.builds.length)} of ${String(result.evaluated)} builds tried (${String(result.elapsedMs)}ms)\n`);
       result.builds.forEach((build, index) => {
-        const ttk = build.timeToKill === null ? 'cannot kill' : `${build.timeToKill.toFixed(2)}s (${Math.ceil(build.shotsToKill ?? 0)} shots)`;
-        console.log(`${index + 1}. ${build.timeToKill === null ? '' : `${ttk}  ${num(build.killsPerMinute, 1)} kills/min  `}${num(build.totalDps, 0)} dps on target (${num(build.sustainedDps, 0)} direct)  crit ${pct(build.critChance)}x${num(build.critMultiplier, 1)}  status ${pct(build.statusChance)}  multishot ${num(build.multishot, 2)}`);
+        const ttk = build.timeToKill === null ? 'cannot kill' : `${build.timeToKill.toFixed(2)}s (${String(Math.ceil(build.shotsToKill ?? 0))} shots)`;
+        console.log(`${String(index + 1)}. ${build.timeToKill === null ? '' : `${ttk}  ${num(build.killsPerMinute, 1)} kills/min  `}${num(build.totalDps, 0)} dps on target (${num(build.sustainedDps, 0)} direct)  crit ${pct(build.critChance)}x${num(build.critMultiplier, 1)}  status ${pct(build.statusChance)}  multishot ${num(build.multishot, 2)}`);
         if (build.arcanes.length) console.log(`   Arcane: ${build.arcanes.map((arcane) => arcane.name).join(', ')}`);
         if (build.conditionalMods.length) console.log(`   Conditional: ${build.conditionalMods.join(', ')} (activate with --stacks/--aiming)`);
         if (build.incarnonNames.length) console.log(`   Incarnon: ${build.incarnonNames.join(' | ')}`);
-        console.log(`   capacity ${build.capacityUsed}/${build.capacity}${build.formaNeeded ? ` — ${build.formaNeeded} forma` : ''}${build.partialMods.length ? ` — lower bound: ${build.partialMods.join(', ')}` : ''}`);
-        console.log(`   ${build.mods.map((mod) => `${mod.name}${mod.rank < 99 ? ` R${mod.rank}` : ''}`).join(', ')}\n`);
+        console.log(`   capacity ${String(build.capacityUsed)}/${String(build.capacity)}${build.formaNeeded ? ` — ${String(build.formaNeeded)} forma` : ''}${build.partialMods.length ? ` — lower bound: ${build.partialMods.join(', ')}` : ''}`);
+        console.log(`   ${build.mods.map((mod) => `${mod.name}${mod.rank < 99 ? ` R${String(mod.rank)}` : ''}`).join(', ')}\n`);
       });
       for (const assumption of result.assumptions) console.log(`· ${assumption}`);
       for (const note of result.notes) console.log(`· ${note}`);
@@ -898,11 +898,11 @@ async function main(): Promise<void> {
         emitJson(result);
         break;
       }
-      console.log(`${kind}: ${result.combinations} combinations scored, best ${result.results.length} searched (${result.elapsedMs}ms)\n`);
+      console.log(`${kind}: ${String(result.combinations)} combinations scored, best ${String(result.results.length)} searched (${String(result.elapsedMs)}ms)\n`);
       result.results.forEach(({ weapon, build }, index) => {
         const ttk = build.timeToKill === null ? 'cannot kill' : `${num(build.timeToKill, 2)}s`;
-        console.log(`${index + 1}. ${weapon} · ${ttk} · ${num(build.totalDps)} dps${build.arcanes.length ? ` · arcane ${build.arcanes.map((arcane) => arcane.name).join(' + ')}` : ''}`);
-        if (build.mods.length) console.log(`   ${build.mods.map((mod) => `${mod.name}${mod.rank < 99 ? ` R${mod.rank}` : ''}`).join(', ')}`);
+        console.log(`${String(index + 1)}. ${weapon} · ${ttk} · ${num(build.totalDps)} dps${build.arcanes.length ? ` · arcane ${build.arcanes.map((arcane) => arcane.name).join(' + ')}` : ''}`);
+        if (build.mods.length) console.log(`   ${build.mods.map((mod) => `${mod.name}${mod.rank < 99 ? ` R${String(mod.rank)}` : ''}`).join(', ')}`);
       });
       break;
     }
@@ -955,25 +955,25 @@ async function main(): Promise<void> {
         break;
       }
       const modList = (build: (typeof result.builds)[number]): string =>
-        [...build.mods.map((mod) => `${mod.fixed ? '*' : ''}${mod.name}${mod.name === 'Riven' ? ` (${build.riven.join(', ')})` : mod.rank < 99 ? ` R${mod.rank}` : ''}`),
-          ...(build.exilus ? [`*${build.exilus.name} R${build.exilus.rank} (exilus)`] : [])].join(', ');
-      const target = `${result.enemy} lv${result.level}${result.steelPath ? ' Steel Path' : ''}`;
+        [...build.mods.map((mod) => `${mod.fixed ? '*' : ''}${mod.name}${mod.name === 'Riven' ? ` (${build.riven.join(', ')})` : mod.rank < 99 ? ` R${String(mod.rank)}` : ''}`),
+          ...(build.exilus ? [`*${build.exilus.name} R${String(build.exilus.rank)} (exilus)`] : [])].join(', ');
+      const target = `${result.enemy} lv${String(result.level)}${result.steelPath ? ' Steel Path' : ''}`;
       if (briefMode(args) !== 'off') {
         result.builds.forEach((build, index) => {
           const ttk = build.timeToKill === null ? 'cannot kill' : `${num(build.timeToKill, 2)}s`;
-          console.log(`${index + 1}. ${ttk} · ${num(build.totalDps)} dps · ${build.formaNeeded}F · ${build.capacityUsed}/${build.capacity} cap · ${modList(build)}`);
+          console.log(`${String(index + 1)}. ${ttk} · ${num(build.totalDps)} dps · ${String(build.formaNeeded)}F · ${String(build.capacityUsed)}/${String(build.capacity)} cap · ${modList(build)}`);
         });
-        if (briefMode(args) === 'full') console.log(`${result.weapon} vs ${target} · ${result.exhaustive ? 'exhaustive' : `shortlist ${result.candidates.length}`} · ${num(result.combinations, 0)} combinations`);
+        if (briefMode(args) === 'full') console.log(`${result.weapon} vs ${target} · ${result.exhaustive ? 'exhaustive' : `shortlist ${String(result.candidates.length)}`} · ${num(result.combinations, 0)} combinations`);
         break;
       }
       console.log(`${result.weapon} vs ${target}  —  hp ${num(result.health, 0)}  shields ${num(result.shield, 0)}  armor ${num(result.armor, 0)}${result.overguard > 0 ? `  overguard ${num(result.overguard, 0)}` : ''}`);
-      console.log(`${num(result.combinations, 0)} combinations, ${num(result.evaluated, 0)} builds scored on ${result.workers} thread(s) in ${(result.elapsedMs / 1000).toFixed(1)}s`
-        + ` — ${result.exhaustive ? `exhaustive over all ${result.candidates.length} candidate mods` : `exhaustive over a shortlist of ${result.candidates.length}`}\n`);
+      console.log(`${num(result.combinations, 0)} combinations, ${num(result.evaluated, 0)} builds scored on ${String(result.workers)} thread(s) in ${(result.elapsedMs / 1000).toFixed(1)}s`
+        + ` — ${result.exhaustive ? `exhaustive over all ${String(result.candidates.length)} candidate mods` : `exhaustive over a shortlist of ${String(result.candidates.length)}`}\n`);
       result.builds.forEach((build, index) => {
-        const ttk = build.timeToKill === null ? 'cannot kill' : `${build.timeToKill.toFixed(2)}s (${Math.ceil(build.shotsToKill ?? 0)} shots)`;
-        console.log(`${index + 1}. ${ttk}${build.timeToKill === null ? '' : `  ${num(build.killsPerMinute, 1)} kills/min`}  ${num(build.totalDps, 0)} dps on target (${num(build.sustainedDps, 0)} direct)  crit ${pct(build.critChance)}x${num(build.critMultiplier, 1)}  status ${pct(build.statusChance)}  multishot ${num(build.multishot, 2)}`);
+        const ttk = build.timeToKill === null ? 'cannot kill' : `${build.timeToKill.toFixed(2)}s (${String(Math.ceil(build.shotsToKill ?? 0))} shots)`;
+        console.log(`${String(index + 1)}. ${ttk}${build.timeToKill === null ? '' : `  ${num(build.killsPerMinute, 1)} kills/min`}  ${num(build.totalDps, 0)} dps on target (${num(build.sustainedDps, 0)} direct)  crit ${pct(build.critChance)}x${num(build.critMultiplier, 1)}  status ${pct(build.statusChance)}  multishot ${num(build.multishot, 2)}`);
         console.log(`   elements ${build.elements.slice(0, 4).map((entry) => `${entry.type} ${pct(entry.share)}`).join(', ')}`);
-        console.log(`   capacity ${build.capacityUsed}/${build.capacity}${build.formaNeeded ? ` — ${build.formaNeeded} forma` : ''}`);
+        console.log(`   capacity ${String(build.capacityUsed)}/${String(build.capacity)}${build.formaNeeded ? ` — ${String(build.formaNeeded)} forma` : ''}`);
         console.log(`   ${modList(build)}\n`);
       });
       if (result.builds.some((build) => build.mods.some((mod) => mod.fixed) || build.exilus)) console.log('* fixed mod');
@@ -993,11 +993,11 @@ async function main(): Promise<void> {
       }
       for (const ability of list.sort((a, b) => a.frame.localeCompare(b.frame) || a.ability.localeCompare(b.ability))) {
         const strip = ability.armorStrip
-          ? `strip ${ability.armorStrip.value}${ability.armorStrip.mode === 'percent' ? '%' : 'pts'}`
+          ? `strip ${String(ability.armorStrip.value)}${ability.armorStrip.mode === 'percent' ? '%' : 'pts'}`
           : '';
         console.log(`${ability.frame.padEnd(11)} ${ability.ability.padEnd(22)} ${String(ability.baseDamage ?? '-').padStart(6)} ${String(ability.damageType ?? '-').padEnd(12)} r=${String(ability.radius ?? '-').padEnd(5)} ${strip}`);
       }
-      console.log(`\n${list.length} damage ability(ies)`);
+      console.log(`\n${String(list.length)} damage ability(ies)`);
       break;
     }
     case 'ability': {
@@ -1030,42 +1030,42 @@ async function main(): Promise<void> {
       const damageTypes = [...new Set(result.damageComponents.map((component) => component.type))];
       console.log(`${result.frame} — ${result.ability} (${damageTypes.length ? damageTypes.join('+') : result.damageType ?? 'no damage'})${result.mode ? ` · ${result.mode} mode` : ''}`);
       const per = result.perSecond ? '/s' : '';
-      console.log(`  ${num(result.baseDamage, 0)}${per} at 100% strength -> ${num(result.scaledDamage, 0)}${per} at ${result.strength}%`);
+      console.log(`  ${num(result.baseDamage, 0)}${per} at 100% strength -> ${num(result.scaledDamage, 0)}${per} at ${String(result.strength)}%`);
       if (result.perSecond && result.durationSeconds) {
-        console.log(`  ticks for ${result.durationSeconds}s: ${num(result.scaledDamage * result.durationSeconds, 0)} in total`);
+        console.log(`  ticks for ${String(result.durationSeconds)}s: ${num(result.scaledDamage * result.durationSeconds, 0)} in total`);
       }
       if (result.ticks) {
-        console.log(`  plus ${num(result.ticks.perSecond, 0)}/s ${result.ticks.damageType ?? ''} for ${result.ticks.seconds}s: ${num(result.ticks.perSecond * result.ticks.seconds, 0)}`);
+        console.log(`  plus ${num(result.ticks.perSecond, 0)}/s ${result.ticks.damageType ?? ''} for ${String(result.ticks.seconds)}s: ${num(result.ticks.perSecond * result.ticks.seconds, 0)}`);
         console.log(`  full cast: ${num(result.totalDamage, 0)}`);
       }
       if (result.target) {
-        console.log(`  vs ${result.target.enemy} level ${result.target.level}: ${num(result.target.perCast, 0)} per cast`);
+        console.log(`  vs ${result.target.enemy} level ${String(result.target.level)}: ${num(result.target.perCast, 0)} per cast`);
         console.log(`  health modifier x${result.target.healthMultiplier.toFixed(2)}, armour removes ${(result.target.armorReduction * 100).toFixed(1)}%`);
         if (result.target.statusPerCast > 0) {
           const procs = result.target.statusProcs
             .filter((proc) => proc.total > 0)
-            .map((proc) => `${proc.stacks}x ${proc.type}`);
+            .map((proc) => `${String(proc.stacks)}x ${proc.type}`);
           console.log(`  status       +${num(result.target.statusPerCast)} per cast (${procs.join(', ')})`);
         }
         if (result.target.viralStacks > 0) {
-          console.log(`  viral        ${result.target.viralStacks} stack(s) on the target`);
+          console.log(`  viral        ${String(result.target.viralStacks)} stack(s) on the target`);
         }
         if (result.target.corrosiveStacks > 0) {
-          console.log(`  corrosive    ${result.target.corrosiveStacks} stack(s), ${((1 - result.target.corrosiveArmorMultiplier) * 100).toFixed(0)}% armour strip at the end`);
+          console.log(`  corrosive    ${String(result.target.corrosiveStacks)} stack(s), ${((1 - result.target.corrosiveArmorMultiplier) * 100).toFixed(0)}% armour strip at the end`);
         }
         if (result.distance > 0) {
-          console.log(`  distance     ${result.distance} m, damage x${result.distanceFactor.toFixed(2)}`);
+          console.log(`  distance     ${String(result.distance)} m, damage x${result.distanceFactor.toFixed(2)}`);
         }
         if (result.target.shield > 0 && !result.target.bypassesShield) {
           console.log(`  shields      ${num(result.target.shield)} (${num(result.target.shieldPerCast)}/cast)`);
         }
         if (result.target.targets > 1) {
-          console.log(`  targets      ${result.target.targets} -> ${num(result.target.totalPerCast)} per cast`);
+          console.log(`  targets      ${String(result.target.targets)} -> ${num(result.target.totalPerCast)} per cast`);
         }
         if (result.target.overguard > 0) {
           console.log(`  overguard    ${num(result.target.overguard)} (${num(result.target.overguardPerCast)}/cast)`);
         }
-        if (result.target.castsToKill !== null) console.log(`  casts to kill: ${result.target.castsToKill}`);
+        if (result.target.castsToKill !== null) console.log(`  casts to kill: ${String(result.target.castsToKill)}`);
       }
       for (const note of result.notes) console.log(`· ${note}`);
       break;
@@ -1125,10 +1125,10 @@ async function main(): Promise<void> {
         try {
           record = JSON.parse(trimmed);
         } catch (error) {
-          emitError(`#${row}`, new CliError(`invalid JSON: ${(error as Error).message}`, 'invalid_argument'));
+          emitError(`#${String(row)}`, new CliError(`invalid JSON: ${(error as Error).message}`, 'invalid_argument'));
           continue;
         }
-        const label = typeof record.label === 'string' && record.label ? record.label : `#${row}`;
+        const label = typeof record.label === 'string' && record.label ? record.label : `#${String(row)}`;
         try {
           if (record.ability) {
             let cast;
@@ -1157,7 +1157,7 @@ async function main(): Promise<void> {
                 notes: cast.notes,
               }));
             } else {
-              console.log(`${label}: ${abilityBriefLine(cast, mode)}`);
+              console.log(`${String(label)}: ${abilityBriefLine(cast, mode)}`);
             }
             continue;
           }
@@ -1208,7 +1208,7 @@ async function main(): Promise<void> {
               warnings: [...resolved.warnings, ...hit.warnings], unsupportedMods: resolved.unsupportedMods,
             }));
           } else {
-            console.log(`${label}: ${calcBriefLine(
+            console.log(`${String(label)}: ${calcBriefLine(
               '', resolved, hit, enemy.name, level, mode, fit,
               (build.arcanes ?? []).map((entry) => (typeof entry === 'string' ? { name: entry } : { name: entry.name, rank: entry.rank })),
             )}`);

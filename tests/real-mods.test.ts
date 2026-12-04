@@ -26,9 +26,9 @@ const modNamed = (name: string): ModData => {
 /** One effect as a short line: "critChance +1.35 onWeakPointHit+aiming", "multishot +0.3 onKill x5". */
 const line = (effect: Effect): string => [
   effect.target + (effect.element ? `:${effect.element}` : '') + (effect.faction ? `:${effect.faction}` : ''),
-  `${effect.value >= 0 ? '+' : ''}${Number(effect.value.toFixed(4))}`,
+  `${effect.value >= 0 ? '+' : ''}${String(Number(effect.value.toFixed(4)))}`,
   effect.condition,
-  effect.maxStacks && effect.maxStacks > 1 ? `x${effect.maxStacks}` : undefined,
+  effect.maxStacks && effect.maxStacks > 1 ? `x${String(effect.maxStacks)}` : undefined,
   effect.perStatusType ? 'perStatus' : undefined,
   effect.scalesWithCombo ? 'combo' : undefined,
   effect.doublesForBows ? 'x2bows' : undefined,
@@ -390,19 +390,19 @@ void test('snapshot: stack mode max with every switch on and head hits turns eve
 void test('snapshot: every effect value is a finite, non-zero number', () => {
   const bad = Object.values(snap.mods).flatMap((mod) => mod.effects
     .filter((effect) => !Number.isFinite(effect.value) || effect.value === 0)
-    .map((effect) => `${mod.name}: ${effect.raw} = ${effect.value}`));
+    .map((effect) => `${mod.name}: ${effect.raw} = ${String(effect.value)}`));
   assert.deepEqual(bad, []);
 });
 
 void test('snapshot: every stack cap is a whole number of at least 1', () => {
   const bad = Object.values(snap.mods).flatMap((mod) => mod.effects
     .filter((effect) => effect.maxStacks !== undefined && !(Number.isInteger(effect.maxStacks) && effect.maxStacks >= 1))
-    .map((effect) => `${mod.name}: ${effect.raw} caps at ${effect.maxStacks}`));
+    .map((effect) => `${mod.name}: ${effect.raw} caps at ${String(effect.maxStacks)}`));
   assert.deepEqual(bad, []);
 });
 
 void test('snapshot: every mod has a whole, non-negative max rank', () => {
-  const bad = Object.values(snap.mods).filter((mod) => !(Number.isInteger(mod.maxRank) && mod.maxRank >= 0)).map((mod) => `${mod.name}: ${mod.maxRank}`);
+  const bad = Object.values(snap.mods).filter((mod) => !(Number.isInteger(mod.maxRank) && mod.maxRank >= 0)).map((mod) => `${mod.name}: ${String(mod.maxRank)}`);
   assert.deepEqual(bad, []);
 });
 

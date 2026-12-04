@@ -28,7 +28,7 @@ async function withServer(run: (base: string) => Promise<void>): Promise<void> {
       });
       child.on('error', reject);
     });
-    await run(`http://127.0.0.1:${PORT}`);
+    await run(`http://127.0.0.1:${String(PORT)}`);
   } finally {
     child.kill();
   }
@@ -69,7 +69,7 @@ void test('POST /api/calc resolves the armour-strip fields the same way the CLI 
     // 60% + one Corrosive Projection (18%) is additive: 22% of the armour is left.
     const stripped = await calc({ armorStripPercent: 60, corrosiveProjections: 1 });
     assert.ok(Math.abs(stripped.target.armor - 2700 * 0.22) < 1e-6,
-      `expected 594 armour, got ${stripped.target.armor}`);
+      `expected 594 armour, got ${String(stripped.target.armor)}`);
     assert.ok(stripped.target.timeToKill < plain.target.timeToKill);
 
     const invalid = await calc({ corrosiveProjections: 9 });
@@ -122,7 +122,7 @@ void test('POST /api/search returns a build and accepts the /api/calc shape', as
     });
     const withoutBase = (await plain.json()) as any;
     assert.ok(body.builds[0].totalDps > withoutBase.builds[0].totalDps,
-      `Primary Merciless at 12 stacks should help: ${body.builds[0].totalDps} vs ${withoutBase.builds[0].totalDps}`);
+      `Primary Merciless at 12 stacks should help: ${String(body.builds[0].totalDps)} vs ${String(withoutBase.builds[0].totalDps)}`);
 
     const unknown = await fetch(`${base}/api/search`, {
       method: 'POST',
@@ -177,7 +177,7 @@ void test('the server hides internals, caps bodies, refuses foreign origins and 
       fetch(`${base}/api/calc`, { method: 'POST', headers: { 'content-type': 'application/json', ...headers }, body });
     // A JSON null body is treated as empty: a normal 4xx for the missing weapon, never a 500 with a stack.
     const empty = await post('null');
-    assert.ok(empty.status < 500, `null body gave ${empty.status}`);
+    assert.ok(empty.status < 500, `null body gave ${String(empty.status)}`);
     assert.equal((await post('{}', { origin: 'http://evil.example' })).status, 403);
     assert.ok((await post('{}', { origin: base })).status < 500);
     // A directory is not found, not an internal error that names a path.
@@ -187,7 +187,7 @@ void test('the server hides internals, caps bodies, refuses foreign origins and 
     // Last: a refused oversize upload can leave a reset socket that a following request would reuse.
     // The server may answer 400 or cut the connection while the body is still arriving; both refuse it.
     const big = await post('x'.repeat(1_100_000), { connection: 'close' }).then((response) => response.status, () => 'reset');
-    assert.ok(big === 400 || big === 'reset', `oversize body gave ${big}`);
+    assert.ok(big === 400 || big === 'reset', `oversize body gave ${String(big)}`);
   });
 });
 

@@ -44,7 +44,7 @@ export function resolveStrip(snapshot: Snapshot, options: StripOptions): StripDe
 
   if (options.armorStripPercent !== undefined) {
     const value = Number(options.armorStripPercent);
-    if (!Number.isFinite(value)) throw new Error(`armorStripPercent expects a percentage, got "${options.armorStripPercent}"`);
+    if (!Number.isFinite(value)) throw new Error(`armorStripPercent expects a percentage, got "${String(options.armorStripPercent)}"`);
     percent += Math.max(0, value) / 100;
   }
 

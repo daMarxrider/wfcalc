@@ -25,5 +25,5 @@ void test('estimate follows the simulation through the build-up: Soma Prime vs B
     }
     return errors.reduce((a, b) => a + b) / errors.length;
   };
-  assert.ok(meanError(viral) < 0.0035, `Viral ${meanError(viral)}`);
+  assert.ok(meanError(viral) < 0.0035, `Viral ${String(meanError(viral))}`);
 });

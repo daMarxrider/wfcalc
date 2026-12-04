@@ -77,7 +77,7 @@ function enemyFrom(body: any) {
 /** A brute-force request from a JSON body (the Find tab's shape), or the weapon-not-found reply. */
 function bruteForceRequestFrom(body: any): BruteForceRequest | { error: string; suggestions: string[] } {
   const { item: weapon, suggestions } = findWeapon(snapshot, body.weapon ?? '');
-  if (!weapon) return { error: `weapon not found: ${body.weapon ?? ''}`, suggestions };
+  if (!weapon) return { error: `weapon not found: ${String(body.weapon ?? '')}`, suggestions };
   // Mods are searched; everything else (buffs, Incarnon, arcanes, riven) is the player's input.
   const baseSource = body.base && typeof body.base === 'object' ? body.base : body;
   const base = { ...buildFromJson(snapshot, baseSource, weapon.name), mods: [] };
@@ -116,7 +116,7 @@ function bruteForceRequestFrom(body: any): BruteForceRequest | { error: string; 
 /** A riven-picker request from the Riven tab's body (the Build tab's state), or the weapon-not-found reply. */
 function rivenRequestFrom(body: any): RivenPickerRequest | { error: string; suggestions: string[] } {
   const { item: weapon, suggestions } = findWeapon(snapshot, body.weapon ?? '');
-  if (!weapon) return { error: `weapon not found: ${body.weapon ?? ''}`, suggestions };
+  if (!weapon) return { error: `weapon not found: ${String(body.weapon ?? '')}`, suggestions };
   const build = buildFromJson(snapshot, body, weapon.name);
   const incarnon = (build.incarnon ?? []).filter((choice) => choice.toLowerCase() !== 'form');
   // The Incarnon form is never chosen for the player.
@@ -171,7 +171,7 @@ function calculate(body: any) {
   let hitWarnings: string[] = [];
   if (body.enemy) {
     const { item: enemy, suggestions: enemySuggestions } = findEnemy(snapshot, body.enemy);
-    if (!enemy) return { error: `enemy not found: ${body.enemy}`, suggestions: enemySuggestions };
+    if (!enemy) return { error: `enemy not found: ${String(body.enemy)}`, suggestions: enemySuggestions };
     const { level, eximus, overguard, steelPath, attenuation } = enemyFrom(body);
     const scaled = scaleEnemy(snapshot, enemy, level, { eximus, overguard, steelPath });
     const hit = hitEnemy(snapshot, resolved, scaled, {

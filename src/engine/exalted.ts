@@ -145,7 +145,7 @@ export function exaltedSetup(
   const strength = options.strength / 100;
   const frameName = normalizeName(options.frame ?? '');
   if (frameName && !frameName.startsWith(normalizeName(rule.frame))) {
-    setup.warnings.push(`${weapon.name} belongs to ${rule.frame}'s ${rule.ability}, not ${options.frame}`);
+    setup.warnings.push(`${weapon.name} belongs to ${rule.frame}'s ${rule.ability}, not ${String(options.frame)}`);
   }
   const augments = augmentsFor(weapon, options.frameMods ?? []);
   setup.lines.push(`Exalted: ${rule.frame}'s ${rule.ability}, max rank, ${options.strength.toFixed(0)}% Ability Strength`);
@@ -164,7 +164,7 @@ export function exaltedSetup(
       // shortcut: counted at 10 stacks unless stacks are off; no per-stack input, add one if asked.
       const stacks = options.stackMode === 'none' ? 0 : WHIPCLAW_STACKS;
       added += whip * stacks;
-      setup.lines.push(`Accumulating Whipclaw: ${stacks} stacks, +${(whip * stacks * 100).toFixed(0)}% added to Ability Strength`);
+      setup.lines.push(`Accumulating Whipclaw: ${String(stacks)} stacks, +${(whip * stacks * 100).toFixed(0)}% added to Ability Strength`);
     }
     setup.scale = strength + added;
     setup.lines.push(`Base damage x${setup.scale.toFixed(2)} (Ability Strength${added ? ' + augment' : ''})`);
