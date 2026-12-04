@@ -253,7 +253,8 @@ export type EffectTarget =
   | 'heavyAttackSpeed'
   | 'comboDuration'
   | 'headshotMultiplier'
-  | string;
+  // Any other axis by name; the intersection keeps the names above as editor suggestions.
+  | (string & Record<never, never>);
 
 /** What the effect multiplies into. `add` accumulates in a (1 + Σ) bucket. */
 export type EffectOp = 'add' | 'mult' | 'convert' | 'flat';

@@ -17,17 +17,19 @@ const { plan, snapshotPath, shard, shards, limit, persistent } = workerData as {
   persistent?: boolean;
 };
 
+if (!parentPort) throw new Error('bruteforce-worker.ts only runs as a worker thread');
+const port = parentPort;
 const snapshot = loadSnapshot(snapshotPath);
 if (persistent) {
-  parentPort!.on('message', (job: ({ kind: 'combinations'; plan: BruteForcePlan; limit: number; combinations: string[][] }) | RivenShardJob) => {
+  port.on('message', (job: ({ kind: 'combinations'; plan: BruteForcePlan; limit: number; combinations: string[][] }) | RivenShardJob) => {
     try {
       const result = job.kind === 'riven' ? rivenShard(snapshot, job) : scoreCombinations(snapshot, job.plan, job.combinations, job.limit);
-      parentPort!.postMessage({ type: 'done', result });
+      port.postMessage({ type: 'done', result });
     } catch (error) {
-      parentPort!.postMessage({ type: 'error', message: String((error as Error).message ?? error) });
+      port.postMessage({ type: 'error', message: error instanceof Error ? error.message : String(error) });
     }
   });
 } else {
-  const result = runShard(snapshot, plan, shard, shards, limit, (done) => { parentPort!.postMessage({ type: 'progress', done }); });
-  parentPort!.postMessage({ type: 'done', result });
+  const result = runShard(snapshot, plan, shard, shards, limit, (done) => { port.postMessage({ type: 'progress', done }); });
+  port.postMessage({ type: 'done', result });
 }

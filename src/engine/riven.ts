@@ -19,6 +19,7 @@
  */
 import type { DamageType, Effect, Faction, ModData, Snapshot, WeaponData } from '../types.ts';
 import { LOWER_IS_BETTER } from '../types.ts';
+import { lookup } from '../lookup.ts';
 
 /** Riven disposition is retired: every weapon rolls at 1.20x (wiki: Riven Mods). */
 export const RIVEN_DISPOSITION = 1.2;
@@ -173,72 +174,98 @@ export interface RivenResult {
   disposition: number;
 }
 
+/** A stat as printed on the player's own card, its sign set by bonus or malus. */
+function cardValue(attribute: RivenAttribute, given: number, negative: boolean): number {
+  const magnitude = Math.abs(given);
+  let fraction = magnitude / 100;
+  // Faction cards read x1.24 (or a percentage above 3); flat stats are the plain amount.
+  if (attribute.faction) fraction = magnitude < 3 ? magnitude - 1 : magnitude / 100;
+  else if (attribute.flat) fraction = magnitude;
+  // A faction malus card reads x0.64 (fraction -0.36): the magnitude is what the sign applies to.
+  return negative ? -Math.abs(fraction) : Math.abs(fraction);
+}
+
+/** What rivenEffects needs to turn one stat into an effect. */
+interface RivenStatContext {
+  spec: RivenSpec;
+  weapon: WeaponData;
+  table: Record<string, number>;
+  disposition: number;
+  /** 0.9 … 1.1 */
+  roll: number;
+  /** (rank + 1) / 9 */
+  rankScale: number;
+  weights: ReturnType<typeof rivenWeights>;
+  warnings: string[];
+}
+
+/** A stat's value from the class table, the disposition, its weight, the roll and the rank; null when it cannot roll. */
+function rolledValue(attribute: RivenAttribute, negative: boolean, context: RivenStatContext): number | null {
+  const base = lookup(context.table, attribute.label);
+  if (base === undefined || base === 0) {
+    context.warnings.push(`${attribute.label} is not available on ${context.weapon.type} rivens`);
+    return null;
+  }
+  const weight = negative ? context.weights.malus : context.weights.bonus;
+  if (weight === 0) return null;
+  return base * context.disposition * Math.abs(weight) * context.roll * context.rankScale * (negative ? -1 : 1);
+}
+
+/** The card value when the player gave one, else the rolled estimate. */
+function statValue(id: string, attribute: RivenAttribute, negative: boolean, context: RivenStatContext): number | null {
+  const given = context.spec.values?.[id] ?? context.spec.values?.[attribute.id];
+  return given !== undefined && Number.isFinite(given) ? cardValue(attribute, given, negative) : rolledValue(attribute, negative, context);
+}
+
+/** One riven stat as an effect, or null (with a warning) when it does not apply. */
+function rivenStatEffect(id: string, negative: boolean, context: RivenStatContext): Effect | null {
+  const attribute = findRivenAttribute(id);
+  if (!attribute) {
+    context.warnings.push(`unknown riven attribute: ${id}`);
+    return null;
+  }
+  if (negative && attribute.noMalus) {
+    context.warnings.push(`${attribute.label} cannot be a riven's negative stat; ignored`);
+    return null;
+  }
+  let value = statValue(id, attribute, negative, context);
+  if (value === null) return null;
+  // The negative stat is always a drawback: less recoil is good, so a recoil malus adds recoil
+  // and a recoil bonus removes it.
+  if (LOWER_IS_BETTER.has(attribute.target)) value = -value;
+  const raw = `${attribute.label} ${value >= 0 ? '+' : ''}${(value * 100).toFixed(1)}%`;
+  return {
+    target: attribute.target,
+    op: 'add',
+    value,
+    element: attribute.element,
+    faction: attribute.faction,
+    raw,
+    ...(attribute.flat ? { flat: true } : {}),
+  };
+}
+
 /** Turns a riven spec into effects for a specific weapon. */
 export function rivenEffects(snapshot: Snapshot, weapon: WeaponData, spec: RivenSpec): RivenResult {
   const warnings: string[] = [];
-  const effects: Effect[] = [];
-  const lines: string[] = [];
 
   // Old per-weapon dispositions in the data are ignored: the game uses 1.2 for every weapon now.
   const disposition = RIVEN_DISPOSITION;
-  const table = snapshot.rivenStats[rivenClass(weapon)] ?? {};
   const roll = Math.min(1.1, Math.max(0.9, spec.roll ?? 1));
   const rank = Math.max(0, Math.min(8, spec.rank ?? 8));
-  const rankScale = (rank + 1) / 9;
-  const weights = rivenWeights(spec.stats, spec.malus);
+  const context: RivenStatContext = {
+    spec, weapon, warnings,
+    table: lookup(snapshot.rivenStats, rivenClass(weapon)) ?? {},
+    disposition, roll, rankScale: (rank + 1) / 9,
+    weights: rivenWeights(spec.stats, spec.malus),
+  };
 
   const stats = spec.stats.slice(0, 3);
   if (!stats.length) warnings.push('riven has no positive stats');
   if (stats.length > 3) warnings.push('rivens have at most three positive stats; extras ignored');
 
-  const build = (id: string, negative: boolean) => {
-    const attribute = findRivenAttribute(id);
-    if (!attribute) {
-      warnings.push(`unknown riven attribute: ${id}`);
-      return;
-    }
-    if (negative && attribute.noMalus) {
-      warnings.push(`${attribute.label} cannot be a riven's negative stat; ignored`);
-      return;
-    }
-    const given = spec.values?.[id] ?? spec.values?.[attribute.id];
-    let value: number;
-    if (given !== undefined && Number.isFinite(given)) {
-      // The player's own riven: the card value as printed, its sign set by bonus or malus.
-      const magnitude = Math.abs(given);
-      const fraction = attribute.faction ? (magnitude < 3 ? magnitude - 1 : magnitude / 100) : attribute.flat ? magnitude : magnitude / 100;
-      // A faction malus card reads x0.64 (fraction -0.36): the magnitude is what the sign applies to.
-      value = negative ? -Math.abs(fraction) : Math.abs(fraction);
-    } else {
-      const base = table[attribute.label];
-      if (base === undefined || base === 0) {
-        warnings.push(`${attribute.label} is not available on ${weapon.type} rivens`);
-        return;
-      }
-      const weight = negative ? weights.malus : weights.bonus;
-      if (weight === 0) return;
-      value = base * disposition * Math.abs(weight) * roll * rankScale * (negative ? -1 : 1);
-    }
-    // The negative stat is always a drawback: less recoil is good, so a recoil malus adds recoil
-    // and a recoil bonus removes it.
-    if (LOWER_IS_BETTER.has(attribute.target)) value = -value;
-    const raw = `${attribute.label} ${value >= 0 ? '+' : ''}${(value * 100).toFixed(1)}%`;
-    lines.push(raw);
-    effects.push({
-      target: attribute.target,
-      op: attribute.target === 'factionDamage' ? 'add' : 'add',
-      value,
-      element: attribute.element,
-      faction: attribute.faction,
-      raw,
-      ...(attribute.flat ? { flat: true } : {}),
-    });
-  };
-
   const spliced = [...stats, spec.malus ?? ''].filter((id) => findRivenAttribute(id)?.spliced);
   if (spliced.length > 1) warnings.push(`a riven carries one spliced stat; this one has ${String(spliced.length)}`);
-  for (const id of stats) build(id, false);
-  if (spec.malus) build(spec.malus, true);
-
-  return { effects, lines, warnings, disposition };
+  const effects = [...stats.map((id) => rivenStatEffect(id, false, context)), ...(spec.malus ? [rivenStatEffect(spec.malus, true, context)] : [])];
+  return { effects: effects.filter((effect) => effect !== null), lines: effects.flatMap((effect) => (effect ? [effect.raw] : [])), warnings, disposition };
 }
