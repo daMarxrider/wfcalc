@@ -137,47 +137,49 @@ const TARGET_RULES: [RegExp, Mapped][] = [
   [/^chance to apply(?: (?:a |an )?(\w+?)(?: status(?: effect)?)?)?(?: on (?:critical|crit))?$/, { target: 'forcedProc', op: 'add' }],
 ];
 
+/** "chance to apply <element>": Hunter Munitions, Internal Bleeding, Hemorrhage... Unnamed ones are Slash. */
+function forcedProcTarget(text: string): Mapped | null {
+  const forced = /^chance to apply(?: (?:a |an )?(\w+?)(?: status(?: effect)?)?)?(?: on (?:critical|crit))?$/.exec(text);
+  if (!forced) return null;
+  const element = lookup(ELEMENT_BY_NAME, lookup(forced, 1) ?? 'slash') ?? 'slash';
+  return { target: 'forcedProc', element, op: 'add' };
+}
+
+/** "X% of damage converted into <element>", and the claw augments' "Convert all base Physical Damage to Slash Damage". */
+function conversionTarget(rest: string, text: string): Mapped | null {
+  const converted = /(?:of )?damage converted into (\w+)/i.exec(rest);
+  const intoElement = converted ? lookup(ELEMENT_BY_NAME, converted[1].toLowerCase()) : undefined;
+  if (intoElement) return { target: 'convertedDamage', op: 'convert', convertsTo: intoElement };
+  const physicalConversion = /^convert all base physical damage to (\w+) damage$/i.exec(text);
+  const physicalInto = physicalConversion ? lookup(ELEMENT_BY_NAME, physicalConversion[1].toLowerCase()) : undefined;
+  return physicalInto ? { target: 'convertedPhysical', op: 'convert', convertsTo: physicalInto } : null;
+}
+
+function factionTarget(rest: string): Mapped | null {
+  const faction = /damage to (?:the )?(\w+)/i.exec(rest);
+  const key = faction ? lookup(FACTION_BY_NAME, faction[1].toLowerCase()) : undefined;
+  return key ? { target: 'factionDamage', faction: key, op: 'add' } : null;
+}
+
+/**
+ * Internal Bleeding, Hemorrhage (Slash), Magnetic Welt (Magnetic): each Impact proc may add
+ * another proc; doubling below 2.5 fire rate is in the engine. Then bare element names, and
+ * "<Element> Damage" phrasings.
+ */
+function elementTarget(text: string): Mapped | null {
+  const impactProc = /^impact procs add a (\w+) proc$/.exec(text);
+  const procElement = impactProc ? lookup(ELEMENT_BY_NAME, impactProc[1]) : undefined;
+  if (procElement) return { target: 'impactProc', element: procElement, op: 'add' };
+  const elementName = /^(\w+)(?: damage)?$/.exec(text);
+  const element = elementName ? lookup(ELEMENT_BY_NAME, elementName[1]) : undefined;
+  return element ? { target: 'element', element, op: 'add' } : null;
+}
+
 /** Maps the descriptive part of a stat line onto an effect target. */
 export function mapTarget(rest: string): Mapped | null {
   const text = rest.toLowerCase().trim();
-
-  // "chance to apply <element>" — Hunter Munitions, Internal Bleeding, Hemorrhage...
-  const forced = /^chance to apply(?: (?:a |an )?(\w+?)(?: status(?: effect)?)?)?(?: on (?:critical|crit))?$/.exec(text);
-  if (forced) {
-    // Unnamed forced procs are Slash (Hunter Munitions wording).
-    const element = ELEMENT_BY_NAME[lookup(forced, 1) ?? 'slash'] ?? 'slash';
-    return { target: 'forcedProc', element, op: 'add' };
-  }
-
-  const converted = /(?:of )?damage converted into (\w+)/i.exec(rest);
-  if (converted) {
-    const element = lookup(ELEMENT_BY_NAME, converted[1].toLowerCase());
-    if (element) return { target: 'convertedDamage', op: 'convert', convertsTo: element };
-  }
-  // Claw augments: "Convert all base Physical Damage to Slash Damage".
-  const physicalConversion = /^convert all base physical damage to (\w+) damage$/i.exec(text);
-  if (physicalConversion) {
-    const element = lookup(ELEMENT_BY_NAME, physicalConversion[1].toLowerCase());
-    if (element) return { target: 'convertedPhysical', op: 'convert', convertsTo: element };
-  }
-
-  const faction = /damage to (?:the )?(\w+)/i.exec(rest);
-  if (faction) {
-    const key = lookup(FACTION_BY_NAME, faction[1].toLowerCase());
-    if (key) return { target: 'factionDamage', faction: key, op: 'add' };
-  }
-
-  // Internal Bleeding, Hemorrhage (Slash), Magnetic Welt (Magnetic): each Impact proc may add another proc.
-  // Doubling below 2.5 fire rate is in the engine.
-  const impactProc = /^impact procs add a (\w+) proc$/.exec(text);
-  if (impactProc && lookup(ELEMENT_BY_NAME, impactProc[1])) return { target: 'impactProc', element: ELEMENT_BY_NAME[impactProc[1]], op: 'add' };
-
-  // Bare element names, and "<Element> Damage" phrasings.
-  const elementName = /^(\w+)(?: damage)?$/.exec(text);
-  if (elementName && lookup(ELEMENT_BY_NAME, elementName[1])) {
-    return { target: 'element', element: ELEMENT_BY_NAME[elementName[1]], op: 'add' };
-  }
-
+  const special = forcedProcTarget(text) ?? conversionTarget(rest, text) ?? factionTarget(rest) ?? elementTarget(text);
+  if (special) return special;
   for (const [re, mapped] of TARGET_RULES) if (re.test(text)) return mapped;
   return null;
 }
@@ -220,37 +222,45 @@ interface NumberMatch {
   rest: string;
 }
 
-/** Reads the number of a stat line: `+165% Damage`, `x1.03 Damage to Grineer`, `+1.2 Punch Through`. */
+/**
+ * Reads the number of a stat line: `+165% Damage`, `x1.03 Damage to Grineer`, `+1.2 Punch Through`.
+ * Lines come from cleanStatText, so words are one space apart.
+ */
 export function readNumber(text: string): NumberMatch | null {
-  const m = /^(x?)\s*([+-]?\d+(?:[.,]\d+)?)\s*(%|x|s|m)?\s+(.+)$/i.exec(text);
+  const m = /^(x?) ?([+-]?\d+(?:[.,]\d+)?) ?([%xsm])? (.+)$/i.exec(text);
   if (!m) return null;
   const explicit = m[1].toLowerCase() === 'x';
   const raw = lookup(m, 3)?.toLowerCase();
   // `s` and `m` are units ("12s Combo Duration", "6m Enemy Radar"), not multipliers.
-  const unit = explicit ? 'x' : raw === '%' || raw === 'x' ? (raw) : null;
+  let unit: NumberMatch['unit'] = null;
+  if (explicit || raw === 'x') unit = 'x';
+  else if (raw === '%') unit = '%';
   return { value: Number(m[2].replace(',', '.')), unit, rest: m[4].trim() };
 }
 
-/** Strips bookkeeping tails (`for 20s`, `Stacks up to 5x`, parentheticals) from a stat line. */
+/**
+ * Strips bookkeeping tails (`for 20s`, `Stacks up to 5x`, parentheticals) from a stat line.
+ * Lines come from cleanStatText, so words are one space apart.
+ */
 function stripQualifiers(text: string): string {
   return text
-    .replace(/\s*for \d+(?:\.\d+)?\s*s(?:econds)?\.?/gi, '')
-    .replace(/\s*stacks? up to \d+\s*(?:x|%)?\.?/gi, '')
-    .replace(/\s*per (?:status type|status|unique status|status effect)(?: affecting the target)?/gi, '')
-    .replace(/\s*multishot cannot be modified\.?/gi, '')
+    .replace(/ ?for \d+(?:\.\d+)? ?s(?:econds)?\.?/gi, '')
+    .replace(/ ?stacks? up to \d+ ?[x%]?\.?/gi, '')
+    .replace(/ ?per (?:status type|status|unique status|status effect)(?: affecting the target)?/gi, '')
+    .replace(/ ?multishot cannot be modified\.?/gi, '')
     // Combo scaling is a multiplier on the value, handled by the engine; strip the wording.
-    .replace(/\s*(?:stacks? with|per) combo multiplier\b/gi, '')
+    .replace(/ ?(?:stacks? with|per) combo multiplier\b/gi, '')
     // "(x2 for Bows)" is also handled by the engine: keep the words until the flag is read.
-    .replace(/\s*\(x2 for bows\)/gi, ' (x2 for Bows)')
-    .replace(/\s*per combo count\b/gi, '')
-    .replace(/\s*on (?:your )?(?:next shot|next attack|melee strikes?|strikes?)\b/gi, '')
+    .replace(/ ?\(x2 for bows\)/gi, ' (x2 for Bows)')
+    .replace(/ ?per combo count\b/gi, '')
+    .replace(/ ?on (?:your )?(?:next shot|next attack|melee strikes?|strikes?)\b/gi, '')
     // Arcanes scope their buff: "+90% Fire Rate to Primary Weapons", "+180% Damage to Melee Weapons".
-    .replace(/\s*(?:to|on|for|with) (?:your )?(?:primary|secondary|melee|shotgun|pistol|rifle|bow|sniper|arch-?gun)\b.*$/gi, '')
-    .replace(/\s*when (?:aiming|sliding|holstered|airborne|blocking)\b/gi, '')
-    .replace(/\s*while (?:aiming|aim gliding|sliding|airborne|blocking|holstered)\b/gi, '')
-    .replace(/\s*\([^)]*\)\s*$/g, '')
+    .replace(/ ?(?:to|on|for|with) (?:your )?(?:primary|secondary|melee|shotgun|pistol|rifle|bow|sniper|arch-?gun)\b.*$/gi, '')
+    .replace(/ ?when (?:aiming|sliding|holstered|airborne|blocking)\b/gi, '')
+    .replace(/ ?while (?:aiming|aim gliding|sliding|airborne|blocking|holstered)\b/gi, '')
+    .replace(/ ?\([^()]*\) ?$/g, '')
     .replace(/\.$/, '')
-    .replace(/\s+and$/i, '')
+    .replace(/ and$/i, '')
     .trim();
 }
 
@@ -379,14 +389,14 @@ export function splitStatLines(stats: string[]): string[] {
     .flatMap((s) => cleanStatText(s).split('\n'))
     // Arcanes pack the condition inline: "On Weak Point Hit: Gain +300% damage".
     .flatMap((s) => {
-      const inline = /^((?:On|When|While|After)\b[^:]{0,40}?):\s*(.+)$/i.exec(s);
+      const inline = /^((?:On|When|While|After)\b[^:]{0,40}?): ?(\S.*)$/i.exec(s);
       return inline ? [`${inline[1]}:`, inline[2]] : [s];
     })
     // "+40% Weapon Recoil and +40% Accuracy" is two effects on a single line. A tail after the
     // last one ("for 12s. Stacks up to 40x.") covers both (wiki: Primary Blight, 144% at 40x).
     .flatMap((s) => {
-      const parts = s.split(/\s+and\s+(?=[+-]?\d)/);
-      const tail = /\s+(?:for \d+(?:\.\d+)?\s*s\b.*|stacks? up to .*)$/i.exec(parts[parts.length - 1])?.[0] ?? '';
+      const parts = s.split(/ and (?=[+-]?\d)/);
+      const tail = / (?:for \d+(?:\.\d+)? ?s\b.*|stacks? up to .*)$/i.exec(parts[parts.length - 1])?.[0] ?? '';
       return parts.map((part, i) => (i < parts.length - 1 ? part + tail : part));
     })
     // "+25% Critical Chance and Damage" means both stats.
@@ -407,6 +417,61 @@ export function splitStatLines(stats: string[]): string[] {
     .map((s) => s.replace(/^\d+(?:[.,]\d+)?%\s+chance\s+(?:for|to gain)\s+/i, ''))
     .map((s) => s.trim())
     .filter((s) => s.length > 0);
+}
+
+/**
+ * The condition of a stat line. A header condition wins; otherwise look for a condition inside
+ * the line itself. Both can apply: "On Kill:\n+120% Critical Damage when Aiming" needs both toggles.
+ */
+function conditionOf(num: NumberMatch, header: ConditionInfo | null): string | undefined {
+  const inline = /\bwhen (aiming|sliding|holstered)\b|\bwhile (aiming|sliding)\b/i.exec(num.rest);
+  const inlineKey = inline ? (lookup(inline, 1) ?? lookup(inline, 2) ?? '').toLowerCase() : undefined;
+  let condition = header?.key;
+  if (inlineKey) condition = condition ? `${condition}+${inlineKey}` : inlineKey;
+  if (!condition && /^damage on first shot/i.test(num.rest)) condition = 'firstShot';
+  return condition;
+}
+
+/** "Stacks up to 240%" is a cap on the total, "Stacks up to 5x" is a stack count. */
+function maxStacksOf(num: NumberMatch): number | undefined {
+  const stacks = /stacks? up to (\d+) ?([x%])?/i.exec(num.rest);
+  if (!stacks) return undefined;
+  if (stacks[2] === '%' && num.unit === '%' && num.value > 0) return Math.max(1, Math.round(Number(stacks[1]) / num.value));
+  return Number(stacks[1]);
+}
+
+/** The effect's value: a fraction for percentages, the bonus part of a multiplier, else the flat amount. */
+function valueOf(num: NumberMatch): number {
+  if (num.unit === '%') return num.value / 100;
+  return num.unit === 'x' ? num.value - 1 : num.value;
+}
+
+/** One stat line as an effect, under the condition header it sits below; null when it maps to nothing. */
+function lineEffect(line: string, header: ConditionInfo | null): Effect | null {
+  const num = readNumber(line);
+  const mapped = mapTarget(num ? stripQualifiers(num.rest) : stripQualifiers(line));
+  // Conversion mods carry no number: "Convert all base Physical Damage to Slash Damage".
+  if (!num) return mapped?.op === 'convert' && mapped.convertsTo ? { ...mapped, value: 1, raw: line } : null;
+  if (!mapped) return null;
+
+  const effect: Effect = { ...mapped, value: valueOf(num), raw: line };
+  const condition = conditionOf(num, header);
+  if (condition) effect.condition = condition;
+  if (header?.maxStacks) effect.maxStacks = header.maxStacks;
+  const maxStacks = maxStacksOf(num);
+  if (maxStacks !== undefined) effect.maxStacks = maxStacks;
+  addFlags(effect, num);
+  if (mapped.op === 'convert') effect.value = Math.abs(effect.value);
+  return effect;
+}
+
+/** The wording the engine handles itself: combo scaling, the bow doubling, per status type, flat amounts. */
+function addFlags(effect: Effect, num: NumberMatch): void {
+  if (/combo multiplier|combo count/i.test(num.rest)) effect.scalesWithCombo = true;
+  // "(x2 for Bows)": fire rate and similar stats double on bows.
+  if (/x2 for bows/i.test(num.rest)) effect.doublesForBows = true;
+  if (/\bper (?:status type|status|unique status|status effect)/i.test(num.rest)) effect.perStatusType = true;
+  if (num.unit === null) effect.flat = true;
 }
 
 /**
@@ -442,57 +507,10 @@ export function parseModEffects(ranks: string[][]): ParsedStats {
       header = nextHeader;
       continue;
     }
-    const headerHere = passive ? null : header;
     if (isNoise(line)) continue;
-
-    const num = readNumber(line);
-    const rest = num ? stripQualifiers(num.rest) : stripQualifiers(line);
-    const mapped = mapTarget(rest);
-
-    // Conversion mods carry no number: "Convert all base Physical Damage to Slash Damage".
-    if (!num) {
-      if (mapped?.op === 'convert' && mapped.convertsTo) {
-        effects.push({ ...mapped, value: 1, raw: line });
-        continue;
-      }
-      (isOutOfScope(line) ? outOfScope : unmatched).push(line);
-      continue;
-    }
-    if (!mapped) {
-      (isOutOfScope(line) ? outOfScope : unmatched).push(line);
-      continue;
-    }
-
-    // A header condition wins; otherwise look for a condition inside the line itself.
-    // Both can apply: "On Kill:\n+120% Critical Damage when Aiming" needs both toggles.
-    const inline = /\bwhen (aiming|sliding|holstered)\b|\bwhile (aiming|sliding)\b/i.exec(num.rest);
-    const inlineKey = inline ? (lookup(inline, 1) ?? inline[2] ?? '').toLowerCase() : undefined;
-    let condition = headerHere?.key;
-    if (inlineKey) condition = condition ? `${condition}+${inlineKey}` : inlineKey;
-    if (!condition && /^damage on first shot/i.test(num.rest)) condition = 'firstShot';
-    const perStatusType = /\bper (?:status type|status|unique status|status effect)/i.test(num.rest);
-    // "Stacks up to 240%" is a cap on the total, "Stacks up to 5x" is a stack count.
-    const stacks = /stacks? up to (\d+)\s*(x|%)?/i.exec(num.rest);
-    let maxStacks = stacks ? Number(stacks[1]) : undefined;
-    if (stacks && stacks[2] === '%' && num.unit === '%' && num.value > 0) {
-      maxStacks = Math.max(1, Math.round(Number(stacks[1]) / num.value));
-    }
-
-    const effect: Effect = {
-      ...mapped,
-      value: num.unit === '%' ? num.value / 100 : num.unit === 'x' ? num.value - 1 : num.value,
-      raw: line,
-    };
-    if (condition) effect.condition = condition;
-    if (headerHere?.maxStacks) effect.maxStacks = headerHere.maxStacks;
-    if (maxStacks !== undefined) effect.maxStacks = maxStacks;
-    if (/combo multiplier|combo count/i.test(num.rest)) effect.scalesWithCombo = true;
-    // "(x2 for Bows)": fire rate and similar stats double on bows.
-    if (/x2 for bows/i.test(num.rest)) effect.doublesForBows = true;
-    if (perStatusType) effect.perStatusType = true;
-    if (num.unit === null) effect.flat = true;
-    if (mapped.op === 'convert') effect.value = Math.abs(effect.value);
-    effects.push(effect);
+    const effect = lineEffect(line, passive ? null : header);
+    if (effect) effects.push(effect);
+    else (isOutOfScope(line) ? outOfScope : unmatched).push(line);
   }
 
   return { effects, unmatched, outOfScope };
