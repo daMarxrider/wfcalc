@@ -23,6 +23,8 @@ import { resolveBuild, type Build } from '../src/engine/build.ts';
 import { armorDamageReduction, scaleEnemy } from '../src/engine/enemy.ts';
 import { hitEnemy } from '../src/engine/damage.ts';
 import { DAMAGE_TYPES, type WeaponData } from '../src/types.ts';
+import { lookup } from '../src/lookup.ts';
+import { isPositive } from '../src/numbers.ts';
 
 const verbose = process.argv.includes('--verbose');
 const snapshot = loadSnapshot();
@@ -55,7 +57,7 @@ for (const weapon of weapons) {
 
 // ---------------------------------------------------------------- invariants
 
-console.log(`1. sanity over ${weapons.length} weapons`);
+console.log(`1. sanity over ${String(weapons.length)} weapons`);
 for (const weapon of weapons) {
   let bare;
   try {
@@ -64,7 +66,7 @@ for (const weapon of weapons) {
     fail('resolve', weapon.name, String(error));
     continue;
   }
-  const checks: Array<[string, number, boolean]> = [
+  const checks: [string, number, boolean][] = [
     ['projectileTotal finite', bare.damage.projectileTotal, finite(bare.damage.projectileTotal)],
     ['projectileTotal positive', bare.damage.projectileTotal, bare.damage.projectileTotal > 0],
     ['critChance finite', bare.critChance, finite(bare.critChance)],
@@ -72,7 +74,7 @@ for (const weapon of weapons) {
     ['multishot positive', bare.multishot, bare.multishot > 0],
     ['fireRate positive', bare.fireRate, bare.fireRate > 0],
     ['sustainedDps finite', bare.sustainedDps, finite(bare.sustainedDps)],
-    ['no negative damage types', 0, Object.values(bare.damage.perProjectile).every((amount) => (amount ?? 0) >= 0)],
+    ['no negative damage types', 0, Object.values(bare.damage.perProjectile).every((amount) => amount >= 0)],
   ];
   for (const [check, value, ok] of checks) if (!ok) fail(check, weapon.name, String(value));
 
@@ -92,8 +94,8 @@ for (const weapon of weapons) {
 for (const weapon of weapons) {
   const weaponHasDamage = Object.values(weapon.stats).some((value) => typeof value === 'number' && value > 0);
   for (const fireMode of weapon.modes) {
-    const modeTotal = DAMAGE_TYPES.reduce((sum, type) => sum + (fireMode.stats[type] ?? 0), 0);
-    if (weaponHasDamage && !(modeTotal > 0)) fail('fire mode damage', `${weapon.name} / ${fireMode.name}`, 'zero damage');
+    const modeTotal = DAMAGE_TYPES.reduce((sum, type) => sum + (lookup(fireMode.stats, type) ?? 0), 0);
+    if (weaponHasDamage && !isPositive(modeTotal)) fail('fire mode damage', `${weapon.name} / ${fireMode.name}`, 'zero damage');
   }
 }
 
@@ -102,13 +104,13 @@ for (const weapon of weapons) {
   // Doubling every damage type must exactly double the per-projectile damage
   // when no conditional/crit-dependent effect is in play.
   const doubled: WeaponData = { ...weapon, stats: { ...weapon.stats } };
-  for (const type of DAMAGE_TYPES) doubled.stats[type] = (weapon.stats[type] ?? 0) * 2;
+  for (const type of DAMAGE_TYPES) doubled.stats[type] = (lookup(weapon.stats, type) ?? 0) * 2;
   const snapshot2 = { ...snapshot, weapons: { ...snapshot.weapons, [weapon.name]: doubled } };
   const one = resolveBuild(snapshot, { weapon: weapon.name, mods: [] });
   const two = resolveBuild(snapshot2, { weapon: weapon.name, mods: [] });
   if (one.damage.projectileTotal <= 0) continue;
   const ratio = two.damage.projectileTotal / one.damage.projectileTotal;
-  if (Math.abs(ratio - 2) > 1e-6) fail('linearity', weapon.name, `ratio ${ratio}`);
+  if (Math.abs(ratio - 2) > 1e-6) fail('linearity', weapon.name, `ratio ${String(ratio)}`);
 }
 
 console.log('3. monotonicity');
@@ -119,12 +121,12 @@ for (const [weaponName, mods] of sampleMods) {
     // A damage/rElement/crit mod must never lower the average shot.
     // Some "beneficial" mods carry a damage malus (Anemic Agility), so require the mod's
     // net effect on the axis to be positive before demanding monotonicity.
-    const effects = snapshot.mods[mod]?.effects ?? [];
+    const effects = lookup(snapshot.mods, mod)?.effects ?? [];
     const sum = (target: string) => effects.filter((e) => e.target === target).reduce((total, e) => total + e.value, 0);
     const netPositive =
       sum('baseDamage') > 0 || sum('element') > 0 || sum('critChance') > 0 || sum('critDamage') > 0 || sum('multishot') > 0;
     if (netPositive && withMod.averageShotDamage < base.averageShotDamage - 1e-6) {
-      fail('monotonic', `${weaponName} + ${mod}`, `${withMod.averageShotDamage} < ${base.averageShotDamage}`);
+      fail('monotonic', `${weaponName} + ${mod}`, `${String(withMod.averageShotDamage)} < ${String(base.averageShotDamage)}`);
     }
   }
   // Enabling a conditional effect must never reduce output either.
@@ -136,20 +138,20 @@ for (const [weaponName, mods] of sampleMods) {
     const off = resolve({ weapon: weaponName, mods: [conditional.name] });
     const on = resolve({ weapon: weaponName, mods: [conditional.name], conditions: { onKill: 5 } });
     if (on.averageShotDamage < off.averageShotDamage - 1e-6) {
-      fail('monotonic condition', `${weaponName} + ${conditional.name}`, `${on.averageShotDamage} < ${off.averageShotDamage}`);
+      fail('monotonic condition', `${weaponName} + ${conditional.name}`, `${String(on.averageShotDamage)} < ${String(off.averageShotDamage)}`);
     }
   }
 }
 
 console.log('4. armour and enemy bounds');
-const bounds: Array<[string, number, number, number]> = [
+const bounds: [string, number, number, number][] = [
   ['no armour', 0, 1, 1e-12],
   ['2700 armour', 2700, 0.1, 1e-9],
   ['above cap', 5400, 300 / 5700 / 1, 1e-9],
 ];
 for (const [label, armor, expectedPass, tolerance] of bounds) {
   const passed = 1 - armorDamageReduction(armor);
-  if (Math.abs(passed - expectedPass) > tolerance) fail('armour bound', label, `${passed} != ${expectedPass}`);
+  if (Math.abs(passed - expectedPass) > tolerance) fail('armour bound', label, `${String(passed)} != ${String(expectedPass)}`);
 }
 for (const defense of Object.values(snapshot.enemies).slice(0, 200)) {
   const scaled1 = scaleEnemy(snapshot, defense, 1);
@@ -167,7 +169,7 @@ if (grineer) {
     const hit = hitEnemy(snapshot, built, scaleEnemy(snapshot, grineer, 100));
     const summed = hit.breakdown.reduce((sum, entry) => sum + entry.toHealth, 0);
     const diff = Math.abs(summed - hit.damagePerShotHealth / (built.critChance * (built.critMultiplier - 1) + 1) / built.multishot);
-    if (diff > 1e-6) fail('breakdown sum', weaponName, `sum ${summed} vs ${hit.damagePerShotHealth}`);
+    if (diff > 1e-6) fail('breakdown sum', weaponName, `sum ${String(summed)} vs ${String(hit.damagePerShotHealth)}`);
   }
 }
 
@@ -179,14 +181,14 @@ for (const weaponName of Object.keys(snapshot.weapons).slice(0, 200)) {
   const dotDps = hit.dot.reduce((sum, entry) => sum + entry.dps, 0);
   // A proc does at most ~2x the direct damage per hit in the game's maths.
   const ceiling = hit.totalDps * 10 + 1e-6;
-  if (dotDps > ceiling) fail('dot ceiling', weaponName, `${dotDps} > ${ceiling}`);
+  if (dotDps > ceiling) fail('dot ceiling', weaponName, `${String(dotDps)} > ${String(ceiling)}`);
 }
 
 console.log('7. mods have one per-rank line per rank');
 for (const mod of Object.values(snapshot.mods)) {
   // One level = only the max-rank description, no per-rank table to check.
   const levels = mod.levels?.length ?? 0;
-  if (levels > 1 && levels !== mod.maxRank + 1) fail('rank count', mod.name, `maxRank ${mod.maxRank}, ${levels} levels`);
+  if (levels > 1 && levels !== mod.maxRank + 1) fail('rank count', mod.name, `maxRank ${String(mod.maxRank)}, ${String(levels)} levels`);
 }
 
 // ------------------------------------------------------------------- report
@@ -194,11 +196,11 @@ for (const mod of Object.values(snapshot.mods)) {
 const byCheck = new Map<string, number>();
 for (const failure of failures) byCheck.set(failure.check, (byCheck.get(failure.check) ?? 0) + 1);
 
-console.log(`\n${failures.length === 0 ? 'PASS' : 'FAIL'} — ${failures.length} violation(s)`);
+console.log(`\n${failures.length === 0 ? 'PASS' : 'FAIL'} — ${String(failures.length)} violation(s)`);
 if (failures.length) {
   for (const [check, count] of [...byCheck].sort((a, b) => b[1] - a[1])) {
     console.log(`  ${String(count).padStart(4)}  ${check}`);
-    if (!verbose) console.log(`        e.g. ${failures.find((f) => f.check === check)?.subject}: ${failures.find((f) => f.check === check)?.detail}`);
+    if (!verbose) console.log(`        e.g. ${String(failures.find((f) => f.check === check)?.subject)}: ${String(failures.find((f) => f.check === check)?.detail)}`);
   }
   process.exitCode = 1;
 }

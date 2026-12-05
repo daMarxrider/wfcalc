@@ -334,6 +334,10 @@ DE's official drop tables (`https://www.warframe.com/droptables`, fetched by `np
 - `detail` is the rotation, bounty stage or relic refinement.
 - `chance` is the item's share of its table, in percent. An enemy first has to roll that table:
   `tableChance` (null elsewhere), and `effectiveChance = tableChance x chance`, capped at 100.
+- `/api/drops/best?name=`: where to get one item, in short. `{ "name", "source" }` with `source` either
+  `{ "kind": "drop", "source", "detail", "sectionLabel", "chance", "places" }` (its best line and the
+  number of lines), `{ "kind": "baro", "chance", "medianWait", "visitsAway", "ducats", "credits" }` for
+  what only Baro Ki'Teer sells, or `null` for what neither lists (vendors, syndicates, quests, events).
 - At most 300 lines are sent; `total` is the full count. An unknown name is a 404 with `code: "unknown_drop"`.
 
 ## `GET /api/baro` and `GET /api/baro/backtest`
@@ -358,6 +362,21 @@ Time is counted in visits (every two weeks, weekly during some events).
 - `backtest` replays the last 60 visits, each forecast from earlier visits only: `hitRate` is the
   share of the forecast's top picks that were in the visit (about 0.22), `frequencyHitRate` the same
   for ranking by plain frequency (about 0.10), `calibration` the predicted chance against what happened.
+
+## `GET /api/recipe?weapon=Soma%20Prime`
+
+What the weapon costs to build in the Foundry, from DE's Public Export (`data/recipes.json`,
+fetched by `npm run drops`). `recipe` is `null` for a weapon that is not built there (bought,
+awarded, a Kuva or Tenet weapon).
+
+```json
+{ "weapon": "Soma Prime",
+  "recipe": { "credits": 15000, "seconds": 43200, "rushPlatinum": 50, "makes": 1,
+    "ingredients": [{ "name": "Soma Prime Barrel", "count": 1,
+                      "source": { "kind": "drop", "source": "Lith M2 Relic", "detail": "Intact", "sectionLabel": "Relic", "chance": 25.33, "places": 12 } }] } }
+```
+
+`source` is what `/api/drops/best` gives for the ingredient: its best drop, Baro, or `null`.
 
 ## `GET /api/primes`
 

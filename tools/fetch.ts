@@ -10,7 +10,7 @@
  * sources is in tools/sources.ts, which tools/sync.ts watches.
  */
 import { mkdir, writeFile, stat } from 'node:fs/promises';
-import { join, dirname } from 'node:path';
+import { join } from 'node:path';
 import { WFCD_ITEMS, WIKI_PAGE_SOURCES, WIKI_CATEGORY_SOURCES } from './sources.ts';
 
 const ROOT = new URL('..', import.meta.url).pathname;
@@ -41,9 +41,9 @@ async function fetchTo(url: string, out: string, validate?: (text: string) => vo
     // A stalled upstream must fail and be retryable, not hang the whole update forever.
     signal: AbortSignal.timeout(60_000),
   });
-  if (!res.ok) throw new Error(`${res.status} ${res.statusText} for ${url}`);
+  if (!res.ok) throw new Error(`${String(res.status)} ${res.statusText} for ${url}`);
   const text = await res.text();
-  if (text.length < 200) throw new Error(`suspiciously small response (${text.length} bytes) for ${url}`);
+  if (text.length < 200) throw new Error(`suspiciously small response (${String(text.length)} bytes) for ${url}`);
   validate?.(text);
   await writeFile(out, text);
   console.log(`ok     ${out.slice(ROOT.length)}  ${(text.length / 1024).toFixed(0)}KB`);
@@ -61,36 +61,42 @@ async function fetchCategory(category: string, out: string): Promise<void> {
   const titles: string[] = [];
   let cont: string | undefined;
   do {
-    const url = new URL(WIKI_API);
-    url.searchParams.set('action', 'query');
-    url.searchParams.set('list', 'categorymembers');
-    url.searchParams.set('cmtitle', `Category:${category}`);
-    url.searchParams.set('cmlimit', '500');
-    url.searchParams.set('format', 'json');
-    if (cont) url.searchParams.set('cmcontinue', cont);
-    const res = await fetch(url, {
-      headers: { 'user-agent': 'wfcalc/0.1 (personal offline damage calculator)' },
-      signal: AbortSignal.timeout(60_000),
-    });
-    if (!res.ok) throw new Error(`${res.status} ${res.statusText} for ${url}`);
-    const body = (await res.json()) as { query?: { categorymembers?: Array<{ title: string }> }; continue?: { cmcontinue?: string } };
-    for (const member of body.query?.categorymembers ?? []) titles.push(member.title);
-    cont = body.continue?.cmcontinue;
+    const page = await categoryPage(category, cont);
+    titles.push(...page.titles);
+    cont = page.cont;
   } while (cont);
-  if (titles.length < 10) throw new Error(`category ${category} returned only ${titles.length} members`);
-  const text = `${JSON.stringify([...new Set(titles)].sort(), null, 0)}\n`;
+  if (titles.length < 10) throw new Error(`category ${category} returned only ${String(titles.length)} members`);
+  const text = `${JSON.stringify([...new Set(titles)].sort((a, b) => (a < b ? -1 : Number(a > b))), null, 0)}\n`;
   await writeFile(out, text);
-  console.log(`ok     ${out.slice(ROOT.length)}  ${titles.length} members`);
+  console.log(`ok     ${out.slice(ROOT.length)}  ${String(titles.length)} members`);
+}
+
+/** One page of a wiki category's members, and the token for the next page when there is one. */
+async function categoryPage(category: string, cont: string | undefined): Promise<{ titles: string[]; cont?: string }> {
+  const url = new URL(WIKI_API);
+  url.searchParams.set('action', 'query');
+  url.searchParams.set('list', 'categorymembers');
+  url.searchParams.set('cmtitle', `Category:${category}`);
+  url.searchParams.set('cmlimit', '500');
+  url.searchParams.set('format', 'json');
+  if (cont) url.searchParams.set('cmcontinue', cont);
+  const res = await fetch(url, {
+    headers: { 'user-agent': 'wfcalc/0.1 (personal offline damage calculator)' },
+    signal: AbortSignal.timeout(60_000),
+  });
+  if (!res.ok) throw new Error(`${String(res.status)} ${res.statusText} for ${String(url)}`);
+  const body = (await res.json()) as { query?: { categorymembers?: { title: string }[] }; continue?: { cmcontinue?: string } };
+  return { titles: (body.query?.categorymembers ?? []).map((member) => member.title), cont: body.continue?.cmcontinue };
 }
 
 async function main(): Promise<void> {
   await mkdir(RAW, { recursive: true });
 
-  const jobs: Array<Promise<void>> = [];
+  const jobs: Promise<void>[] = [];
   for (const item of WFCD_ITEMS) {
     jobs.push(
       fetchTo(`${WFCD}/${item}.json`, join(RAW, `wfcd-${item}.json`), (text) => {
-        const parsed = JSON.parse(text);
+        const parsed: unknown = JSON.parse(text);
         if (!Array.isArray(parsed) || parsed.length === 0) throw new Error(`${item}.json is not a non-empty array`);
       }),
     );
@@ -110,14 +116,13 @@ async function main(): Promise<void> {
 
   const results = await Promise.allSettled(jobs);
   const failed = results.filter((r) => r.status === 'rejected');
-  for (const f of failed) console.error(`FAIL   ${(f as PromiseRejectedResult).reason.message}`);
+  for (const f of failed) console.error(`FAIL   ${(f.reason as Error).message}`);
   if (failed.length) {
-    console.error(`\n${failed.length} source(s) failed. Re-run 'node tools/fetch.ts' to retry missing files.`);
+    console.error(`\n${String(failed.length)} source(s) failed. Re-run 'node tools/fetch.ts' to retry missing files.`);
     process.exitCode = 1;
   } else {
-    console.log(`\nall ${jobs.length} sources present in data/raw/`);
+    console.log(`\nall ${String(jobs.length)} sources present in data/raw/`);
   }
 }
 
 await main();
-void dirname;

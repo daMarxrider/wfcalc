@@ -175,11 +175,11 @@ export interface WeaponData {
    * forms' "Spectral Axe Explosion"). The single-profile model adds only the direct hit, so
    * they are kept here to be reported instead of silently dropped.
    */
-  incarnonFormExtra?: Array<{
+  incarnonFormExtra?: {
     name: string;
     damage: Partial<Record<DamageType, number>>;
     falloff?: { start: number; end: number; reduction: number };
-  }>;
+  }[];
   /**
    * Share of the transformed profile's base damage that comes from the direct hit (0..1).
    * Direct-only multipliers (Condition Overload, Galvanized Aptitude) scale by it, because the
@@ -216,18 +216,77 @@ export interface WeaponData {
 
 export type ModularKind = 'zaw' | 'kitgun-primary' | 'kitgun-secondary' | 'amp';
 
-/** A wiki Lua table as parsed (field names as the wiki writes them: Damage, CritChance, ...). */
-export type WikiTable = Record<string, any>;
+/** Damage by type as the wiki writes it (Impact, Heat, ...). */
+export type WikiDamage = Record<string, number>;
+
+/** Wiki Module:Modular/data parts (field names as the wiki writes them). */
+export interface ZawStrike {
+  Name: string;
+  Damage: WikiDamage;
+  CritChance: number;
+  CritMultiplier: number;
+  StatusChance: number;
+  Speed: number;
+  /** Per hand type (OneHanded, TwoHanded): the damage multiplier and the Slide multiplier. */
+  Multi: Record<string, { Base: number; Slide: number }>;
+  /** The weapon type per hand type (Dagger, Staff...). */
+  Type: Record<string, string>;
+}
+export interface ZawGrip { Name: string; Damage: number; Speed: number; Type: string }
+export interface ZawLink { Name: string; Damage: number; Speed: number; CritChance?: number; CritMultiplier?: number; StatusChance?: number }
+export interface KitgunChamber {
+  Name: string;
+  /** Per grip, and `Base` for a grip the table does not list. */
+  Damage: Record<string, WikiDamage>;
+  FireRate: Record<string, number>;
+  /** Per loader magazine class (Med, GigaHighest...). */
+  Magazine: Record<string, number>;
+  CritChance: number;
+  CritMultiplier: number;
+  StatusChance: number;
+  Multishot?: number;
+  Trigger: string;
+  ShotType?: string;
+  Falloff?: { StartRange: number; EndRange: number; Reduction: number };
+  ChargeTime?: Record<string, number>;
+  ForcedProcs?: string[];
+}
+export interface KitgunGrip { Name: string }
+export interface KitgunLoader { Name: string; CritChance: number; CritMultiplier: number; StatusChance: number; Magazine: string; Reload: number }
+/** One attack of a Module:Weapons/data entry. */
+export interface WikiAttack {
+  AttackName?: string;
+  Damage: WikiDamage;
+  CritChance: number;
+  CritMultiplier: number;
+  StatusChance: number;
+  FireRate: number;
+  Multishot?: number;
+  ShotType?: string;
+  AmmoCost?: number;
+}
+/** An amp part's Module:Weapons/data entry. */
+export interface AmpPart {
+  Name: string;
+  Attacks: WikiAttack[];
+  Trigger: string;
+  Magazine?: number;
+  Reload?: number;
+  ReloadDelay?: number;
+  ReloadRate?: number;
+}
 
 /**
  * Modular weapon parts, kept in the wiki's own layout (tools/fetch-modular.ts):
  * Module:Modular/data for zaws and kitguns, Module:Weapons/data/modular entries for amp parts.
  */
+export interface KitgunParts { Chamber: Record<string, KitgunChamber>; Grip: Record<string, KitgunGrip>; Loader: Record<string, KitgunLoader> }
+
 export interface ModularSource {
-  Zaw: { Strike: Record<string, WikiTable>; Grip: Record<string, WikiTable>; Link: Record<string, WikiTable> };
-  KitgunPrimary: { Chamber: Record<string, WikiTable>; Grip: Record<string, WikiTable>; Loader: Record<string, WikiTable> };
-  KitgunSecondary: { Chamber: Record<string, WikiTable>; Grip: Record<string, WikiTable>; Loader: Record<string, WikiTable> };
-  Amp: Record<string, WikiTable>;
+  Zaw: { Strike: Record<string, ZawStrike>; Grip: Record<string, ZawGrip>; Link: Record<string, ZawLink> };
+  KitgunPrimary: KitgunParts;
+  KitgunSecondary: KitgunParts;
+  Amp: Record<string, AmpPart>;
 }
 
 /**
@@ -253,7 +312,8 @@ export type EffectTarget =
   | 'heavyAttackSpeed'
   | 'comboDuration'
   | 'headshotMultiplier'
-  | string;
+  // Any other axis by name; the intersection keeps the names above as editor suggestions.
+  | (string & Record<never, never>);
 
 /** What the effect multiplies into. `add` accumulates in a (1 + Σ) bucket. */
 export type EffectOp = 'add' | 'mult' | 'convert' | 'flat';
@@ -405,8 +465,8 @@ export interface AbilityData {
 export interface AbilityModeData {
   damageType: DamageType | null;
   baseDamage: number | null;
-  damageComponents?: Array<{ type: DamageType; amount: number }> | null;
-  statusProcs?: Array<{ type: DamageType; stacks: number; seedFraction?: number; seed?: number }> | null;
+  damageComponents?: { type: DamageType; amount: number }[] | null;
+  statusProcs?: { type: DamageType; stacks: number; seedFraction?: number; seed?: number }[] | null;
   /** Alternative modes (Thermal Sunder tap/hold), keyed by the mode name. */
   modes?: Record<string, AbilityModeData> | null;
   /** A status that ramps over the cast (Spores' Corrosive), with expected procs per second. */
@@ -426,7 +486,7 @@ export interface DamageAbilityData {
   /** Damage at 100% Ability Strength, max rank. Null when the ability deals none. */
   baseDamage: number | null;
   /** Direct damage split across types when one type is not enough (Inferno, Fireball). */
-  damageComponents?: Array<{ type: DamageType; amount: number }> | null;
+  damageComponents?: { type: DamageType; amount: number }[] | null;
   radius: number | null;
   /**
    * Armour strip at 100% Ability Strength: a fraction of the total, or a flat number of points.
@@ -444,7 +504,7 @@ export interface DamageAbilityData {
    * damage that seeds the DoT (Inferno's meteorite is half Heat); omitted means all of it.
    * Viral has no DoT: it amplifies health damage instead.
    */
-  statusProcs?: Array<{ type: DamageType; stacks: number; seedFraction?: number; seed?: number }> | null;
+  statusProcs?: { type: DamageType; stacks: number; seedFraction?: number; seed?: number }[] | null;
   /** Alternative modes (Thermal Sunder tap/hold), keyed by the mode name. */
   modes?: Record<string, AbilityModeData> | null;
   /** A status that ramps over the cast (Spores' Corrosive), with expected procs per second. */
@@ -459,7 +519,7 @@ export interface IncarnonOption {
   /** The perk's icon file on the wiki, served through /card/. */
   image?: string;
   /** Effects the parser could map; perks that are mechanics keep their text only. */
-  effects: Array<{
+  effects: {
     target: string;
     element?: DamageType;
     faction?: Faction;
@@ -471,7 +531,7 @@ export interface IncarnonOption {
     base?: boolean;
     form?: 'incarnon' | 'normal';
     critChanceBelow?: number;
-  }>;
+  }[];
   /** Perk text as the wiki writes it, for display. */
   text: string[];
 }
@@ -541,5 +601,5 @@ export interface SniperData {
   /** Hits needed for the first combo step; the multiplier grows every 3x more hits. */
   minimumCombo: number;
   /** Zoom levels in the game's order, each with its scoped buff. */
-  zooms: Array<{ zoom: number; text: string; effects: Effect[] }>;
+  zooms: { zoom: number; text: string; effects: Effect[] }[];
 }

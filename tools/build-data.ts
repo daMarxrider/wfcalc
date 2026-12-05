@@ -34,6 +34,7 @@ import {
   type WeaponMode,
   type WeaponStats,
 } from '../src/types.ts';
+import { lookup } from '../src/lookup.ts';
 
 const ROOT = new URL('..', import.meta.url).pathname;
 const RAW = join(ROOT, 'data/raw');
@@ -152,7 +153,7 @@ function addWfcdOnlyMods(mods: Record<string, Loose>, wfcd: Map<string, Loose>):
       for (const other of luaArray(entry.Incompatible)) if (typeof other === 'string') incompatible.add(other);
     }
     for (const name of incompatible) {
-      if (mods[name]) mods[name].Incompatible = [...luaArray(mods[name].Incompatible), source.name];
+      if (lookup(mods, name)) mods[name].Incompatible = [...luaArray(mods[name].Incompatible), source.name];
     }
     const last = source.levelStats?.at(-1)?.stats ?? [];
     mods[source.name] = {
@@ -166,7 +167,7 @@ function addWfcdOnlyMods(mods: Record<string, Loose>, wfcd: Map<string, Loose>):
       Description: last.join('\r\n'),
       Incompatible: [...incompatible],
     };
-    console.log(`mods: ${source.name} taken from WFCD (not in the wiki module)`);
+    console.log(`mods: ${String(source.name)} taken from WFCD (not in the wiki module)`);
   }
 }
 
@@ -189,12 +190,12 @@ function buildMods(unmatchedReport: string[]): Record<string, ModData> {
     const source = internal ? wfcd.get(internal) : undefined;
 
     // Per-rank stat strings: WFCD if we have them, else the wiki's max-rank description.
-    const wfcdRanks = Array.isArray(source?.levelStats) && source!.levelStats.length > 0;
+    const wfcdRanks = Array.isArray(source?.levelStats) && source.levelStats.length > 0;
     const description = String(entry.Description ?? '');
     // WFCD drops a card's leading condition header (Measured Burst: "When Aiming:"), which made the effects unconditional.
     const header = /^((?:On|When|While)\b[^:\n]{0,40}:)\n/i.exec(cleanStatText(description))?.[1];
     const ranks: string[][] = wfcdRanks
-      ? source!.levelStats.map((l: Loose) => {
+      ? source.levelStats.map((l: Loose) => {
         const stats: string[] = Array.isArray(l.stats) ? l.stats : [];
         return header && !stats.some((stat) => cleanStatText(stat).includes(':')) ? [header, ...stats] : stats;
       })
@@ -224,7 +225,7 @@ function buildMods(unmatchedReport: string[]): Record<string, ModData> {
       rarity: typeof entry.Rarity === 'string' ? entry.Rarity : null,
       baseDrain: Number(entry.BaseDrain ?? 0),
       // With WFCD's per-rank table, its fusionLimit: the wiki module says 5 for some rank-3 mods (Charged Chamber, Reach; their pages say 3).
-      maxRank: Number((wfcdRanks ? source!.fusionLimit : undefined) ?? entry.MaxRank ?? 0),
+      maxRank: Number((wfcdRanks ? source.fusionLimit : undefined) ?? entry.MaxRank ?? 0),
       description: String(entry.Description ?? '').replace(/\r\n?/g, '\n').trim(),
       levels: ranks.map((rank) => cleanRankLines(rank.length ? rank : [String(entry.Description ?? '')])),
       effects: parsed.effects,
@@ -244,13 +245,13 @@ function buildMods(unmatchedReport: string[]): Record<string, ModData> {
     out[name] = mod;
   }
 
-  console.log(`mods: ${Object.keys(out).length} (${partialCount} partial, ${((100 * partialCount) / Object.keys(out).length).toFixed(0)}%)`);
+  console.log(`mods: ${String(Object.keys(out).length)} (${String(partialCount)} partial, ${((100 * partialCount) / Object.keys(out).length).toFixed(0)}%)`);
   return out;
 }
 
 // ------------------------------------------------------------------ weapons
 
-const CATEGORY_FILES: Array<[file: string, category: string]> = [
+const CATEGORY_FILES: [file: string, category: string][] = [
   ['wfcd-Primary.json', 'primary'],
   ['wfcd-Secondary.json', 'secondary'],
   ['wfcd-Melee.json', 'melee'],
@@ -321,7 +322,7 @@ function statsFromDamage(damage: Loose | undefined, base: WeaponStats, damagePer
   // `damagePerShot` is the same data as a fixed-order array; use it only as a fallback.
   if (!damage && Array.isArray(damagePerShot)) {
     damagePerShot.slice(0, 12).forEach((value, i) => {
-      const key = DAMAGE_TYPES[i];
+      const key = lookup(DAMAGE_TYPES, i);
       if (key && typeof value === 'number') stats[key] = value;
     });
   }
@@ -402,7 +403,7 @@ interface RawIncarnonForm {
   fireRate: number;
   multishot: number;
   magazineSize: number;
-  extra: Array<{ name: string; damage: Partial<Record<DamageType, number>>; falloff?: { start: number; end: number; reduction: number } }>;
+  extra: { name: string; damage: Partial<Record<DamageType, number>>; falloff?: { start: number; end: number; reduction: number } }[];
   directShare: number;
   /** True when the attack is one of the melee "Spectral" projectiles, not a gun form. */
   spectral: boolean;
@@ -451,7 +452,7 @@ function readIncarnonForms(): Record<string, RawIncarnonForm> {
           name: nameOf(attack),
           damage: Object.fromEntries(
             Object.entries<number>(attack.Damage ?? {}).filter(([, value]) => typeof value === 'number' && value > 0),
-          ) as Partial<Record<DamageType, number>>,
+          ),
           ...(attack.Falloff && typeof attack.Falloff === 'object'
             ? {
                 falloff: {
@@ -480,7 +481,7 @@ function readIncarnonForms(): Record<string, RawIncarnonForm> {
       };
     }
   }
-  console.log(`incarnon forms: ${Object.keys(out).length} weapon(s) with a transformed profile`);
+  console.log(`incarnon forms: ${String(Object.keys(out).length)} weapon(s) with a transformed profile`);
   return out;
 }
 
@@ -519,13 +520,13 @@ function buildWeapons(): Record<string, WeaponData> {
       const type = String(weapon.type ?? '');
       if (!name) continue;
       // Zaw/Kitgun components are crafting parts, not weapons.
-      if (/Component$/.test(type) || /Component$/.test(name) || /Blueprint$/.test(name)) continue;
+      if (type.endsWith("Component") || name.endsWith("Component") || name.endsWith("Blueprint")) continue;
       // Skip the hidden duplicate rows WFCD emits for amp scaffolds etc.
-      if (out[name]) continue;
+      if (lookup(out, name)) continue;
 
       const stats = baseStats(weapon);
       // Apply curated corrections (documented in data/weapon-overrides.json).
-      const override = overrides[name];
+      const override = lookup(overrides, name);
       if (override) {
         for (const [field, value] of Object.entries(override)) {
           if (field === 'note' || field === 'modes') continue;
@@ -537,7 +538,7 @@ function buildWeapons(): Record<string, WeaponData> {
       // model (the Phantasma's beam has multishot 6 while its alt-fire fires 1 projectile).
       const modeOverrides = (override?.modes ?? {}) as Record<string, Record<string, number>>;
       for (const mode of modes) {
-        const patch = modeOverrides[mode.name];
+        const patch = lookup(modeOverrides, mode.name);
         if (!patch) continue;
         for (const [field, value] of Object.entries(patch)) {
           if (field in mode.stats) (mode.stats as any)[field] = value;
@@ -563,7 +564,7 @@ function buildWeapons(): Record<string, WeaponData> {
         modes,
         hasRivenSlot: category !== 'sentinel',
         ...(shotgunSidearms.has(name) ? { shotgunSidearm: true } : {}),
-        ...(incarnonForms[name]
+        ...(lookup(incarnonForms, name)
           ? {
               // Curated form corrections (the Ceramic Dagger fires two spectral daggers, and the
               // melee attack table has no multishot to say so). See data/weapon-overrides.json.
@@ -574,13 +575,13 @@ function buildWeapons(): Record<string, WeaponData> {
               ...(incarnonForms[name].extra.length ? { incarnonFormExtra: incarnonForms[name].extra } : {}),
               ...(incarnonForms[name].extra.length ? { incarnonFormDirectShare: incarnonForms[name].directShare } : {}),
               ...(incarnonForms[name].spectral ? { incarnonFormSpectral: true } : {}),
-              ...(INCARNON_CHAIN[name] ? { incarnonFormChain: INCARNON_CHAIN[name] } : {}),
+              ...(lookup(INCARNON_CHAIN, name) ? { incarnonFormChain: INCARNON_CHAIN[name] } : {}),
             }
           : {}),
       };
     }
   }
-  console.log(`weapons: ${Object.keys(out).length}`);
+  console.log(`weapons: ${String(Object.keys(out).length)}`);
   return out;
 }
 
@@ -648,19 +649,19 @@ const HEALTH_CLASS: Record<string, string> = {
  */
 function factionFromPath(uniqueName: string): string | null {
   const segment = /\/Enemies\/([^/]+)\//.exec(uniqueName)?.[1] ?? '';
-  if (/^Grineer/.test(segment)) return 'grineer';
-  if (/^Corpus/.test(segment)) return 'corpus';
-  if (/^Orokin/.test(segment)) return 'orokin';
-  if (/^Infested/.test(segment)) return 'infested';
-  if (/^Sentients/.test(segment)) return 'sentient';
+  if (segment.startsWith("Grineer")) return 'grineer';
+  if (segment.startsWith("Corpus")) return 'corpus';
+  if (segment.startsWith("Orokin")) return 'orokin';
+  if (segment.startsWith("Infested")) return 'infested';
+  if (segment.startsWith("Sentients")) return 'sentient';
   if (/^(Acolytes|Stalker)$/.test(segment)) return 'stalker';
   return null;
 }
 
 /** The Damage 3.0 class, including the sub-factions the wiki splits off by name. */
 function healthClassFor(name: string, faction: string | null): string {
-  if (faction === 'grineer' && /^Kuva /.test(name)) return 'Kuva Grineer';
-  if (faction === 'corpus' && /^Amalgam /.test(name)) return 'Corpus Amalgam';
+  if (faction === 'grineer' && name.startsWith("Kuva ")) return 'Kuva Grineer';
+  if (faction === 'corpus' && name.startsWith("Amalgam ")) return 'Corpus Amalgam';
   return HEALTH_CLASS[faction ?? ''] ?? 'Object';
 }
 
@@ -683,7 +684,7 @@ function bossNames(): Set<string> {
 }
 
 /** Wiki enemy modules (Module:Enemies/data/<faction>) and the faction key and health class their enemies get. */
-const WIKI_ENEMY_MODULES: Array<[file: string, faction: string, healthClass: string]> = [
+const WIKI_ENEMY_MODULES: [file: string, faction: string, healthClass: string][] = [
   ['module-enemies-scaldra.lua', 'scaldra', 'Scaldra'],
   ['module-enemies-techrot.lua', 'techrot', 'Techrot'],
   ['module-enemies-themurmur.lua', 'murmur', 'The Murmur'],
@@ -731,7 +732,7 @@ function buildEnemies(healthTypes: Record<string, HealthPool['category']>): Reco
   const bosses = bossNames();
   for (const enemy of readJson('wfcd-Enemy.json')) {
     const name = String(enemy.name ?? '').trim();
-    if (!name || out[name]) continue;
+    if (!name || lookup(out, name)) continue;
 
     const pools: HealthPool[] = [];
     for (const entry of enemy.resistances ?? []) {
@@ -768,8 +769,8 @@ function buildEnemies(healthTypes: Record<string, HealthPool['category']>): Reco
     out[enemy.name] = { ...enemy, ...(boss ? { boss: true } : {}) };
   }
   if (out.Treasurer) Object.assign(out.Treasurer, { shieldDamageReduction: 0.99, shieldIgnores: ['toxin', 'true'] });
-  console.log(`enemies from the wiki modules: ${fromWiki.length}`);
-  console.log(`enemies: ${Object.keys(out).length} (${Object.values(out).filter((enemy) => enemy.boss).length} bosses)`);
+  console.log(`enemies from the wiki modules: ${String(fromWiki.length)}`);
+  console.log(`enemies: ${String(Object.keys(out).length)} (${String(Object.values(out).filter((enemy) => enemy.boss).length)} bosses)`);
   return out;
 }
 
@@ -799,7 +800,7 @@ function buildArcanes(): Record<string, ArcaneData> {
   const out: Record<string, ArcaneData> = {};
   for (const arcane of readJson('wfcd-Arcanes.json')) {
     const name = String(arcane.name ?? '').trim();
-    if (!name || out[name]) continue;
+    if (!name || lookup(out, name)) continue;
     const ranks: string[][] = Array.isArray(arcane.levelStats)
       ? arcane.levelStats.map((l: Loose) => (Array.isArray(l.stats) ? l.stats : []))
       : [];
@@ -819,7 +820,7 @@ function buildArcanes(): Record<string, ArcaneData> {
       slot: arcaneSlot(String(arcane.type ?? '')),
     };
   }
-  console.log(`arcanes: ${Object.keys(out).length}`);
+  console.log(`arcanes: ${String(Object.keys(out).length)}`);
   return out;
 }
 
@@ -827,7 +828,7 @@ function buildWarframes(): Record<string, WarframeData> {
   const out: Record<string, WarframeData> = {};
   for (const frame of readJson('wfcd-Warframes.json')) {
     const name = String(frame.name ?? '').trim();
-    if (!name || out[name]) continue;
+    if (!name || lookup(out, name)) continue;
     out[name] = {
       id: name,
       name,
@@ -839,7 +840,7 @@ function buildWarframes(): Record<string, WarframeData> {
       abilities: Array.isArray(frame.abilities) ? frame.abilities.map((a: Loose) => String(a.name ?? '')) : [],
     };
   }
-  console.log(`warframes: ${Object.keys(out).length}`);
+  console.log(`warframes: ${String(Object.keys(out).length)}`);
   return out;
 }
 
@@ -851,7 +852,7 @@ function buildRivenStats(): Record<string, Record<string, number>> {
   // tools/fetch-riven-stats.ts, so a rebuild keeps the disposition-1.2 tables.
   const table = parseRivenStats(readFileSync(join(RAW, 'wiki-riven-mods.wiki'), 'utf8'));
   if (!Object.keys(table.rifle ?? {}).length) throw new Error('riven stats: no attribute table parsed from wiki-riven-mods.wiki');
-  console.log(`riven stats: ${Object.keys(table.rifle).length} attributes x ${Object.keys(table).length} classes`);
+  console.log(`riven stats: ${String(Object.keys(table.rifle).length)} attributes x ${String(Object.keys(table).length)} classes`);
   return table;
 }
 
@@ -885,17 +886,17 @@ function baseWeaponName(name: string): string | null {
  */
 function buildDamageAbilities(): Record<string, DamageAbilityData> {
   const out: Record<string, DamageAbilityData> = {};
-  let entries: Array<{
+  let entries: {
     frame: string; ability: string; damageType: string | null; baseDamage: number | null;
     radius: number | null; armorStrip?: { mode: 'percent' | 'flat'; value: number } | null;
     perSecond?: boolean; durationSeconds?: number | null;
     extraDot?: { perSecond: number; damageType: string | null; seconds: number } | null;
-    statusProcs?: Array<{ type: string; stacks: number; seedFraction?: number; seed?: number }> | null;
-    damageComponents?: Array<{ type: string; amount: number }> | null;
+    statusProcs?: { type: string; stacks: number; seedFraction?: number; seed?: number }[] | null;
+    damageComponents?: { type: string; amount: number }[] | null;
     modes?: Record<string, any> | null;
     statusRamp?: { type: string; procsPerSecond: number; maxStacks: number } | null;
     distanceFalloff?: { start: number; end: number; reduction: number } | null;
-  }>;
+  }[];
   try {
     entries = readJson('damage-abilities.json');
   } catch {
@@ -922,7 +923,7 @@ function buildDamageAbilities(): Record<string, DamageAbilityData> {
       ...(entry.distanceFalloff ? { distanceFalloff: entry.distanceFalloff } : {}),
     };
   }
-  console.log(`damage abilities: ${Object.keys(out).length}`);
+  console.log(`damage abilities: ${String(Object.keys(out).length)}`);
   return out;
 }
 
@@ -930,12 +931,12 @@ function buildIncarnons(weapons: Record<string, WeaponData>): Record<string, any
   const raw: Record<string, any[]> = { ...readJsonFile('incarnon-stats.json') };
   let inherited = 0;
   for (const weapon of Object.values(weapons)) {
-    if (raw[weapon.name]) continue;
+    if (lookup(raw, weapon.name)) continue;
     // Melee forms have no "Incarnon Form" mode, so the profile is the signal that a tree exists.
     if (!weapon.incarnonForm && !weapon.modes.some((mode) => /incarnon/i.test(mode.name))) continue;
     let candidate = baseWeaponName(weapon.name);
     while (candidate) {
-      if (raw[candidate]) {
+      if (lookup(raw, candidate)) {
         raw[weapon.name] = raw[candidate].map((option: Loose) => ({ ...option, inheritedFrom: candidate }));
         inherited++;
         break;
@@ -945,7 +946,7 @@ function buildIncarnons(weapons: Record<string, WeaponData>): Record<string, any
       candidate = next;
     }
   }
-  console.log(`incarnons: ${Object.keys(raw).length} weapon(s) (${inherited} inherited from a base variant)`);
+  console.log(`incarnons: ${String(Object.keys(raw).length)} weapon(s) (${String(inherited)} inherited from a base variant)`);
   return raw;
 }
 
@@ -959,7 +960,7 @@ function buildSetBonuses(): Record<string, any> {
     return {};
   }
   const amplify = Object.values(raw).filter((entry) => entry.kind === 'amplify').length;
-  console.log(`set bonuses: ${Object.keys(raw).length} (${amplify} amplify mod stats)`);
+  console.log(`set bonuses: ${String(Object.keys(raw).length)} (${String(amplify)} amplify mod stats)`);
   return raw;
 }
 
@@ -996,7 +997,7 @@ function buildAbilities(): Record<string, AbilityData> {
       subsumable: subsumable.has(entry.ability),
     };
   }
-  console.log(`abilities: ${Object.keys(out).length}`);
+  console.log(`abilities: ${String(Object.keys(out).length)}`);
   return out;
 }
 
@@ -1034,7 +1035,7 @@ function main(): void {
 
   const bytes = readFileSync(OUT).length;
   console.log(`\nsnapshot: ${(bytes / 1024 / 1024).toFixed(1)}MB -> data/snapshot.json`);
-  console.log(`partial mods listed in docs/unmatched-mods.txt (${unmatched.length} lines)`);
+  console.log(`partial mods listed in docs/unmatched-mods.txt (${String(unmatched.length)} lines)`);
 }
 
 main();

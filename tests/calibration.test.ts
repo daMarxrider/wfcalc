@@ -16,11 +16,13 @@ import {
   nonApplicableFields,
   type Oracle,
 } from '../tools/lib/oracle.ts';
+import { lookup } from '../src/lookup.ts';
+import { defined } from './builders.ts';
 
-type PinnedBuild = {
-  id: number; weapon: string; mods: Array<{ name: string; rank: number }>;
-  arcanes: Array<{ name: string; rank: number }>; oracle: Oracle;
-};
+interface PinnedBuild {
+  id: number; weapon: string; mods: { name: string; rank: number }[];
+  arcanes: { name: string; rank: number }[]; oracle: Oracle;
+}
 
 const FIXTURE = new URL('../data/calibration-builds.json', import.meta.url);
 const fixture: { builds: PinnedBuild[] } | null = existsSync(FIXTURE)
@@ -31,20 +33,20 @@ const exceptions = loadOracleExceptions();
 
 /** Same choice the calibration tool makes: the fire mode with the fewest diffs. */
 function matches(entry: PinnedBuild): string[] {
-  const weapon = snapshot.weapons[entry.weapon];
-  const variants: Array<string | undefined> = [undefined, ...(weapon?.modes ?? []).map((mode) => mode.name)];
+  const weapon = lookup(snapshot.weapons, entry.weapon);
+  const variants: (string | undefined)[] = [undefined, ...(weapon?.modes ?? []).map((mode) => mode.name)];
   let best: string[] | null = null;
   for (const mode of variants) {
     let resolved;
     try {
       resolved = resolveBuild(snapshot, { weapon: entry.weapon, mods: entry.mods, arcanes: entry.arcanes, mode });
     } catch (error) {
-      best ??= [String((error as Error).message)];
+      best ??= [(error as Error).message];
       continue;
     }
     const diffs = diffOracle(entry.oracle, resolved)
       .filter((diff) => !nonApplicableFields(resolved).has(diff.field))
-      .filter((diff) => !exceptions[entry.weapon]?.[diff.field])
+      .filter((diff) => !lookup(exceptions, entry.weapon)?.[diff.field])
       .map((diff) => `${diff.field} ${diff.actual.toFixed(3)} vs ${diff.expected.toFixed(3)}`);
     if (!diffs.length) return [];
     if (!best || diffs.length < best.length) best = diffs;
@@ -54,21 +56,21 @@ function matches(entry: PinnedBuild): string[] {
 
 const skip = fixture ? false : 'local calibration battery not present; run npm run calibrate:refresh';
 
-test('the pinned battery covers melee and secondary weapons', { skip }, () => {
-  const data = fixture!;
-  const category = (weapon: string) => snapshot.weapons[weapon]?.category;
+void test('the pinned battery covers melee and secondary weapons', { skip }, () => {
+  const data = defined(fixture);
+  const category = (weapon: string) => lookup(snapshot.weapons, weapon)?.category;
   const melee = data.builds.filter((entry) => category(entry.weapon) === 'melee');
   const secondary = data.builds.filter((entry) => category(entry.weapon) === 'secondary');
-  assert.ok(melee.length >= 5, `only ${melee.length} melee builds in the battery`);
-  assert.ok(secondary.length >= 5, `only ${secondary.length} secondary builds in the battery`);
+  assert.ok(melee.length >= 5, `only ${String(melee.length)} melee builds in the battery`);
+  assert.ok(secondary.length >= 5, `only ${String(secondary.length)} secondary builds in the battery`);
 });
 
-test('every pinned melee and secondary build matches the external oracle', { skip }, () => {
-  const data = fixture!;
-  const category = (weapon: string) => snapshot.weapons[weapon]?.category;
+void test('every pinned melee and secondary build matches the external oracle', { skip }, () => {
+  const data = defined(fixture);
+  const category = (weapon: string) => lookup(snapshot.weapons, weapon)?.category;
   const relevant = data.builds.filter((entry) => ['melee', 'secondary'].includes(category(entry.weapon) ?? ''));
   for (const entry of relevant) {
     const diffs = matches(entry);
-    assert.deepEqual(diffs, [], `${entry.id} ${entry.weapon}: ${diffs.join('; ')}`);
+    assert.deepEqual(diffs, [], `${String(entry.id)} ${entry.weapon}: ${diffs.join('; ')}`);
   }
 });

@@ -28,6 +28,8 @@ import { type DamageType, type EnemyData, type Snapshot } from '../types.ts';
 import type { ResolvedBuild } from './build.ts';
 import { armorDamageReduction, type ScaledEnemy } from './enemy.ts';
 import { hitProfile } from './hit.ts';
+import { lookup } from '../lookup.ts';
+import { exceeds, isPositive } from '../numbers.ts';
 
 /** Damage types that produce a damage-over-time effect from weapon hits. */
 export const DOT_TYPES = ['slash', 'heat', 'toxin', 'electricity', 'gas', 'blast'] as const;
@@ -94,7 +96,7 @@ export interface DotEntry {
 }
 
 export const healthModifier = (snapshot: Snapshot, type: DamageType, healthType: string): number =>
-  (snapshot.modifiers[type]?.[healthType] ?? 0) / 100;
+  (lookup(snapshot.modifiers, type)?.[healthType] ?? 0) / 100;
 
 export interface DotContext {
   /** Viral stacks on the target: +100% damage to health at 1 stack, +25% each more. */
@@ -185,7 +187,7 @@ export function atLeastTen(mean: number): number {
 export function debilitateRates(chance: number, durationScale: number, rateOf: (type: DamageType) => number): Partial<Record<DamageType, number>> {
   const extra: Partial<Record<DamageType, number>> = {};
   if (chance <= 0) return extra;
-  for (const [combined, parts] of Object.entries(COMBINED_PARTS) as Array<[DamageType, [DamageType, DamageType]]>) {
+  for (const [combined, parts] of Object.entries(COMBINED_PARTS) as [DamageType, [DamageType, DamageType]][]) {
     const rate = rateOf(combined);
     if (rate <= 0) continue;
     const added = (rate * Math.min(1, chance) * atLeastTen(rate * (COMBINED_DURATION[combined] ?? 6) * durationScale)) / 2;
@@ -202,8 +204,8 @@ export function debilitateRates(chance: number, durationScale: number, rateOf: (
  */
 export function sustainedPulls(build: Pick<ResolvedBuild, 'magazineSize' | 'fireRate' | 'reloadTime' | 'ammo'> & { spoolSeconds?: number }): number {
   const fireRate = Math.max(0.01, build.fireRate);
-  const cost = build.ammo?.cost ?? 1;
-  if (!(cost > 1e-9)) return fireRate;
+  const cost = build.ammo.cost;
+  if (!exceeds(cost, 1e-9)) return fireRate;
   const shots = Math.max(1, build.magazineSize) / cost;
   // Spool-up (traits.ts) restarts with every magazine.
   return shots / (shots / fireRate + Math.max(0, build.reloadTime) + Math.max(0, build.spoolSeconds ?? 0));
@@ -214,9 +216,9 @@ export function sustainedPulls(build: Pick<ResolvedBuild, 'magazineSize' | 'fire
  * magazine at the fire rate, then the spool-up and the reload (simulate.ts).
  */
 export function pullsBy(build: Pick<ResolvedBuild, 'magazineSize' | 'fireRate' | 'reloadTime' | 'ammo'> & { spoolSeconds?: number; startPhase?: number }, seconds: number): number {
-  if (!(seconds > 0)) return 0;
-  const cost = build.ammo?.cost ?? 1;
-  if (!(cost > 1e-9) || seconds === Infinity) return seconds * build.fireRate;
+  if (!isPositive(seconds)) return 0;
+  const cost = build.ammo.cost;
+  if (!exceeds(cost, 1e-9) || seconds === Infinity) return seconds * build.fireRate;
   const fireTime = Math.max(1, build.magazineSize) / cost / Math.max(0.01, build.fireRate);
   const cycle = fireTime + Math.max(0, build.spoolSeconds ?? 0) + Math.max(0, build.reloadTime);
   const since = (t: number): number => {
@@ -232,6 +234,9 @@ export function pullsBy(build: Pick<ResolvedBuild, 'magazineSize' | 'fireRate' |
  * (status chance x the type's share of the damage, per pellet) and forced ones (Hunter
  * Munitions), whose crit-only kind lands at `critChance`.
  */
+/** The chance a forced proc lands: always, or only on a crit. */
+const forcedOdds = (proc: { requiresCrit: boolean }, critChance: number): number => (proc.requiresCrit ? critChance : 1);
+
 export function procRates(
   build: Pick<ResolvedBuild, 'damage' | 'statusChance' | 'multishot' | 'forcedProcs'>,
   pullsPerSecond: number,
@@ -242,7 +247,7 @@ export function procRates(
   const crit = Math.min(1, Math.max(0, critChance));
   return (type) => ({
     natural: pellets * build.statusChance * ((build.damage.perProjectile[type] ?? 0) / total),
-    forced: (build.forcedProcs ?? []).reduce((sum, proc) => sum + (proc.type === type ? pellets * proc.chance * (proc.requiresCrit ? crit : 1) : 0), 0),
+    forced: build.forcedProcs.reduce((sum, proc) => sum + (proc.type === type ? pellets * proc.chance * forcedOdds(proc, crit) : 0), 0),
   });
 }
 
@@ -280,132 +285,178 @@ export const ENCUMBER_TYPES: DamageType[] = ['impact', 'puncture', 'slash', 'hea
  *   - Internal Bleeding / Hemorrhage / Magnetic Welt: a Slash (Magnetic) proc at `impactProcs` per hit
  *     that landed an Impact proc, one roll however many Impact procs the hit landed (`impactHitRatio`).
  */
-export function arcaneProcRates(
-  build: Pick<ResolvedBuild, 'statusChance' | 'multishot' | 'statusDurationBonus' | 'debilitateChance' | 'encumberChance' | 'cryogenicStacks' | 'archonContinuity' | 'archonVitality'> & Partial<Pick<ResolvedBuild, 'impactProcs' | 'damage' | 'forcedProcs' | 'critChance'>>,
-  pullsPerSecond: number,
-  rateOf: (type: DamageType) => number,
-): Partial<Record<DamageType, number>> {
-  const extra: Partial<Record<DamageType, number>> = {};
-  const encumber = build.encumberChance ?? 0;
-  if (encumber > 0 && build.statusChance > 0) {
-    const perPull = 1 - Math.pow(1 - Math.min(1, encumber) * Math.min(1, build.statusChance), Math.max(1, build.multishot));
-    for (const type of ENCUMBER_TYPES) extra[type] = (pullsPerSecond * perPull) / ENCUMBER_TYPES.length;
-  }
-  const withEncumber = (type: DamageType): number => rateOf(type) + (extra[type] ?? 0);
-  const debilitated = debilitateRates(build.debilitateChance ?? 0, 1 + Math.max(-0.9, build.statusDurationBonus ?? 0), withEncumber);
-  for (const [type, rate] of Object.entries(debilitated) as Array<[DamageType, number]>) extra[type] = (extra[type] ?? 0) + rate;
-  if ((build.cryogenicStacks ?? 0) > 0) extra.cold = (extra.cold ?? 0) + build.cryogenicStacks * (rateOf('puncture') + (extra.puncture ?? 0));
+type ArcaneProcBuild = Pick<ResolvedBuild, 'statusChance' | 'multishot' | 'statusDurationBonus' | 'debilitateChance' | 'encumberChance' | 'cryogenicStacks' | 'archonContinuity' | 'archonVitality'> & Partial<Pick<ResolvedBuild, 'impactProcs' | 'damage' | 'forcedProcs' | 'critChance'>>;
+type Rates = Partial<Record<DamageType, number>>;
+
+/** Secondary Encumber: at most one extra random status per trigger pull. */
+function addEncumber(extra: Rates, build: ArcaneProcBuild, pullsPerSecond: number): void {
+  const encumber = build.encumberChance;
+  if (encumber <= 0 || build.statusChance <= 0) return;
+  const perPull = 1 - Math.pow(1 - Math.min(1, encumber) * Math.min(1, build.statusChance), Math.max(1, build.multishot));
+  for (const type of ENCUMBER_TYPES) extra[type] = (pullsPerSecond * perPull) / ENCUMBER_TYPES.length;
+}
+
+/** Cryogenic's Cold per Puncture proc, and Archon Continuity's Corrosive and Vitality's second Heat. */
+function addFollowUps(extra: Rates, build: ArcaneProcBuild, rateOf: (type: DamageType) => number): void {
+  if (build.cryogenicStacks > 0) extra.cold = (extra.cold ?? 0) + build.cryogenicStacks * (rateOf('puncture') + (extra.puncture ?? 0));
   // shortcut: Continuity's Corrosive does not feed Debilitate back; second-order, add it if asked.
   if (build.archonContinuity) extra.corrosive = (extra.corrosive ?? 0) + rateOf('toxin') + (extra.toxin ?? 0);
   if (build.archonVitality) extra.heat = (extra.heat ?? 0) + rateOf('heat') + (extra.heat ?? 0);
-  // Internal Bleeding / Hemorrhage / Magnetic Welt: one roll per hit with an Impact proc, at its chance.
-  // build.ts already leaves out the hits where Hunter Munitions-style forced procs land the same type.
-  // shortcut: Encumber's and Debilitate's Impact procs each count as a hit of their own; a crit-only
-  // forced Impact proc lands at the body-shot crit chance.
+}
+
+/**
+ * Internal Bleeding / Hemorrhage / Magnetic Welt: one roll per hit with an Impact proc, at its chance.
+ * build.ts already leaves out the hits where Hunter Munitions-style forced procs land the same type.
+ * shortcut: Encumber's and Debilitate's Impact procs each count as a hit of their own; a crit-only
+ * forced Impact proc lands at the body-shot crit chance.
+ */
+function addImpactProcs(extra: Rates, build: ArcaneProcBuild, rateOf: (type: DamageType) => number): void {
   const bodyCrit = Math.min(1, Math.max(0, build.critChance ?? 0));
   const impactShare = build.damage ? (build.damage.perProjectile.impact ?? 0) / (build.damage.projectileTotal || 1) : 0;
-  const forcedImpact = (build.forcedProcs ?? []).filter((proc) => proc.type === 'impact').map((proc) => proc.chance * (proc.requiresCrit ? bodyCrit : 1));
+  const forcedImpact = (build.forcedProcs ?? []).filter((proc) => proc.type === 'impact').map((proc) => proc.chance * forcedOdds(proc, bodyCrit));
   const impact = rateOf('impact') * impactHitRatio(build.statusChance, impactShare, forcedImpact) + (extra.impact ?? 0);
-  for (const [type, chance] of Object.entries(build.impactProcs ?? {}) as Array<[DamageType, number]>) extra[type] = (extra[type] ?? 0) + chance * impact;
+  for (const [type, chance] of Object.entries(build.impactProcs ?? {}) as [DamageType, number][]) extra[type] = (extra[type] ?? 0) + chance * impact;
+}
+
+export function arcaneProcRates(build: ArcaneProcBuild, pullsPerSecond: number, rateOf: (type: DamageType) => number): Rates {
+  const extra: Rates = {};
+  addEncumber(extra, build, pullsPerSecond);
+  const withEncumber = (type: DamageType): number => rateOf(type) + (extra[type] ?? 0);
+  const debilitated = debilitateRates(build.debilitateChance, 1 + Math.max(-0.9, build.statusDurationBonus), withEncumber);
+  for (const [type, rate] of Object.entries(debilitated) as [DamageType, number][]) extra[type] = (extra[type] ?? 0) + rate;
+  addFollowUps(extra, build, rateOf);
+  addImpactProcs(extra, build, rateOf);
   return extra;
+}
+
+/** What every damage type's DoT entry shares: the target, the build's rates and its crit numbers. */
+interface DotShared {
+  snapshot: Snapshot;
+  build: ResolvedBuild;
+  scaled: ScaledEnemy;
+  factionMultiplier: number;
+  armor: number;
+  viral: number;
+  perProjectileTotal: number;
+  statusDamageBonus: number;
+  durationScale: number;
+  hit: ReturnType<typeof hitProfile>;
+  rates: ReturnType<typeof procRates>;
+  critOnly: ReturnType<typeof procRates>;
+  debilitated: Partial<Record<DamageType, number>>;
+}
+
+/** Health type and armour against one tick type: [to shields, to health]. */
+function tickTaken(shared: DotShared, dotType: DamageType): [number, number] {
+  const dr = dotType === 'true' ? 0 : armorDamageReduction(shared.armor);
+  const healthMod = dotType === 'true' ? 0 : healthModifier(shared.snapshot, dotType, shared.scaled.enemy.healthClass);
+  const toShield = shared.hit.location * (1 + healthMod);
+  return [toShield, toShield * (1 - dr) * shared.viral];
+}
+
+/**
+ * Every type is seeded by the hit's modded base damage, all types summed, before physical and
+ * elemental mods (wiki: Damage/Calculation); that type's elemental mods multiply after:
+ * (seed + 1) × C × (1 + element bonus) × … Combined types (Gas, Blast) are explicitly NOT buffed
+ * by their component mods, so their bonus stays 0. Faction damage is applied once more on top.
+ */
+function tickScale(shared: DotShared, type: DamageType): number {
+  const { build } = shared;
+  const elementalBonus = (type === 'gas' || type === 'blast')
+    ? 0
+    : (build.elementBonuses as Record<string, number | undefined>)[type] ?? 0;
+  const typeBonus = type === 'toxin' ? 1 + build.toxinStatusDamageBonus : 1;
+  return TICK_COEFFICIENT[type] * (1 + elementalBonus) * shared.statusDamageBonus * typeBonus * shared.factionMultiplier;
+}
+
+/** A type's procs per second, and the same weighted by the crit multiplier each carries; null when it never procs. */
+function procsOf(shared: DotShared, type: DamageType): { procsPerSecond: number; critWeighted: number } | null {
+  // Proc share: the status roll is weighted by each type's damage share.
+  const share = (shared.build.damage.perProjectile[type] ?? 0) / shared.perProjectileTotal;
+  // A purely forced, Encumber or Debilitate proc (no damage of that type on the weapon) still deals its DoT.
+  const extra = shared.debilitated[type] ?? 0;
+  const { natural, forced } = shared.rates(type);
+  if (share <= 0 && forced <= 0 && extra <= 0) return null;
+  const onCrit = shared.critOnly(type).forced;
+  return {
+    procsPerSecond: natural + forced + extra,
+    critWeighted: (natural + extra + forced - onCrit) * shared.hit.averageCrit + onCrit * shared.hit.critOnCrit,
+  };
+}
+
+/** One damage type's DoT, or null when the build never procs it. */
+function dotEntry(shared: DotShared, type: DamageType): DotEntry | null {
+  const { build, factionMultiplier } = shared;
+  const ticks = type === 'blast' ? TICK_COUNT.blast : dotTicks(shared.durationScale);
+
+  const procs = procsOf(shared, type);
+  if (!procs) return null;
+  const { procsPerSecond, critWeighted } = procs;
+
+  const seed = build.dotSeed;
+  // Faction damage scales the seed itself and is then applied again, exactly as the wiki's
+  // worked examples do it: ((seed x faction) + 1) x C x (1 + element bonus) x status x faction.
+  const scale = tickScale(shared, type);
+  const merged = MERGED_TICKS.has(type);
+  // Blast is one hit, not a DoT: no +1 (wiki: Blast).
+  const rawTick = ((seed * factionMultiplier) + (merged || type === 'blast' ? 0 : 1)) * scale;
+  const [toShield, toHealth] = tickTaken(shared, TICK_DAMAGE_TYPE[type]);
+  // One stack ticking alone, +1 included (the wiki's examples).
+  const tickDamage = ((seed * factionMultiplier) + 1) * scale * toHealth;
+
+  // Stacks on the target at once: procs per second x seconds each lasts.
+  const active = procsPerSecond * 6 * shared.durationScale;
+  const kept = type === 'gas' && active > GAS_CAP ? GAS_CAP / active : 1;
+  // Merged stacks add one +1 per tick (no crit) while any stack is up: P(at least one) on random procs.
+  const plusOne = merged ? (1 - Math.exp(-active)) * scale : 0;
+  const attacker = critWeighted * rawTick * ticks * kept + plusOne;
+  const dps = attacker * toHealth;
+  return {
+    type,
+    procsPerSecond,
+    tickDamage,
+    ticks,
+    // Average over this type's procs, crits included.
+    damagePerProc: procsPerSecond > 0 ? dps / procsPerSecond : tickDamage * ticks,
+    dps,
+    shieldDps: attacker * toShield,
+  };
 }
 
 /**
  * Computes the sustained damage per second from status procs alone.
- * `flatFactionMultiplier` is the faction bonus already resolved by the caller.
+ * `factionMultiplier` is the faction bonus already resolved by the caller.
  */
 export function computeDot(
   snapshot: Snapshot,
   build: ResolvedBuild,
-  scaled: ScaledEnemy,
-  context: DotContext,
-  factionMultiplier: number,
+  target: { scaled: ScaledEnemy; context: DotContext; factionMultiplier: number },
 ): DotEntry[] {
-  const healthClass = scaled.enemy.healthClass;
-  const armor = effectiveArmor(scaled.armor, context);
-  const viral = viralMultiplier(context.viralStacks ?? 0);
-
+  const { scaled, context } = target;
   const pullsPerSecond = sustainedPulls(build);
-  const perProjectileTotal = build.damage.projectileTotal || 1;
-  const statusDamageBonus = 1 + (build.statusDamageBonus ?? 0);
-  const durationScale = 1 + Math.max(-0.9, build.statusDurationBonus ?? 0);
-
-  const entries: DotEntry[] = [];
 
   // A tick inherits the crit multiplier of the hit that applied it. A status roll is independent
   // of the crit roll, so ordinary procs carry the average multiplier; a proc that only happens on
   // a crit (Hunter Munitions) carries the multiplier of a critical hit, orange/red tiers included.
   // The hit location (body part multiplier) and its crit numbers carry into the tick as well.
   const hit = hitProfile(build, scaled.enemy.faction);
-  const averageCrit = hit.averageCrit;
   const pCrit = Math.min(1, hit.critChance);
-  const critOnCrit = hit.critOnCrit;
 
   // Forced procs (Hunter Munitions): extra proc rate of a type, sometimes gated on crits. A
   // crit-only one carries a critical hit's multiplier, every other proc the average one.
   const rates = procRates(build, pullsPerSecond, pCrit);
-  const critOnly = procRates({ ...build, forcedProcs: (build.forcedProcs ?? []).filter((proc) => proc.requiresCrit) }, pullsPerSecond, pCrit);
-  const debilitated = arcaneProcRates(build, pullsPerSecond, (type) => rates(type).natural + rates(type).forced);
-
-  for (const type of DOT_TYPES) {
-    const coefficient = TICK_COEFFICIENT[type];
-    const ticks = type === 'blast' ? TICK_COUNT.blast : dotTicks(durationScale);
-    const dotType = TICK_DAMAGE_TYPE[type];
-
-    // Proc share: the status roll is weighted by each type's damage share.
-    const share = (build.damage.perProjectile[type] ?? 0) / perProjectileTotal;
-    // A purely forced, Encumber or Debilitate proc (no damage of that type on the weapon) still deals its DoT.
-    const extra = debilitated[type] ?? 0;
-    const { natural, forced } = rates(type);
-    if (share <= 0 && forced <= 0 && extra <= 0) continue;
-
-    const procsPerSecond = natural + forced + extra;
-    // Procs per second weighted by the crit multiplier each one carries.
-    const onCrit = critOnly(type).forced;
-    const critWeighted = (natural + extra + forced - onCrit) * averageCrit + onCrit * critOnCrit;
-
-    // Every type is seeded by the hit's modded base damage, all types summed, before physical
-    // and elemental mods (wiki: Damage/Calculation); that type's elemental mods multiply after:
-    // (seed + 1) × C × (1 + element bonus) × … Combined types (Gas, Blast) are explicitly NOT
-    // buffed by their component mods, so their bonus stays 0.
-    const elementalBonus = (type === 'gas' || type === 'blast')
-      ? 0
-      : (build.elementBonuses as Record<string, number | undefined>)[type] ?? 0;
-    const seed = build.dotSeed ?? perProjectileTotal;
-    // Faction damage scales the seed itself and is then applied again, exactly as the wiki's
-    // worked examples do it: ((seed x faction) + 1) x C x (1 + element bonus) x status x faction.
-    const typeBonus = type === 'toxin' ? 1 + (build.toxinStatusDamageBonus ?? 0) : 1;
-    const scale = coefficient * (1 + elementalBonus) * statusDamageBonus * typeBonus * factionMultiplier;
-    const merged = MERGED_TICKS.has(type);
-    // Blast is one hit, not a DoT: no +1 (wiki: Blast).
-    const rawTick = ((seed * factionMultiplier) + (merged || type === 'blast' ? 0 : 1)) * scale;
-    const dr = dotType === 'true' ? 0 : armorDamageReduction(armor);
-    const healthMod = dotType === 'true' ? 0 : healthModifier(snapshot, dotType, healthClass);
-    const toShield = hit.location * (1 + healthMod);
-    const toHealth = toShield * (1 - dr) * viral;
-    // One stack ticking alone, +1 included (the wiki's examples).
-    const tickDamage = ((seed * factionMultiplier) + 1) * scale * toHealth;
-
-    // Stacks on the target at once: procs per second x seconds each lasts.
-    const active = procsPerSecond * 6 * durationScale;
-    const kept = type === 'gas' && active > GAS_CAP ? GAS_CAP / active : 1;
-    // Merged stacks add one +1 per tick (no crit) while any stack is up: P(at least one) on random procs.
-    const plusOne = merged ? (1 - Math.exp(-active)) * scale : 0;
-    const attacker = critWeighted * rawTick * ticks * kept + plusOne;
-    const dps = attacker * toHealth;
-    entries.push({
-      type,
-      procsPerSecond,
-      tickDamage,
-      ticks,
-      // Average over this type's procs, crits included.
-      damagePerProc: procsPerSecond > 0 ? dps / procsPerSecond : tickDamage * ticks,
-      dps,
-      shieldDps: attacker * toShield,
-    });
-  }
-
-  return entries;
+  const shared: DotShared = {
+    snapshot, build, scaled, hit, rates,
+    factionMultiplier: target.factionMultiplier,
+    armor: effectiveArmor(scaled.armor, context),
+    viral: viralMultiplier(context.viralStacks ?? 0),
+    perProjectileTotal: build.damage.projectileTotal || 1,
+    statusDamageBonus: 1 + build.statusDamageBonus,
+    durationScale: 1 + Math.max(-0.9, build.statusDurationBonus),
+    critOnly: procRates({ ...build, forcedProcs: build.forcedProcs.filter((proc) => proc.requiresCrit) }, pullsPerSecond, pCrit),
+    debilitated: arcaneProcRates(build, pullsPerSecond, (type) => rates(type).natural + rates(type).forced),
+  };
+  return DOT_TYPES.flatMap((type) => dotEntry(shared, type) ?? []);
 }
 
 
@@ -418,11 +469,9 @@ export function computeDot(
  */
 export function statusProcDamage(
   snapshot: Snapshot,
-  type: DamageType,
-  seed: number,
+  { type, seed }: { type: DamageType; seed: number },
   scaled: ScaledEnemy,
   context: DotContext,
-  viralStacks = 0,
 ): { type: DamageType; damageType: DamageType; tickDamage: number; ticks: number; total: number } | null {
   if (!(DOT_TYPES as readonly string[]).includes(type)) return null;
   const coefficient = TICK_COEFFICIENT[type];
@@ -432,6 +481,6 @@ export function statusProcDamage(
   const armor = effectiveArmor(scaled.armor, context);
   const dr = dotType === 'true' ? 0 : armorDamageReduction(armor);
   const healthMod = dotType === 'true' ? 0 : healthModifier(snapshot, dotType, healthClass);
-  const tickDamage = (seed + (type === 'blast' ? 0 : 1)) * coefficient * (1 + healthMod) * (1 - dr) * viralMultiplier(viralStacks);
+  const tickDamage = (seed + (type === 'blast' ? 0 : 1)) * coefficient * (1 + healthMod) * (1 - dr) * viralMultiplier(context.viralStacks ?? 0);
   return { type, damageType: dotType, tickDamage, ticks, total: tickDamage * ticks };
 }

@@ -15,6 +15,7 @@ import type { AbilityData, DamageType, Effect, Snapshot } from '../types.ts';
 import type { Conditions } from './build.ts';
 import { arcaneEffectsAt } from './arcanes.ts';
 import { byExactName } from '../data.ts';
+import { lookup } from '../lookup.ts';
 
 /** Extra context a buff needs: buff stacks plus whether the shot is a weak-point hit. */
 export interface BuffContext {
@@ -136,6 +137,46 @@ export const BUFFS: BuffDefinition[] = [
 export const buffById = (id: string): BuffDefinition | undefined =>
   BUFFS.find((buff) => buff.id === id) ?? BUFFS.find((buff) => buff.ability.toLowerCase() === id.toLowerCase());
 
+/** Buffs with a fixed value (no Ability Strength), by kind: `value` is a fraction. */
+const FIXED_BUFFS: Partial<Record<BuffKind, (ability: string, value: number) => Effect>> = {
+  ammoEfficiency: (ability, value) => ({ target: 'ammoEfficiencyMult', op: 'add', value, raw: `${ability}: ${String(value * 100)}% Ammo Efficiency, multiplicative` }),
+  ammoEfficiencyAdd: (ability, value) => ({ target: 'ammoEfficiency', op: 'add', value, raw: `${ability}: +${String(value * 100)}% Ammo Efficiency` }),
+  damage: (ability, value) => ({ target: 'baseDamage', op: 'add', value, raw: `${ability}: +${String(value * 100)}% weapon damage` }),
+  maduraiPhysical: (ability, value) => ({ target: 'maduraiPhysical', op: 'add', value, raw: `${ability}: +${String(value * 100)}% of base damage as physical` }),
+};
+
+/** Buffs scaled by Ability Strength, by kind: `value` is the scaled bonus or factor. */
+const SCALED_BUFFS: Partial<Record<BuffKind, (value: number, raw: string, definition: BuffDefinition) => Effect>> = {
+  damage: (value, raw) => ({ target: 'baseDamage', op: 'add', value, raw }),
+  multiplier: (value, raw) => ({ target: 'damageMultiplier', op: 'mult', value, raw }),
+  // Roar is explicitly a faction damage bonus: multiplicative with damage mods.
+  faction: (value, raw) => ({ target: 'factionDamage', faction: 'all', op: 'add', value, raw }),
+  element: (value, raw, definition) => ({ target: 'element', element: definition.element, op: 'add', value, raw }),
+  // "x2.5 Heat damage": the engine applies (1 + value), so pass the bonus part.
+  elementMultiplier: (value, raw, definition) => ({ target: 'elementMultiplier', element: definition.element, op: 'mult', value: Math.max(-1, value - 1), raw }),
+  speed: (value, raw) => ({ target: 'fireRate', op: 'add', value, raw }),
+  // Sonar replaces the weak-point multiplier (default x2) with its scaled value.
+  weakPoint: (value, raw) => ({ target: 'weakPointOverride', op: 'add', value, raw }),
+};
+
+/**
+ * Harrow's Retaliation: 5% base plus 1.5% per 100 damage prevented, x strength, as a FLAT crit
+ * chance added after mods. Caps: 50% on body shots, 200% on weak points.
+ */
+function covenantCrit(ability: AbilityData, base: number, strength: number, context: BuffContext): Effect {
+  const perHundred = ability.segments.find((entry) => entry.label.includes('per 100'))?.max ?? 1.5;
+  const damagePrevented = Number(context.conditions?.covenantDamage ?? 0);
+  const bonus = (base + perHundred * (damagePrevented / 100)) * (strength / 100);
+  const cap = context.headshot ? 200 : 50;
+  const capped = Math.min(cap, bonus);
+  return {
+    target: 'critChance',
+    op: 'flat',
+    value: capped / 100,
+    raw: `Covenant ${capped.toFixed(0)}% flat crit chance (${String(damagePrevented)} damage prevented, cap ${String(cap)}%)`,
+  };
+}
+
 /**
  * Turns an active buff into effects, given the caster's Ability Strength.
  * `strength` is a percentage: 100 means unmodded.
@@ -146,66 +187,25 @@ export function buffEffects(
   strength = 100,
   context: BuffContext = {},
 ): Effect[] {
-  if (definition.fixed && definition.kind === 'ammoEfficiency') {
-    return [{ target: 'ammoEfficiencyMult', op: 'add', value: definition.fixed.value, raw: `${definition.ability}: ${definition.fixed.value * 100}% Ammo Efficiency, multiplicative` }];
-  }
-  if (definition.fixed && definition.kind === 'ammoEfficiencyAdd') {
-    return [{ target: 'ammoEfficiency', op: 'add', value: definition.fixed.value, raw: `${definition.ability}: +${definition.fixed.value * 100}% Ammo Efficiency` }];
-  }
-  if (definition.fixed && definition.kind === 'damage') {
-    return [{ target: 'baseDamage', op: 'add', value: definition.fixed.value, raw: `${definition.ability}: +${definition.fixed.value * 100}% weapon damage` }];
-  }
-  if (definition.fixed && definition.kind === 'maduraiPhysical') {
-    return [{ target: 'maduraiPhysical', op: 'add', value: definition.fixed.value, raw: `${definition.ability}: +${definition.fixed.value * 100}% of base damage as physical` }];
-  }
-  const ability = snapshot.abilities[definition.ability];
-  if (!ability) return [];
+  const fixed = definition.fixed ? lookup(FIXED_BUFFS, definition.kind) : undefined;
+  if (fixed && definition.fixed) return [fixed(definition.ability, definition.fixed.value)];
+  const ability = lookup(snapshot.abilities, definition.ability);
+  return ability ? scaledBuff(ability, definition, strength, context) : [];
+}
+
+/** A buff whose number comes from the ability data, scaled by Ability Strength. */
+function scaledBuff(ability: AbilityData, definition: BuffDefinition, strength: number, context: BuffContext): Effect[] {
   const base = definition.pick ? definition.pick(ability) : ability.value;
-  if (base === null || base === undefined) return [];
+  if (base === null) return [];
+  if (definition.kind === 'flatCrit') return [covenantCrit(ability, base, strength, context)];
 
-  const scale = strength / 100;
   const isMultiplier = definition.unit === 'multiplier';
-  const raw = `${definition.ability} ${base}${isMultiplier ? 'x' : '%'} × ${strength}% strength`;
+  const raw = `${definition.ability} ${String(base)}${isMultiplier ? 'x' : '%'} × ${String(strength)}% strength`;
   // Bonuses are fractions (+50% -> 0.5); multipliers are factors (x2.5 -> 2.5).
-  const magnitude = isMultiplier ? base * scale : (base / 100) * scale;
-  const value = magnitude;
-
-  switch (definition.kind) {
-    case 'damage':
-      return [{ target: 'baseDamage', op: 'add', value, raw }];
-    case 'multiplier':
-      return [{ target: 'damageMultiplier', op: 'mult', value, raw }];
-    case 'faction':
-      // Roar is explicitly a faction damage bonus: multiplicative with damage mods.
-      return [{ target: 'factionDamage', faction: 'all', op: 'add', value, raw }];
-    case 'element':
-      return [{ target: 'element', element: definition.element, op: 'add', value, raw }];
-    case 'elementMultiplier':
-      // "x2.5 Heat damage": the engine applies (1 + value), so pass the bonus part.
-      return [{ target: 'elementMultiplier', element: definition.element, op: 'mult', value: Math.max(-1, value - 1), raw }];
-    case 'speed':
-      return [{ target: 'fireRate', op: 'add', value, raw }];
-    case 'weakPoint':
-      // Sonar replaces the weak-point multiplier (default x2) with its scaled value.
-      return [{ target: 'weakPointOverride', op: 'add', value, raw }];
-    case 'flatCrit': {
-      // Harrow's Retaliation: 5% base plus 1.5% per 100 damage prevented, x strength, as a
-      // FLAT crit chance added after mods. Caps: 50% on body shots, 200% on weak points.
-      const perHundred = ability.segments.find((entry) => entry.label.includes('per 100'))?.max ?? 1.5;
-      const damagePrevented = Number(context.conditions?.covenantDamage ?? 0);
-      const bonus = ((base ?? 5) + perHundred * (damagePrevented / 100)) * (strength / 100);
-      const cap = context.headshot ? 200 : 50;
-      const capped = Math.min(cap, bonus);
-      return [{
-        target: 'critChance',
-        op: 'flat',
-        value: capped / 100,
-        raw: `Covenant ${capped.toFixed(0)}% flat crit chance (${damagePrevented} damage prevented, cap ${cap}%)`,
-      }];
-    }
-    default:
-      return [];
-  }
+  const scale = strength / 100;
+  const value = isMultiplier ? base * scale : (base / 100) * scale;
+  const effect = lookup(SCALED_BUFFS, definition.kind);
+  return effect ? [effect(value, raw, definition)] : [];
 }
 
 /**
@@ -218,61 +218,71 @@ export function buffEffects(
  */
 export function abilityStrengthFromMods(
   snapshot: Snapshot,
-  mods: Array<string | { name: string; rank?: number }>,
-  arcanes: Array<string | { name: string; rank?: number }> = [],
+  mods: (string | { name: string; rank?: number })[],
+  arcanes: (string | { name: string; rank?: number })[] = [],
   conditions: Conditions = {},
 ): { strength: number; bonus: number; mods: string[]; warnings: string[] } {
-  let bonus = 0;
-  const used: string[] = [];
-  const warnings: string[] = [];
-  // Warframe arcanes can grant Ability Strength too (Molt Augmented: +0.24% per kill x250).
+  const total: StrengthTotal = { bonus: 0, used: [], warnings: [] };
+  addArcaneStrength(snapshot, arcanes, conditions, total);
+  addModStrength(snapshot, mods, total);
+  return { strength: 100 * (1 + total.bonus), bonus: total.bonus, mods: total.used, warnings: total.warnings };
+}
+
+type ModEntry = string | { name: string; rank?: number };
+const entryName = (entry: ModEntry): string => (typeof entry === 'string' ? entry : entry.name);
+const entryRank = (entry: ModEntry): number | undefined => (typeof entry === 'string' ? undefined : entry.rank);
+/** The Ability Strength bonus summed so far, with the sources used and what was skipped. */
+interface StrengthTotal { bonus: number; used: string[]; warnings: string[] }
+
+/** Ability Strength from Warframe arcanes (Molt Augmented: +0.24% per kill x250), at their stacks. */
+function addArcaneStrength(snapshot: Snapshot, arcanes: ModEntry[], conditions: Conditions, total: StrengthTotal): void {
   for (const entry of arcanes) {
-    const wanted = typeof entry === 'string' ? entry : entry.name;
-    const rank = typeof entry === 'string' ? undefined : entry.rank;
+    const wanted = entryName(entry);
     const arcane = byExactName(snapshot.arcanes, wanted);
     if (!arcane) {
-      warnings.push(`warframe arcane not found: ${wanted}`);
+      total.warnings.push(`warframe arcane not found: ${wanted}`);
       continue;
     }
     if (arcane.slot !== 'warframe') {
-      warnings.push(`${arcane.name} is a ${arcane.slot} arcane, not a Warframe arcane`);
+      total.warnings.push(`${arcane.name} is a ${String(arcane.slot)} arcane, not a Warframe arcane`);
       continue;
     }
-    for (const effect of arcaneEffectsAt(arcane, rank)) {
-      if (effect.target !== 'abilityStrength') continue;
+    for (const effect of arcaneEffectsAt(arcane, entryRank(entry))) {
       const stacks = effect.condition ? Number(conditions[effect.condition] ?? 0) : 1;
-      if (stacks <= 0) continue;
-      bonus += effect.value * Math.min(stacks, effect.maxStacks ?? stacks);
+      if (effect.target === 'abilityStrength' && stacks > 0) total.bonus += effect.value * Math.min(stacks, effect.maxStacks ?? stacks);
     }
-    used.push(arcane.name);
+    total.used.push(arcane.name);
   }
+}
+
+/** Ability Strength from Warframe mods, each scaled to its rank. */
+function addModStrength(snapshot: Snapshot, mods: ModEntry[], total: StrengthTotal): void {
   for (const entry of mods) {
-    const wanted = typeof entry === 'string' ? entry : entry.name;
-    const rank = typeof entry === 'string' ? undefined : entry.rank;
+    const wanted = entryName(entry);
+    const rank = entryRank(entry);
     const mod = byExactName(snapshot.mods, wanted);
     if (!mod) {
-      warnings.push(`warframe mod not found: ${wanted}`);
+      total.warnings.push(`warframe mod not found: ${wanted}`);
       continue;
     }
     const rankFraction = rank === undefined || mod.maxRank <= 0 ? 1 : Math.max(0, Math.min(1, (rank + 1) / (mod.maxRank + 1)));
     for (const effect of mod.effects) {
-      if (effect.target === 'abilityStrength') bonus += effect.value * rankFraction;
+      if (effect.target === 'abilityStrength') total.bonus += effect.value * rankFraction;
     }
-    used.push(mod.name);
+    total.used.push(mod.name);
   }
-  return { strength: 100 * (1 + bonus), bonus, mods: used, warnings };
 }
 
 /** Every buff that is currently available, for CLI/UI listings. */
 export function availableBuffs(
   snapshot: Snapshot,
-): Array<{ id: string; ability: string; frame: string; augments: boolean; subsumable: boolean }> {
-  return BUFFS.filter((buff) => buff.fixed || snapshot.abilities[buff.ability]).map((buff) => ({
+): { id: string; ability: string; frame: string; augments: boolean; subsumable: boolean }[] {
+  return BUFFS.filter((buff) => buff.fixed !== undefined || lookup(snapshot.abilities, buff.ability) !== undefined).map((buff) => ({
     id: buff.id,
     ability: buff.ability,
     frame: buff.fixed?.frame ?? snapshot.abilities[buff.ability].frame,
     augments: Boolean(buff.augment),
     // Helminth: a subsumable ability can be carried by any frame.
-    subsumable: Boolean(buff.fixed?.frame === 'Helminth' || snapshot.abilities[buff.ability]?.subsumable),
+    subsumable: Boolean(buff.fixed?.frame === 'Helminth' || lookup(snapshot.abilities, buff.ability)?.subsumable),
   }));
 }

@@ -12,6 +12,8 @@
 import type { ArcaneData, DamageType, Effect, Snapshot, WeaponData } from '../types.ts';
 import type { Build, ResolvedBuild } from './build.ts';
 import { normalizeName } from '../data.ts';
+import { lookup } from '../lookup.ts';
+import { isPositive } from '../numbers.ts';
 
 /** Operator energy at or below this counts as depleted (wiki: Eternal Onslaught). */
 const ENERGY_DEPLETED_AT = 25;
@@ -26,8 +28,10 @@ const ENERGY_DEPLETED_SECONDS = 8;
  */
 export function energyDepletedUptime(stats: { energyPool?: number; magazineSize?: number; fireRate?: number; reloadTime?: number; reloadDelay?: number }): number {
   const pool = stats.energyPool ?? 0;
-  if (pool <= ENERGY_DEPLETED_AT || !(stats.magazineSize! > 0) || !(stats.fireRate! > 0)) return 1;
-  const fire = stats.magazineSize! / stats.fireRate!;
+  const magazine = stats.magazineSize ?? NaN;
+  const fireRate = stats.fireRate ?? NaN;
+  if (pool <= ENERGY_DEPLETED_AT || !isPositive(magazine) || !isPositive(fireRate)) return 1;
+  const fire = magazine / fireRate;
   const reload = stats.reloadTime ?? 0;
   const delay = stats.reloadDelay ?? 0;
   const refill = Math.max(0, reload - delay);
@@ -48,7 +52,7 @@ const NEVER_RELOADS_AFTER = 3600;
  */
 export function reloadConditionUptime(stats: { magazineSize?: number; fireRate?: number; reloadTime?: number }, raw: string): number {
   const fire = (stats.magazineSize ?? 0) / Math.max(0.01, stats.fireRate ?? 0);
-  if (!Number.isFinite(fire) || fire > NEVER_RELOADS_AFTER || !(stats.magazineSize! > 0)) return 0;
+  if (!Number.isFinite(fire) || fire > NEVER_RELOADS_AFTER || !isPositive(stats.magazineSize ?? NaN)) return 0;
   const cycle = fire + Math.max(0, stats.reloadTime ?? 0);
   const seconds = Number(/for (\d+(?:\.\d+)?)\s*s\b/i.exec(raw)?.[1] ?? Infinity);
   return Math.min(1, seconds / cycle);
@@ -81,11 +85,11 @@ export const isDualPistols = (weapon: WeaponData): boolean => weapon.category ==
 
 /** Which weapons a Warframe arcane buffs, or null when it buffs this one. */
 export function arcaneScopeMiss(name: string, weapon: WeaponData): string | null {
-  const scope = WEAPON_SCOPE[name];
+  const scope = lookup(WEAPON_SCOPE, name);
   return scope && !scope.fits(weapon) ? scope.label : null;
 }
 
-const pct = (value: number): string => `${Math.round(value * 10000) / 100}%`;
+const pct = (value: number): string => `${String(Math.round(value * 10000) / 100)}%`;
 const effect = (target: string, value: number, raw: string, extra: Partial<Effect> = {}): Effect => ({ target, op: 'add', value, raw, ...extra });
 
 /** Effects at rank `r` (0..max) for arcanes the parser cannot read, per the wiki's rank tables. */
@@ -118,7 +122,7 @@ const CURATED: Record<string, (r: number, context: ArcaneContext) => Effect[]> =
   'Arcane Hot Shot': (r) => [effect('critChance', 0.01 * (r + 1), `Ability Heat procs: +${pct(0.01 * (r + 1))} Critical Chance per stack, up to 50x`, { condition: 'onAbilityHeatProc', maxStacks: 50 })],
   // "Final" critical damage: added to the finished multiplier, after mods.
   'Arcane Crepuscular': (r) => [
-    effect('critDamage', 0.5 * (r + 1), `While invisible: +${0.5 * (r + 1)}x Final Critical Damage`, { op: 'flat', condition: 'whileInvisible' }),
+    effect('critDamage', 0.5 * (r + 1), `While invisible: +${String(0.5 * (r + 1))}x Final Critical Damage`, { op: 'flat', condition: 'whileInvisible' }),
     effect('abilityStrength', 0.05 * (r + 1), `While invisible: +${pct(0.05 * (r + 1))} Ability Strength`, { condition: 'whileInvisible' }),
   ],
   'Cascadia Accuracy': (r) => [effect('weakPointCritChance', 0.5 * (r + 1), `On Roll: +${pct(0.5 * (r + 1))} Critical Chance on Weak Point Hits`, { condition: 'onRoll' })],
@@ -129,8 +133,8 @@ const CURATED: Record<string, (r: number, context: ArcaneContext) => Effect[]> =
     ? [effect('baseDamage', 0.25 * (r + 1), `On Shield Break: +${pct(0.25 * (r + 1))} Melee Damage on Heavy Attack`, { condition: 'onShieldBreak' })]
     : []),
   // A multiplier of its own ("x2.5"), against fully frozen targets (10 Cold stacks).
-  'Melee Careen': (r) => [effect('damageMultiplier', 0.25 * (r + 1), `x${1 + 0.25 * (r + 1)} Melee Damage against Frozen enemies`, { op: 'mult', condition: 'enemyFrozen' })],
-  'Melee Doughty': (r) => [effect('doughty', 0.5 + 0.1 * r, `+${0.5 + 0.1 * r}x Critical Damage per 10% Puncture status chance`)],
+  'Melee Careen': (r) => [effect('damageMultiplier', 0.25 * (r + 1), `x${String(1 + 0.25 * (r + 1))} Melee Damage against Frozen enemies`, { op: 'mult', condition: 'enemyFrozen' })],
+  'Melee Doughty': (r) => [effect('doughty', 0.5 + 0.1 * r, `+${String(0.5 + 0.1 * r)}x Critical Damage per 10% Puncture status chance`)],
   'Melee Duplicate': (r) => [effect('duplicateChance', 0.25 + 0.15 * r, `On Base Critical Hits: ${pct(0.25 + 0.15 * r)} chance to strike a second time`)],
   // Stacks = whole 200s of current Shields; the cap is 420% at every rank.
   'Melee Retaliation': (r) => [effect('baseDamage', 0.05 * (r + 1), `+${pct(0.05 * (r + 1))} Melee Damage per 200 Shields, up to 420%`, { condition: 'per200Shields', maxStacks: 420 / (5 * (r + 1)) })],
@@ -143,7 +147,7 @@ const CURATED: Record<string, (r: number, context: ArcaneContext) => Effect[]> =
   // Stacks = max Energy (at 90% Energy or more); 35% of it as Multishot, capped per rank.
   'Primary Overcharge': (r) => [effect('multishot', 0.0035, `At 90%+ Energy: 35% of Max Energy as Multishot, up to ${pct(1 + 0.5 * r)}`, { condition: 'maxEnergy', maxStacks: (1 + 0.5 * r) / 0.0035 })],
   // Value = buff duration in seconds; build.ts turns it into the magazine-based bonus.
-  'Primary Plated Round': (r) => [effect('platedRound', [3, 4, 5, 6, 8, 10][r], `On Reload: damage per round loaded for ${[3, 4, 5, 6, 8, 10][r]}s`, { condition: 'onReload' })],
+  'Primary Plated Round': (r) => [effect('platedRound', [3, 4, 5, 6, 8, 10][r], `On Reload: damage per round loaded for ${String([3, 4, 5, 6, 8, 10][r])}s`, { condition: 'onReload' })],
   // Value = chance to add a base status on 10+ stacks of a combined one; dot.ts and simulate.ts apply it.
   'Primary Debilitate': (r) => [effect('debilitate', 0.5 + 0.1 * r, `On 10 stacks of a combined status: ${pct(0.5 + 0.1 * r)} chance for one of its base statuses`)],
   // Added to the elemental mods of the zone's element and combined like them (wiki example:
@@ -152,15 +156,15 @@ const CURATED: Record<string, (r: number, context: ArcaneContext) => Effect[]> =
   // Value = share of the weapon's damage a status event deals to enemies within 6m, at 50% chance (damage.ts: group objective).
   'Exodia Force': (r) => [effect('exodiaForce', 0.5 * (r + 1), `On Status Effect: 50% chance to deal ${pct(0.5 * (r + 1))} Weapon Damage to enemies within 6m`)],
   'Secondary Encumber': (r) => [effect('encumber', 0.04 * (r + 1), `On Status Effect: +${pct(0.04 * (r + 1))} chance for a second random status`)],
-  'Secondary Cryogenic': (r) => [effect('cryogenic', [1, 1, 2, 2, 3, 3][r], `On Puncture: ${[1, 1, 2, 2, 3, 3][r]} Cold stacks on the target and enemies nearby`)],
+  'Secondary Cryogenic': (r) => [effect('cryogenic', [1, 1, 2, 2, 3, 3][r], `On Puncture: ${String([1, 1, 2, 2, 3, 3][r])} Cold stacks on the target and enemies nearby`)],
   // Value = share of the hit dealt to nearby enemies; damage.ts adds it to the multi-target figure.
-  'Secondary Irradiate': (r) => [effect('irradiate', 0.8 + 0.2 * r, `On hitting enemies with 10 Radiation stacks: ${pct(0.8 + 0.2 * r)} of the hit to enemies within ${4.5 + 0.5 * r}m`)],
+  'Secondary Irradiate': (r) => [effect('irradiate', 0.8 + 0.2 * r, `On hitting enemies with 10 Radiation stacks: ${pct(0.8 + 0.2 * r)} of the hit to enemies within ${String(4.5 + 0.5 * r)}m`)],
   // +0.5% per point of Energy, accumulating over casts up to the cap; multiplicative with Hornet
   // Strike (wiki). Only the next shot: the "surgeShot" switch, never assumed by max mode.
-  'Secondary Surge': (r) => [effect('damageMultiplier', 0.005, `On Ability Cast: next shot +0.5% damage per Energy, up to x${r + 3}`, { op: 'mult', condition: 'surgeShot', maxStacks: (r + 2) / 0.005 })],
-  'Secondary Enervate': (r) => [effect('enervateResets', r + 1, `On Hit: +10% Critical Chance, resets after ${r + 1} Big Critical Hits`)],
-  'Secondary Fortifier': (r) => [effect('overguardDamage', 3 + r, `x${3 + r} damage to Overguard`)],
-  'Cascadia Empowered': (r) => [effect('procDamage', 250 + 100 * r, `On Status Effect: +${250 + 100 * r} damage of that status's type`)],
+  'Secondary Surge': (r) => [effect('damageMultiplier', 0.005, `On Ability Cast: next shot +0.5% damage per Energy, up to x${String(r + 3)}`, { op: 'mult', condition: 'surgeShot', maxStacks: (r + 2) / 0.005 })],
+  'Secondary Enervate': (r) => [effect('enervateResets', r + 1, `On Hit: +10% Critical Chance, resets after ${String(r + 1)} Big Critical Hits`)],
+  'Secondary Fortifier': (r) => [effect('overguardDamage', 3 + r, `x${String(3 + r)} damage to Overguard`)],
+  'Cascadia Empowered': (r) => [effect('procDamage', 250 + 100 * r, `On Status Effect: +${String(250 + 100 * r)} damage of that status's type`)],
   // No global cap on the wiki; 24 is the largest buff count it lists (Jade, Octavia).
   'Secondary Kinship': (r) => [effect('critChance', [0.0334, 0.0667, 0.1002, 0.1336, 0.167, 0.2004][r], `Per ally buff: +${pct([0.0334, 0.0667, 0.1002, 0.1336, 0.167, 0.2004][r])} Critical Chance`, { condition: 'allyBuffs', maxStacks: 24 })],
   'Secondary Outburst': (r) => {
@@ -183,12 +187,12 @@ const CURATED: Record<string, (r: number, context: ArcaneContext) => Effect[]> =
   // Energy regeneration is reload speed on the refill only: the amp's recharge delay is fixed (reloadDelay).
   'Virtuos Null': (r) => [effect('reloadSpeed', 0.05 * (r + 1), `On Kill: +${pct(0.05 * (r + 1))} Amp Energy Regeneration for 4s`, { condition: 'onKill' })],
   // Multiplies the Heat the amp deals (a Virtuos Forge conversion), like Accelerant does.
-  'Magus Melt': (r) => [effect('elementMultiplier', 0.3, `On Void Sling: +30% Heat Damage in Operator Mode for 15s, up to ${r + 2}x`, { op: 'mult', element: 'heat', condition: 'onVoidSling', maxStacks: r + 2 })],
+  'Magus Melt': (r) => [effect('elementMultiplier', 0.3, `On Void Sling: +30% Heat Damage in Operator Mode for 15s, up to ${String(r + 2)}x`, { op: 'mult', element: 'heat', condition: 'onVoidSling', maxStacks: r + 2 })],
   // Per Cold stack on the target (10 at most); additive to Hornet Strike.
   'Secondary Shiver': (r) => [effect('baseDamage', 0.075 * (r + 1), `+${pct(0.075 * (r + 1))} damage per Cold stack on the target`, { condition: 'on_cold_status_effect', maxStacks: 10, overloadBucket: true })],
 };
 
-const clean = (text: string): string => text.replace(/<[^>]+>/g, '').replace(/\\n|\r?\n/g, ' ').replace(/\s+/g, ' ').trim();
+const clean = (text: string): string => text.replace(/<[^<>]*>/g, '').replace(/\\n|\r?\n/g, ' ').replace(/\s+/g, ' ').trim();
 const NUMBER = /\d+(?:\.\d+)?/g;
 const scaleCache = new Map<string, number>();
 
@@ -202,26 +206,31 @@ export function arcaneRankScale(arcane: ArcaneData, line: Effect, rank: number):
   if (rank >= top || top <= 0) return 1;
   const linear = (rank + 1) / (top + 1);
   if (arcane.levels?.length !== top + 1) return linear;
-  const key = `${arcane.name}\u0000${line.raw}\u0000${rank}`;
+  const key = `${arcane.name}\u0000${line.raw}\u0000${String(rank)}`;
   const cached = scaleCache.get(key);
   if (cached !== undefined) return cached;
-  // Only the stat itself: a shared tail ("for 12s. Stacks up to 40x.") sits after the last of two stats.
-  const raw = clean(line.raw).replace(/\s+for \d.*$/i, '');
-  const value = Number(raw.match(NUMBER)?.[0] ?? NaN);
-  const pattern = new RegExp(raw.split(NUMBER).map((part) => part.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('(\\d+(?:\\.\\d+)?)'));
-  let scale = linear;
-  if (value > 0 && pattern.test(clean(arcane.levels[top]))) {
-    const match = pattern.exec(clean(arcane.levels[rank]));
-    scale = match ? Number(match[1]) / value : 0;
-  }
+  const scale = scaleFromText(arcane.levels, line.raw, rank, linear);
   scaleCache.set(key, scale);
   return scale;
+}
+
+/** The effect's line found in the rank's text, its number over the max rank's; `linear` when the line is not in the max rank's text. */
+function scaleFromText(levels: string[], line: string, rank: number, linear: number): number {
+  const top = levels.length - 1;
+  // Only the stat itself: a shared tail ("for 12s. Stacks up to 40x.") sits after the last of two stats.
+  // clean() leaves single spaces.
+  const raw = clean(line).replace(/ for \d.*$/i, '');
+  const value = Number(raw.match(NUMBER)?.[0] ?? NaN);
+  const pattern = new RegExp(raw.split(NUMBER).map((part) => part.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('(\\d+(?:\\.\\d+)?)'));
+  if (!isPositive(value) || !pattern.test(clean(levels[top]))) return linear;
+  const match = pattern.exec(clean(levels[rank]));
+  return match ? Number(match[1]) / value : 0;
 }
 
 /** An arcane's effects at the equipped rank (default max), values already scaled. */
 export function arcaneEffectsAt(arcane: ArcaneData, rank: number | undefined, context: ArcaneContext = { heavyAttack: false }): Effect[] {
   const at = Math.max(0, Math.min(arcane.maxRank, rank ?? arcane.maxRank));
-  const curated = CURATED[arcane.name];
+  const curated = lookup(CURATED, arcane.name);
   if (curated) return curated(at, context);
   return arcane.effects
     .map((line) => ({ ...line, value: line.value * arcaneRankScale(arcane, line, at) }))
@@ -240,18 +249,20 @@ export function enervateCritChance(critChance: number, resets: number, pellets =
   let bigs = [1]; // bigs[b]: chance the cycle is still running with b big crits so far
   let shots = 0;
   let total = 0;
-  for (let k = 0; bigs.some((p) => p > 1e-12); k++) {
+  let k = 0;
+  while (bigs.some((p) => p > 1e-12)) {
     const chance = critChance + 0.1 * hitsPerShot * k;
     const big = 1 - Math.pow(1 - Math.min(1, Math.max(0, chance - 1)), Math.max(1, pellets));
     const alive = bigs.reduce((sum, p) => sum + p, 0);
     shots += alive;
     total += alive * chance;
-    const next = new Array(resets).fill(0);
+    const next = new Array<number>(resets).fill(0);
     bigs.forEach((p, b) => {
       next[b] += p * (1 - big);
       if (b + 1 < resets) next[b + 1] += p * big;
     });
     bigs = next;
+    k++;
   }
   return total / shots;
 }
@@ -286,7 +297,7 @@ export interface BuildUpSource {
   stacks: number;
 }
 
-const TRIGGERS: Array<[RegExp, (match: RegExpExecArray) => BuildUpSource['trigger']]> = [
+const TRIGGERS: [RegExp, (match: RegExpExecArray) => BuildUpSource['trigger']][] = [
   [/^on_status_effect$/, () => ({ status: 'any' })],
   [/^on_(\w+)_status_effect$/, (match) => ({ status: match[1] as DamageType })],
   [/^on_critical_hit$/, () => 'crit'],
@@ -302,19 +313,21 @@ const TRIGGERS: Array<[RegExp, (match: RegExpExecArray) => BuildUpSource['trigge
 export function arcaneBuildUp(snapshot: Snapshot, build: Build, resolved: ResolvedBuild): BuildUpSource[] {
   const equipped = [...(build.arcanes ?? []), ...(build.warframeArcanes ?? [])]
     .map((entry) => (typeof entry === 'string' ? { name: entry } : entry));
-  const sources: BuildUpSource[] = [];
-  for (const source of resolved.conditionalSources) {
-    if (!/arcane/i.test(source.kind) || source.stacks <= 0 || build.sourceStacks?.[source.name] !== undefined) continue;
-    if (source.conditions.length !== 1) continue;
-    const rule = TRIGGERS.map(([re, make]) => { const match = re.exec(source.conditions[0]); return match && make(match); }).find(Boolean);
-    const arcane = snapshot.arcanes[source.name];
-    if (!rule || !arcane) continue;
-    const rank = Math.max(0, Math.min(arcane.maxRank, equipped.find((entry) => normalizeName(entry.name) === normalizeName(source.name))?.rank ?? arcane.maxRank));
-    const text = clean(arcane.levels?.[rank] ?? arcane.description);
-    const seconds = Number(/\bfor (\d+(?:\.\d+)?)\s*s\b/i.exec(text)?.[1]);
-    if (!(seconds > 0)) continue;
-    const chance = /(\d+(?:\.\d+)?)% chance/i.exec(text);
-    sources.push({ name: source.name, trigger: rule, chance: chance ? Number(chance[1]) / 100 : 1, seconds, stacks: source.stacks });
-  }
-  return sources;
+  return resolved.conditionalSources
+    .filter((source) => /arcane/i.test(source.kind) && source.stacks > 0 && build.sourceStacks?.[source.name] === undefined && source.conditions.length === 1)
+    .flatMap((source) => buildUpOf(snapshot, source, equipped) ?? []);
+}
+
+/** One conditional arcane as a build-up source, or null when its trigger or duration is unknown. */
+function buildUpOf(snapshot: Snapshot, source: ResolvedBuild['conditionalSources'][number], equipped: { name: string; rank?: number }[]): BuildUpSource | null {
+  const rule = TRIGGERS.map(([re, make]) => { const match = re.exec(source.conditions[0]); return match && make(match); }).find(Boolean);
+  const arcane = lookup(snapshot.arcanes, source.name);
+  if (!rule || !arcane) return null;
+  const rank = Math.max(0, Math.min(arcane.maxRank, equipped.find((entry) => normalizeName(entry.name) === normalizeName(source.name))?.rank ?? arcane.maxRank));
+  const text = clean(arcane.levels?.[rank] ?? arcane.description);
+  const seconds = Number(/\bfor (\d+(?:\.\d+)?)\s*s\b/i.exec(text)?.[1]);
+  if (!isPositive(seconds)) return null;
+  // Not inside a longer number: "12.5% chance" is read from its first digit.
+  const chance = /(?<![\d.])(\d+(?:\.\d+)?)% chance/i.exec(text);
+  return { name: source.name, trigger: rule, chance: chance ? Number(chance[1]) / 100 : 1, seconds, stacks: source.stacks };
 }

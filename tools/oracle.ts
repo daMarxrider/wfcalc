@@ -20,6 +20,7 @@ import { readFileSync, writeFileSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { loadSnapshot } from '../src/data.ts';
 import { resolveBuild } from '../src/engine/build.ts';
+import { lookup } from '../src/lookup.ts';
 
 const ROOT = new URL('..', import.meta.url).pathname;
 const MAP_FILE = join(ROOT, 'data/raw/overframe-mods.json');
@@ -42,7 +43,7 @@ if (!buildId) {
 const build = await fetch(`https://overframe.gg/api/v1/builds/${buildId}`, {
   headers: { 'user-agent': 'Mozilla/5.0' },
 }).then((response) => {
-  if (!response.ok) throw new Error(`Overframe API ${response.status} for build ${buildId}`);
+  if (!response.ok) throw new Error(`Overframe API ${String(response.status)} for build ${buildId}`);
   return response.json() as Promise<any>;
 });
 
@@ -66,13 +67,13 @@ for (const [label, key] of Object.entries(ORACLE_KEYS)) {
 }
 const heatBonus = build.stats?.['WEAPON_PERCENT_BASE_DAMAGE_ADDED,DT_FIRE'];
 
-console.log(`Overframe build ${buildId}: ${build.title}`);
-console.log(`  author ${build.author?.username ?? '-'}  updated ${build.updated?.slice(0, 10)}  item ${build.item_data?.locTag ?? '-'}`);
-console.log(`  slots: ${build.slots.map((slot: any) => `${slot.mod}@R${slot.rank}`).join(' ')}`);
+console.log(`Overframe build ${buildId}: ${String(build.title)}`);
+console.log(`  author ${String(build.author?.username ?? '-')}  updated ${String(build.updated?.slice(0, 10))}  item ${String(build.item_data?.locTag ?? '-')}`);
+console.log(`  slots: ${String(build.slots.map((slot: any) => `${slot.mod}@R${slot.rank}`).join(' '))}`);
 console.log('  oracle:');
-for (const [label, value] of Object.entries(oracle)) console.log(`    ${label.padEnd(18)} ${value}`);
+for (const [label, value] of Object.entries(oracle)) console.log(`    ${label.padEnd(18)} ${String(value)}`);
 if (typeof heatBonus === 'number') console.log(`    ${'heat bonus'.padEnd(18)} ${(heatBonus * 100).toFixed(0)}%`);
-if (typeof build.total_damage === 'number') console.log(`    ${'total damage'.padEnd(18)} ${build.total_damage}`);
+if (typeof build.total_damage === 'number') console.log(`    ${'total damage'.padEnd(18)} ${String(build.total_damage)}`);
 
 const mods = list('mods');
 if (!mods.length) {
@@ -112,7 +113,7 @@ const resolved = resolveBuild(snapshot, {
 function solveMapping(): Record<string, string> | null {
   if (weaponSlots.length !== mods.length) return null;
   const fits = (modName: string, slot: any): boolean => {
-    const mod = snapshot.mods[modName];
+    const mod = lookup(snapshot.mods, modName);
     if (!mod || slot.rank > mod.maxRank) return false;
     const base = mod.baseDrain + slot.rank;
     return slot.polarity_match === 2 ? Math.floor(base / 2) === slot.drain : base === slot.drain;
@@ -158,13 +159,13 @@ const near = (actual: number, expected: number): boolean =>
   Math.abs(actual - expected) <= Math.max(1e-3, Math.abs(expected) * 3e-3);
 const diff = (expected: Record<string, number>, resolved: ReturnType<typeof resolveBuild>): string[] => {
   const failures: string[] = [];
-  if (expected['multishot'] !== undefined && !near(resolved.multishot, expected['multishot'])) failures.push('multishot');
+  if (expected.multishot !== undefined && !near(resolved.multishot, expected.multishot)) failures.push('multishot');
   if (expected['crit chance'] !== undefined && !near(resolved.critChance, expected['crit chance'])) failures.push('crit');
   if (expected['crit damage'] !== undefined && !near(resolved.critMultiplier, expected['crit damage'])) failures.push('cd');
   if (expected['status chance'] !== undefined && !near(resolved.statusChance, expected['status chance'])) failures.push('status');
   if (expected['fire rate'] !== undefined && !near(resolved.fireRate, expected['fire rate'])) failures.push('fire');
-  if (expected['magazine'] !== undefined && !near(resolved.magazineSize, expected['magazine'])) failures.push('magazine');
-  if (expected['reload'] !== undefined && !near(resolved.reloadTime, expected['reload'])) failures.push('reload');
+  if (expected.magazine !== undefined && !near(resolved.magazineSize, expected.magazine)) failures.push('magazine');
+  if (expected.reload !== undefined && !near(resolved.reloadTime, expected.reload)) failures.push('reload');
   return failures;
 };
 
@@ -196,8 +197,8 @@ if (typeof build.total_damage === 'number') {
   const diff = mine - build.total_damage;
   const ok = Math.abs(diff) <= Math.max(0.5, build.total_damage * 3e-3);
   if (!ok) mismatches++;
-  console.log(`  ${'total damage'.padEnd(20)} ${build.total_damage.toFixed(2).padStart(10)} ${mine.toFixed(2).padStart(12)} ${(ok ? 'ok' : `${diff > 0 ? '+' : ''}${diff.toFixed(2)}`).padStart(8)}`);
+  console.log(`  ${'total damage'.padEnd(20)} ${String(build.total_damage.toFixed(2).padStart(10))} ${mine.toFixed(2).padStart(12)} ${(ok ? 'ok' : `${diff > 0 ? '+' : ''}${diff.toFixed(2)}`).padStart(8)}`);
 }
 
-console.log(`\n  ${mismatches === 0 ? 'MATCH' : `${mismatches} mismatch(es)`}`);
+console.log(`\n  ${mismatches === 0 ? 'MATCH' : `${String(mismatches)} mismatch(es)`}`);
 process.exitCode = mismatches === 0 ? 0 : 1;

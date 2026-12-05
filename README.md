@@ -298,6 +298,19 @@ All of it is computed from the wiki's release data (`tools/fetch-primes.ts`, `sr
 `data/primes.json`, refreshed by `npm run drops`). For another reading of the same history see
 [jWFlab's Prime release order](https://jwflab.com/en/warframe-prime-order/).
 
+## Where things come from, and what a weapon costs
+
+- Point at a mod on the Build tab: its preview says where it comes from, as its best drop
+  (highest chance per kill or roll, with the number of places), Baro Ki'Teer's forecast for what
+  only he sells, or that neither source lists it (vendors, syndicates, quests and events are not in
+  DE's drop tables: about 680 of 1,545 mods).
+- Under a weapon's description, "Build it" unfolds its Foundry recipe from DE's Public Export:
+  credits, build time, rush price, and each ingredient with where it drops. A weapon that is not
+  built in the Foundry (a Kuva or Tenet weapon, a starter weapon) has no such line.
+- `npm run warframes:check` compares the snapshot's Warframes (health, shield, armour, energy,
+  sprint speed, ability names) with DE's Public Export and exits 1 on any difference; on
+  2026-12-04 all 122 agreed.
+
 ## Keeping the data fresh
 
 `npm run sync` is built to run weekly and to be cheap when nothing changed:

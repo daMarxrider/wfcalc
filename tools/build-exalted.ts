@@ -13,10 +13,11 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { parseLuaModule } from './parse-lua.ts';
 import { DAMAGE_TYPES, type DamageType, type Snapshot, type WeaponData, type WeaponMode, type WeaponStats } from '../src/types.ts';
+import { lookup } from '../src/lookup.ts';
 
 const ROOT = new URL('..', import.meta.url).pathname;
 const SNAPSHOT = join(ROOT, 'data/snapshot.json');
-const FILES: Array<[file: string, category: string]> = [
+const FILES: [file: string, category: string][] = [
   ['module-weapons-primary.lua', 'primary'],
   ['module-weapons-secondary.lua', 'secondary'],
   ['module-weapons-melee.lua', 'melee'],
@@ -56,7 +57,7 @@ function typeOf(category: string, entry: Loose): { type: string; modClasses: str
   return { type: 'Rifle', modClasses: ['Rifle'] };
 }
 
-export function exaltedFromModules(modules: Array<[module: Loose, category: string]>): Record<string, WeaponData> {
+export function exaltedFromModules(modules: [module: Loose, category: string][]): Record<string, WeaponData> {
   const out: Record<string, WeaponData> = {};
   for (const [module, category] of modules) {
     for (const entry of list(module.Weapons ?? module)) {
@@ -67,7 +68,7 @@ export function exaltedFromModules(modules: Array<[module: Loose, category: stri
       // The wiki repeats a name now and then (Artemis Bow's two headshot explosions); modes need unique names.
       const seen = new Map<string, number>();
       const modes: WeaponMode[] = attacks.map((attack) => ({
-        name: ((base) => { const n = (seen.get(base) ?? 0) + 1; seen.set(base, n); return n > 1 ? `${base} ${n}` : base; })(String(attack.AttackName ?? 'Attack')),
+        name: ((base) => { const n = (seen.get(base) ?? 0) + 1; seen.set(base, n); return n > 1 ? `${base} ${String(n)}` : base; })(String(attack.AttackName ?? 'Attack')),
         stats: statsOf(attack, entry),
         trigger: typeof attack.ShotType === 'string' ? attack.ShotType : null,
         ...(attack.Falloff?.EndRange > 0
@@ -107,12 +108,12 @@ function main(): void {
   const modules = FILES.map(([file, category]) => [parseLuaModule(readFileSync(join(ROOT, 'data/raw', file), 'utf8')) as Loose, category] as [Loose, string]);
   const exalted = exaltedFromModules(modules);
   const names = Object.keys(exalted);
-  if (names.length < 30) throw new Error(`exalted weapons: only ${names.length} found (wiki module layout changed?)`);
-  console.log(`exalted weapons: ${names.length}`);
+  if (names.length < 30) throw new Error(`exalted weapons: only ${String(names.length)} found (wiki module layout changed?)`);
+  console.log(`exalted weapons: ${String(names.length)}`);
   if (check) return;
   const snapshot = JSON.parse(readFileSync(SNAPSHOT, 'utf8')) as Snapshot;
   for (const name of names) {
-    if (snapshot.weapons[name] && !snapshot.weapons[name].exalted) throw new Error(`${name} is already a regular weapon in the snapshot`);
+    if (lookup(snapshot.weapons, name) && !snapshot.weapons[name].exalted) throw new Error(`${name} is already a regular weapon in the snapshot`);
     snapshot.weapons[name] = exalted[name];
   }
   writeFileSync(SNAPSHOT, JSON.stringify(snapshot));

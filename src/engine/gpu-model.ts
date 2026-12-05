@@ -5,18 +5,19 @@
  * summed bonuses with the candidate minus without it, at 1 and at 2 status types, so per-status
  * bonuses (Galvanized Aptitude, Condition Overload) scale with each combination's own types.
  */
-import type { Build, BuildMod } from './build.ts';
+import type { BuildMod } from './build.ts';
 import { quantizeCritBase, resolveBuild } from './build.ts';
 import { exilusCost, gpuPlan, modElement, twinRequirements, type BruteForcePlan, type BruteForceRequest } from './bruteforce.ts';
 import { MAX_KILLS } from './damage.ts';
 import { effectiveArmor, shieldTakes } from './dot.ts';
-import { scaleEnemy } from './enemy.ts';
+import { scaleEnemy, type ScaledEnemy } from './enemy.ts';
 import { hitProfile, weakPointBase } from './hit.ts';
 import { rivenAsMod, type RivenSpec } from './riven.ts';
 import { beamStart } from './simulate.ts';
 import { spoolSeconds } from './traits.ts';
-import { BASE_ELEMENTS, DAMAGE_TYPES, type Snapshot } from '../types.ts';
+import { BASE_ELEMENTS, DAMAGE_TYPES, type EnemyData, type Snapshot, type WeaponData } from '../types.ts';
 import { AMMO_FIELDS, AMMO_SLOTS, CH, CHANNELS, P, STRIDE, binomial } from '../web/gpu-search.js';
+import { lookup } from '../lookup.ts';
 
 export interface GpuModel {
   candidates: string[];
@@ -37,7 +38,7 @@ const SETS = { vigilante: 'Vigilante Set', gladiator: 'Gladiator Set' } as const
 
 export function gpuModel(snapshot: Snapshot, request: BruteForceRequest, keep = 20_000): GpuModel {
   const plan = gpuPlan(snapshot, request);
-  return vectorModel(snapshot, plan, plan.candidates.map((name) => ({ name, mods: [{ name }] })), keep, twinRequirements(snapshot, plan));
+  return vectorModel(snapshot, plan, plan.candidates.map((name) => ({ name, mods: [{ name }] })), { keep, requires: twinRequirements(snapshot, plan) });
 }
 
 /** What a model needs from a plan: the target, the fixed loadout and the capacity. */
@@ -53,126 +54,164 @@ export interface ModelItem {
   element?: number;
 }
 
-/** The flat arrays for a set of items over a plan's fixed loadout (see src/web/gpu-search.js). */
-export function vectorModel(snapshot: Snapshot, plan: ModelPlan, items: ModelItem[], keep: number, requires: number[]): GpuModel {
-  const weapon = snapshot.weapons[plan.weapon];
-  const enemy = snapshot.enemies[plan.enemy];
-  const baseMods: BuildMod[] = [...plan.fixed, ...(plan.exilus ? [plan.exilus] : [])];
-  const faction = (enemy.faction ?? '').toLowerCase();
+/** Bonus totals copied channel for channel. */
+const SUMMED_CHANNELS = ['baseDamage', 'overloadAdd', 'directDamage', 'critChance', 'critChanceFlat', 'critDamage', 'critDamageFlat',
+  'statusChance', 'statusChanceFlat', 'multishot', 'fireRate', 'fireRateLock', 'reloadSpeed', 'magazine', 'statusDamage',
+  'statusDuration', 'weakPointDamage', 'headshotMultiplier', 'bodyshotMultiplier', 'weakPointCritChance', 'baseDamageFlat'];
 
-  const resolve = (mods: BuildMod[], statusTypes: number, riven?: RivenSpec) => resolveBuild(snapshot, {
-    ...plan.base, weapon: weapon.name, mods, quantize: false, ...(riven ? { riven } : {}),
-    conditions: { ...(plan.base.conditions ?? {}), statusTypes },
-  } as Build);
-  const channels = (mods: BuildMod[], statusTypes: number, riven?: RivenSpec): number[] => {
-    const resolved = resolve(mods, statusTypes, riven);
-    const totals = resolved.bonusTotals;
-    const out = new Array<number>(NC).fill(0);
-    for (const name of ['baseDamage', 'overloadAdd', 'directDamage', 'critChance', 'critChanceFlat', 'critDamage', 'critDamageFlat',
-      'statusChance', 'statusChanceFlat', 'multishot', 'fireRate', 'fireRateLock', 'reloadSpeed', 'magazine', 'statusDamage',
-      'statusDuration', 'weakPointDamage', 'headshotMultiplier', 'bodyshotMultiplier', 'weakPointCritChance', 'baseDamageFlat']) {
-      out[CH[name]] = totals[name] ?? 0;
-    }
-    // A product of (1 + x) factors, not a sum: kept as its excess over 1.
-    out[CH.damageMultiplier] = (totals.damageMultiplier ?? 1) - 1;
-    for (const type of ['impact', 'puncture', 'slash'] as const) out[CH[`type:${type}`]] = totals[type] ?? 0;
-    for (const type of DAMAGE_TYPES) {
-      if (totals[`element:${type}`]) out[CH[`type:${type}`]] += totals[`element:${type}`];
-    }
-    for (const element of BASE_ELEMENTS) out[CH[`type:${element}`]] += resolved.elementBonuses[element] ?? 0;
-    out[CH.faction] = (resolved.factionBonus[faction] ?? 0) + (resolved.factionBonus.all ?? 0);
-    for (const proc of resolved.forcedProcs) out[CH[`${proc.requiresCrit ? 'forcedCrit' : 'forced'}:${proc.type}`]] += proc.chance;
-    out[CH.vigilante] = mods.filter((mod) => snapshot.mods[mod.name]?.set === SETS.vigilante).length;
-    out[CH['impactProc:slash']] = totals['impactProc:slash'] ?? 0;
-    out[CH['impactProc:magnetic']] = totals['impactProc:magnetic'] ?? 0;
-    out[CH.gladiator] = mods.filter((mod) => snapshot.mods[mod.name]?.set === SETS.gladiator).length;
-    return out;
-  };
+type Resolved = ReturnType<typeof resolveBuild>;
+type Resolver = (mods: BuildMod[], statusTypes: number, riven?: RivenSpec) => Resolved;
 
-  const baseA = channels(baseMods, 1);
-  const baseB = channels(baseMods, 2).map((value, c) => value - baseA[c]);
+/** The damage-type channels: physical bonuses, added elements and the weapon's element bonus. */
+function typeChannels(out: number[], resolved: Resolved): void {
+  const totals = resolved.bonusTotals;
+  for (const type of ['impact', 'puncture', 'slash'] as const) out[CH[`type:${type}`]] = totals[type] ?? 0;
+  for (const type of DAMAGE_TYPES) {
+    if (totals[`element:${type}`]) out[CH[`type:${type}`]] += totals[`element:${type}`];
+  }
+  for (const element of BASE_ELEMENTS) out[CH[`type:${element}`]] += resolved.elementBonuses[element] ?? 0;
+}
+
+/** Set pieces among the mods. */
+function setCount(snapshot: Snapshot, mods: BuildMod[], set: string): number {
+  return mods.filter((mod) => lookup(snapshot.mods, mod.name)?.set === set).length;
+}
+
+/** One build's channels (see CHANNELS in src/web/gpu-search.js). */
+function channelsOf(snapshot: Snapshot, resolved: Resolved, mods: BuildMod[], faction: string): number[] {
+  const totals = resolved.bonusTotals;
+  const out = new Array<number>(NC).fill(0);
+  for (const name of SUMMED_CHANNELS) out[CH[name]] = totals[name] ?? 0;
+  // A product of (1 + x) factors, not a sum: kept as its excess over 1.
+  out[CH.damageMultiplier] = (lookup(totals, 'damageMultiplier') ?? 1) - 1;
+  typeChannels(out, resolved);
+  out[CH.faction] = (lookup(resolved.factionBonus, faction) ?? 0) + (lookup(resolved.factionBonus, 'all') ?? 0);
+  for (const proc of resolved.forcedProcs) out[CH[`${proc.requiresCrit ? 'forcedCrit' : 'forced'}:${proc.type}`]] += proc.chance;
+  out[CH.vigilante] = setCount(snapshot, mods, SETS.vigilante);
+  out[CH['impactProc:slash']] = totals['impactProc:slash'] ?? 0;
+  out[CH['impactProc:magnetic']] = totals['impactProc:magnetic'] ?? 0;
+  out[CH.gladiator] = setCount(snapshot, mods, SETS.gladiator);
+  return out;
+}
+
+/** An item's element index for the elemental order, -1 for none. */
+function elementIndex(snapshot: Snapshot, item: ModelItem): number {
+  if (item.element !== undefined) return item.element;
+  const element = item.mods?.length === 1 ? modElement(snapshot.mods[item.mods[0].name]) : null;
+  return element ? BASE_ELEMENTS.indexOf(element) : -1;
+}
+
+interface Baseline { mods: BuildMod[]; a: number[]; b: number[] }
+
+/** Each item's vector: its channels at 1 and 2 status types over the baseline's, its drain lower bound and its element. */
+function itemVectors(snapshot: Snapshot, items: ModelItem[], channels: (mods: BuildMod[], statusTypes: number, riven?: RivenSpec) => number[], base: Baseline): number[] {
   const halfCost = (name: string): number => {
     const mod = snapshot.mods[name];
-    return Math.ceil(((mod.baseDrain ?? 0) + mod.maxRank) / 2);
+    return Math.ceil(((mod.baseDrain) + mod.maxRank) / 2);
   };
   const vectors: number[] = [];
   for (const item of items) {
-    const mods = [...baseMods, ...(item.mods ?? [])];
+    const mods = [...base.mods, ...(item.mods ?? [])];
     let a: number[];
     let b: number[];
     let drain = (item.mods ?? []).reduce((sum, mod) => sum + halfCost(mod.name), 0);
     try {
       a = channels(mods, 1, item.riven);
-      b = channels(mods, 2, item.riven).map((value, c) => value - a[c] - baseB[c]);
-      a = a.map((value, c) => value - baseA[c]);
+      b = channels(mods, 2, item.riven).map((value, c) => value - a[c] - base.b[c]);
+      a = a.map((value, c) => value - base.a[c]);
     } catch {
       // The engine refuses this mod with the fixed ones: it can never be part of a build.
       a = new Array<number>(NC).fill(0);
       b = new Array<number>(NC).fill(0);
       drain = 1e9;
     }
-    const element = item.element ?? (item.mods?.length === 1 ? modElement(snapshot.mods[item.mods[0].name]) : null);
-    vectors.push(...a, ...b, drain, typeof element === 'number' ? element : element ? BASE_ELEMENTS.indexOf(element) : -1);
+    vectors.push(...a, ...b, drain, elementIndex(snapshot, item));
   }
   if (vectors.length !== items.length * STRIDE) throw new Error('gpu model: vector size mismatch');
+  return vectors;
+}
 
-  // Incompatible pairs as two 32-bit masks per candidate, set both ways whichever mod names the other.
-  const names = items.map((item) => item.name);
+/** Incompatible pairs as two 32-bit masks per candidate, set both ways whichever mod names the other. */
+function clashMasks(snapshot: Snapshot, names: string[]): number[] {
   const index = new Map(names.map((name, i) => [name, i]));
-  const clash = new Array<number>(2 * items.length).fill(0);
+  const clash = new Array<number>(2 * names.length).fill(0);
   const mark = (i: number, j: number): void => {
     const word = 2 * i + (j < 32 ? 0 : 1);
     clash[word] = (clash[word] | (1 << (j % 32))) >>> 0;
   };
+  const markPair = (first: number, second: number): void => {
+    mark(first, second);
+    mark(second, first);
+  };
   names.forEach((name, i) => {
-    for (const other of snapshot.mods[name]?.incompatible ?? []) {
+    for (const other of lookup(snapshot.mods, name)?.incompatible ?? []) {
       const j = index.get(other);
-      if (j !== undefined) { mark(i, j); mark(j, i); }
+      if (j !== undefined) markPair(i, j);
     }
   });
+  return clash;
+}
 
-  const zero = resolve(baseMods, Number(plan.base.conditions?.statusTypes ?? 1));
+/** What the shader parameters are read from: the fixed build, the scaled target and the plan. */
+interface ParamSource {
+  snapshot: Snapshot;
+  plan: ModelPlan;
+  weapon: WeaponData;
+  enemy: EnemyData;
+  zero: Resolved;
+  scaled: ScaledEnemy;
+  params: number[];
+}
+
+/** Per damage type: the weapon's base damage and the target's modifiers. */
+function damageParams({ snapshot, enemy, zero, params }: ParamSource): void {
   const stats = zero.baseStats;
-  const scaled = scaleEnemy(snapshot, enemy, plan.level, { eximus: plan.eximus, overguard: plan.overguard, steelPath: plan.steelPath });
-  const armorPool = scaled.pools.find((pool) => pool.category === 'armor');
-  const hasShield = scaled.pools.some((pool) => pool.category === 'shield');
-  const modifier = (type: string, healthClass: string): number => (snapshot.modifiers[type]?.[healthClass] ?? 0) / 100;
-  const params = new Array<number>(P.size).fill(0);
+  const modifier = (type: string, healthClass: string): number => (lookup(snapshot.modifiers, type)?.[healthClass] ?? 0) / 100;
   DAMAGE_TYPES.forEach((type, t) => {
-    params[P.stats + t] = stats[type] ?? 0;
+    params[P.stats + t] = lookup(stats, type) ?? 0;
     params[P.healthMod + t] = modifier(type, enemy.healthClass);
     params[P.overguardMod + t] = modifier(type, 'Overguard');
     params[P.shieldTakes + t] = shieldTakes(enemy, type);
   });
-  params[P.critChance] = stats.critChance ?? 0;
+}
+
+/** The fixed build's crit, status, fire rate and reload. */
+function weaponParams({ plan, weapon, zero, params }: ParamSource): void {
+  const stats = zero.baseStats;
+  params[P.critChance] = stats.critChance;
   // The exact pass quantizes damage and the base crit multiplier unless told not to (build.ts).
   const quantize = plan.base.quantize !== false;
-  params[P.critMultiplier] = quantize ? quantizeCritBase(stats.critMultiplier ?? 1) : stats.critMultiplier ?? 1;
+  params[P.critMultiplier] = quantize ? quantizeCritBase(stats.critMultiplier) : stats.critMultiplier;
   params[P.quantize] = quantize ? 1 : 0;
   // Spool-up seconds x fire rate, so each combination divides by its own rate (traits.ts spoolSeconds).
   // shortcut: summed over the fixed build's magazine; only a magazine shorter than the ramp (a few shots) differs.
-  params[P.spoolSum] = spoolSeconds(weapon.name, Math.max(1, stats.magazineSize ?? 1), 1);
-  params[P.statusChance] = stats.statusChance ?? 0;
-  params[P.multishot] = stats.multishot ?? 1;
-  params[P.fireRate] = stats.fireRate ?? 1;
+  params[P.spoolSum] = spoolSeconds(weapon.name, Math.max(1, stats.magazineSize), 1);
+  params[P.statusChance] = stats.statusChance;
+  params[P.multishot] = stats.multishot;
+  params[P.fireRate] = stats.fireRate;
   // Shell-by-shell reloads (traits.ts): the delay here, the per-shell part scales with the capacity.
   params[P.reloadFixed] = zero.shellReload ? 0 : stats.reloadDelay ?? 0;
-  params[P.reloadTime] = (zero.shellReload ? zero.shellReload.delay : stats.reloadTime ?? 0) - params[P.reloadFixed];
+  params[P.reloadTime] = (zero.shellReload ? zero.shellReload.delay : stats.reloadTime) - params[P.reloadFixed];
   params[P.reloadPerShell] = zero.shellReload?.perShell ?? 0;
-  params[P.shellMagazine] = stats.magazineSize ?? 1;
-  // A timed trait buff (Athodai's Overdrive) is in the fixed part: the shader blends it by uptime.
-  const plain = zero.timedBuff?.off;
-  params[P.timedSeconds] = plain ? zero.timedBuff!.seconds : 0;
-  params[P.timedFireRate] = plain ? (zero.bonusTotals.fireRate ?? 0) - (plain.bonusTotals.fireRate ?? 0) : 0;
-  // Ammo (ammo.ts): the fixed part's Ammo Efficiency, its multiplicative sources (Overdrive's
-  // Infinite Ammo is one, gone in the plain state) and its timed buffs.
+  params[P.shellMagazine] = stats.magazineSize;
+}
+
+/**
+ * A timed trait buff (Athodai's Overdrive) is in the fixed part: the shader blends it by uptime.
+ * Ammo (ammo.ts): the fixed part's Ammo Efficiency, its multiplicative sources (Overdrive's
+ * Infinite Ammo is one, gone in the plain state) and its timed buffs.
+ */
+function ammoParams({ zero, params }: ParamSource): void {
+  const timed = zero.timedBuff;
+  const plain = timed?.off;
+  params[P.timedSeconds] = timed?.off ? timed.seconds : 0;
+  params[P.timedFireRate] = plain ? (lookup(zero.bonusTotals, 'fireRate') ?? 0) - (lookup(plain.bonusTotals, 'fireRate') ?? 0) : 0;
   const scale = (multipliers: number[]) => multipliers.reduce((cost, value) => cost * (1 - Math.min(1, value)), 1);
   params[P.ammoEfficiency] = zero.ammo.efficiency;
   params[P.ammoScale] = scale(zero.ammo.multipliers);
   params[P.plainAmmoScale] = scale((plain ?? zero).ammo.multipliers);
-  const buffs = zero.ammo.buffs;
   // shortcut: the first AMMO_SLOTS timed buffs only (no build has more today); a bigger table if one does.
-  const ammoSlots = buffs.slice(0, AMMO_SLOTS);
+  const ammoSlots = zero.ammo.buffs.slice(0, AMMO_SLOTS);
   ammoSlots.forEach((buff, i) => {
     const at = P.ammoBuffs + i * AMMO_FIELDS;
     params[at] = buff.chance;
@@ -183,16 +222,26 @@ export function vectorModel(snapshot: Snapshot, plan: ModelPlan, items: ModelIte
     params[at + 5] = buff.trigger === 'weakPointKill' ? 1 : 0;
   });
   params[P.killBuffs] = ammoSlots.some((buff) => buff.trigger === 'weakPointKill') ? 1 : 0;
-  params[P.cryogenic] = zero.cryogenicStacks ?? 0;
-  params[P.encumber] = zero.encumberChance ?? 0;
+}
+
+/** Arcanes, beam ramp, Madurai and combo of the fixed build. */
+function extraParams({ enemy, zero, params }: ParamSource): void {
+  params[P.cryogenic] = zero.cryogenicStacks;
+  params[P.encumber] = zero.encumberChance;
   params[P.boss] = enemy.boss ? 1 : 0;
-  params[P.debilitate] = zero.debilitateChance ?? 0;
+  params[P.debilitate] = zero.debilitateChance;
   params[P.continuity] = zero.archonContinuity ? 1 : 0;
   params[P.vitality] = zero.archonVitality ? 1 : 0;
   // A held beam's starting share of full damage (simulate.ts), 0 for anything else.
   params[P.beamStart] = beamStart(zero) ?? 0;
-  params[P.madurai] = zero.bonusTotals.maduraiPhysical ?? 0;
+  params[P.madurai] = lookup(zero.bonusTotals, 'maduraiPhysical') ?? 0;
   params[P.comboFactor] = Math.max(0, zero.comboMultiplier - 1);
+}
+
+/** The target: armour after the player's strips, pools, zones and status floors. */
+function targetParams({ enemy, zero, scaled, params }: ParamSource): void {
+  const armorPool = scaled.pools.find((pool) => pool.category === 'armor');
+  const hasShield = scaled.pools.some((pool) => pool.category === 'shield');
   // The player's strips are fixed; Corrosive and Heat build up per combination, in the shader.
   params[P.armor] = effectiveArmor(scaled.armor, { ...zero.debuffs, armorBase: armorPool?.amount, corrosiveStacks: 0, heatStrip: 0 });
   params[P.armored] = armorPool ? 1 : 0;
@@ -206,46 +255,79 @@ export function vectorModel(snapshot: Snapshot, plan: ModelPlan, items: ModelIte
   params[P.weakPointOverride] = zero.weakPointOverride;
   params[P.viralFloor] = zero.debuffs.viralStacks ?? 0;
   params[P.corrosiveFloor] = zero.debuffs.corrosiveStacks ?? 0;
-  params[P.corrosiveCap] = 10 + (zero.corrosiveCapBonus ?? 0);
-  params[P.toxinStatusBonus] = zero.toxinStatusDamageBonus ?? 0;
-  params[P.overguardMultiplier] = zero.overguardDamageMultiplier ?? 1;
+  params[P.corrosiveCap] = 10 + (zero.corrosiveCapBonus);
+  params[P.toxinStatusBonus] = zero.toxinStatusDamageBonus;
+  params[P.overguardMultiplier] = zero.overguardDamageMultiplier;
+}
+
+/** Status-type counts, required types, the fixed mods' elements and the set bonus tables. */
+function statusParams({ snapshot, plan, params }: ParamSource): void {
   params[P.fixedStatusTypes] = plan.base.conditions?.statusTypes !== undefined ? Number(plan.base.conditions.statusTypes) : -1;
-  params[P.extraStatusTypes] = Math.max(0, Number(plan.base.extraStatusTypes ?? 0));
+  params[P.extraStatusTypes] = Math.max(0, plan.base.extraStatusTypes ?? 0);
   params[P.requireMask] = plan.requireStatus.reduce((mask, type) => mask | (1 << DAMAGE_TYPES.indexOf(type)), 0);
   params[P.fixedElementMask] = plan.fixed.reduce((mask, mod) => {
     const element = modElement(snapshot.mods[mod.name]);
     return element ? mask | (1 << BASE_ELEMENTS.indexOf(element)) : mask;
   }, 0);
   for (const [key, set] of Object.entries(SETS)) {
-    const table = snapshot.setBonuses[set]?.table ?? {};
+    const table = lookup(snapshot.setBonuses, set)?.table ?? {};
     for (let count = 0; count < 8; count++) {
-      const reached = Object.keys(table).map(Number).filter((pieces) => pieces <= count).sort((a, b) => b - a)[0];
-      params[P[key] + count] = reached !== undefined ? table[String(reached)] ?? 0 : 0;
+      const reached = lookup(Object.keys(table).map(Number).filter((pieces) => pieces <= count).sort((a, b) => b - a), 0);
+      params[P[key] + count] = reached !== undefined ? lookup(table, String(reached)) ?? 0 : 0;
     }
   }
-  // Drain lower bound (every mod in a matching slot): exact with unlimited Forma, a pre-filter
-  // with a Forma budget (the exact pass checks the real placement).
+}
+
+/**
+ * Drain lower bound (every mod in a matching slot): exact with unlimited Forma, a pre-filter
+ * with a Forma budget (the exact pass checks the real placement). Then the objective's switches.
+ */
+function capacityParams({ snapshot, plan, weapon, params }: ParamSource): void {
   const rivenMod = plan.base.riven ? rivenAsMod(plan.base.riven) : null;
   const fixedHalf = [
-    ...plan.fixed.map((mod) => (snapshot.mods[mod.name].baseDrain ?? 0) + (mod.rank ?? 0)),
-    ...(rivenMod ? [rivenMod.baseDrain ?? 0] : []),
+    ...plan.fixed.map((mod) => snapshot.mods[mod.name].baseDrain + (mod.rank ?? 0)),
+    ...(rivenMod ? [rivenMod.baseDrain] : []),
   ].reduce((sum, full) => sum + Math.ceil(full / 2), 0);
   const exilusDrain = exilusCost(snapshot, weapon, plan.exilus, plan.maxForma).drain;
   params[P.capacityHalf] = plan.capacity - exilusDrain - fixedHalf;
   // The exact ranking estimates the status build-up only when the fight is simulated.
   params[P.steady] = plan.simulate ? 1 : 0;
   params[P.kpm] = plan.objective === 'kpm' ? 1 : 0;
-  params[P.kills] = Math.min(MAX_KILLS, Math.max(1, Math.floor(plan.kills ?? 1)));
+  params[P.kills] = Math.min(MAX_KILLS, Math.max(1, Math.floor(plan.kills)));
+}
+
+/** The flat arrays for a set of items over a plan's fixed loadout (see src/web/gpu-search.js). */
+export function vectorModel(snapshot: Snapshot, plan: ModelPlan, items: ModelItem[], selection: { keep: number; requires: number[] }): GpuModel {
+  const weapon = snapshot.weapons[plan.weapon];
+  const enemy = snapshot.enemies[plan.enemy];
+  const baseMods: BuildMod[] = [...plan.fixed, ...(plan.exilus ? [plan.exilus] : [])];
+  const faction = (enemy.faction ?? '').toLowerCase();
+  const resolve: Resolver = (mods, statusTypes, riven) => resolveBuild(snapshot, {
+    ...plan.base, weapon: weapon.name, mods, quantize: false, ...(riven ? { riven } : {}),
+    conditions: { ...(plan.base.conditions ?? {}), statusTypes },
+  });
+  const channels = (mods: BuildMod[], statusTypes: number, riven?: RivenSpec): number[] => channelsOf(snapshot, resolve(mods, statusTypes, riven), mods, faction);
+
+  const baseA = channels(baseMods, 1);
+  const baseB = channels(baseMods, 2).map((value, c) => value - baseA[c]);
+  const vectors = itemVectors(snapshot, items, channels, { mods: baseMods, a: baseA, b: baseB });
+  const names = items.map((item) => item.name);
+  const clash = clashMasks(snapshot, names);
+
+  const zero = resolve(baseMods, Number(plan.base.conditions?.statusTypes ?? 1));
+  const scaled = scaleEnemy(snapshot, enemy, plan.level, { eximus: plan.eximus, overguard: plan.overguard, steelPath: plan.steelPath });
+  const source: ParamSource = { snapshot, plan, weapon, enemy, zero, scaled, params: new Array<number>(P.size).fill(0) };
+  for (const fill of [damageParams, weaponParams, ammoParams, extraParams, targetParams, statusParams, capacityParams]) fill(source);
 
   const slots = Math.min(plan.freeSlots, items.length);
   return {
     candidates: names,
     slots,
-    keep,
+    keep: selection.keep,
     combinations: binomial(items.length, slots),
-    params: [...params, ...baseA, ...baseB],
+    params: [...source.params, ...baseA, ...baseB],
     vectors,
     clash,
-    requires,
+    requires: selection.requires,
   };
 }

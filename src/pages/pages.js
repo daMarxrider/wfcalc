@@ -37,7 +37,10 @@ globalThis.fetch = (input, init = {}) => {
       else reject(signal.reason);
     }, { once: true });
     pending.set(id, {
-      line(line) { if (!stream) ndjson(); write(line); },
+      line(line) {
+        if (!stream) ndjson();
+        write(line);
+      },
       done(reply) {
         if (!reply.stream) {
           return resolve(new Response(JSON.stringify(reply.body), { status: reply.status, headers: { 'content-type': 'application/json' } }));

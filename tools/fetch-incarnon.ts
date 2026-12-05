@@ -13,6 +13,7 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { loadSnapshot } from '../src/data.ts';
 import { mapTarget, readConditionHeader, readNumber } from '../src/mods/parse.ts';
+import { lookup } from '../src/lookup.ts';
 
 const ROOT = new URL('..', import.meta.url).pathname;
 const OUT_DIR = join(ROOT, 'data/raw/incarnon');
@@ -81,7 +82,7 @@ export function readGate(head: string): { condition?: string; critChanceBelow?: 
 }
 
 /** Gates written after the stat: "+40% Critical Chance on undamaged enemies", "+200% if enemy has less than half health". */
-const SUFFIX_GATES: Array<[RegExp, string]> = [
+const SUFFIX_GATES: [RegExp, string][] = [
   [/\s+on undamaged enemies$/i, 'onUndamagedEnemy'],
   [/\s+if (?:the )?(?:enemy|target) has less than half health$/i, 'enemyBelowHalfHealth'],
   [/\s+on (?:the )?last shot in (?:the )?magazine$/i, 'lastShotInMagazine'],
@@ -125,7 +126,7 @@ export function readSentence(sentence: string, gate: { condition?: string; critC
   const byMatch = /^(.*?)\s+by\s+([+-]?\d+(?:[.,]\d+)?)\s*(%|x)?/i.exec(body);
   const read = byMatch ? null : readNumber(body);
   const number = byMatch
-    ? { value: Number(byMatch[2].replace(',', '.')), unit: (byMatch[3]?.toLowerCase() as '%' | 'x' | undefined) ?? null, rest: byMatch[1], signed: /^[+-]/.test(byMatch[2]) }
+    ? { value: Number(byMatch[2].replace(',', '.')), unit: (lookup(byMatch, 3)?.toLowerCase() as '%' | 'x' | undefined) ?? null, rest: byMatch[1], signed: /^[+-]/.test(byMatch[2]) }
     : read ? { ...read, signed: /^[+-]/.test(body) } : null;
   if (!number) return null;
   // "by 25% of current Status Chance, up to 35%" is a formula, not a flat bonus.
@@ -183,7 +184,7 @@ function cellsOf(row: string): Cell[] {
       if (depth === 0 && text[i] === '|') { split = i; break; }
     }
     let attributes = '';
-    if (split >= 0 && /=/.test(text.slice(0, split))) {
+    if (split >= 0 && text.slice(0, split).includes('=')) {
       attributes = text.slice(0, split);
       text = text.slice(split + 1);
     }
@@ -213,7 +214,7 @@ export function parseEvolutions(wikitext: string, fallbackWeapon: string): Recor
   const section = wikitext.split('===Evolutions===')[1] ?? '';
   const body = section.split('\n|}')[0];
   const rows = body.split(/\n\|-/);
-  const header = rows.find((row) => /\{\{Weapon\|/.test(row) && !/EVO\d/.test(row)) ?? '';
+  const header = rows.find((row) => row.includes('{{Weapon|') && !/EVO\d/.test(row)) ?? '';
   // The value columns name the page's own weapon and its variants; a header that does not name the
   // page's weapon (Hate's mentions Dread and Despair) has no variant columns.
   let variants = [...header.matchAll(/\{\{Weapon\|([^|}]+)/g)].map((match) => match[1].trim());
@@ -245,7 +246,7 @@ export function parseEvolutions(wikitext: string, fallbackWeapon: string): Recor
     const perk = bulletsOf(cells[1].raw);
     if (!perk.length) continue;
     // Value cells, one span per variant, then the notes.
-    const columns: Array<Record<string, string> | null> = [];
+    const columns: (Record<string, string> | null)[] = [];
     let index = 2;
     while (columns.length < variants.length && index < cells.length) {
       const values = valuesOf(cells[index].raw);
@@ -258,7 +259,7 @@ export function parseEvolutions(wikitext: string, fallbackWeapon: string): Recor
     // the magazine bonus alone. Longer notes explain details and scope nothing.
     const scopeNote = notes.find((note) => /^(?:the bonus |this (?:bonus |effect )?|it |increased base magazine capacity )?(?:does not|doesn't) (?:apply to|affect) (?:the )?incarnon form(?:'s magazine)?\.?$/i.test(note));
     const notIncarnon = scopeNote !== undefined;
-    const onlyMagazine = notIncarnon && /magazine/i.test(scopeNote!);
+    const onlyMagazine = notIncarnon && /magazine/i.test(scopeNote);
 
     variants.forEach((variant, column) => {
       const values = columns[column] ?? null;
@@ -375,11 +376,11 @@ async function main(): Promise<void> {
     }
 
     const byVariant = parseEvolutions(wikitext, weapon);
-    const options = byVariant[weapon] ?? Object.values(byVariant)[0] ?? [];
+    const options = lookup(byVariant, weapon) ?? Object.values(byVariant)[0] ?? [];
     if (options.length) {
       // Every variant column of the page (Braton, Mk1-Braton, Braton Vandal, Braton Prime) has its own values.
       for (const [variant, variantOptions] of Object.entries(byVariant)) if (variantOptions.length) out[variant] = variantOptions;
-      console.log(`${weapon.padEnd(22)} ${options.length} option(s), ${options.reduce((n, o) => n + o.effects.length, 0)} parsed effect(s), variants: ${Object.keys(byVariant).join(', ')}`);
+      console.log(`${weapon.padEnd(22)} ${String(options.length)} option(s), ${String(options.reduce((n, o) => n + o.effects.length, 0))} parsed effect(s), variants: ${Object.keys(byVariant).join(', ')}`);
     } else {
       missing++;
     }
@@ -387,7 +388,7 @@ async function main(): Promise<void> {
   }
 
   await writeFile(OUT_JSON, JSON.stringify(out, null, 2) + '\n');
-  console.log(`\n${Object.keys(out).length} weapon(s) with evolutions -> data/raw/incarnon-stats.json (${missing} without data)`);
+  console.log(`\n${String(Object.keys(out).length)} weapon(s) with evolutions -> data/raw/incarnon-stats.json (${String(missing)} without data)`);
 }
 
 // Run as a script only: the tests import the parser.

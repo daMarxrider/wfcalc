@@ -41,7 +41,7 @@ const ARMOR_STRIP: Record<string, { mode: 'percent' | 'flat'; value: number }> =
  * Heat, so the proc's seed is half the listed damage. Miasma: 100% Viral status on cast.
  * Shuriken: one guaranteed Bleed per shuriken.
  */
-const STATUS_PROCS: Record<string, Array<{ type: string; stacks: number; seedFraction?: number; seed?: number }>> = {
+const STATUS_PROCS: Record<string, { type: string; stacks: number; seedFraction?: number; seed?: number }[]> = {
   Inferno: [{ type: 'heat', stacks: 1, seedFraction: 0.5 }],
   Fireball: [{ type: 'heat', stacks: 1, seed: 300 }],
   Miasma: [{ type: 'viral', stacks: 1 }],
@@ -53,7 +53,7 @@ const STATUS_PROCS: Record<string, Array<{ type: string; stacks: number; seedFra
  * Inferno: 2,500 "distributed evenly between Impact and Heat". Fireball: 800 direct + 300 AoE,
  * both Heat, for a target at the impact point.
  */
-const DAMAGE_COMPONENTS: Record<string, Array<{ type: string; amount: number }>> = {
+const DAMAGE_COMPONENTS: Record<string, { type: string; amount: number }[]> = {
   Inferno: [{ type: 'impact', amount: 1250 }, { type: 'heat', amount: 1250 }],
   Fireball: [{ type: 'heat', amount: 800 }, { type: 'heat', amount: 300 }],
 };
@@ -74,8 +74,8 @@ const ABILITY_FALLOFF: Record<string, { start: number; end: number; reduction: n
 };
 
 const ABILITY_MODES: Record<string, Record<string, {
-  damageType: string; baseDamage: number; damageComponents: Array<{ type: string; amount: number }>;
-  statusProcs: Array<{ type: string; stacks: number; seed?: number }>; perSecond: boolean;
+  damageType: string; baseDamage: number; damageComponents: { type: string; amount: number }[];
+  statusProcs: { type: string; stacks: number; seed?: number }[]; perSecond: boolean;
 }>> = {
   'Thermal Sunder': {
     heat: {
@@ -86,7 +86,7 @@ const ABILITY_MODES: Record<string, Record<string, {
   },
 };
 
-const ABILITIES: Array<{ frame: string; page: string; ability: string }> = [
+const ABILITIES: { frame: string; page: string; ability: string }[] = [
   { frame: 'Rhino', page: 'Rhino_Stomp', ability: 'Rhino Stomp' },
   { frame: 'Excalibur', page: 'Slash_Dash', ability: 'Slash Dash' },
   { frame: 'Excalibur', page: 'Exalted_Blade', ability: 'Exalted Blade' },
@@ -163,7 +163,7 @@ function damageTypeOf(wikitext: string, strengthRaw: string): string | null {
 }
 
 /** Splits "<a / b / c> (label)<br/><d - e / ...> (other label)" into labelled segments. */
-function segments(strengthRaw: string): Array<{ numbers: number[]; label: string; raw: string }> {
+function segments(strengthRaw: string): { numbers: number[]; label: string; raw: string }[] {
   return strengthRaw
     .split(/<br\s*\/?>/i)
     .map((part) => {
@@ -215,18 +215,18 @@ function maxDamage(strengthRaw: string): number | null {
 
 async function main(): Promise<void> {
   await mkdir(OUT_DIR, { recursive: true });
-  const out: Array<{
+  const out: {
     frame: string; ability: string; damageType: string | null; baseDamage: number | null;
     radius: number | null; page: string;
     armorStrip: { mode: 'percent' | 'flat'; value: number } | null;
     perSecond: boolean; durationSeconds: number | null;
     extraDot: { perSecond: number; damageType: string | null; seconds: number } | null;
-    statusProcs: Array<{ type: string; stacks: number; seedFraction?: number; seed?: number }>;
-    damageComponents: Array<{ type: string; amount: number }>;
+    statusProcs: { type: string; stacks: number; seedFraction?: number; seed?: number }[];
+    damageComponents: { type: string; amount: number }[];
     modes: Record<string, any>;
     statusRamp: { type: string; procsPerSecond: number; maxStacks: number } | null;
     distanceFalloff: { start: number; end: number; reduction: number } | null;
-  }> = [];
+  }[] = [];
   let failures = 0;
 
   for (const entry of ABILITIES) {
@@ -242,7 +242,7 @@ async function main(): Promise<void> {
         signal: AbortSignal.timeout(60_000),
       });
       if (!response.ok) {
-        console.error(`FAIL  ${entry.ability}: ${response.status}`);
+        console.error(`FAIL  ${entry.ability}: ${String(response.status)}`);
         failures++;
         continue;
       }
@@ -287,7 +287,7 @@ async function main(): Promise<void> {
     // A "strength" of 1 or 1.25 is a multiplier or a percentage, not damage; the infobox mixes
     // quantities. Only entries that name a damage type and carry a plausible amount are kept.
     if (!armorStrip && (!damageType || baseDamage === null || baseDamage < 10)) {
-      console.error(`SKIP  ${entry.ability}: strength is not a damage amount (${baseDamage})`);
+      console.error(`SKIP  ${entry.ability}: strength is not a damage amount (${String(baseDamage)})`);
       failures++;
       continue;
     }
@@ -301,14 +301,14 @@ async function main(): Promise<void> {
     });
     console.log(
       `${entry.frame.padEnd(11)} ${entry.ability.padEnd(20)} ${String(baseDamage).padStart(6)}${perSecond ? '/s' : '  '} ${String(damageType ?? '?').padEnd(11)} r=${String(radius ?? '-').padEnd(5)} `
-        + `${armorStrip ? `strip ${armorStrip.value}${armorStrip.mode === 'percent' ? '%' : 'pts'} ` : ''}`
-        + `${extraDot ? `+ ${extraDot.perSecond}/s ${extraDot.damageType} x${extraDot.seconds}s` : ''}`
-        + `${statusProcs.length ? ` status ${statusProcs.map((p) => `${p.stacks}x${p.type}`).join('+')}` : ''}`,
+        + (armorStrip ? `strip ${String(armorStrip.value)}${armorStrip.mode === 'percent' ? '%' : 'pts'} ` : '')
+        + (extraDot ? `+ ${String(extraDot.perSecond)}/s ${String(extraDot.damageType)} x${String(extraDot.seconds)}s` : '')
+        + (statusProcs.length ? ` status ${statusProcs.map((p) => `${String(p.stacks)}x${p.type}`).join('+')}` : ''),
     );
   }
 
   await writeFile(OUT_JSON, `${JSON.stringify(out, null, 2)}\n`);
-  console.log(`\n${out.length} damage abilities -> data/raw/damage-abilities.json${failures ? `, ${failures} skipped` : ''}`);
+  console.log(`\n${String(out.length)} damage abilities -> data/raw/damage-abilities.json${failures ? `, ${String(failures)} skipped` : ''}`);
 }
 
 await main();

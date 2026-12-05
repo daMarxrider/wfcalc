@@ -19,6 +19,7 @@
 import { writeFile, mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import vm from 'node:vm';
+import { lookup } from '../src/lookup.ts';
 
 const ROOT = new URL('..', import.meta.url).pathname;
 const RAW = join(ROOT, 'data/raw');
@@ -34,7 +35,7 @@ async function get(url: string, allowNotFound = false): Promise<string> {
   // `overframe.gg/static/manifest.json` deliberately 404s but serves the app shell, which is
   // where the current webpack runtime URL lives.
   if (!response.ok && !(allowNotFound && response.status === 404)) {
-    throw new Error(`${response.status} for ${url}`);
+    throw new Error(`${String(response.status)} for ${url}`);
   }
   return response.text();
 }
@@ -91,7 +92,7 @@ async function main(): Promise<void> {
   await mkdir(RAW, { recursive: true });
   const runtimeUrl = await findRuntime();
   const runtime = await get(runtimeUrl);
-  console.log(`runtime: ${runtimeUrl.split('/').pop()}`);
+  console.log(`runtime: ${String(runtimeUrl.split('/').pop())}`);
 
   const out: { mods: Record<string, string>; arcanes: Record<string, string>; items: Record<string, string> } = {
     mods: {},
@@ -115,14 +116,14 @@ async function main(): Promise<void> {
       }
       count++;
     }
-    console.log(`${chunk}: ${count} entries`);
+    console.log(`${chunk}: ${String(count)} entries`);
   }
 
   await writeFile(OUT, JSON.stringify(out) + '\n');
-  console.log(`\nmods ${Object.keys(out.mods).length}, arcanes ${Object.keys(out.arcanes).length}, items ${Object.keys(out.items).length} -> data/raw/overframe-db.json`);
+  console.log(`\nmods ${String(Object.keys(out.mods).length)}, arcanes ${String(Object.keys(out.arcanes).length)}, items ${String(Object.keys(out.items).length)} -> data/raw/overframe-db.json`);
   // Sanity anchors, so a silent schema change is noticed.
   const check = (map: Record<string, string>, id: string, expected: string) => {
-    const actual = map[id];
+    const actual = lookup(map, id);
     console.log(`  ${actual === expected ? 'ok  ' : 'WARN'} ${id} = ${actual ?? 'missing'} (expected ${expected})`);
   };
   check(out.mods, '626', 'Serration');

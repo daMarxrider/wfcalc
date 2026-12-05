@@ -25,7 +25,7 @@ export const WFCD_ITEMS = [
 ];
 
 /** Wiki pages worth keeping verbatim: they document the formulas we implement. */
-export const WIKI_PAGE_SOURCES: Array<[page: string, file: string]> = [
+export const WIKI_PAGE_SOURCES: [page: string, file: string][] = [
   ['Module:Mods/data', 'module-mods.lua'],
   ['Module:DamageTypes/data', 'module-damagetypes.lua'],
   ['Module:Warframes/data', 'module-warframes.lua'],
@@ -49,7 +49,7 @@ export const WIKI_PAGE_SOURCES: Array<[page: string, file: string]> = [
 ];
 
 /** Wiki categories: the wiki is the only source that says which mods are Exilus-only. */
-export const WIKI_CATEGORY_SOURCES: Array<[category: string, file: string]> = [
+export const WIKI_CATEGORY_SOURCES: [category: string, file: string][] = [
   ['Exilus Weapon Mods', 'wiki-exilus-mods.json'],
   // Bosses take at most 4 Cold stacks and never freeze (wiki: Damage/Cold Damage).
   ['Boss', 'wiki-bosses.json'],

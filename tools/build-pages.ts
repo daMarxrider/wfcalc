@@ -43,11 +43,11 @@ while (queue.length) {
       const shim = SHIMS[spec];
       if (!shim) throw new Error(`${file}: no browser shim for ${spec} (add one to src/pages/shims/ and SHIMS)`);
       const path = relative(dirname(file), shim);
-      return `${lead}${quote}${path.startsWith('.') ? path : `./${path}`}${quote}`;
+      return `${String(lead)}${String(quote)}${path.startsWith('.') ? path : `./${path}`}${String(quote)}`;
     }
     if (!spec.startsWith('.') || !/\.(ts|js)$/.test(spec)) return match;
     queue.push(join(dirname(file), spec));
-    return `${lead}${quote}${spec.replace(/\.ts$/, '.js')}${quote}`;
+    return `${String(lead)}${String(quote)}${spec.replace(/\.ts$/, '.js')}${String(quote)}`;
   });
   write(join(OUT, file.replace(/\.ts$/, '.js')), linked);
 }
@@ -67,7 +67,7 @@ for (const name of readdirSync(join(ROOT, 'src/web'))) {
 cpSync(join(ROOT, 'src/pages/pages.js'), join(OUT, 'src/pages/pages.js'));
 cpSync(join(ROOT, 'data/snapshot.json'), join(OUT, 'data/snapshot.json'));
 // The reference tabs' data, read by src/drops/api.ts when a tab is first opened.
-for (const file of ['drops.json', 'baro.json', 'primes.json']) cpSync(join(ROOT, 'data', file), join(OUT, 'data', file));
+for (const file of ['drops.json', 'baro.json', 'primes.json', 'recipes.json']) cpSync(join(ROOT, 'data', file), join(OUT, 'data', file));
 
 // Artwork ships with the site (GDPR: no visitor IP goes to the wiki or raw.githubusercontent.com).
 // Same caches and upstreams as src/server.ts; --art downloads what the cache is missing.
@@ -105,7 +105,7 @@ for (const { dir, cache = dir, files, url } of ART) {
             renameSync(`${cached}.part`, cached);
             break;
           }
-          problem = `HTTP ${reply.status}`;
+          problem = `HTTP ${String(reply.status)}`;
         } catch (error) {
           problem = String(error);
         }
@@ -119,8 +119,8 @@ for (const { dir, cache = dir, files, url } of ART) {
   // A few requests at a time: the wiki is a community server.
   await Promise.all(Array.from({ length: 4 }, async () => { for (let file; (file = queue.pop());) await fetchOne(file); }));
 }
-if (missing.length) console.warn(`Artwork missing (${missing.length}${process.argv.includes('--art') ? ', 404 upstream' : ', run with --art'}): ${missing.slice(0, 10).join(', ')}${missing.length > 10 ? ', …' : ''}`);
+if (missing.length) console.warn(`Artwork missing (${String(missing.length)}${process.argv.includes('--art') ? ', 404 upstream' : ', run with --art'}): ${missing.slice(0, 10).join(', ')}${missing.length > 10 ? ', …' : ''}`);
 // No Jekyll on GitHub Pages: the files are served as they are.
 write(join(OUT, '.nojekyll'), '');
 
-console.log(`GitHub Pages build: ${built.size} modules, UI and snapshot in ${relative(process.cwd(), OUT) || '.'}`);
+console.log(`GitHub Pages build: ${String(built.size)} modules, UI and snapshot in ${relative(process.cwd(), OUT) || '.'}`);

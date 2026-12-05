@@ -11,5 +11,12 @@ firefox.md
 data/snapshot.prev.json
 .claude/
 
+# VS Code: share the project setup, keep personal files out
+.vscode/*
+!.vscode/settings.json
+!.vscode/tasks.json
+!.vscode/launch.json
+!.vscode/extensions.json
+
 # Creator builds read from YouTube videos (local research data)
 creator-builds/

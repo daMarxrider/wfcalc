@@ -187,6 +187,45 @@ async function loadBaro() {
   byId('baro-track').textContent = `${percent(test.hitRate * 100, 0)} of its top picks were there, over his last ${test.visits} visits (${percent(test.frequencyHitRate * 100, 0)} when ranking by plain frequency)`;
 }
 
+/* ---------- a weapon's Foundry recipe, on the Build tab ---------- */
+
+const hours = (seconds) => (seconds >= 3600 ? `${Number((seconds / 3600).toFixed(1))} h` : `${Math.round(seconds / 60)} min`);
+
+/** Where an ingredient comes from, in a few words; '' if neither the drop tables nor Baro list it. */
+function sourceText(source) {
+  if (!source) return '';
+  if (source.kind === 'baro') return `Baro Ki'Teer, ${percent(source.chance * 100, 1)} next visit`;
+  return `${[source.source, source.detail].filter(Boolean).join(', ')} · ${percent(source.chance)}`;
+}
+
+function recipeRow(ingredient) {
+  const row = fromTemplate('recipe-row');
+  row.querySelector('.count').textContent = number(ingredient.count);
+  row.querySelector('.what').textContent = ingredient.name;
+  row.querySelector('.from').textContent = sourceText(ingredient.source);
+  return row;
+}
+
+const recipes = new Map();
+let recipeShown = '';
+
+/** Shows what the weapon costs to build under its description; hidden for a weapon that is not built in the Foundry. */
+export async function showRecipe(weapon) {
+  const box = byId('weapon-recipe');
+  if (weapon === recipeShown) return;
+  recipeShown = weapon;
+  box.hidden = true;
+  if (!weapon) return;
+  if (!recipes.has(weapon)) recipes.set(weapon, getJson(`/api/recipe?weapon=${encodeURIComponent(weapon)}`).then((reply) => reply.recipe));
+  const recipe = await recipes.get(weapon).catch(() => null);
+  // The answer may arrive after another weapon was chosen.
+  if (recipeShown !== weapon || !recipe) return;
+  const rush = recipe.rushPlatinum ? [`rush ${recipe.rushPlatinum} platinum`] : [];
+  byId('recipe-sum').textContent = [`${number(recipe.credits)} credits`, hours(recipe.seconds), ...rush].join(' · ');
+  byId('recipe-rows').replaceChildren(...recipe.ingredients.map(recipeRow));
+  box.hidden = false;
+}
+
 /* ---------- the tab ---------- */
 
 const loaded = { tables: null, baro: null };

@@ -82,7 +82,7 @@ class Parser {
 
   private fail(msg: string): never {
     const line = this.src.slice(0, this.i).split('\n').length;
-    throw new Error(`Lua parse error at line ${line}: ${msg}`);
+    throw new Error(`Lua parse error at line ${String(line)}: ${msg}`);
   }
 
   private skipTrivia(): void {
@@ -246,5 +246,5 @@ export function parseLuaModule(src: string): LuaValue {
 export function luaList<T = LuaValue>(table: LuaTable | LuaValue): T[] {
   if (!table || typeof table !== 'object') return [];
   const keys = Object.keys(table).filter((k) => /^\d+$/.test(k)).map(Number).sort((a, b) => a - b);
-  return keys.map((k) => (table as LuaTable)[k] as T);
+  return keys.map((k) => (table)[k] as T);
 }
