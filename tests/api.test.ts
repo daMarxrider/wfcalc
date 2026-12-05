@@ -282,6 +282,26 @@ void test('a weapon with an Incarnon form needs the form named: 400 choose_form'
   assert.equal((await post('/api/bruteforce', { ...QUICK, form: 'both' })).status, 400);
 });
 
+void test('GET /api/bruteforce/all-rounder: the default set, one known enemy per faction', async () => {
+  const names = list((await get('/api/bruteforce/all-rounder')).body, 'enemies').map(String);
+  assert.equal(names.length, 7);
+  const known = new Set(list((await get('/api/enemies')).body).map((enemy) => String(at(enemy, 'name'))));
+  for (const name of names) assert.ok(known.has(name), name);
+  assert.equal(new Set(names.map((name) => snapshot.enemies[name].faction)).size, 7);
+});
+
+void test('POST /api/bruteforce with enemies: one build scored on each, with its ratio to the best there', async () => {
+  const reply = await post('/api/bruteforce', { ...QUICK, enemies: ['Butcher', { enemy: 'Corpus Tech', weight: 2 }] });
+  assert.equal(reply.status, 200);
+  assert.deepEqual(list(reply.body, 'set', 'enemies').map((entry) => at(entry, 'weight')), [1, 2]);
+  const perEnemy = list(reply.body, 'builds', 0, 'enemies');
+  assert.deepEqual(perEnemy.map((entry) => at(entry, 'enemy')), ['Butcher', 'Corpus Tech']);
+  for (const entry of perEnemy) assert.ok(num(entry, 'ratio') >= 1 - 1e-9);
+  // The GPU path's set pass needs each enemy's best: without it the request is refused.
+  const finish = await post('/api/bruteforce/gpu-finish', { ...QUICK, enemies: ['Butcher', 'Corpus Tech'], combinations: [], gpu: {} });
+  assert.equal(finish.status, 400);
+});
+
 void test('POST /api/bruteforce/arcane-sets: a few sets of named arcanes for the weapon\'s slot', async () => {
   const sets = list((await post('/api/bruteforce/arcane-sets', QUICK)).body, 'sets');
   assert.ok(sets.length >= 1);

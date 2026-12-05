@@ -191,6 +191,17 @@ void test('the server hides internals, caps bodies, refuses foreign origins and 
   });
 });
 
+void test('the GPU exact pass takes its shortlist past the 1 MB cap (20,000 combinations of mod names)', async () => {
+  await withServer(async (base) => {
+    const names = ['Serration', 'Split Chamber', 'Point Strike', 'Vital Sense', 'Hammer Shot', 'Heavy Caliber', 'Hellfire', 'Malignant Force'];
+    const body = JSON.stringify({ weapon: 'zzzz', combinations: Array.from({ length: 20_000 }, () => names), gpu: {} });
+    assert.ok(body.length > 2_000_000);
+    const response = await fetch(`${base}/api/bruteforce/gpu-finish`, { method: 'POST', headers: { 'content-type': 'application/json' }, body });
+    // Read in full: refused only for the unknown weapon, not for its size.
+    assert.equal(response.status, 404);
+  });
+});
+
 void test('search budget, limits and pool are clamped', async () => {
   await withServer(async (base) => {
     const started = Date.now();
