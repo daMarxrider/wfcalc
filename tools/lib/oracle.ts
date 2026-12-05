@@ -9,6 +9,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { normalizeName } from '../../src/data.ts';
 import type { Snapshot } from '../../src/types.ts';
+import { lookup } from '../../src/lookup.ts';
 
 const ROOT = new URL('../..', import.meta.url).pathname;
 export const DB_FILE = join(ROOT, 'data/raw/overframe-db.json');
@@ -29,25 +30,25 @@ export function loadOverframeDb(): OverframeDb {
 const API = 'https://overframe.gg/api/v1';
 
 export async function getBuild(id: number | string): Promise<any> {
-  const response = await fetch(`${API}/builds/${id}`, {
+  const response = await fetch(`${API}/builds/${String(id)}`, {
     headers: { 'user-agent': 'Mozilla/5.0 wfcalc/0.1', accept: 'application/json' },
   });
-  if (!response.ok) throw new Error(`Overframe API ${response.status} for build ${id}`);
+  if (!response.ok) throw new Error(`Overframe API ${String(response.status)} for build ${String(id)}`);
   return response.json();
 }
 
 export async function listBuilds(page = 1, limit = 100): Promise<{ results: any[]; next: string | null }> {
-  const response = await fetch(`${API}/builds?limit=${limit}&page=${page}`, {
+  const response = await fetch(`${API}/builds?limit=${String(limit)}&page=${String(page)}`, {
     headers: { 'user-agent': 'Mozilla/5.0 wfcalc/0.1', accept: 'application/json' },
   });
-  if (!response.ok) throw new Error(`Overframe API ${response.status} for the build list`);
+  if (!response.ok) throw new Error(`Overframe API ${String(response.status)} for the build list`);
   const data: any = await response.json();
   return { results: data.results ?? [], next: data.next ?? null };
 }
 
 /** Case- and punctuation-insensitive weapon lookup, since URLs are slugs. */
 export function findWeaponName(snapshot: Snapshot, name: string): string | null {
-  if (snapshot.weapons[name]) return name;
+  if (lookup(snapshot.weapons, name)) return name;
   const wanted = normalizeName(name);
   for (const candidate of Object.keys(snapshot.weapons)) {
     if (normalizeName(candidate) === wanted) return candidate;
@@ -95,8 +96,8 @@ export function oracleOf(build: any): Oracle | null {
 
 export interface ResolvedBuildInput {
   weapon: string;
-  mods: Array<{ name: string; rank: number }>;
-  arcanes: Array<{ name: string; rank: number }>;
+  mods: { name: string; rank: number }[];
+  arcanes: { name: string; rank: number }[];
   /** Ids that could not be resolved to a name in our snapshot. */
   unknown: string[];
 }
@@ -112,8 +113,8 @@ export function resolveBuildInput(build: any, db: OverframeDb, snapshot: Snapsho
   const weaponName = findWeaponName(snapshot, db.items[weaponId] ?? slug) ?? '';
   if (!weaponName) return null;
 
-  const mods: Array<{ name: string; rank: number }> = [];
-  const arcanes: Array<{ name: string; rank: number }> = [];
+  const mods: { name: string; rank: number }[] = [];
+  const arcanes: { name: string; rank: number }[] = [];
   const unknown: string[] = [];
 
   for (const slot of build.slots ?? []) {
@@ -123,13 +124,13 @@ export function resolveBuildInput(build: any, db: OverframeDb, snapshot: Snapsho
 
     const modName = db.mods[id];
     if (modName) {
-      if (!snapshot.mods[modName]) unknown.push(`mod ${id}=${modName}`);
+      if (!lookup(snapshot.mods, modName)) unknown.push(`mod ${id}=${modName}`);
       else mods.push({ name: modName, rank });
       continue;
     }
     const arcaneName = db.arcanes[id];
     if (arcaneName) {
-      if (!snapshot.arcanes[arcaneName]) unknown.push(`arcane ${id}=${arcaneName}`);
+      if (!lookup(snapshot.arcanes, arcaneName)) unknown.push(`arcane ${id}=${arcaneName}`);
       else arcanes.push({ name: arcaneName, rank });
       continue;
     }
@@ -171,7 +172,7 @@ export function nonApplicableFields(resolved: ReturnType<typeof import('../../sr
  * the charged one.
  */
 export function bestModeFor(snapshot: Snapshot, weaponName: string, oracle: Oracle): string | undefined {
-  const weapon = snapshot.weapons[weaponName];
+  const weapon = lookup(snapshot.weapons, weaponName);
   if (!weapon?.modes.length) return undefined;
   let best: { name: string; score: number } | null = null;
   for (const mode of weapon.modes) {
@@ -202,7 +203,7 @@ const near = (actual: number, expected: number, tolerance = 3e-3): boolean =>
 
 /** Compares an oracle against a resolved build; an empty list means full agreement. */
 export function diffOracle(oracle: Oracle, resolved: ReturnType<typeof import('../../src/engine/build.ts').resolveBuild>): StatDiff[] {
-  const checks: Array<[keyof Oracle, number]> = [
+  const checks: [keyof Oracle, number][] = [
     ['multishot', resolved.multishot],
     ['critChance', resolved.critChance],
     ['critMultiplier', resolved.critMultiplier],

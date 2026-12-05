@@ -25,7 +25,9 @@
  * has a heavy wind-up in the data), the Leap and Wall multipliers in Module:Modular/data (the
  * wiki never uses them), amp energy regeneration while firing.
  */
-import type { DamageType, ModularKind, ModularSource, Snapshot, WeaponData, WeaponMode, WeaponStats, WikiTable } from '../types.ts';
+import type { AmpPart, DamageType, KitgunChamber, KitgunLoader, KitgunParts, ModularKind, ModularSource, Snapshot, WeaponData, WeaponMode, WeaponStats, WikiAttack, WikiDamage } from '../types.ts';
+import { lookup } from '../lookup.ts';
+import { byCodeUnit } from '../sort.ts';
 
 /** Amp braces (wiki: Amp, and each brace's page). Crit/status are flat additions. */
 export const AMP_BRACES: Record<string, { pool?: number; delay?: number; rate?: number; crit?: number; status?: number }> = {
@@ -55,11 +57,11 @@ const GAZE_FIELD_RADIUS = 3;
 
 const DAMAGE_KEYS: DamageType[] = ['impact', 'puncture', 'slash', 'heat', 'cold', 'electricity', 'toxin', 'blast', 'corrosive', 'gas', 'magnetic', 'radiation', 'viral', 'true', 'void', 'tau'];
 
-function stats(damage: Record<string, number>, rest: Omit<WeaponStats, DamageType>): WeaponStats {
+function stats(damage: WikiDamage, rest: Omit<WeaponStats, DamageType>): WeaponStats {
   const out = Object.fromEntries(DAMAGE_KEYS.map((key) => [key, 0])) as unknown as WeaponStats;
   for (const [type, value] of Object.entries(damage)) {
     const key = type.toLowerCase() as DamageType;
-    if (key in out) out[key] += Number(value) || 0;
+    if (key in out) out[key] += value || 0;
   }
   return Object.assign(out, rest);
 }
@@ -90,7 +92,7 @@ export function assembleZaw(source: ModularSource, strikeName: string, gripName:
   const link = source.Zaw.Link[linkName];
   const base = sum(strike.Damage);
   const total = (base + grip.Damage + link.Damage) * strike.Multi[grip.Type].Base;
-  const plague = /^Plague /.test(strikeName);
+  const plague = strikeName.startsWith("Plague ");
   const split = (amount: number): Record<string, number> => Object.fromEntries(Object.entries<number>(strike.Damage).map(([type, value]) => [
     type,
     plague ? value + (amount - base) / 4 : (value * amount) / base,
@@ -121,80 +123,115 @@ export function assembleZaw(source: ModularSource, strikeName: string, gripName:
   });
 }
 
-export function assembleKitgun(source: ModularSource, slot: 'primary' | 'secondary', chamberName: string, gripName: string, loaderName: string): WeaponData {
-  const table = slot === 'primary' ? source.KitgunPrimary : source.KitgunSecondary;
-  const chamber = table.Chamber[chamberName];
-  const loader = table.Loader[loaderName];
-  const own = stats(chamber.Damage[gripName] ?? chamber.Damage.Base, {
+/** Crit, status, fire rate, multishot, magazine and reload of a chamber with a grip and a loader. */
+function kitgunStats(chamber: KitgunChamber, loader: KitgunLoader, gripName: string): WeaponStats {
+  return stats(chamberDamage(chamber, gripName), {
     critChance: chamber.CritChance + loader.CritChance,
     critMultiplier: chamber.CritMultiplier + loader.CritMultiplier,
     statusChance: chamber.StatusChance + loader.StatusChance,
-    fireRate: chamber.FireRate[gripName] ?? 1,
+    fireRate: lookup(chamber.FireRate, gripName) ?? 1,
     multishot: chamber.Multishot ?? 1,
-    magazineSize: chamber.Magazine[loader.Magazine] ?? 1,
+    magazineSize: lookup(chamber.Magazine, loader.Magazine) ?? 1,
     reloadTime: loader.Reload,
   });
-  const falloff = chamber.Falloff ? { start: chamber.Falloff.StartRange, end: chamber.Falloff.EndRange, reduction: chamber.Falloff.Reduction } : undefined;
+}
+
+/** The chamber's damage with a grip: the grip's own row, or the Base row. */
+function chamberDamage(chamber: KitgunChamber, gripName: string): WikiDamage {
+  return lookup(chamber.Damage, gripName) ?? chamber.Damage.Base;
+}
+
+/** Tombfinger's quick and charged explosions (TOMBFINGER_AOE) as extra AoE modes. */
+function tombfingerModes(chamber: KitgunChamber, own: WeaponStats, gripName: string, [quick, charged]: [number, number]): WeaponMode[] {
   const rest = Object.fromEntries(Object.entries(own).filter(([key]) => !DAMAGE_KEYS.includes(key as DamageType))) as Omit<WeaponStats, DamageType>;
+  // Crit and status are the chamber's (assumed for the explosion). A charged shot fires once per
+  // charge time (assumed); the direct hit and explosion roll status separately.
+  const explosion = (name: string, radiation: number, { radius, reduction }: { radius: number; reduction: number }, fireRate: number): WeaponMode => ({
+    name, stats: stats({ radiation }, { ...rest, fireRate }), trigger: 'AoE', aoeRadius: radius, aoeDamage: radiation,
+    falloff: { start: 0, end: radius, reduction },
+  });
+  const chargeTime = chamber.ChargeTime ? lookup(chamber.ChargeTime, gripName) : undefined;
+  return [
+    explosion('Quick-shot Explosion', quick, TOMBFINGER_RADIUS.quick, own.fireRate),
+    explosion('Charged Explosion', charged, TOMBFINGER_RADIUS.charged, 1 / (chargeTime ?? 1)),
+  ];
+}
+
+/** Gaze's field: the beam's damage again inside it (the arsenal total doubles), none outside. */
+function gazeField(chamber: KitgunChamber, own: WeaponStats, gripName: string): { mode: WeaponMode; total: WeaponStats } {
+  const field = { ...own };
+  const total = { ...own };
+  for (const key of DAMAGE_KEYS) total[key] = own[key] * 2;
+  const mode: WeaponMode = { name: 'Radial Field', stats: field, trigger: 'AoE', aoeRadius: GAZE_FIELD_RADIUS, aoeDamage: sum(chamberDamage(chamber, gripName)), falloff: { start: GAZE_FIELD_RADIUS, end: GAZE_FIELD_RADIUS + 0.001, reduction: 1 } };
+  return { mode, total };
+}
+
+/** The explosion modes a primary chamber adds, and the arsenal's total. */
+function explosionModes(chamberName: string, gripName: string, own: WeaponStats, chamber: KitgunChamber): { modes: WeaponMode[]; total: WeaponStats } {
+  const tombfinger = chamberName === 'Tombfinger' ? lookup(TOMBFINGER_AOE, gripName) : undefined;
+  if (tombfinger) return { modes: tombfingerModes(chamber, own, gripName, tombfinger), total: own };
+  if (chamberName !== 'Gaze') return { modes: [], total: own };
+  const { mode, total } = gazeField(chamber, own, gripName);
+  return { modes: [mode], total };
+}
+
+export function assembleKitgun(source: ModularSource, slot: 'primary' | 'secondary', [chamberName, gripName, loaderName]: string[]): WeaponData {
+  const table: KitgunParts = slot === 'primary' ? source.KitgunPrimary : source.KitgunSecondary;
+  const chamber = table.Chamber[chamberName];
+  const own = kitgunStats(chamber, table.Loader[loaderName], gripName);
+  const falloff = chamber.Falloff ? { start: chamber.Falloff.StartRange, end: chamber.Falloff.EndRange, reduction: chamber.Falloff.Reduction } : undefined;
   const direct: WeaponMode = { name: 'Normal Attack', stats: own, trigger: chamber.ShotType ?? null, ...(falloff ? { falloff } : {}) };
-  const modes: WeaponMode[] = [direct];
-  let total = own;
-  if (slot === 'primary' && chamberName === 'Tombfinger' && TOMBFINGER_AOE[gripName]) {
-    const [quick, charged] = TOMBFINGER_AOE[gripName];
-    // Crit and status are the chamber's (assumed for the explosion). A charged shot fires once per
-    // charge time (assumed); the direct hit and explosion roll status separately.
-    const explosion = (name: string, radiation: number, { radius, reduction }: { radius: number; reduction: number }, fireRate: number): WeaponMode => ({
-      name, stats: stats({ radiation }, { ...rest, fireRate }), trigger: 'AoE', aoeRadius: radius, aoeDamage: radiation,
-      falloff: { start: 0, end: radius, reduction },
-    });
-    modes.push(
-      explosion('Quick-shot Explosion', quick, TOMBFINGER_RADIUS.quick, own.fireRate),
-      explosion('Charged Explosion', charged, TOMBFINGER_RADIUS.charged, 1 / (chamber.ChargeTime?.[gripName] ?? 1)),
-    );
-  } else if (slot === 'primary' && chamberName === 'Gaze') {
-    const field = { ...own };
-    total = { ...own };
-    for (const key of DAMAGE_KEYS) total[key] = own[key] * 2;
-    // Full damage inside the field, none outside.
-    modes.push({ name: 'Radial Field', stats: field, trigger: 'AoE', aoeRadius: GAZE_FIELD_RADIUS, aoeDamage: sum(chamber.Damage[gripName] ?? chamber.Damage.Base), falloff: { start: GAZE_FIELD_RADIUS, end: GAZE_FIELD_RADIUS + 0.001, reduction: 1 } });
-  }
+  const explosions = slot === 'primary' ? explosionModes(chamberName, gripName, own, chamber) : { modes: [], total: own };
   const type = slot === 'secondary' ? 'Pistol' : PRIMARY_KITGUN_TYPE[chamberName] ?? 'Rifle';
   const name = `${chamberName} / ${gripName} / ${loaderName}`;
   return weapon(name, `kitgun-${slot}`, [chamberName, gripName, loaderName], {
     category: slot,
     type,
-    modClasses: [type === 'Shotgun' ? 'Shotgun' : type === 'Pistol' ? 'Pistol' : 'Rifle'],
+    // Shotgun and pistol kitguns take their own mods; every other grip, rifle mods.
+    modClasses: [type === 'Shotgun' || type === 'Pistol' ? type : 'Rifle'],
     exilusPolarity: 'madurai',
     trigger: chamber.Trigger,
     description: `${slot === 'primary' ? 'Primary' : 'Secondary'} kitgun.`,
-    stats: total,
-    modes,
+    stats: explosions.total,
+    modes: [direct, ...explosions.modes],
   });
+}
+
+/** The attack's damage with its explosions' added. */
+function ampDamage(first: WikiAttack, radial: WikiAttack[]): WikiDamage {
+  const damage: WikiDamage = { ...first.Damage };
+  for (const attack of radial) for (const [type, value] of Object.entries(attack.Damage)) damage[type] = (lookup(damage, type) ?? 0) + value;
+  return damage;
+}
+
+/** Energy as a magazine: pool / energy per shot, refilled after the recharge delay at the recharge rate. */
+function ampEnergy(entry: AmpPart, brace: typeof AMP_BRACES[string], cost: number): Pick<WeaponStats, 'magazineSize' | 'reloadTime'> & Partial<WeaponStats> {
+  const pool = (entry.Magazine ?? 100) + (brace.pool ?? 0);
+  const rate = (entry.ReloadRate ?? 0) + (brace.rate ?? 0);
+  const delay = Math.max(0, (entry.ReloadDelay ?? 0) + (brace.delay ?? 0));
+  return {
+    magazineSize: pool / cost,
+    reloadTime: rate > 0 ? delay + pool / rate : entry.Reload ?? 0,
+    ...(rate > 0 ? { reloadDelay: delay, energyPool: pool } : {}),
+  };
 }
 
 /**
  * One amp attack as a fire mode: the attack and its explosion (the arsenal counts both, as for
  * every other weapon), energy as magazine. Fragments and other child hits are left out.
  */
-function ampMode(name: string, entry: WikiTable, brace: typeof AMP_BRACES[string]): WeaponMode {
-  const attacks: WikiTable[] = entry.Attacks ?? [];
+function ampMode(name: string, entry: AmpPart, brace: typeof AMP_BRACES[string]): WeaponMode {
+  const attacks = entry.Attacks;
   const [first] = attacks;
   const radial = attacks.filter((attack) => attack !== first && attack.ShotType === 'AoE');
-  const damage: Record<string, number> = { ...first.Damage };
-  for (const attack of radial) for (const [type, value] of Object.entries<number>(attack.Damage)) damage[type] = (damage[type] ?? 0) + value;
-  const pool = (entry.Magazine ?? 100) + (brace.pool ?? 0);
-  const rate = (entry.ReloadRate ?? 0) + (brace.rate ?? 0);
-  const cost = first.AmmoCost ?? radial[0]?.AmmoCost ?? 1;
-  const delay = Math.max(0, (entry.ReloadDelay ?? 0) + (brace.delay ?? 0));
-  const own = stats(damage, {
+  const cost = first.AmmoCost ?? lookup(radial, 0)?.AmmoCost ?? 1;
+  const own = stats(ampDamage(first, radial), {
     critChance: first.CritChance + (brace.crit ?? 0),
     critMultiplier: first.CritMultiplier,
     statusChance: first.StatusChance + (brace.status ?? 0),
     fireRate: first.FireRate,
     multishot: first.Multishot ?? 1,
-    magazineSize: pool / cost,
-    reloadTime: rate > 0 ? delay + pool / rate : entry.Reload ?? 0,
-    ...(rate > 0 ? { reloadDelay: delay, energyPool: pool } : {}),
+    ...ampEnergy(entry, brace, cost),
   });
   const aoe = radial.reduce((total, attack) => total + sum(attack.Damage), 0);
   return { name, stats: own, trigger: first.ShotType ?? null, ...(aoe > 0 ? { aoeDamage: aoe } : {}) };
@@ -220,20 +257,20 @@ export function assembleAmp(source: ModularSource, prismName: string, scaffoldNa
 
 /** Part names per modular kind, in the order a weapon name lists them. */
 export function modularParts(source: ModularSource): Record<ModularKind, string[][]> {
-  const names = (table: Record<string, unknown>): string[] => Object.keys(table).sort();
+  const names = (table: Record<string, unknown>): string[] => Object.keys(table).sort(byCodeUnit);
   const amps = names(source.Amp);
   return {
     zaw: [names(source.Zaw.Strike), names(source.Zaw.Grip), names(source.Zaw.Link)],
     'kitgun-primary': [names(source.KitgunPrimary.Chamber), names(source.KitgunPrimary.Grip), names(source.KitgunPrimary.Loader)],
     'kitgun-secondary': [names(source.KitgunSecondary.Chamber), names(source.KitgunSecondary.Grip), names(source.KitgunSecondary.Loader)],
-    amp: [amps.filter((name) => / Prism$/.test(name)), amps.filter((name) => / Scaffold$/.test(name)), Object.keys(AMP_BRACES)],
+    amp: [amps.filter((name) => name.endsWith(" Prism")), amps.filter((name) => name.endsWith(" Scaffold")), Object.keys(AMP_BRACES)],
   };
 }
 
 export function assemble(source: ModularSource, kind: ModularKind, [first, second, third]: string[]): WeaponData {
   if (kind === 'zaw') return assembleZaw(source, first, second, third);
   if (kind === 'amp') return assembleAmp(source, first, second, third);
-  return assembleKitgun(source, kind === 'kitgun-primary' ? 'primary' : 'secondary', first, second, third);
+  return assembleKitgun(source, kind === 'kitgun-primary' ? 'primary' : 'secondary', [first, second, third]);
 }
 
 /** Every part combination of a kind (the cartesian product of its part lists). */
@@ -254,24 +291,39 @@ export function addModularWeapons(snapshot: Snapshot): void {
   const parts = modularParts(source);
   for (const kind of Object.keys(parts) as ModularKind[]) {
     for (const combination of combinations(parts[kind])) {
-      const name = combination.join(' / ');
-      Object.defineProperty(snapshot.weapons, name, {
-        configurable: true,
-        get: () => {
-          const value = assemble(source, kind, combination);
-          Object.defineProperty(snapshot.weapons, name, { value, configurable: true, writable: true });
-          return value;
-        },
-      });
-      const chamber = kind.startsWith('kitgun') ? source[kind === 'kitgun-primary' ? 'KitgunPrimary' : 'KitgunSecondary'].Chamber[combination[0]] : null;
-      if (chamber?.ForcedProcs?.length) {
-        const procs = chamber.ForcedProcs.map((type: string) => type.toLowerCase() as DamageType);
-        (snapshot.forcedProcs ??= {})[name] = { '': procs, 'Normal Attack': procs };
-      }
+      defineLazily(snapshot, source, kind, combination);
+      addForcedProcs(snapshot, kitgunChamber(source, kind, combination[0]), combination.join(' / '));
     }
   }
   for (const name of Object.keys(source.Amp)) {
-    if (/ (?:Prism|Scaffold)$/.test(name) || snapshot.weapons[name]) continue;
+    if (/ (?:Prism|Scaffold)$/.test(name) || lookup(snapshot.weapons, name)) continue;
     snapshot.weapons[name] = { ...assembleAmp(source, name), modular: undefined };
   }
+}
+
+/** The combination as a weapon assembled on first access, then kept. */
+function defineLazily(snapshot: Snapshot, source: ModularSource, kind: ModularKind, combination: string[]): void {
+  const name = combination.join(' / ');
+  Object.defineProperty(snapshot.weapons, name, {
+    configurable: true,
+    get: () => {
+      const value = assemble(source, kind, combination);
+      Object.defineProperty(snapshot.weapons, name, { value, configurable: true, writable: true });
+      return value;
+    },
+  });
+}
+
+function kitgunChamber(source: ModularSource, kind: ModularKind, chamberName: string): KitgunChamber | null {
+  if (kind === 'kitgun-primary') return source.KitgunPrimary.Chamber[chamberName];
+  if (kind === 'kitgun-secondary') return source.KitgunSecondary.Chamber[chamberName];
+  return null;
+}
+
+/** A kitgun chamber's guaranteed procs, into `snapshot.forcedProcs`. */
+function addForcedProcs(snapshot: Snapshot, chamber: KitgunChamber | null, name: string): void {
+  if (!chamber?.ForcedProcs?.length) return;
+  const procs = chamber.ForcedProcs.map((type) => type.toLowerCase() as DamageType);
+  snapshot.forcedProcs ??= {};
+  snapshot.forcedProcs[name] = { '': procs, 'Normal Attack': procs };
 }

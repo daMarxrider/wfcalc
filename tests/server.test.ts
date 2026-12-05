@@ -19,22 +19,22 @@ async function withServer(run: (base: string) => Promise<void>): Promise<void> {
   });
   try {
     await new Promise<void>((resolve, reject) => {
-      const timer = setTimeout(() => reject(new Error('server did not start')), 15_000);
+      const timer = setTimeout(() => { reject(new Error('server did not start')); }, 15_000);
       child.stdout.on('data', (chunk) => {
-        if (/wfcalc web UI/.test(String(chunk))) {
+        if (String(chunk).includes('wfcalc web UI')) {
           clearTimeout(timer);
           resolve();
         }
       });
       child.on('error', reject);
     });
-    await run(`http://127.0.0.1:${PORT}`);
+    await run(`http://127.0.0.1:${String(PORT)}`);
   } finally {
     child.kill();
   }
 }
 
-test('GET /api/ability answers a cast on a target', async () => {
+void test('GET /api/ability answers a cast on a target', async () => {
   await withServer(async (base) => {
     const response = await fetch(`${base}/api/ability?name=Miasma&enemy=Bombard&level=150&strength=200`);
     assert.equal(response.status, 200);
@@ -54,7 +54,7 @@ test('GET /api/ability answers a cast on a target', async () => {
   });
 });
 
-test('POST /api/calc resolves the armour-strip fields the same way the CLI does', async () => {
+void test('POST /api/calc resolves the armour-strip fields the same way the CLI does', async () => {
   await withServer(async (base) => {
     const calc = async (extra: object) => {
       const response = await fetch(`${base}/api/calc`, {
@@ -69,7 +69,7 @@ test('POST /api/calc resolves the armour-strip fields the same way the CLI does'
     // 60% + one Corrosive Projection (18%) is additive: 22% of the armour is left.
     const stripped = await calc({ armorStripPercent: 60, corrosiveProjections: 1 });
     assert.ok(Math.abs(stripped.target.armor - 2700 * 0.22) < 1e-6,
-      `expected 594 armour, got ${stripped.target.armor}`);
+      `expected 594 armour, got ${String(stripped.target.armor)}`);
     assert.ok(stripped.target.timeToKill < plain.target.timeToKill);
 
     const invalid = await calc({ corrosiveProjections: 9 });
@@ -92,7 +92,7 @@ test('POST /api/calc resolves the armour-strip fields the same way the CLI does'
   });
 });
 
-test('POST /api/search returns a build and accepts the /api/calc shape', async () => {
+void test('POST /api/search returns a build and accepts the /api/calc shape', async () => {
   await withServer(async (base) => {
     const response = await fetch(`${base}/api/search`, {
       method: 'POST',
@@ -122,7 +122,7 @@ test('POST /api/search returns a build and accepts the /api/calc shape', async (
     });
     const withoutBase = (await plain.json()) as any;
     assert.ok(body.builds[0].totalDps > withoutBase.builds[0].totalDps,
-      `Primary Merciless at 12 stacks should help: ${body.builds[0].totalDps} vs ${withoutBase.builds[0].totalDps}`);
+      `Primary Merciless at 12 stacks should help: ${String(body.builds[0].totalDps)} vs ${String(withoutBase.builds[0].totalDps)}`);
 
     const unknown = await fetch(`${base}/api/search`, {
       method: 'POST',
@@ -133,7 +133,7 @@ test('POST /api/search returns a build and accepts the /api/calc shape', async (
   });
 });
 
-test('POST /api/calc rejects a duplicate mod with 400 and a code', async () => {
+void test('POST /api/calc rejects a duplicate mod with 400 and a code', async () => {
   await withServer(async (base) => {
     const response = await fetch(`${base}/api/calc`, {
       method: 'POST',
@@ -152,7 +152,7 @@ test('POST /api/calc rejects a duplicate mod with 400 and a code', async () => {
   });
 });
 
-test('GET /api/riven-stats and /api/frame-mods list what the UI autocompletes', async () => {
+void test('GET /api/riven-stats and /api/frame-mods list what the UI autocompletes', async () => {
   await withServer(async (base) => {
     const stats = (await (await fetch(`${base}/api/riven-stats`)).json()) as any[];
     assert.ok(stats.some((stat) => stat.id === 'crit-chance' && stat.label === 'Critical Chance'));
@@ -161,7 +161,7 @@ test('GET /api/riven-stats and /api/frame-mods list what the UI autocompletes', 
   });
 });
 
-test('a body that is not JSON is the caller\'s mistake: 400, not 500', async () => {
+void test('a body that is not JSON is the caller\'s mistake: 400, not 500', async () => {
   await withServer(async (base) => {
     for (const route of ['/api/calc', '/api/bruteforce', '/api/riven-picker']) {
       const response = await fetch(`${base}${route}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{"weapon": "Lex",' });
@@ -171,13 +171,13 @@ test('a body that is not JSON is the caller\'s mistake: 400, not 500', async () 
   });
 });
 
-test('the server hides internals, caps bodies, refuses foreign origins and checks card/img names', async () => {
+void test('the server hides internals, caps bodies, refuses foreign origins and checks card/img names', async () => {
   await withServer(async (base) => {
     const post = (body: string, headers: Record<string, string> = {}) =>
       fetch(`${base}/api/calc`, { method: 'POST', headers: { 'content-type': 'application/json', ...headers }, body });
     // A JSON null body is treated as empty: a normal 4xx for the missing weapon, never a 500 with a stack.
     const empty = await post('null');
-    assert.ok(empty.status < 500, `null body gave ${empty.status}`);
+    assert.ok(empty.status < 500, `null body gave ${String(empty.status)}`);
     assert.equal((await post('{}', { origin: 'http://evil.example' })).status, 403);
     assert.ok((await post('{}', { origin: base })).status < 500);
     // A directory is not found, not an internal error that names a path.
@@ -187,11 +187,11 @@ test('the server hides internals, caps bodies, refuses foreign origins and check
     // Last: a refused oversize upload can leave a reset socket that a following request would reuse.
     // The server may answer 400 or cut the connection while the body is still arriving; both refuse it.
     const big = await post('x'.repeat(1_100_000), { connection: 'close' }).then((response) => response.status, () => 'reset');
-    assert.ok(big === 400 || big === 'reset', `oversize body gave ${big}`);
+    assert.ok(big === 400 || big === 'reset', `oversize body gave ${String(big)}`);
   });
 });
 
-test('search budget, limits and pool are clamped', async () => {
+void test('search budget, limits and pool are clamped', async () => {
   await withServer(async (base) => {
     const started = Date.now();
     const response = await fetch(`${base}/api/search`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ weapon: 'Lex', budget: 1e12, limit: 1e9 }) });
@@ -200,7 +200,7 @@ test('search budget, limits and pool are clamped', async () => {
   });
 });
 
-test('Calc and Search read the target the same way: flatDr reaches the search, and level defaults agree', async () => {
+void test('Calc and Search read the target the same way: flatDr reaches the search, and level defaults agree', async () => {
   await withServer(async (base) => {
     const search = async (extra: object) => {
       const response = await fetch(`${base}/api/search`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ weapon: 'Lex', form: 'normal', enemy: 'Bombard', budget: 300, simulate: false, mdpt: 1000, mdps: 100, ...extra }) });

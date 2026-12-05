@@ -15,7 +15,7 @@ import { parseLuaModule, type LuaTable } from './parse-lua.ts';
 
 const ROOT = new URL('..', import.meta.url).pathname;
 const SNAPSHOT = join(ROOT, 'data/snapshot.json');
-const SOURCES: Array<[page: string, file: string]> = [
+const SOURCES: [page: string, file: string][] = [
   ['Module:Modular/data', 'module-modular.lua'],
   ['Module:Weapons/data/modular', 'module-weapons-modular.lua'],
 ];
@@ -30,24 +30,36 @@ function plain(value: unknown): unknown {
   return Object.fromEntries(Object.entries(value).map(([key, inner]) => [key, plain(inner)]));
 }
 
+/** Keys of the table at `path` in parsed wiki data; 0 when a step is missing. */
+function sizeAt(value: unknown, ...path: string[]): number {
+  let current = value;
+  for (const key of path) current = current && typeof current === 'object' ? (current as Record<string, unknown>)[key] : undefined;
+  return current && typeof current === 'object' ? Object.keys(current).length : 0;
+}
+
+/** The amp parts of Module:Weapons/data/modular. */
+function ampEntries(weapons: LuaTable): Record<string, unknown> {
+  const amps: Record<string, unknown> = {};
+  for (const [name, entry] of Object.entries(weapons)) {
+    if (entry && typeof entry === 'object' && entry.Class === 'Amp') amps[name] = entry;
+  }
+  return amps;
+}
+
 export function parseModular(modularData: string, weaponsModular: string): ModularSource {
   const parts = parseLuaModule(modularData) as LuaTable;
   const weapons = parseLuaModule(weaponsModular) as LuaTable;
-  const amps: Record<string, unknown> = {};
-  for (const [name, entry] of Object.entries(weapons)) {
-    if ((entry as LuaTable)?.Class === 'Amp') amps[name] = entry;
-  }
-  const source = plain({ Zaw: parts.Zaw, KitgunPrimary: parts.KitgunPrimary, KitgunSecondary: parts.KitgunSecondary, Amp: amps }) as ModularSource;
-  if (!Object.keys(source.Zaw?.Strike ?? {}).length || !Object.keys(source.KitgunSecondary?.Chamber ?? {}).length || !Object.keys(source.Amp).length) {
+  const source = plain({ Zaw: parts.Zaw, KitgunPrimary: parts.KitgunPrimary, KitgunSecondary: parts.KitgunSecondary, Amp: ampEntries(weapons) });
+  if (!sizeAt(source, 'Zaw', 'Strike') || !sizeAt(source, 'KitgunSecondary', 'Chamber') || !sizeAt(source, 'Amp')) {
     throw new Error('modular data: a section came back empty (wiki module layout changed?)');
   }
-  return source;
+  return source as ModularSource;
 }
 
 async function download(page: string): Promise<string> {
   const url = `https://wiki.warframe.com/w/${page}?action=raw`;
   const res = await fetch(url, { headers: { 'user-agent': 'wfcalc/0.1 (personal offline damage calculator)' }, signal: AbortSignal.timeout(60_000) });
-  if (!res.ok) throw new Error(`${res.status} for ${url}`);
+  if (!res.ok) throw new Error(`${String(res.status)} for ${url}`);
   const text = await res.text();
   if (/<!DOCTYPE html>/i.test(text)) throw new Error(`${page} is missing on the wiki (HTML error page)`);
   return text;
@@ -68,9 +80,9 @@ async function main(): Promise<void> {
   }
   const modular = parseModular(texts[0], texts[1]);
   const count = (table: Record<string, unknown> | undefined): number => Object.keys(table ?? {}).length;
-  console.log(`modular: ${count(modular.Zaw.Strike)} strikes, ${count(modular.Zaw.Grip)} grips, ${count(modular.Zaw.Link)} links; `
-    + `kitgun ${count(modular.KitgunPrimary.Chamber)}+${count(modular.KitgunSecondary.Chamber)} chambers, `
-    + `${count(modular.KitgunPrimary.Loader)} loaders; ${count(modular.Amp)} amp parts`);
+  console.log(`modular: ${String(count(modular.Zaw.Strike))} strikes, ${String(count(modular.Zaw.Grip))} grips, ${String(count(modular.Zaw.Link))} links; `
+    + `kitgun ${String(count(modular.KitgunPrimary.Chamber))}+${String(count(modular.KitgunSecondary.Chamber))} chambers, `
+    + `${String(count(modular.KitgunPrimary.Loader))} loaders; ${String(count(modular.Amp))} amp parts`);
   if (check) return;
   const snapshot = JSON.parse(readFileSync(SNAPSHOT, 'utf8')) as Snapshot;
   snapshot.modular = modular;
@@ -79,7 +91,7 @@ async function main(): Promise<void> {
 }
 
 if (import.meta.main) {
-  main().catch((error) => {
+  main().catch((error: unknown) => {
     console.error(error instanceof Error ? error.message : error);
     process.exitCode = 1;
   });

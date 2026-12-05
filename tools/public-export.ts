@@ -41,7 +41,7 @@ const MANIFEST_URL = 'http://content.warframe.com/PublicExport/Manifest';
 const check = process.argv.includes('--check');
 
 /** `damagePerShot` is a fixed-order array of 20 damage types; these are the ones the engine models. */
-const EXPORT_DAMAGE_ORDER: Array<DamageType | null> = [
+const EXPORT_DAMAGE_ORDER: (DamageType | null)[] = [
   'impact', 'puncture', 'slash', 'heat', 'cold', 'electricity', 'toxin', 'blast', 'radiation', 'gas',
   'magnetic', 'viral', 'corrosive', 'void', 'tau', null, null, null, null, 'true',
 ];
@@ -77,7 +77,7 @@ async function download(url: string): Promise<Uint8Array> {
     headers: { 'user-agent': 'wfcalc/0.1 (personal offline damage calculator)' },
     signal: AbortSignal.timeout(60_000),
   });
-  if (!res.ok) throw new Error(`${res.status} ${res.statusText} for ${url}`);
+  if (!res.ok) throw new Error(`${String(res.status)} ${res.statusText} for ${url}`);
   return new Uint8Array(await res.arrayBuffer());
 }
 
@@ -101,7 +101,7 @@ async function main(): Promise<void> {
   mkdirSync(RAW, { recursive: true });
   writeFileSync(join(RAW, 'ExportWeapons_en.json'), text);
   const exported = parseExport(text).ExportWeapons;
-  console.log(`Public Export: ${exported.length} weapons (${entry.trim()})`);
+  console.log(`Public Export: ${String(exported.length)} weapons (${entry.trim()})`);
 
   const snapshot = JSON.parse(readFileSync(SNAPSHOT, 'utf8')) as Snapshot & { publicExport?: unknown };
   const overrides = JSON.parse(readFileSync(OVERRIDES, 'utf8')) as Record<string, Record<string, unknown>>;
@@ -113,7 +113,7 @@ async function main(): Promise<void> {
     byName.set(key, [...(byName.get(key) ?? []), weapon]);
   }
 
-  const changes: Array<{ weapon: string; field: string; from: number; to: number }> = [];
+  const changes: { weapon: string; field: string; from: number; to: number }[] = [];
   const profileMismatch: string[] = [];
   const unmatched: string[] = [];
   // WFCD lacks the Voidrig's Arquebex; the export has its stats. Wiki: Archgun mods, Madurai, infinite ammo, no reload.
@@ -182,14 +182,14 @@ async function main(): Promise<void> {
     .map((weapon) => weapon.name);
 
   // ---- stack caps from DE's mod and arcane text
-  const stackChanges: Array<{ item: string; effect: string; from: number | null; to: number }> = [];
+  const stackChanges: { item: string; effect: string; from: number | null; to: number }[] = [];
   const stackUnconfirmed: string[] = [];
-  const exportFile = async (name: string, key: string): Promise<Array<{ name: string; levelStats?: Array<{ stats: string[] }> }>> => {
+  const exportFile = async (name: string, key: string): Promise<{ name: string; levelStats?: { stats: string[] }[] }[]> => {
     const line = index.split(/\r?\n/).find((row) => row.startsWith(`${name}_en.json`));
     if (!line) throw new Error(`${name}_en.json is missing from the Public Export index`);
     const body = new TextDecoder().decode(await download(`${MANIFEST_URL}/${line.trim()}`));
     writeFileSync(join(RAW, `${name}_en.json`), body);
-    return (parseExport(body) as unknown as Record<string, Array<{ name: string; levelStats?: Array<{ stats: string[] }> }>>)[key] ?? [];
+    return (parseExport(body) as unknown as Record<string, { name: string; levelStats?: { stats: string[] }[] }[]>)[key] ?? [];
   };
   const upgrades = await exportFile('ExportUpgrades', 'ExportUpgrades');
   const relicArcane = await exportFile('ExportRelicArcane', 'ExportRelicArcane');
@@ -197,7 +197,7 @@ async function main(): Promise<void> {
     `${effect.target}|${effect.condition ?? ''}|${effect.element ?? ''}`;
   for (const [list, items] of [[upgrades, snapshot.mods], [relicArcane, snapshot.arcanes]] as const) {
     const deByName = new Map(list.filter((item) => item.levelStats?.length).map((item) => [item.name.toLowerCase(), item]));
-    for (const item of Object.values(items) as Array<{ name: string; effects: Array<{ target: string; condition?: string; element?: string; maxStacks?: number; raw: string }> }>) {
+    for (const item of Object.values(items) as { name: string; effects: { target: string; condition?: string; element?: string; maxStacks?: number; raw: string }[] }[]) {
       const de = deByName.get(item.name.toLowerCase());
       if (!de) continue;
       const parsed = parseModEffects(de.levelStats!.map((rank) => rank.stats)).effects;
@@ -208,20 +208,20 @@ async function main(): Promise<void> {
           stackChanges.push({ item: item.name, effect: effect.raw, from: effect.maxStacks ?? null, to: match.maxStacks });
           effect.maxStacks = match.maxStacks;
         } else if (match && match.maxStacks === undefined && effect.maxStacks !== undefined) {
-          stackUnconfirmed.push(`${item.name}: ${effect.raw} (snapshot ${effect.maxStacks}x, DE states no cap)`);
+          stackUnconfirmed.push(`${item.name}: ${effect.raw} (snapshot ${String(effect.maxStacks)}x, DE states no cap)`);
         }
       }
     }
   }
-  for (const change of stackChanges) console.log(`  ${change.item}: ${change.effect} stacks ${change.from ?? 'none'} -> ${change.to}`);
-  console.log(`stack caps: ${stackChanges.length} set from DE text, ${stackUnconfirmed.length} not stated by DE (kept)`);
+  for (const change of stackChanges) console.log(`  ${change.item}: ${change.effect} stacks ${String(change.from ?? 'none')} -> ${String(change.to)}`);
+  console.log(`stack caps: ${String(stackChanges.length)} set from DE text, ${String(stackUnconfirmed.length)} not stated by DE (kept)`);
   changes.push(...stackChanges.map((change) => ({ weapon: change.item, field: 'maxStacks', from: change.from ?? 0, to: change.to })));
 
-  for (const change of changes) console.log(`  ${change.weapon}: ${change.field} ${change.from} -> ${change.to}`);
-  console.log(`${changes.length} field(s) differ across ${new Set(changes.map((change) => change.weapon)).size} weapon(s)`);
-  if (profileMismatch.length) console.log(`kept (different attack profile): ${profileMismatch.length}, see data/public-export-report.json`);
-  if (unmatched.length) console.log(`not in the export under the same name: ${unmatched.length}`);
-  if (missing.length) console.log(`in the export but not in the snapshot: ${missing.length}`);
+  for (const change of changes) console.log(`  ${change.weapon}: ${change.field} ${String(change.from)} -> ${String(change.to)}`);
+  console.log(`${String(changes.length)} field(s) differ across ${String(new Set(changes.map((change) => change.weapon)).size)} weapon(s)`);
+  if (profileMismatch.length) console.log(`kept (different attack profile): ${String(profileMismatch.length)}, see data/public-export-report.json`);
+  if (unmatched.length) console.log(`not in the export under the same name: ${String(unmatched.length)}`);
+  if (missing.length) console.log(`in the export but not in the snapshot: ${String(missing.length)}`);
 
   writeFileSync(join(ROOT, 'data/public-export-report.json'), JSON.stringify({
     source: entry.trim(), checkedAt: new Date().toISOString(), changes, profileMismatch, unmatched, missing, stackUnconfirmed,

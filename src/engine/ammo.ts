@@ -17,10 +17,12 @@
  * arcanes.ts, Energized Munitions and Void Fuel (Focus) in buffs.ts, rivens in riven.ts.
  */
 import type { AmmoBuffSpec, Effect, WeaponData } from '../types.ts';
+import { lookup } from '../lookup.ts';
+import { isPositive } from '../numbers.ts';
 
 export const AMMO_EFFICIENCY_CAP = 0.75;
 
-const pct = (value: number): string => `${Math.round(value * 1000) / 10}%`;
+const pct = (value: number): string => `${String(Math.round(value * 1000) / 10)}%`;
 const efficiency = (value: number, raw: string, extra: Partial<Effect> = {}): Effect => ({ target: 'ammoEfficiency', op: 'add', value, raw, ...extra });
 /** The condition a timed buff's event stands for: the weak-point ones need head hits. */
 export const TRIGGER_CONDITION: Record<AmmoBuffSpec['trigger'], string> = { hit: 'onHit', headshot: 'onWeakPointHit', weakPointKill: 'onWeakPointKill' };
@@ -31,8 +33,8 @@ const infinite = (seconds: number, trigger: AmmoBuffSpec['trigger'], refresh: bo
 /** Weapon augments, by rank (wiki tables; Brain Storm and Skull Shots since Update 44.1.3). */
 const MODS: Record<string, (r: number) => Effect[]> = {
   // Brain Storm refreshes on headshots (wiki); Skull Shots is the same mod for the Viper.
-  'Brain Storm': (r) => [timed(0.1 * (r + 1), infinite([0.5, 1, 2, 2][r], 'headshot', true), `On Headshot: ${pct(0.1 * (r + 1))} chance for Infinite Ammo for ${[0.5, 1, 2, 2][r]}s`)],
-  'Skull Shots': (r) => [timed(0.1 * (r + 1), infinite([0.5, 1, 2, 2][r], 'headshot', true), `On Headshot: ${pct(0.1 * (r + 1))} chance for Infinite Ammo for ${[0.5, 1, 2, 2][r]}s`)],
+  'Brain Storm': (r) => [timed(0.1 * (r + 1), infinite([0.5, 1, 2, 2][r], 'headshot', true), `On Headshot: ${pct(0.1 * (r + 1))} chance for Infinite Ammo for ${String([0.5, 1, 2, 2][r])}s`)],
+  'Skull Shots': (r) => [timed(0.1 * (r + 1), infinite([0.5, 1, 2, 2][r], 'headshot', true), `On Headshot: ${pct(0.1 * (r + 1))} chance for Infinite Ammo for ${String([0.5, 1, 2, 2][r])}s`)],
   'Zazvat-Kar': (r) => [efficiency(0.125 * (r + 1), `+${pct(0.125 * (r + 1))} Ammo Efficiency while Airborne`, { condition: 'airborne' })],
 };
 
@@ -68,7 +70,7 @@ const WEAPONS: Record<string, Effect[]> = {
 const PROTEA = /^Protea( Prime)?$/i;
 
 export function modAmmoEffects(name: string, rank: number, maxRank: number): Effect[] {
-  return MODS[name]?.(Math.max(0, Math.min(maxRank, rank))) ?? [];
+  return lookup(MODS, name)?.(Math.max(0, Math.min(maxRank, rank))) ?? [];
 }
 
 export function incarnonAmmoEffects(weapon: WeaponData, perk: string): Effect[] {
@@ -101,7 +103,7 @@ export function ammoCost(additive: number, multiplicative: number[]): number {
 /** Share of the time a timed buff is up, given its events' spacing in seconds. */
 export function ammoBuffUptime(buff: Pick<AmmoBuff, 'chance' | 'seconds' | 'refresh'>, interval: number): number {
   const chance = Math.min(1, Math.max(0, buff.chance));
-  if (!(chance > 0) || !(interval > 0) || !Number.isFinite(interval)) return 0;
+  if (!isPositive(chance) || !isPositive(interval) || !Number.isFinite(interval)) return 0;
   if (buff.refresh) return 1 - Math.pow(1 - chance, buff.seconds / interval);
   return buff.seconds / (buff.seconds + interval / chance);
 }
@@ -114,17 +116,23 @@ export function ammoBuffUptime(buff: Pick<AmmoBuff, 'chance' | 'seconds' | 'refr
 export function expectedAmmoCost(additive: number, multiplicative: number[], buffs: AmmoBuff[], uptimes: number[]): number {
   let total = 0;
   for (let mask = 0; mask < 1 << buffs.length; mask++) {
-    let odds = 1;
-    let extra = 0;
-    let free = false;
-    buffs.forEach((buff, i) => {
-      const on = (mask >> i) & 1;
-      odds *= on ? uptimes[i] : 1 - uptimes[i];
-      if (!on) return;
-      if (buff.efficiency >= 1) free = true;
-      else extra += buff.efficiency;
-    });
+    const { odds, extra, free } = buffCombination(mask, buffs, uptimes);
     if (odds > 0) total += odds * (free ? 0 : ammoCost(additive + extra, multiplicative));
   }
   return total;
+}
+
+/** One on/off combination of the buffs (bit i of `mask` = buff i on): its odds, the efficiency it adds, and whether a shot is free. */
+function buffCombination(mask: number, buffs: AmmoBuff[], uptimes: number[]): { odds: number; extra: number; free: boolean } {
+  let odds = 1;
+  let extra = 0;
+  let free = false;
+  for (const [i, buff] of buffs.entries()) {
+    const on = (mask >> i) & 1;
+    odds *= on ? uptimes[i] : 1 - uptimes[i];
+    if (!on) continue;
+    if (buff.efficiency >= 1) free = true;
+    else extra += buff.efficiency;
+  }
+  return { odds, extra, free };
 }

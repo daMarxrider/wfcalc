@@ -9,15 +9,16 @@ import { resolveBuild, type ResolvedBuild } from '../src/engine/build.ts';
 import { hitEnemy } from '../src/engine/damage.ts';
 import { scaleEnemy } from '../src/engine/enemy.ts';
 import { DAMAGE_TARGETS, search } from '../src/engine/search.ts';
+import { lookup } from '../src/lookup.ts';
+import { defined } from './builders.ts';
 
 const snapshot = loadSnapshot();
 // every condition on; aiming is a played switch that "max" never assumes (Lasting Purity needs it)
 const resolve = (weapon: string, mods: string[], quantize?: boolean) =>
   resolveBuild(snapshot, { weapon, mods, stackMode: 'max', conditions: { aiming: true }, quantize });
-const close = (actual: number, expected: number, label: string) =>
-  assert.ok(Math.abs(actual - expected) <= 1e-6 * Math.max(1, Math.abs(expected)), `${label}: ${actual} vs ${expected}`);
+const close = (actual: number, expected: number, label: string) => { assert.ok(Math.abs(actual - expected) <= 1e-6 * Math.max(1, Math.abs(expected)), `${label}: ${String(actual)} vs ${String(expected)}`); };
 
-test('Gilded Truth: +80% fire rate on Burston Prime, more than Speed Trigger, additive with it', () => {
+void test('Gilded Truth: +80% fire rate on Burston Prime, more than Speed Trigger, additive with it', () => {
   const base = resolve('Burston Prime', []).fireRate;
   const gilded = resolve('Burston Prime', ['Gilded Truth']);
   const speed = resolve('Burston Prime', ['Speed Trigger']);
@@ -25,9 +26,9 @@ test('Gilded Truth: +80% fire rate on Burston Prime, more than Speed Trigger, ad
   close(speed.fireRate, base * 1.6, 'Speed Trigger');
   close(resolve('Burston Prime', ['Gilded Truth', 'Speed Trigger']).fireRate, base * 2.4, 'both');
 
-  const enemy = scaleEnemy(snapshot, snapshot.enemies['Bombard'], 100);
-  const ttk = (build: ResolvedBuild) => hitEnemy(snapshot, build, enemy).timeToKill!;
-  assert.ok(ttk(gilded) < ttk(speed), `Gilded Truth ${ttk(gilded)} s should kill faster than Speed Trigger ${ttk(speed)} s`);
+  const enemy = scaleEnemy(snapshot, snapshot.enemies.Bombard, 100);
+  const ttk = (build: ResolvedBuild) => defined(hitEnemy(snapshot, build, enemy).timeToKill);
+  assert.ok(ttk(gilded) < ttk(speed), `Gilded Truth ${String(ttk(gilded))} s should kill faster than Speed Trigger ${String(ttk(speed))} s`);
   assert.ok(gilded.sustainedDps > speed.sustainedDps);
 
   const offered = (weapon: string) => modsForWeapon(snapshot, snapshot.weapons[weapon]).some((mod) => mod.name === 'Gilded Truth');
@@ -36,7 +37,7 @@ test('Gilded Truth: +80% fire rate on Burston Prime, more than Speed Trigger, ad
 });
 
 // [weapon, augment, stat, factor over the unmodded value]
-const SCALED: Array<[string, string, 'fireRate' | 'multishot' | 'critChance' | 'critMultiplier' | 'statusChance' | 'magazineSize' | 'shotDamage', number]> = [
+const SCALED: [string, string, 'fireRate' | 'multishot' | 'critChance' | 'critMultiplier' | 'statusChance' | 'magazineSize' | 'shotDamage', number][] = [
   ['Hek', 'Scattered Justice', 'multishot', 3],
   ['Grinlok', 'Deadly Sequence', 'critChance', 3],
   ['Glaxion', 'Photon Overcharge', 'critMultiplier', 1.9],
@@ -48,12 +49,12 @@ const SCALED: Array<[string, string, 'fireRate' | 'multishot' | 'critChance' | '
 ];
 
 for (const [weapon, augment, stat, factor] of SCALED) {
-  test(`${augment} scales ${weapon}'s ${stat} by ${factor}`, () => {
+  void test(`${augment} scales ${weapon}'s ${stat} by ${String(factor)}`, () => {
     close(resolve(weapon, [augment])[stat], resolve(weapon, [])[stat] * factor, augment);
   });
 }
 
-test('elemental augments add their element: Toxic Blight +100% Toxin on Mire, Damzav-Vati +240% Viral on Akbronco Prime', () => {
+void test('elemental augments add their element: Toxic Blight +100% Toxin on Mire, Damzav-Vati +240% Viral on Akbronco Prime', () => {
   // unquantized: the game rounds each element to 1/32 of the base, which hides the exact +100%
   const mire = resolve('Mire', [], false).damage;
   close(resolve('Mire', ['Toxic Blight'], false).damage.perProjectile.toxin ?? 0, (mire.perProjectile.toxin ?? 0) + mire.projectileTotal, 'Toxic Blight');
@@ -62,21 +63,21 @@ test('elemental augments add their element: Toxic Blight +100% Toxin on Mire, Da
   close(resolve('Akbronco Prime', ['Damzav-Vati'], false).damage.projectileTotal, bronco * 3.4, 'Damzav-Vati');
 });
 
-test('every weapon-specific mod with a damage effect fits its weapon and changes the build', () => {
-  const numbers = (build: ResolvedBuild) => JSON.stringify(Object.entries(build).filter(([, value]) => typeof value === 'number').concat([['damage', build.damage.perProjectile as any]]));
+void test('every weapon-specific mod with a damage effect fits its weapon and changes the build', () => {
+  const numbers = (build: ResolvedBuild) => JSON.stringify(Object.entries(build).filter(([, value]) => typeof value === 'number').concat([['damage', build.damage.perProjectile]] as [string, unknown][]));
   let checked = 0;
   for (const mod of Object.values(snapshot.mods)) {
-    if (mod.conclave || mod.classes.length !== 1 || !mod.effects.some((effect) => DAMAGE_TARGETS.has(String(effect.target)))) continue;
-    const weapon = snapshot.weapons[mod.classes[0]];
+    if (mod.conclave || mod.classes.length !== 1 || !mod.effects.some((effect) => DAMAGE_TARGETS.has(effect.target))) continue;
+    const weapon = lookup(snapshot.weapons, mod.classes[0]);
     if (!weapon) continue;
     assert.ok(modsForWeapon(snapshot, weapon).includes(mod), `${mod.name} is not offered on ${weapon.name}`);
     assert.notEqual(numbers(resolve(weapon.name, [mod.name])), numbers(resolve(weapon.name, [])), `${mod.name} does nothing on ${weapon.name}`);
     checked++;
   }
-  assert.ok(checked >= 25, `only ${checked} weapon-specific mods checked`);
+  assert.ok(checked >= 25, `only ${String(checked)} weapon-specific mods checked`);
 });
 
-test('the quick search takes an augment where it wins: Scattered Justice on Hek, Deadly Sequence on Grinlok', () => {
+void test('the quick search takes an augment where it wins: Scattered Justice on Hek, Deadly Sequence on Grinlok', () => {
   for (const [weapon, augment] of [['Hek', 'Scattered Justice'], ['Grinlok', 'Deadly Sequence']]) {
     const best = search(snapshot, { weapon, enemy: 'Bombard', level: 100, limit: 1 }).builds[0];
     assert.ok(best.mods.some((mod) => mod.name === augment), `${weapon}: ${best.mods.map((mod) => mod.name).join(', ')}`);

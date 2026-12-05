@@ -10,6 +10,7 @@ import { join } from 'node:path';
 import { addModularWeapons } from './engine/modular.ts';
 import { necrophagicVigor } from './engine/traits.ts';
 import type { EnemyData, ModData, Snapshot, WarframeData, WeaponData } from './types.ts';
+import { lookup } from './lookup.ts';
 
 const DEFAULT_PATH = new URL('../data/snapshot.json', import.meta.url).pathname;
 
@@ -22,7 +23,7 @@ export function loadSnapshot(path: string = DEFAULT_PATH): Snapshot {
   // The card text has no flat stat, so the parser finds none (engine/traits.ts). Search and the GPU
   // path read mod.effects: give them the max-rank bonus for a 300 Health frame; resolveBuild
   // swaps in the equipped rank and the real frame's health.
-  const vigor = snapshot.mods['Necrophagic Vigor'];
+  const vigor = lookup(snapshot.mods, 'Necrophagic Vigor');
   if (vigor) { vigor.effects = necrophagicVigor(vigor.maxRank, 300); vigor.partial = false; }
   if (path === DEFAULT_PATH) cached = snapshot;
   return snapshot;
@@ -32,7 +33,7 @@ export function loadSnapshot(path: string = DEFAULT_PATH): Snapshot {
 export function normalizeName(name: string): string {
   return name
     .toLowerCase()
-    .replace(/[''`]/g, '')
+    .replace(/['`]/g, '')
     .replace(/[^a-z0-9]+/g, ' ')
     .trim();
 }
@@ -44,7 +45,7 @@ interface LookupOptions {
 
 /** The exact or normalised name only, no partial match: for builds, where a typo must not pick another item. */
 export function byExactName<T extends { name: string }>(items: Record<string, T>, name: string): T | undefined {
-  if (items[name]) return items[name];
+  if (lookup(items, name)) return items[name];
   const wanted = normalizeName(name);
   return wanted ? Object.values(items).find((item) => normalizeName(item.name) === wanted) : undefined;
 }
@@ -92,7 +93,7 @@ export function augmentFits(weapon: WeaponData, modClass: string): boolean {
   if (key === 'assault rifle') return weapon.category === 'primary' && weapon.type === 'Rifle';
   // Glaive mods (Power Throw, Whirlwind, Rebound) fit every weapon the data gives a throw.
   if (key === 'thrown melee' || key === 'thrown') return weapon.modes.some((mode) => mode.trigger === 'Thrown');
-  return name === key || name.match(VARIANT)?.[1] === key;
+  return name === key || (VARIANT.exec(name))?.[1] === key;
 }
 
 /** Mods that fit a weapon, cheapest filter to build pickers from. */
@@ -101,7 +102,6 @@ export function modsForWeapon(snap: Snapshot, weapon: WeaponData): ModData[] {
   // No wildcard for the bare "Mod" and "Antique" classes: those are fusion cores, transmute
   // cores and Operator focus arcanes, none of which can be equipped on a weapon. Letting them
   // through put 28 unmodellable entries in a rifle's candidate list.
-  const wildcards = new Set<string>();
   const categoryWildcards: Record<string, string[]> = {
     primary: ['primary'],
     secondary: ['secondary'],
@@ -114,10 +114,10 @@ export function modsForWeapon(snap: Snapshot, weapon: WeaponData): ModData[] {
 
   return Object.values(snap.mods).filter((mod) =>
     // Flawed mods are obsolete beginner variants and only clutter the picker.
-    !/^Flawed /.test(mod.name) &&
+    !mod.name.startsWith("Flawed ") &&
     mod.classes.some((c) => {
       const key = c.toLowerCase();
-      return classes.has(key) || wildcards.has(key) || extra.includes(key) || augmentFits(weapon, c);
+      return classes.has(key) || extra.includes(key) || augmentFits(weapon, c);
     }),
   );
 }

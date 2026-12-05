@@ -22,6 +22,8 @@
  * Silva & Aegis, Sigma & Octantis, Ack & Brunt) and the Kohm family's pellet and ammo spool.
  */
 import type { Effect, WeaponData } from '../types.ts';
+import { lookup } from '../lookup.ts';
+import { isPositive } from '../numbers.ts';
 
 export interface TraitContext {
   frame?: string;
@@ -35,13 +37,13 @@ const physical = (value: number, raw: string): Effect[] => (['impact', 'puncture
 const signature = (frames: string, effects: Effect[]) => (context: TraitContext): Effect[] =>
   (new RegExp(`^(${frames})( Prime)?$`, 'i').test(context.frame ?? '') ? effects : []);
 const always = (effects: Effect[]) => (): Effect[] => effects;
-const both = (...parts: Array<(context: TraitContext) => Effect[]>) => (context: TraitContext): Effect[] => parts.flatMap((part) => part(context));
+const both = (...parts: ((context: TraitContext) => Effect[])[]) => (context: TraitContext): Effect[] => parts.flatMap((part) => part(context));
 /** Athodai's Overdrive: one buff, so fire rate and Infinite Ammo (cost x0) share its uptime. */
 const overdrive = (seconds: number) => {
   const extra: Partial<Effect> = { condition: 'onWeakPointKill', timed: { seconds, trigger: 'weakPointKill', refresh: false } };
   return always([
-    add('fireRate', 1, `Overdrive (weak point kill): +100% Fire Rate for ${seconds}s`, extra),
-    add('ammoEfficiencyMult', 1, `Overdrive (weak point kill): Infinite Ammo for ${seconds}s`, extra),
+    add('fireRate', 1, `Overdrive (weak point kill): +100% Fire Rate for ${String(seconds)}s`, extra),
+    add('ammoEfficiencyMult', 1, `Overdrive (weak point kill): Infinite Ammo for ${String(seconds)}s`, extra),
   ]);
 };
 /**
@@ -54,7 +56,7 @@ export function necrophagicVigor(rank: number, health: number, atCap = false): E
   const bonus = atCap ? 3.6 : Math.min(3.6, Math.floor(health / 2 / 20) * (0.1 + 0.02 * rank));
   const raw = atCap
     ? 'Necrophagic Vigor (max stacks): +360% Critical Chance and Critical Damage'
-    : `Necrophagic Vigor (reload drains ${Math.round(health / 2)} Health): +${Math.round(bonus * 100)}% Critical Chance and Critical Damage`;
+    : `Necrophagic Vigor (reload drains ${String(Math.round(health / 2))} Health): +${String(Math.round(bonus * 100))}% Critical Chance and Critical Damage`;
   return [add('critChance', bonus, raw), add('critDamage', bonus, raw)];
 }
 /** The same traits on several variants. */
@@ -68,7 +70,7 @@ const knell = always([
 const sprintReload = (value: number) => (context: TraitContext): Effect[] => {
   const gauss = /^Gauss( Prime)?$/i.test(context.frame ?? '');
   const amount = gauss ? 2 * value : value;
-  return [add('reloadSpeed', amount, `Reloading while sprinting: +${amount * 100}% Reload Speed${gauss ? ' (Gauss)' : ''}`, { condition: 'sprinting' })];
+  return [add('reloadSpeed', amount, `Reloading while sprinting: +${String(amount * 100)}% Reload Speed${gauss ? ' (Gauss)' : ''}`, { condition: 'sprinting' })];
 };
 
 const TRAITS: Record<string, (context: TraitContext) => Effect[]> = {
@@ -132,7 +134,7 @@ const TRAITS: Record<string, (context: TraitContext) => Effect[]> = {
 };
 
 export function weaponTraitEffects(weapon: WeaponData, context: TraitContext): Effect[] {
-  return TRAITS[weapon.name]?.(context) ?? [];
+  return lookup(TRAITS, weapon.name)?.(context) ?? [];
 }
 
 /**
@@ -160,8 +162,8 @@ const SPOOL: Record<string, { start: number; step: number }> = {
   'Coda Bubonico': { start: 0.3, step: 0.1167 },
 };
 export function spoolSeconds(weaponName: string, magazine: number, fireRate: number): number {
-  const spool = SPOOL[weaponName];
-  if (!spool || !(fireRate > 0)) return 0;
+  const spool = lookup(SPOOL, weaponName);
+  if (!spool || !isPositive(fireRate)) return 0;
   let extra = 0;
   for (let shot = 0; shot < magazine; shot++) {
     const rate = Math.min(1, spool.start + spool.step * shot);
@@ -181,8 +183,8 @@ const SHELL_RELOAD: Record<string, number> = {
   Strun: 0.75, 'Mk1-Strun': 0.75, 'Strun Prime': 0.6, 'Strun Wraith': 0.5,
 };
 export function shellReload(weaponName: string, reload: number, magazine: number): { delay: number; perShell: number } | null {
-  const delay = SHELL_RELOAD[weaponName];
-  if (delay === undefined || !(magazine > 0)) return null;
+  const delay = lookup(SHELL_RELOAD, weaponName);
+  if (delay === undefined || !isPositive(magazine)) return null;
   return { delay, perShell: Math.max(0, reload - delay) / magazine };
 }
 

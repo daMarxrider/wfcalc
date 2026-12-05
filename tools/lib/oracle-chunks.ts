@@ -12,7 +12,7 @@ const UA = 'Mozilla/5.0 (X11; Linux x86_64) wfcalc/0.1';
 export async function get(url: string, allowNotFound = false): Promise<string> {
   const response = await fetch(url, { headers: { 'user-agent': UA } });
   if (!response.ok && !(allowNotFound && response.status === 404)) {
-    throw new Error(`${response.status} for ${url}`);
+    throw new Error(`${String(response.status)} for ${url}`);
   }
   return response.text();
 }

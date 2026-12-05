@@ -1,4 +1,5 @@
-/**
+
+import { lookup } from '../../src/lookup.ts';/**
  * Parser for the wiki's riven "Base Values" tabs (Riven_Mods page), shared by build-data.ts and
  * fetch-riven-stats.ts. See fetch-riven-stats.ts for what the stored numbers mean.
  */
@@ -51,7 +52,7 @@ function upper(cell: string): number | null {
   const number = Math.abs(Number(text.replace(/[^\d.-]/g, '')));
   if (!Number.isFinite(number)) return null;
   if (/^-?x/i.test(text)) return number - 1;
-  if (/%$/.test(text)) return number / 100;
+  if (text.endsWith("%")) return number / 100;
   return number; // seconds, metres, flat counts
 }
 
@@ -79,7 +80,7 @@ export function parseRivenStats(wikitext: string): Record<string, Record<string,
   }
   // Every class carries every attribute; one it cannot roll is 0.
   const keys = new Set(Object.values(out).flatMap((table) => Object.keys(table)));
-  for (const klass of RIVEN_CLASSES) for (const key of keys) out[klass] = { ...out[klass], [key]: out[klass]?.[key] ?? 0 };
+  for (const klass of RIVEN_CLASSES) for (const key of keys) out[klass] = { ...out[klass], [key]: lookup(out, klass)?.[key] ?? 0 };
   return out;
 }
 

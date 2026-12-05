@@ -1,0 +1,46 @@
+{
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "test (all)",
+      "type": "npm",
+      "script": "test",
+      "group": { "kind": "test", "isDefault": true },
+      "problemMatcher": []
+    },
+    {
+      "label": "test (no browser)",
+      "type": "shell",
+      "command": "node --test 'tests/!(*-browser).test.ts'",
+      "group": "test",
+      "problemMatcher": []
+    },
+    {
+      "label": "test (current file)",
+      "type": "shell",
+      "command": "node --test '${file}'",
+      "group": "test",
+      "problemMatcher": []
+    },
+    {
+      "label": "check (tsc)",
+      "type": "npm",
+      "script": "check",
+      "group": { "kind": "build", "isDefault": true },
+      "problemMatcher": ["$tsc"]
+    },
+    {
+      "label": "serve",
+      "type": "npm",
+      "script": "serve",
+      "isBackground": true,
+      "problemMatcher": []
+    },
+    {
+      "label": "rebuild data",
+      "type": "npm",
+      "script": "rebuild",
+      "problemMatcher": []
+    }
+  ]
+}

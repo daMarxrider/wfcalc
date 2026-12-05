@@ -78,7 +78,7 @@ async function wfcdHead(): Promise<{ sha: string; date: string }> {
     'https://api.github.com/repos/WFCD/warframe-items/commits?path=data/json&per_page=1',
     { headers: { 'user-agent': 'wfcalc-sync', accept: 'application/vnd.github+json' }, signal: AbortSignal.timeout(20_000) },
   );
-  if (!response.ok) throw new Error(`GitHub API ${response.status}`);
+  if (!response.ok) throw new Error(`GitHub API ${String(response.status)}`);
   const commits: any = await response.json();
   const latest = commits[0];
   if (!latest) throw new Error('no commits found');
@@ -108,7 +108,7 @@ async function changedWikiPages(): Promise<{
   const lastModified: Record<string, string> = { ...(state.lastModified ?? {}) };
   const categoryHashes: Record<string, string> = { ...(state.categoryHashes ?? {}) };
   const changed: string[] = [];
-  const targets: Array<{ label: string; url: string; category?: string }> = [
+  const targets: { label: string; url: string; category?: string }[] = [
     ...WIKI_PAGES.map((page) => ({
       label: page,
       url: `https://wiki.warframe.com/w/${encodeURIComponent(page).replace(/%2F/g, '/')}?action=raw`,
@@ -127,7 +127,7 @@ async function changedWikiPages(): Promise<{
             changed.push(label);
             return;
           }
-          const body = (await response.json()) as { query?: { categorymembers?: Array<{ title: string }> } };
+          const body = (await response.json()) as { query?: { categorymembers?: { title: string }[] } };
           const titles = (body.query?.categorymembers ?? []).map((member) => member.title).sort();
           const hash = createHash('sha256').update(titles.join('\n')).digest('hex');
           if (!force && state.categoryHashes?.[label] === hash) return;
@@ -172,7 +172,7 @@ function calibrateSample(count: number): { matched: number; total: number; faili
     output = String((error as any).stdout ?? '');
   }
   const match = /matched: (\d+)\/(\d+)/.exec(output);
-  const failing = [...new Set([...output.matchAll(/^  (\d+) ([^:]+): /gm)].map((entry) => `${entry[1]} ${entry[2]}`))];
+  const failing = [...new Set([...output.matchAll(/^ {2}(\d+) ([^:]+): /gm)].map((entry) => `${entry[1]} ${entry[2]}`))];
   return { matched: match ? Number(match[1]) : 0, total: match ? Number(match[2]) : 0, failing };
 }
 
@@ -201,7 +201,7 @@ async function main(): Promise<void> {
   outgoing.categoryHashes = wiki.categoryHashes;
   if (wiki.changed.length) {
     upstreamChanged = true;
-    console.log(`  ${wiki.changed.length} wiki page(s) changed or new:`);
+    console.log(`  ${String(wiki.changed.length)} wiki page(s) changed or new:`);
     for (const page of wiki.changed.slice(0, 10)) console.log(`    ${page}`);
   } else {
     console.log('  wiki pages unchanged');
@@ -270,14 +270,14 @@ async function main(): Promise<void> {
     '',
     `- WFCD export: ${outgoing.wfcd?.sha?.slice(0, 8) ?? '?'} (${outgoing.wfcd?.date ?? '?'})`,
     `- wiki pages changed: ${wiki.changed.length ? wiki.changed.join(', ') : 'none'}`,
-    `- calibration sample: **${score.matched}/${score.total}**`,
+    `- calibration sample: **${String(score.matched)}/${String(score.total)}**`,
     ...(driftLines.length ? [`- \`tools/drift.ts\`: ${driftLines.join(' ')}`] : []),
     ...(score.failing.length ? ['- failing builds:', ...score.failing.slice(0, 10).map((line) => `  - ${line}`)] : []),
     '',
   ].join('\n');
   if (!existsSync(LOG_FILE)) writeFileSync(LOG_FILE, '# Sync log\n\nOne entry per run: what changed upstream and how calibration moved.');
   writeFileSync(LOG_FILE, readFileSync(LOG_FILE, 'utf8') + entry);
-  console.log(`\nlogged to docs/sync-log.md (calibration ${score.matched}/${score.total})`);
+  console.log(`\nlogged to docs/sync-log.md (calibration ${String(score.matched)}/${String(score.total)})`);
 }
 
 await main();

@@ -13,6 +13,7 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { extname, join, normalize } from 'node:path';
 import { handleApi } from '../src/api.ts';
+import { defined } from './builders.ts';
 
 // Chrome before Chromium: on GitHub's Ubuntu runners `chromium` never opened its debug port (likely the snap).
 const browser = [process.env.WFCALC_BROWSER, 'brave', 'google-chrome-stable', 'google-chrome', 'chromium']
@@ -23,16 +24,16 @@ const MIME: Record<string, string> = { '.html': 'text/html', '.js': 'text/javasc
 
 /** Evaluates an async expression in the page at `url` over the DevTools protocol. */
 async function evaluate(port: number, url: string, expression: string): Promise<any> {
-  let targets: Array<{ type: string; webSocketDebuggerUrl: string }> = [];
+  let targets: { type: string; webSocketDebuggerUrl: string }[] = [];
   // The port can answer before the first page is listed (busy runner): wait on a time budget, not on errors only.
   for (const until = Date.now() + 15000; !targets.length && Date.now() < until;) {
-    try { targets = ((await (await fetch(`http://127.0.0.1:${port}/json`)).json()) as any[]).filter((t: any) => t.type === 'page'); }
+    try { targets = ((await (await fetch(`http://127.0.0.1:${String(port)}/json`)).json()) as any[]).filter((t: any) => t.type === 'page'); }
     catch { /* port not open yet */ }
     if (!targets.length) await new Promise((r) => setTimeout(r, 100));
   }
-  if (!targets.length) throw new Error(`${browser} exposed no page (did it start?)`);
+  if (!targets.length) throw new Error(`${String(browser)} exposed no page (did it start?)`);
   const socket = new WebSocket(targets[0].webSocketDebuggerUrl);
-  await new Promise((resolve) => socket.addEventListener('open', resolve));
+  await new Promise((resolve) => { socket.addEventListener('open', resolve); });
   let id = 0;
   const pending = new Map<number, (message: any) => void>();
   socket.addEventListener('message', (event) => {
@@ -66,9 +67,9 @@ const CALC = { weapon: 'Soma Prime', mods: ['Serration', 'Split Chamber', 'Point
 const SEARCH = { weapon: 'Hek', enemy: 'Corpus Tech', level: 150, limit: 1 };
 const BRUTE = { weapon: 'Soma Prime', enemy: 'Bombard', level: 150, pool: 14, simulate: false, limit: 1, form: 'normal' };
 const RIVEN = { weapon: 'Soma Prime', form: 'normal', mods: [{ name: 'Serration' }, { name: 'Split Chamber' }, { name: 'Point Strike' }], enemy: 'Bombard', level: 150, stats: [], limit: 1 };
-const names = (build: { mods: Array<{ name: string }> }) => build.mods.map((mod) => mod.name).sort();
+const names = (build: { mods: { name: string }[] }) => build.mods.map((mod) => mod.name).sort();
 
-test('GitHub Pages build answers every API kind from the Web Worker like the Node API', { skip: (!browser && 'no Chromium-family browser installed'), timeout: 300_000 }, async () => {
+void test('GitHub Pages build answers every API kind from the Web Worker like the Node API', { skip: (!browser && 'no Chromium-family browser installed'), timeout: 300_000 }, async () => {
   const out = mkdtempSync(join(tmpdir(), 'wfcalc-pages-'));
   const profile = mkdtempSync(join(tmpdir(), 'wfcalc-pages-profile-'));
   const built = spawnSync(process.execPath, ['tools/build-pages.ts', '--out', out], { encoding: 'utf8' });
@@ -90,10 +91,10 @@ test('GitHub Pages build answers every API kind from the Web Worker like the Nod
   await new Promise<void>((resolve) => site.listen(0, '127.0.0.1', resolve));
   const sitePort = (site.address() as { port: number }).port;
   const debugPort = 40_000 + Math.floor(Math.random() * 20_000);
-  const chrome = spawn(browser!, ['--headless=new', `--remote-debugging-port=${debugPort}`, `--user-data-dir=${profile}`,
+  const chrome = spawn(defined(browser), ['--headless=new', `--remote-debugging-port=${String(debugPort)}`, `--user-data-dir=${profile}`,
     '--enable-unsafe-webgpu', '--no-first-run', 'about:blank'], { stdio: 'ignore' });
   try {
-    const page = await evaluate(debugPort, `http://127.0.0.1:${sitePort}/wfcalc/`, `(async () => {
+    const page = await evaluate(debugPort, `http://127.0.0.1:${String(sitePort)}/wfcalc/`, `(async () => {
       const post = (path, body, signal) => fetch(path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body), signal });
       const json = (path, body) => (body ? post(path, body) : fetch(path)).then((r) => r.json());
       const lines = async (response) => (await response.text()).split('\\n').filter(Boolean).map((line) => JSON.parse(line));
@@ -141,13 +142,13 @@ test('GitHub Pages build answers every API kind from the Web Worker like the Nod
     const brute = await nodeApi('/api/bruteforce', { ...BRUTE, workers: 1 });
     assert.deepEqual(names(page.brute.builds[0]), names(brute.builds[0]));
     assert.equal(page.brute.builds[0].timeToKill, brute.builds[0].timeToKill);
-    assert.ok(page.brute.workers > 1, `CPU brute force on ${page.brute.workers} worker threads`);
+    assert.ok(page.brute.workers > 1, `CPU brute force on ${String(page.brute.workers)} worker threads`);
     // Before the first progress line the fetch rejects with the AbortError; after it, Chrome turns the
     // errored body stream into "TypeError: Failed to fetch". The UI checks its own signal, not the name.
-    assert.ok(['AbortError', 'TypeError'].includes(page.aborted), `stopped request: ${page.aborted}`);
+    assert.ok(['AbortError', 'TypeError'].includes(page.aborted), `stopped request: ${String(page.aborted)}`);
 
-    assert.ok(page.drift < 1e-4, `shader drift ${page.drift}`);
-    assert.ok(page.gpu.workers > 1, `exact pass on ${page.gpu.workers} worker threads`);
+    assert.ok(page.drift < 1e-4, `shader drift ${String(page.drift)}`);
+    assert.ok(page.gpu.workers > 1, `exact pass on ${String(page.gpu.workers)} worker threads`);
     assert.deepEqual(names(page.gpu.builds[0]), names(brute.builds[0]));
 
     const riven = await nodeApi('/api/riven-picker', { ...RIVEN, workers: 1 });

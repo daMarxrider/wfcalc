@@ -137,6 +137,23 @@ export function overguardForLevel(level: number, base = 12): number {
   return base * f32(f1 + f32(f32(f2 - f1) * s));
 }
 
+/**
+ * Every caller passes user input through here; a NaN or overflowing level used to come out as
+ * a target with no health, killed in 0 s. The game caps enemy level at 9999.
+ */
+function checkLevel(level: number): void {
+  if (!Number.isFinite(level) || level < 1 || level > 9999) {
+    throw new InputError(`enemy level must be a number from 1 to 9999, got ${String(level)}`, 'invalid_level');
+  }
+}
+
+/** Overguard as given, else an Eximus's level-scaled amount, else none. */
+function overguardOf(options: ScaleOptions, level: number): number {
+  const explicit = Number(options.overguard);
+  if (options.overguard !== undefined && Number.isFinite(explicit)) return Math.max(0, explicit);
+  return options.eximus ? overguardForLevel(level) : 0;
+}
+
 /** Scales an enemy's pools to the requested level. */
 export function scaleEnemy(
   snapshot: Snapshot,
@@ -144,11 +161,7 @@ export function scaleEnemy(
   level: number,
   options: ScaleOptions = {},
 ): ScaledEnemy {
-  // Every caller passes user input through here; a NaN or overflowing level used to come out as
-  // a target with no health, killed in 0 s. The game caps enemy level at 9999.
-  if (!Number.isFinite(level) || level < 1 || level > 9999) {
-    throw new InputError(`enemy level must be a number from 1 to 9999, got ${level}`, 'invalid_level');
-  }
+  checkLevel(level);
   const faction = (enemy.faction ?? 'neutral').toLowerCase();
   const q = Math.max(0, level - enemy.baseLevel);
 
@@ -165,12 +178,7 @@ export function scaleEnemy(
   const armorFromLevel = enemy.armor * curveMultiplier(ARMOR_CURVE, q);
   const armor = armorFromLevel > 0 ? Math.min(2700, Math.max(200, armorFromLevel)) : 0;
 
-  const explicitOverguard = Number(options.overguard);
-  const overguard = options.overguard !== undefined && Number.isFinite(explicitOverguard)
-    ? Math.max(0, explicitOverguard)
-    : options.eximus
-      ? overguardForLevel(level)
-      : 0;
+  const overguard = overguardOf(options, level);
 
   const pools: ScaledPool[] = enemy.pools.map((pool) => ({
     ...pool,
@@ -178,7 +186,6 @@ export function scaleEnemy(
   }));
 
   return { enemy, level, health, shield, armor, overguard, pools, steelPath: Boolean(options.steelPath) };
-  void snapshot;
 }
 
 /**

@@ -1,0 +1,22 @@
+{
+  "typescript.tsdk": "node_modules/typescript/lib",
+  "typescript.enablePromptUseWorkspaceTsdk": true,
+
+  // Test Explorer via the "Node.js Test Runner" extension (connor4312.nodejs-testing).
+  // Node >= 23 runs .ts directly, so no loader is needed.
+  "nodejs-testing.include": ["./tests"],
+  "nodejs-testing.extensions": [{ "extensions": ["ts"], "parameters": [] }],
+
+  "files.exclude": {
+    "data/raw": true,
+    "data/img": true,
+    "data/cards": true
+  },
+  "search.exclude": {
+    "data/raw": true,
+    "data/img": true,
+    "data/cards": true,
+    "data/*.json": true,
+    "dist": true
+  }
+}

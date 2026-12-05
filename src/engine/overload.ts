@@ -10,6 +10,7 @@
  * data cannot fire (Zenith's disk, Exodia Contagion, Exalted Umbra Blade waves).
  * tests/condition-overload.test.ts holds the catalog rows; re-read the wiki table when it changes.
  */
+import { lookup } from '../lookup.ts';
 /** Secondary kitgun grips: the wiki lists Catchmoon and Tombfinger secondaries as Multiplying with any grip. */
 const SECONDARY_GRIPS = ['Gibber', 'Haymaker', 'Lovetap', 'Ramble', 'Ulnaris'];
 const secondaryKitgun = (chamber: string): Record<string, string[]> =>
@@ -101,7 +102,7 @@ const MULTIPLYING: Record<string, string[]> = {
 
 /** True when this attack multiplies per-status-type damage with Serration instead of adding it. */
 export function overloadMultiplies(weapon: string, mode: string | null, incarnonForm: boolean): boolean {
-  const attacks = MULTIPLYING[weapon] ?? MULTIPLYING[weapon.split(' / ').slice(0, 2).join(' / ')];
+  const attacks = lookup(MULTIPLYING, weapon) ?? lookup(MULTIPLYING, weapon.split(' / ').slice(0, 2).join(' / '));
   if (!attacks) return false;
   if (incarnonForm) return attacks.includes('incarnon');
   return attacks.includes(mode ?? '*');

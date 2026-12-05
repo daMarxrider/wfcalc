@@ -42,7 +42,7 @@ export function compareSnapshots(previous: Record<string, any>, next: Record<str
     if (old === now) continue;
     const broken = (now === 0 && old > 0) || now < old * (1 - MAX_SHRINK);
     bad ||= broken;
-    lines.push(`${broken ? '!!' : '  '} ${section}: ${old} -> ${now} (${now >= old ? '+' : ''}${now - old})`);
+    lines.push(`${broken ? '!!' : '  '} ${section}: ${String(old)} -> ${String(now)} (${now >= old ? '+' : ''}${String(now - old)})`);
   }
   return { lines, bad };
 }
@@ -54,7 +54,7 @@ function main(): void {
     return;
   }
   const { lines, bad } = compareSnapshots(JSON.parse(readFileSync(PREVIOUS, 'utf8')), JSON.parse(readFileSync(SNAPSHOT, 'utf8')));
-  console.log(`\nguard: sections that changed size (!! = empty or shrank more than ${MAX_SHRINK * 100}%)`);
+  console.log(`\nguard: sections that changed size (!! = empty or shrank more than ${String(MAX_SHRINK * 100)}%)`);
   console.log(lines.length ? lines.join('\n') : '   none');
 
   let valid = true;
