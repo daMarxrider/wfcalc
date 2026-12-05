@@ -216,23 +216,29 @@ void test('POST /api/calc: a level that is not a number is the caller\'s mistake
 });
 
 // The search endpoints read `form` for a weapon with an Incarnon form; /api/calc must read it the same
-// way (#142). Marked todo until the fix lands: drop the option then.
+// way (#142).
 const BOAR_PRIME_FORM = 'Incarnon form profile';
 
-void test('POST /api/calc: form "incarnon" gives the same result as asking for the form in the incarnon list', { todo: '#142: /api/calc ignores form' }, async () => {
+void test('POST /api/calc: form "incarnon" gives the same result as asking for the form in the incarnon list', async () => {
   const byForm = (await post('/api/calc', { weapon: 'Boar Prime', form: 'incarnon', mods: [] })).body;
   const byPerk = (await post('/api/calc', { weapon: 'Boar Prime', incarnon: ['form'], mods: [] })).body;
   assert.deepEqual(byForm, byPerk);
 });
 
-void test('POST /api/calc: form "incarnon" switches Boar Prime to its Incarnon form', { todo: '#142: /api/calc ignores form' }, async () => {
+void test('POST /api/calc: form "incarnon" switches Boar Prime to its Incarnon form', async () => {
   const reply = await post('/api/calc', { weapon: 'Boar Prime', form: 'incarnon', mods: [] });
   assert.ok(list(reply.body, 'incarnon').includes(BOAR_PRIME_FORM));
 });
 
-void test('POST /api/calc: form "normal" keeps Boar Prime in its normal form even with "form" in the incarnon list', { todo: '#142: /api/calc ignores form' }, async () => {
+void test('POST /api/calc: form "normal" keeps Boar Prime in its normal form even with "form" in the incarnon list', async () => {
   const reply = await post('/api/calc', { weapon: 'Boar Prime', form: 'normal', incarnon: ['form'], mods: [] });
   assert.deepEqual(list(reply.body, 'incarnon'), []);
+});
+
+void test('POST /api/calc: a form that is neither "normal" nor "incarnon" is the caller\'s mistake', async () => {
+  const reply = await post('/api/calc', { weapon: 'Boar Prime', form: 'charged', mods: [] });
+  assert.equal(reply.status, 400);
+  assert.equal(text(reply.body, 'code'), 'choose_form');
 });
 
 // ------------------------------------------------------------- /api/search
