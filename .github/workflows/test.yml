@@ -1,7 +1,9 @@
 name: tests
 
 on:
+  # Only main: a PR branch is tested by pull_request, and push on every branch ran each PR commit twice (#148).
   push:
+    branches: [main]
   pull_request:
   # The Pages workflow runs the same checks before it publishes.
   workflow_call:
@@ -10,16 +12,34 @@ permissions:
   contents: read
 
 jobs:
+  # The suite is split into parallel jobs so the wall time is the slowest part, not the sum (#148).
+  # `npm test` still runs everything locally.
   test:
+    name: test (${{ matrix.name }})
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # Every test file without its own job below, so a new file is never left out.
+          - name: unit
+            run: node --test 'tests/!(bruteforce|gpu|gpu-browser|pages-browser).test.ts'
+          - name: bruteforce
+            run: node --test tests/bruteforce.test.ts
+          - name: gpu
+            run: node --test tests/gpu.test.ts
+          # One browser test per job: they ran one at a time before because they flaked side by side (#17, #71).
+          - name: gpu-browser
+            run: node --test tests/gpu-browser.test.ts
+          - name: pages-browser
+            run: node --test tests/pages-browser.test.ts
+          # Calibration is local: the pinned battery is not shipped (see README).
+          - name: checks
+            run: npm run eval && npm run validate && npm run check
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: 24
       - run: npm ci
-      - run: npm test
-      - run: npm run eval
-      # Calibration is local: the pinned battery is not shipped (see README).
-      - run: npm run validate
-      - run: npm run check
+      - run: ${{ matrix.run }}
