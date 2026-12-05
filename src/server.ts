@@ -81,13 +81,19 @@ function json(res: ServerResponse, status: number, body: unknown): void {
 }
 
 const MAX_BODY = 1_000_000;
+/**
+ * The GPU brute force's exact pass gets the GPU's shortlist as mod names: 20,000 combinations
+ * by default, up to 100,000 (api.ts isCombinationList), about 200 bytes each.
+ */
+const MAX_SHORTLIST_BODY = 24_000_000;
+const SHORTLIST_ROUTES = new Set(['/api/bruteforce/gpu-finish']);
 
-async function readBody(req: IncomingMessage): Promise<object> {
+async function readBody(req: IncomingMessage, limit: number): Promise<object> {
   const chunks: Buffer[] = [];
   let size = 0;
   for await (const chunk of req) {
     size += (chunk as Buffer).length;
-    if (size > MAX_BODY) throw new InputError('request body is too large (1 MB limit)', 'body_too_large');
+    if (size > limit) throw new InputError(`request body is too large (${String(limit / 1_000_000)} MB limit)`, 'body_too_large');
     chunks.push(chunk as Buffer);
   }
   if (!chunks.length) return {};
@@ -119,7 +125,7 @@ async function serveApi(req: IncomingMessage, res: ServerResponse, url: URL): Pr
   const stopped = new AbortController();
   res.on('close', () => { if (!res.writableFinished) stopped.abort(new Error('stopped by the client')); });
   const ndjson = (): void => { if (!res.headersSent) res.writeHead(200, { 'content-type': 'application/x-ndjson; charset=utf-8', 'cache-control': 'no-store' }); };
-  const answer = await handleApi(req.method ?? 'GET', url, await readBody(req), {
+  const answer = await handleApi(req.method ?? 'GET', url, await readBody(req, SHORTLIST_ROUTES.has(url.pathname) ? MAX_SHORTLIST_BODY : MAX_BODY), {
     signal: stopped.signal,
     progress: (line) => { ndjson(); res.write(`${JSON.stringify(line)}\n`); },
   });

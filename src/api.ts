@@ -15,6 +15,7 @@ import { partSearch } from './engine/part-search.ts';
 import type { ModularKind, WeaponData } from './types.ts';
 import { arcaneSetsFor, bruteForce, bruteForceFromCombinations, warmExactPool, type BruteForceRequest } from './engine/bruteforce.ts';
 import { gpuModel } from './engine/gpu-model.ts';
+import { ALL_ROUNDER_ENEMIES, type Aggregate, type EnemyEntry } from './engine/enemy-set.ts';
 import { rivenGpuModel, rivenPicker, type RivenPickerRequest } from './engine/riven-picker.ts';
 import { SHARD_BONUSES } from './engine/shards.ts';
 import { RIVEN_ATTRIBUTES } from './engine/riven.ts';
@@ -106,6 +107,30 @@ function enemyFrom(body: JsonBody) {
 
 interface NotFound { error: string; suggestions: string[] }
 
+/** One enemy of an all-rounder set: a name, or an entry with its own level, Steel Path, weight and known best. */
+function enemyEntryFrom(value: unknown): EnemyEntry {
+  if (typeof value === 'string') return { enemy: value };
+  const entry = asBody(value);
+  const best = isObject(entry.best) ? asBody(entry.best) : null;
+  return {
+    enemy: text(entry.enemy),
+    level: numberOr(entry.level, undefined),
+    steelPath: entry.steelPath === undefined ? undefined : Boolean(entry.steelPath),
+    weight: numberOr(entry.weight, undefined),
+    best: best ? { ranking: Number(best.ranking), final: Number(best.final) } : undefined,
+  };
+}
+
+/** The all-rounder fields of a brute-force body (#139). */
+function enemySetFrom(body: JsonBody): Pick<BruteForceRequest, 'enemies' | 'allRounder' | 'weights' | 'aggregate'> {
+  return {
+    enemies: isList(body.enemies) ? body.enemies.map(enemyEntryFrom) : asList(body.enemies),
+    allRounder: body.allRounder === true,
+    weights: body.weights === undefined ? undefined : asList(body.weights).map(Number),
+    aggregate: body.aggregate === undefined ? undefined : text(body.aggregate) as Aggregate,
+  };
+}
+
 /** A brute-force request from a JSON body (the Find tab's shape), or the weapon-not-found reply. */
 function bruteForceRequestFrom(body: JsonBody): BruteForceRequest | NotFound {
   const { item: weapon, suggestions } = findWeapon(snapshot, text(body.weapon));
@@ -125,6 +150,8 @@ function bruteForceRequestFrom(body: JsonBody): BruteForceRequest | NotFound {
     fixed,
     exclude: asList(body.exclude),
     requireStatus: asList(body.requireStatus),
+    factionMods: body.factionMods === true,
+    ...enemySetFrom(body),
     pool: clamp(body.pool, 1, 40),
     maxEvaluations: clamp(body.maxEvaluations, 1, 50_000_000),
     allCombinations: body.allCombinations === true,
@@ -313,6 +340,7 @@ function searchOptions(body: JsonBody, base: Build): Omit<SearchRequest, 'weapon
     capacity: numberOr(body.capacity, 60),
     maxForma: body.maxForma === null ? null : numberOr(body.maxForma, undefined),
     exclude: asList(body.exclude),
+    factionMods: body.factionMods === true,
     mustInclude: asList(body.mustInclude ?? body.must),
     limit: clamp(body.limit, 1, 1000) ?? 3,
     budget: clamp(body.budget, 1, 1_000_000),
@@ -576,6 +604,8 @@ const ROUTES: Record<string, Route> = {
     return reply(200, gpuModel(snapshot, request, body.keep !== undefined ? Math.max(1, Math.min(100_000, Number(body.keep))) : undefined));
   }),
   '/api/bruteforce/gpu-finish': post(gpuFinishRoute),
+  // The default all-rounder set (#139), for the Find tab's enemy list and its GPU path.
+  '/api/bruteforce/all-rounder': () => reply(200, { enemies: ALL_ROUNDER_ENEMIES }),
   '/api/bruteforce': withBruteForce(bruteForceRoute),
   '/api/abilities': abilitiesRoute,
   '/api/ability': abilityRoute,
