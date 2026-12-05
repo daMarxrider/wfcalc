@@ -674,6 +674,9 @@ input:hover, select:hover { border-color: var(--border-strong); }
 .switch input:checked::after { transform: translateX(14px); background: #fff7e8; }
 .switch:has(input:disabled) { opacity: 0.5; cursor: not-allowed; }
 .switch small { color: var(--muted); }
+/* A disabled field (the Enemy while the all-rounder is on) looks off, label and all. */
+.field:has(> input:disabled, > select:disabled) { opacity: 0.5; cursor: not-allowed; }
+.field:has(> input:disabled, > select:disabled) :is(input, select) { cursor: not-allowed; }
 
 /* Segmented control for the search method. */
 .segmented { display: inline-flex; padding: 3px; gap: 3px; border-radius: 11px; background: rgb(var(--ov) / .04); border: 1px solid var(--border); }
