@@ -1,0 +1,229 @@
+/**
+ * The Drops tab: DE's drop tables (search, then every line of an item or a source) and Baro
+ * Ki'Teer's forecast and record. All markup is in index.html; rows are cloned from its templates.
+ * Endpoints: docs/api.md (/api/drops*, /api/baro*).
+ */
+
+const byId = (id) => document.getElementById(id);
+const fromTemplate = (id) => byId(id).content.firstElementChild.cloneNode(true);
+const number = (value) => value.toLocaleString('en-US');
+/** A percentage without trailing zeros: DE's figures to two decimals (three under 1%), estimates to one. */
+const percent = (value, decimals = value >= 1 ? 2 : 3) => `${Number(value.toFixed(decimals))}%`;
+const visits = (count) => `${count} ${count === 1 ? 'visit' : 'visits'}`;
+/** Baro comes every two weeks outside events. */
+const weeks = (count) => `about ${count * 2} weeks`;
+
+async function getJson(url) {
+  const response = await fetch(url);
+  const body = await response.json();
+  if (!response.ok) throw new Error(body.error ?? `${url}: ${response.status}`);
+  return body;
+}
+
+function debounce(run, ms) {
+  let timer = 0;
+  return (...args) => {
+    clearTimeout(timer);
+    timer = setTimeout(() => run(...args), ms);
+  };
+}
+
+/* ---------- drop tables ---------- */
+
+const KIND_LABEL = { item: 'item', source: 'source' };
+
+function showMatches(matches) {
+  const box = byId('drops-matches');
+  box.replaceChildren(...matches.map((match) => {
+    const row = fromTemplate('drops-match-row');
+    row.querySelector('.nm').textContent = match.name;
+    row.querySelector('.badge').textContent = KIND_LABEL[match.kind];
+    row.onclick = () => showDrops(match.name, match.kind);
+    return row;
+  }));
+  box.hidden = !matches.length;
+}
+
+async function searchDrops() {
+  const query = byId('drops-q').value.trim();
+  if (!query) return showMatches([]);
+  const matches = await getJson(`/api/drops/search?q=${encodeURIComponent(query)}`);
+  // An answer that arrives after the field changed belongs to an older query.
+  if (byId('drops-q').value.trim() === query) showMatches(matches);
+}
+
+/** One line: for an item the source it drops from, for a source the item it drops. */
+function dropRow(drop, kind) {
+  const row = fromTemplate('drops-row');
+  const other = kind === 'item' ? drop.source : drop.item;
+  const link = row.querySelector('.linkish');
+  link.textContent = other;
+  link.onclick = () => showDrops(other, kind === 'item' ? 'source' : 'item');
+  const where = row.querySelector('.where');
+  where.querySelector('.kind').textContent = kind === 'item' ? drop.sectionLabel : drop.detail;
+  where.querySelector('.sub').textContent = kind === 'item' ? drop.detail : '';
+  row.querySelector('.rarity').textContent = drop.rarity;
+  row.querySelector('.share').textContent = percent(drop.chance);
+  const effective = row.querySelector('.eff');
+  effective.textContent = percent(drop.effectiveChance);
+  if (drop.tableChance !== null) effective.title = `rolls its table ${percent(drop.tableChance)} of the time`;
+  return row;
+}
+
+async function showDrops(name, kind) {
+  const result = byId('drops-result');
+  showMatches([]);
+  try {
+    const reply = await getJson(`/api/drops/${kind}?name=${encodeURIComponent(name)}`);
+    const shownName = kind === 'item' ? reply.drops[0].item : reply.drops[0].source;
+    byId('drops-name').textContent = shownName;
+    byId('drops-q').value = shownName;
+    byId('drops-count').textContent = kind === 'item' ? `drops in ${number(reply.total)} places` : `${number(reply.total)} drops`;
+    byId('drops-col-name').textContent = kind === 'item' ? 'Source' : 'Item';
+    byId('drops-rows').replaceChildren(...reply.drops.map((drop) => dropRow(drop, kind)));
+    const more = byId('drops-more');
+    more.hidden = reply.total <= reply.drops.length;
+    more.textContent = `Showing the first ${number(reply.drops.length)} of ${number(reply.total)}.`;
+  } catch (error) {
+    byId('drops-name').textContent = name;
+    byId('drops-count').textContent = '';
+    byId('drops-rows').replaceChildren();
+    byId('drops-more').hidden = false;
+    byId('drops-more').textContent = `${error.message}. Check the spelling, or pick a match from the list.`;
+  }
+  result.hidden = false;
+}
+
+async function loadTables() {
+  const meta = await getJson('/api/drops');
+  byId('drops-meta').textContent = `DE's official drop tables of ${meta.updated}: ${number(meta.lines)} lines, ${number(meta.items)} items, ${number(meta.sources)} sources. PC version; figures are DE's, as published.`;
+}
+
+/* ---------- Baro Ki'Teer ---------- */
+
+let baro = null;
+let openItem = '';
+
+const SORTS = {
+  chance: (a, b) => b.chance - a.chance,
+  away: (a, b) => b.visitsAway - a.visitsAway,
+  wait: (a, b) => a.medianWait - b.medianWait || b.chance - a.chance,
+  name: (a, b) => a.name.localeCompare(b.name),
+};
+
+const day = (iso) => new Date(`${iso}T00:00:00Z`).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' });
+
+/** The item's whole record, shown under its row: every gap between two offerings as a bar. */
+function recordRow(entry) {
+  const row = fromTemplate('baro-record');
+  const { record } = entry;
+  const usual = record.medianGap === null ? '' : ` Usual gap ${visits(record.medianGap)} (${weeks(record.medianGap)}), longest ${visits(record.longestGap)}.`;
+  row.querySelector('.summary').textContent = `Offered ${record.appearances} ${record.appearances === 1 ? 'time' : 'times'} since ${day(record.firstOffered)}, in ${percent(record.share * 100, 1)} of the visits since.${usual}${entry.seasonal ? ' Sold around a yearly event, so the forecast for it is unreliable.' : ''}`;
+  const bars = row.querySelector('.gap-bars');
+  const longest = Math.max(...record.gaps, entry.visitsAway, 1);
+  const bar = (count, label, now) => {
+    const item = document.createElement('i');
+    item.style.setProperty('--h', `${Math.max(6, (count / longest) * 100)}%`);
+    item.title = label;
+    if (now) item.className = 'now';
+    return item;
+  };
+  bars.replaceChildren(...record.gaps.map((gap) => bar(gap, `${visits(gap)} between two offerings`, false)), bar(entry.visitsAway, `${visits(entry.visitsAway)} away now`, true));
+  bars.setAttribute('aria-label', `Gaps between offerings, in visits: ${record.gaps.join(', ') || 'none yet'}; ${entry.visitsAway} away now`);
+  row.querySelector('.cost').textContent = `${number(record.ducats)} ducats and ${number(record.credits)} credits. Each bar is the gap before one return; the last, outlined bar is the time away now.`;
+  return row;
+}
+
+function itemRow(entry) {
+  const row = fromTemplate('baro-row');
+  row.querySelector('.nm').textContent = entry.name;
+  row.querySelector('.ty').textContent = entry.type;
+  row.querySelector('.chance b').textContent = percent(entry.chance * 100, 1);
+  row.querySelector('.chance i').style.width = `${entry.chance * 100}%`;
+  row.querySelector('.away').textContent = entry.visitsAway;
+  row.querySelector('.half').textContent = entry.medianWait;
+  row.querySelector('.most').textContent = entry.longWait;
+  row.querySelector('.gap').textContent = entry.record.medianGap ?? '–';
+  row.querySelector('.times').textContent = entry.record.appearances;
+  row.querySelector('.last').textContent = day(entry.record.lastOffered);
+  const toggle = () => {
+    openItem = openItem === entry.name ? '' : entry.name;
+    renderBaro();
+  };
+  row.onclick = toggle;
+  row.onkeydown = (event) => {
+    if (event.key !== 'Enter' && event.key !== ' ') return;
+    event.preventDefault();
+    toggle();
+  };
+  return row;
+}
+
+function renderBaro() {
+  if (!baro) return;
+  const group = document.querySelector('input[name="baro-group"]:checked').value;
+  const words = byId('baro-q').value.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  const shown = baro.items
+    .filter((entry) => (!group || entry.group === group) && words.every((word) => entry.name.toLowerCase().includes(word)))
+    .sort(SORTS[byId('baro-sort').value]);
+  byId('baro-rows').replaceChildren(...shown.flatMap((entry) => {
+    const row = itemRow(entry);
+    if (entry.name !== openItem) return [row];
+    row.setAttribute('aria-expanded', 'true');
+    return [row, recordRow(entry)];
+  }));
+  byId('baro-empty').hidden = shown.length > 0;
+  byId('baro-meta').textContent = `${number(shown.length)} of ${number(baro.items.length)} items still sold. Select a row for its record.`;
+}
+
+async function loadBaro() {
+  const reply = await getJson('/api/baro');
+  const records = new Map(reply.history.map((record) => [record.name, record]));
+  baro = { items: reply.forecast.map((entry) => ({ ...entry, record: records.get(entry.name) })) };
+  byId('baro-next').textContent = `${day(reply.nextVisit)}, if he keeps to two weeks`;
+  byId('baro-visits').textContent = `${number(reply.visits)} since ${day(reply.firstVisit)}`;
+  renderBaro();
+  const test = await getJson('/api/baro/backtest');
+  byId('baro-track').textContent = `${percent(test.hitRate * 100, 0)} of its top picks were there, over his last ${test.visits} visits (${percent(test.frequencyHitRate * 100, 0)} when ranking by plain frequency)`;
+}
+
+/* ---------- the tab ---------- */
+
+const loaded = { tables: null, baro: null };
+const LOADERS = { tables: loadTables, baro: loadBaro };
+
+function showView() {
+  const view = document.querySelector('input[name="drops-view"]:checked').value;
+  byId('drops-tables').hidden = view !== 'tables';
+  byId('drops-baro').hidden = view !== 'baro';
+  // Each view asks for its data once, the first time it is shown.
+  loaded[view] ??= LOADERS[view]().catch((error) => {
+    loaded[view] = null;
+    byId(view === 'tables' ? 'drops-meta' : 'baro-meta').textContent = `Could not load: ${error.message}`;
+  });
+}
+
+/** Called when the Drops tab is opened. */
+export function showDropsTab() {
+  showView();
+}
+
+/** Wires the tab's controls; call once at start-up. */
+export function initDropsTab() {
+  // ?tab=drops&drops=baro opens the tab on Baro's forecast.
+  const wanted = new URLSearchParams(location.search).get('drops');
+  for (const input of document.querySelectorAll('input[name="drops-view"]')) {
+    if (input.value === wanted) input.checked = true;
+    input.onchange = showView;
+  }
+  byId('drops-q').oninput = debounce(() => searchDrops().catch(() => showMatches([])), 150);
+  for (const chip of document.querySelectorAll('#drops-examples [data-drop]')) chip.onclick = () => showDrops(chip.dataset.drop, chip.dataset.kind);
+  for (const input of document.querySelectorAll('input[name="baro-group"]')) input.onchange = renderBaro;
+  byId('baro-q').oninput = debounce(renderBaro, 120);
+  byId('baro-sort').onchange = renderBaro;
+  // ?tab=drops&item=Serration or &source=Axi%20A1%20Relic opens that lookup; &baro=Primed%20Continuity that item's record.
+  const query = new URLSearchParams(location.search);
+  openItem = query.get('baro') ?? '';
+  byId('baro-q').value = openItem;
+  for (const kind of ['item', 'source']) if (query.get(kind)) void showDrops(query.get(kind), kind);
+}

@@ -22,6 +22,7 @@ import { buildFromJson } from './request.ts';
 import { InputError } from './errors.ts';
 import { capacityOf } from './engine/capacity.ts';
 import { exaltedInfo } from './engine/exalted.ts';
+import { handleDropsApi } from './drops/api.ts';
 
 export const snapshot = loadSnapshot();
 
@@ -300,6 +301,8 @@ function searchOptions(body: any, base: Build): Omit<SearchRequest, 'weapon'> {
 /** Answers one API request; null when `url` is not an API endpoint (or not for this method). */
 export async function handleApi(method: string, url: URL, body: any, io: ApiIo = {}): Promise<ApiReply | null> {
   try {
+    const drops = handleDropsApi(url);
+    if (drops) return drops;
     if (url.pathname === '/api/weapons') {
       const list = Object.values(snapshot.weapons).map(weaponSummary).sort((a, b) => a.name.localeCompare(b.name));
       return reply(200, list);

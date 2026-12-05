@@ -135,7 +135,8 @@ build  —  Kuva Bramma (Bow) vs Bombard lv150
 Interactive UI: `wfcalc serve` → <http://127.0.0.1:7777>. Tabs: **Build** (mods, target,
 armour strip from Corrosive Projections / Shattering Impact / an ability), **Find** (the best
 eight-slot build for a target, with its Forma), **Abilities** (damage per cast), Compare,
-Saved and **Riven** (which riven to roll and which mod it replaces).
+Saved, **Riven** (which riven to roll and which mod it replaces) and **Drops** (where an item
+drops and at what rate, and what Baro Ki'Teer is likely to bring next).
 
 The Riven tab has no settings of its own besides the goal and a stat filter: it uses the Build
 tab's weapon, mods, target, arcanes, buffs, Incarnon perks, headshots and the Conditions & stacks
@@ -250,6 +251,29 @@ current state, the working method and what is left to do.
 | `--headshot` | Every hit is a weak-point hit |
 | `--brief`, `--brief=answer` | One-line answer for agents (answer drops the context) |
 | `--json` | Machine-readable output; use it only when you must parse a field |
+
+## Drops and Baro Ki'Teer
+
+The Drops tab is a reference beside the calculator, with two views:
+
+- **Drop tables**: Digital Extremes' [official drop tables](https://www.warframe.com/droptables).
+  Type an item to see every place it drops, best chance first, or a mission, relic, bounty or
+  enemy to see what it drops. "Per kill or roll" is the figure to compare: for an enemy it is the
+  chance that it rolls its table at all times the item's share of that table.
+- **Baro Ki'Teer**: every item he still sells, with the chance that it is in his next visit, how
+  many visits it has been away, and how long such items usually take to return. Select a row for
+  its whole record. Time is counted in visits (one every two weeks, weekly during some events);
+  TennoCon relay visits are left out, since everything is on offer there.
+
+The forecast is an estimate and says so: replaying his last 60 visits, each predicted from the
+earlier ones only, about 22% of its top picks were in the visit, against about 10% for ranking by
+plain frequency. What carries it is the time away: a Primed mod returns within 5 visits about 2%
+of the time per visit, and after 10 to 16 visits away about 20%. The method is in
+`src/drops/baro.ts`, the endpoints in [docs/api.md](docs/api.md).
+
+`npm run drops` refreshes both (`data/drops.json`, `data/baro.json`); `npm run update` runs it
+last. Links open a lookup directly: `?tab=drops&item=Serration`,
+`?tab=drops&source=Axi%20A1%20Relic`, `?tab=drops&drops=baro&baro=Primed%20Continuity`.
 
 ## Keeping the data fresh
 
@@ -557,9 +581,11 @@ The **data** has its own terms and they are not all compatible with commercial u
   arcane numbers, and the game-export text.
 - DE Public Export: Digital Extremes' public data files, fetched on demand; not redistributed
   beyond the numbers already in the snapshot.
+- DE's [official drop tables](https://www.warframe.com/droptables): drop sources and rates, kept
+  as published in `data/drops.json`.
 - [wiki.warframe.com](https://wiki.warframe.com): **CC BY-NC-SA 3.0**. Mod descriptions, Incarnon
-  evolution trees, ability numbers and the formulas quoted in `docs/formulas.md` are derived
-  from it. NC means non-commercial: a paid product built on this snapshot needs permission or a
+  evolution trees, ability numbers, Baro Ki'Teer's offering history (`data/baro.json`) and the
+  formulas quoted in `docs/formulas.md` are derived from it. NC means non-commercial: a paid product built on this snapshot needs permission or a
   data source without that restriction. If you redistribute the snapshot, keep the attribution
   and share-alike terms. The GitHub Pages site serves the snapshot, so it carries the
   attribution in its Settings tab.

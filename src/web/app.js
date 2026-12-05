@@ -7,6 +7,7 @@
  */
 
 import { gpuAdapter, adapterName, gpuSearch, gpuRivenSearch } from './gpu-search.js';
+import { initDropsTab, showDropsTab } from './drops.js';
 
 /** Artwork: the server caches it under img/ and card/; the GitHub Pages build ships the same folders (tools/build-pages.ts). */
 // Relative, so the same paths work from the Node server (/) and the Pages build (/wfcalc/).
@@ -531,6 +532,7 @@ function showTab(name) {
   renderContext();
   renderStageSums();
   if (name === 'riven') renderRivenTab();
+  if (name === 'drops') showDropsTab();
 }
 
 /**
@@ -2684,6 +2686,7 @@ function bindEvents() {
   if (eventsBound) return;
   eventsBound = true;
   for (const tab of document.querySelectorAll('.tab')) tab.onclick = () => showTab(tab.dataset.tab);
+  initDropsTab();
   void initSettings();
   initTheme();
   for (const tab of document.querySelectorAll('.tab-panel')) for (const type of ['input', 'change']) tab.addEventListener(type, renderStageSums);

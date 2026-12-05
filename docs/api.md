@@ -315,6 +315,50 @@ Errors come back as `{ "error": "...", "suggestions": ["..."] }`. An unknown wea
 ability is a 404. A request that cannot describe a legal build is a 400 with a stable `code`:
 `duplicate_mod` (the same mod twice — the game equips one copy) or `unknown_weapon`.
 
+## `GET /api/drops`, `/api/drops/search?q=`, `/api/drops/item?name=`, `/api/drops/source?name=`
+
+DE's official drop tables (`https://www.warframe.com/droptables`, fetched by `npm run drops` into
+`data/drops.json`). `/api/drops` says which edition is loaded.
+
+- `search`: items and sources (missions, relics, bounties, enemies) whose name contains every word
+  of `q`, names starting with it first, at most 30: `[{ "name": "Sedna/Hydron (Defense)", "kind": "source" }]`.
+- `item`: every place the item drops, best chance first. `name` is the whole name, in any case.
+- `source`: what a mission, relic, bounty or enemy drops, in the page's order.
+
+```json
+{ "name": "serration", "total": 90, "updated": "22 October, 2026",
+  "drops": [{ "item": "Serration", "source": "Mercury/Suisei (Spy)", "section": "missionRewards", "sectionLabel": "Mission",
+              "detail": "Rotation C", "rarity": "Rare", "chance": 8.6, "tableChance": null, "effectiveChance": 8.6 }] }
+```
+
+- `detail` is the rotation, bounty stage or relic refinement.
+- `chance` is the item's share of its table, in percent. An enemy first has to roll that table:
+  `tableChance` (null elsewhere), and `effectiveChance = tableChance x chance`, capped at 100.
+- At most 300 lines are sent; `total` is the full count. An unknown name is a 404 with `code: "unknown_drop"`.
+
+## `GET /api/baro` and `GET /api/baro/backtest`
+
+Baro Ki'Teer's offering history (the wiki's `Module:Baro/data`, fetched into `data/baro.json`) and
+a forecast of his next visit. TennoCon relay visits are left out: everything is on offer there.
+Time is counted in visits (every two weeks, weekly during some events).
+
+```json
+{ "visits": 319, "firstVisit": "2014-12-12", "lastVisit": "2026-11-27", "nextVisit": "2026-12-11",
+  "forecast": [{ "name": "Primed Cryo Rounds", "type": "Primed Mod (Rifle)", "group": "primed", "chance": 0.14,
+                 "visitsAway": 6, "medianWait": 5, "longWait": 9, "seasonal": false }],
+  "history": [{ "name": "Primed Continuity", "appearances": 33, "firstOffered": "2014-12-12", "lastOffered": "2026-11-27",
+                "visitsAway": 0, "gaps": [5, 20, 13], "medianGap": 11, "longestGap": 20, "share": 0.103 }] }
+```
+
+- `forecast`: every item still sold, most likely first. `chance` is for the next visit; half of
+  such items are back within `medianWait` visits, four in five within `longWait`. The method is in
+  `src/drops/baro.ts`: the return rate of the item's group at this many visits away, over the last
+  78 visits, times how the item itself has done against its group.
+- `history`: each item's record; `gaps` are the visits between one offering and the next.
+- `backtest` replays the last 60 visits, each forecast from earlier visits only: `hitRate` is the
+  share of the forecast's top picks that were in the visit (about 0.22), `frequencyHitRate` the same
+  for ranking by plain frequency (about 0.10), `calibration` the predicted chance against what happened.
+
 ## Agent recipes
 
 "Is my build good against high-level Grineer?"
