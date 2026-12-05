@@ -10,11 +10,12 @@
  */
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { networkInterfaces } from 'node:os';
-import { readFile, writeFile, mkdir } from 'node:fs/promises';
+import { readFile } from 'node:fs/promises';
 import { readFileSync } from 'node:fs';
 import { extname, join, normalize } from 'node:path';
 import { art, handleApi, snapshot } from './api.ts';
 import { InputError } from './errors.ts';
+import { serveImage, type ImageSource } from './image-cache.ts';
 
 const WEB_ROOT = new URL('./web/', import.meta.url).pathname;
 /** Mod artwork cache: fetched once from the WFCD export repo, then served locally. */
@@ -131,9 +132,6 @@ async function serveApi(req: IncomingMessage, res: ServerResponse, url: URL): Pr
   return true;
 }
 
-/** Where an image is cached and fetched from on first use. */
-interface ImageSource { root: string; upstream: (file: string) => string; userAgent: string; missing: string }
-
 /** Wiki card art: the full in-game card (frame, name and stat baked in). */
 const CARD_SOURCE: ImageSource = {
   root: CARD_ROOT,
@@ -142,30 +140,6 @@ const CARD_SOURCE: ImageSource = {
   missing: 'no card',
 };
 const IMG_SOURCE: ImageSource = { root: IMG_ROOT, upstream: (file) => `${IMG_UPSTREAM}/${file}`, userAgent: 'wfcalc/0.1', missing: 'no image' };
-
-/** An image from the cache, fetched and cached on first request (which keeps the tool offline afterwards). */
-async function serveImage(res: ServerResponse, file: string, source: ImageSource): Promise<void> {
-  await mkdir(source.root, { recursive: true });
-  const cached = join(source.root, file);
-  let bytes: Buffer;
-  try {
-    bytes = await readFile(cached);
-  } catch {
-    const upstream = await fetch(source.upstream(file), { headers: { 'user-agent': source.userAgent } });
-    if (!upstream.ok) {
-      res.writeHead(404, { 'content-type': 'text/plain' });
-      res.end(source.missing);
-      return;
-    }
-    bytes = Buffer.from(await upstream.arrayBuffer());
-    await writeFile(cached, bytes);
-  }
-  res.writeHead(200, {
-    'content-type': file.toLowerCase().endsWith('.png') ? 'image/png' : 'image/jpeg',
-    'cache-control': 'public, max-age=2592000',
-  });
-  res.end(bytes);
-}
 
 /**
  * Wiki file names can hold parentheses and apostrophes ("IncarnonReloadSpeed(xWhite).png");
