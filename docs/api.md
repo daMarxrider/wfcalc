@@ -267,7 +267,8 @@ The finish request may be up to 24 MB (every other route: 1 MB).
 - `riven` is resolved against the weapon's own disposition; `roll` (0.9-1.1) and `rank` (0-8) are optional.
 - `incarnon` picks evolution tiers (`"EVO2:0"` = first option of tier EVO2, or `"EVO2:Name"`; see
   `GET /api/incarnons`). Perks also work untransformed; add `"form"` to switch to the transformed
-  profile (alone: the form with no perks).
+  profile (alone: the form with no perks). `form` (`"normal"` or `"incarnon"`) does the same as on the
+  search endpoints and overrides `"form"` in `incarnon`; without it the `incarnon` list decides.
 - `elementBonus` is the Kuva/Tenet bonus (`value` as a fraction or a percentage).
 - `conditions.covenantDamage` feeds Harrow's Covenant (damage prevented).
 - `eximus` adds the level-scaled Eximus Overguard; `overguard` sets an explicit amount instead.

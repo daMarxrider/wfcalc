@@ -244,6 +244,9 @@ function resolveFromBody(body: JsonBody, weapon: WeaponData): { build: Build; re
     return { error: messageOf(error) };
   }
   try {
+    // `form` reads the same as on the search endpoints (#142); without it the incarnon list decides,
+    // which is what the Calculator tab sends.
+    if (weapon.incarnonForm && body.form !== undefined) build.incarnon = incarnonWithForm(weapon, body, build.incarnon ?? []);
     return { build, resolved: resolveBuild(snapshot, build) };
   } catch (error) {
     const code = error instanceof InputError ? error.code : undefined;
