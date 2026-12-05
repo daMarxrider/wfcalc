@@ -402,7 +402,8 @@ interface RawIncarnonForm {
   statusChance: number;
   fireRate: number;
   multishot: number;
-  magazineSize: number;
+  /** Rounds the form holds (wiki IncarnonCharges); 0 when the wiki gives none (Miter, Stug). */
+  charges: number;
   extra: { name: string; damage: Partial<Record<DamageType, number>>; falloff?: { start: number; end: number; reduction: number } }[];
   directShare: number;
   /** True when the attack is one of the melee "Spectral" projectiles, not a gun form. */
@@ -415,6 +416,16 @@ function readShotgunSidearms(): Set<string> {
   return new Set(Object.entries<Loose>(module.Weapons ?? module)
     .filter(([, entry]) => luaArray(entry?.CompatibilityTags).includes('SECONDARYSHOTGUN'))
     .map(([name]) => name));
+}
+
+/**
+ * Shots the form holds: IncarnonCharges is its own ammunition in rounds (Boar: 150, Phenmor: 408),
+ * AmmoCost what one shot spends of it (1 on every form), not the magazine (#141). 0 when the wiki
+ * gives no charges (Miter, Stug).
+ */
+function formCharges(form: Loose): number {
+  const charges = Number(form.IncarnonCharges);
+  return Number.isFinite(charges) ? charges / (Number(form.AmmoCost) || 1) : 0;
 }
 
 function readIncarnonForms(): Record<string, RawIncarnonForm> {
@@ -474,7 +485,7 @@ function readIncarnonForms(): Record<string, RawIncarnonForm> {
         statusChance: Number(form.StatusChance ?? 0),
         fireRate: Number(form.FireRate ?? 0),
         multishot: Number(form.Multishot ?? 1),
-        magazineSize: Number.isFinite(Number(form.AmmoCost)) ? Number(form.AmmoCost) : 0,
+        charges: formCharges(form),
         extra,
         directShare: directTotal + extraTotal > 0 ? directTotal / (directTotal + extraTotal) : 1,
         spectral: /spectral/i.test(nameOf(form)),
@@ -502,7 +513,12 @@ function incarnonFormStats(raw: RawIncarnonForm, base: WeaponStats): WeaponStats
   stats.statusChance = raw.statusChance;
   stats.fireRate = raw.fireRate || base.fireRate;
   stats.multishot = raw.multishot;
-  if (raw.magazineSize) stats.magazineSize = raw.magazineSize;
+  // The form fires its charges and then turns back into the normal weapon: it never reloads (wiki,
+  // Boar and Phenmor: "Once all ammunition is expended, the weapon reverts to its normal form").
+  if (raw.charges) {
+    stats.magazineSize = raw.charges;
+    stats.reloadTime = 0;
+  }
   return stats;
 }
 
