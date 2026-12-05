@@ -15,7 +15,7 @@ import { partSearch } from './engine/part-search.ts';
 import type { ModularKind, WeaponData } from './types.ts';
 import { arcaneSetsFor, bruteForce, bruteForceFromCombinations, warmExactPool, type BruteForceRequest } from './engine/bruteforce.ts';
 import { gpuModel } from './engine/gpu-model.ts';
-import type { Aggregate, EnemyEntry } from './engine/enemy-set.ts';
+import { ALL_ROUNDER_ENEMIES, type Aggregate, type EnemyEntry } from './engine/enemy-set.ts';
 import { rivenGpuModel, rivenPicker, type RivenPickerRequest } from './engine/riven-picker.ts';
 import { SHARD_BONUSES } from './engine/shards.ts';
 import { RIVEN_ATTRIBUTES } from './engine/riven.ts';
@@ -604,6 +604,8 @@ const ROUTES: Record<string, Route> = {
     return reply(200, gpuModel(snapshot, request, body.keep !== undefined ? Math.max(1, Math.min(100_000, Number(body.keep))) : undefined));
   }),
   '/api/bruteforce/gpu-finish': post(gpuFinishRoute),
+  // The default all-rounder set (#139), for the Find tab's enemy list and its GPU path.
+  '/api/bruteforce/all-rounder': () => reply(200, { enemies: ALL_ROUNDER_ENEMIES }),
   '/api/bruteforce': withBruteForce(bruteForceRoute),
   '/api/abilities': abilitiesRoute,
   '/api/ability': abilityRoute,

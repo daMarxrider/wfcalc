@@ -9,7 +9,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { loadSnapshot } from '../src/data.ts';
-import { bruteForce, makeScorer, planBruteForce, scaleTarget } from '../src/engine/bruteforce.ts';
+import { bruteForce, bruteForceFromCombinations, gpuPlan, makeScorer, planBruteForce, scaleTarget } from '../src/engine/bruteforce.ts';
 import { search } from '../src/engine/search.ts';
 import { resolveBuild } from '../src/engine/build.ts';
 import { hitEnemy } from '../src/engine/damage.ts';
@@ -268,6 +268,32 @@ void test('a build\'s aggregate is the weighted mean (or the worst) of its per-e
       assert.ok(defined(result.builds[i - 1].aggregateRatio) <= defined(result.builds[i].aggregateRatio) * (1 + 1e-6));
     }
   }
+});
+
+void test('the GPU path\'s exact pass on a set: each enemy\'s best from its own search, the same winner as the CPU', async () => {
+  const snapshot = setSnapshot();
+  const request = { weapon: 'Test Rifle', level: 120, fixed: allRounderFixed.slice(0, 5), simulate: false, factionMods: true, workers: 1 };
+  const cpu = await bruteForce(snapshot, { ...request, enemies: ['Heavy', 'Tech'], limit: 1 });
+  // What the Find tab does: a single-enemy pass per enemy reports its best, the set pass gets them.
+  const enemies = [];
+  for (const enemy of ['Heavy', 'Tech']) {
+    const single = await bruteForce(snapshot, { ...request, enemy, limit: 1 });
+    enemies.push({ enemy, best: defined(single.best) });
+  }
+  const plan = gpuPlan(snapshot, { ...request, enemies });
+  const every: string[][] = [];
+  const choose = (start: number, chosen: string[]): void => {
+    if (chosen.length === plan.freeSlots) { every.push(chosen); return; }
+    for (let i = start; i < plan.candidates.length; i++) choose(i + 1, [...chosen, plan.candidates[i]]);
+  };
+  choose(0, []);
+  const foreign = [...plan.candidates.slice(0, plan.freeSlots - 1), 'Not A Candidate'];
+  const gpu = await bruteForceFromCombinations(snapshot, { ...request, enemies, limit: 1 }, [...every, foreign], { combinations: every.length + 1, elapsedMs: 0 });
+  assert.deepEqual(gpu.builds[0].mods, cpu.builds[0].mods);
+  assert.equal(gpu.builds[0].aggregateRatio, cpu.builds[0].aggregateRatio);
+  assert.ok(gpu.notes[0].includes('once per enemy') && gpu.notes[0].includes('1 with mods outside'), gpu.notes[0]);
+  // Without the bests the set pass cannot measure the enemies.
+  await assert.rejects(bruteForceFromCombinations(snapshot, { ...request, enemies: ['Heavy', 'Tech'] }, every, { combinations: 1, elapsedMs: 0 }), { code: 'invalid_argument' });
 });
 
 void test('a bad all-rounder set is an InputError with a code', async () => {

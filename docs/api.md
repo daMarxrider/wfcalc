@@ -194,6 +194,10 @@ arcanes, riven), plus:
 | `maxEvaluations` | Combination budget that sizes the shortlist (default 2,000,000) |
 | `pool` | Force a shortlist of this many candidate mods |
 | `limit` | Builds to return (default 5) |
+| `factionMods` | `true`: also search faction mods (Bane, Cleanse, Expel). Off by default; `/api/search` takes it too |
+| `enemies` | All-rounder: one build for several enemies, names or `{ "enemy", "level", "steelPath", "weight", "best" }` (level and Steel Path default to the body's). Each enemy's score is divided by the best any build reaches there, found first by a single-enemy brute force per enemy unless `best` (`{ "ranking", "final" }`, from a single-enemy answer's `best`) is given |
+| `allRounder` | `true` without `enemies`: the default set, see `GET /api/bruteforce/all-rounder` |
+| `weights` / `aggregate` | One weight per enemy (default 1); `"mean"` (default) or `"max"`: minimise the weighted mean or the worst of the ratios |
 
 ```json
 {"weapon": "Soma Prime", "enemy": "Heavy Gunner", "level": 200, "steelPath": true,
@@ -203,6 +207,15 @@ arcanes, riven), plus:
 The answer carries `builds` (best first, each mod flagged `fixed` or not), `exhaustive` (true when
 every candidate mod was enumerated, false when a shortlist was), `candidates`, `leftOut`,
 `combinations`, `evaluated`, `workers`, and the scaled target (`health`, `shield`, `armor`).
+A single-enemy answer also carries `best` (`{ ranking, final }`): what an all-rounder measures that
+enemy by. An all-rounder answer carries `set` (`aggregate`, and per enemy its level, weight, pools
+and `best`), and each build `enemies` (time to kill and `ratio`, best over this build: 1 is as good
+as the best build there) and `aggregateRatio`; the build's own fields are the first enemy's.
+
+`GET /api/bruteforce/all-rounder` lists the default set. The GPU path (`/api/bruteforce/gpu-model`,
+then `/api/bruteforce/gpu-finish` with the GPU's shortlist) runs once per enemy; the Find tab then
+sends the union of the shortlists with each enemy's `best` to `gpu-finish` for the whole set.
+The finish request may be up to 24 MB (every other route: 1 MB).
 `steelPath` is also accepted by `/api/calc` and `/api/search`.
 
 ## `POST /api/calc`

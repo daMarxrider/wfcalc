@@ -186,6 +186,8 @@ let sniperCatalog = {};
 let rivenStatCatalog = [];
 /** Warframe mods that give Ability Strength, from /api/frame-mods. */
 let frameModNames = [];
+/** Enemy names, for the all-rounder enemy list. */
+let enemyNames = [];
 const SHARD_COLORS = { crimson: '#d9474b', amber: '#e8a33c', azure: '#4fa3e0', violet: '#a565e0', topaz: '#e2b04a', emerald: '#4fc28a' };
 let allAbilities = [];
 let calculationId = 0;
@@ -2052,6 +2054,7 @@ async function runFind() {
     maxForma: $('find-forma').value === '' ? null : Number($('find-forma').value),
     mustInclude: names($('find-must').value),
     exclude: names($('find-exclude').value),
+    factionMods: $('find-faction-mods').checked,
     chooseIncarnon,
     simulate: state.simulate !== false,
     base,
@@ -2113,6 +2116,8 @@ async function runBruteForce(weapon) {
     maxForma: $('find-forma').value === '' ? null : Number($('find-forma').value),
     fixed: parseFixed($('find-must').value),
     exclude: $('find-exclude').value.split(',').map((name) => name.trim()).filter(Boolean),
+    factionMods: $('find-faction-mods').checked,
+    ...findEnemySet(),
     requireStatus: [...document.querySelectorAll('#find-status input:checked')].map((box) => box.value),
     maxEvaluations: Number($('find-max-evals').value) || undefined,
     allCombinations: $('find-all').checked,
@@ -2120,6 +2125,10 @@ async function runBruteForce(weapon) {
     stream: true,
     base,
   };
+  if (payload.enemies && $('find-arcane-auto').checked) {
+    $('find-out').innerHTML = '<p class="error">An all-rounder search cannot choose the arcanes yet: pick them, or turn off "Brute force arcanes too".</p>';
+    return;
+  }
   const started = performance.now();
   const button = $('find-run');
   button.disabled = true;
@@ -2150,7 +2159,9 @@ async function runBruteForce(weapon) {
     let gpuFailure = '';
     if (await gpuWanted()) {
       try {
-        result = await gpuBruteForce(request, stopper.signal, progress);
+        result = request.enemies
+          ? await gpuAllRounder(request, stopper.signal, progress)
+          : await gpuBruteForce(request, stopper.signal, progress);
       } catch (error) {
         if (stopper.signal.aborted) throw error;
         gpuFailure = String(error.message ?? error);
@@ -2249,28 +2260,105 @@ async function serverBruteForce(payload, signal, showProgress) {
   return result;
 }
 
-/** The GPU brute force: the server sends the model, the GPU pre-filters, the server scores the shortlist exactly. */
-async function gpuBruteForce(payload, signal, showProgress) {
-  const { stream, ...body } = payload;
-  const post = (path, data) => fetch(path, {
-    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(data), signal,
-  }).then((response) => response.json());
+/** The all-rounder fields of a brute force: the enemy list, when the toggle is on. */
+function findEnemySet() {
+  if (!$('find-all-rounder').checked) return {};
+  const enemies = $('find-enemies').value.split(',').map((name) => name.trim()).filter(Boolean);
+  return enemies.length ? { enemies } : { allRounder: true };
+}
+
+/** The request without its streaming switch: the GPU endpoints answer in one piece. */
+function withoutStream(payload) {
+  const body = { ...payload };
+  delete body.stream;
+  return body;
+}
+
+/** A JSON POST that stops with `signal`. */
+const postJson = (signal) => (path, data) => fetch(path, {
+  method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(data), signal,
+}).then((response) => response.json());
+
+/** The GPU pre-filter for one request: the model from the server, then the GPU's shortlist (or the server's error). */
+async function gpuShortlist(body, signal, showProgress) {
   $('find-phase').textContent = 'Preparing the GPU model…';
-  const model = await post('/api/bruteforce/gpu-model', body);
-  if (model.error) return model;
+  const model = await postJson(signal)('/api/bruteforce/gpu-model', body);
+  if (model.error) return { error: model };
   const started = performance.now();
   const found = await gpuSearch(model, { signal, onProgress: showProgress });
-  $('find-phase').textContent = `Scoring the best ${fmt(found.winners.length, 0)} exactly…`;
-  return post('/api/bruteforce/gpu-finish', {
-    ...body,
+  return {
     combinations: found.winners.map(({ combo }) => combo.map((index) => model.candidates[index])),
     gpu: { combinations: model.combinations, elapsedMs: performance.now() - started, adapter: found.adapter, drift: found.drift },
+  };
+}
+
+/** The GPU brute force: the server sends the model, the GPU pre-filters, the server scores the shortlist exactly. */
+async function gpuBruteForce(payload, signal, showProgress) {
+  const body = withoutStream(payload);
+  const shortlist = await gpuShortlist(body, signal, showProgress);
+  if (shortlist.error) return shortlist.error;
+  $('find-phase').textContent = `Scoring the best ${fmt(shortlist.combinations.length, 0)} exactly…`;
+  return postJson(signal)('/api/bruteforce/gpu-finish', { ...body, ...shortlist });
+}
+
+/**
+ * The all-rounder on the GPU (#139): per enemy, the GPU pre-filter and its exact pass, which give
+ * that enemy's best; then one exact pass that scores the union of the shortlists on the whole set.
+ */
+async function gpuAllRounder(payload, signal, showProgress) {
+  const body = withoutStream(payload);
+  const post = postJson(signal);
+  const started = performance.now();
+  // The exact pass takes at most 100,000 combinations: the enemies share them.
+  const keep = Math.floor(100_000 / body.enemies.length);
+  const union = new Map();
+  const entries = [];
+  const gpu = { combinations: 0, elapsedMs: 0, adapter: undefined, drift: 0 };
+  for (const [index, enemy] of body.enemies.entries()) {
+    const single = { ...body, enemies: [], enemy, keep, limit: 1 };
+    const progress = (done, total) => showProgress(index * total + done, body.enemies.length * total);
+    const shortlist = await gpuShortlist(single, signal, progress);
+    if (shortlist.error) return shortlist.error;
+    $('find-phase').textContent = `Scoring the best builds on ${enemy} exactly…`;
+    const one = await post('/api/bruteforce/gpu-finish', { ...single, ...shortlist });
+    if (one.error) return one;
+    if (!one.best) return { error: `no build fits and kills ${enemy}, so it cannot be part of the set` };
+    entries.push({ enemy: one.enemy, best: one.best });
+    for (const combo of shortlist.combinations) union.set([...combo].sort().join('|'), combo);
+    gpu.combinations += shortlist.gpu.combinations;
+    gpu.adapter = shortlist.gpu.adapter;
+    gpu.drift = Math.max(gpu.drift, shortlist.gpu.drift ?? 0);
+  }
+  $('find-phase').textContent = `Scoring ${fmt(union.size, 0)} builds on the whole set…`;
+  gpu.elapsedMs = performance.now() - started;
+  return post('/api/bruteforce/gpu-finish', { ...body, enemies: entries, combinations: [...union.values()], gpu });
+}
+
+/** An all-rounder build's place against the best on each enemy, as chips. */
+function setChips(build) {
+  if (!build.enemies) return '';
+  const each = build.enemies.map((entry) => {
+    const ttk = entry.timeToKill === null ? 'no kill' : `${fmt(entry.timeToKill, 2)}s`;
+    return `<span class="chip subtle" title="${escapeHtml(entry.enemy)}: ${pct(1 / entry.ratio)} of the best build's speed there">`
+      + `${escapeHtml(entry.enemy)} ${ttk} · ${pct(1 / entry.ratio)}</span>`;
   });
+  return `<div class="meta">${each.join('')}</div>`;
+}
+
+/** A build card's headline: its time to kill, or for an all-rounder its share of the best. */
+function buildHeadline(build) {
+  if (build.aggregateRatio !== undefined) return `${pct(1 / build.aggregateRatio)} of the best, over the set`;
+  return build.timeToKill === null ? 'cannot kill' : `${fmt(build.timeToKill, 2)}s`;
 }
 
 function renderFind(result) {
   const builds = result.builds ?? [];
-  const target = `${result.weapon} vs ${result.enemy} level ${result.level}${result.steelPath ? ' <span class="chip sp">Steel Path</span>' : ''}`;
+  const sp = result.steelPath ? ' <span class="chip sp">Steel Path</span>' : '';
+  const target = result.set
+    ? `${result.weapon} as an all-rounder vs ${result.set.enemies.map((entry) => escapeHtml(entry.enemy)).join(', ')} · level ${result.level}${sp}`
+    : `${result.weapon} vs ${result.enemy} level ${result.level}${sp}`;
+  // An all-rounder has one set of pools per enemy: none in the headline.
+  const pools = result.set ? '' : ` · ${fmt(result.health, 0)} hp · ${fmt(result.shield, 0)} shields · ${fmt(result.armor, 0)} armor`;
   const brute = result.candidates !== undefined;
   $('find-out').innerHTML = `
     ${brute
@@ -2283,13 +2371,13 @@ function renderFind(result) {
             ? `all ${result.candidates.length} mods, GPU pre-filter`
             : result.exhaustive ? `exhaustive: all ${result.candidates.length} mods` : `shortlist of ${result.candidates.length} mods`}</span>
         </div>
-        <p class="hint">${target} · ${fmt(result.health, 0)} hp · ${fmt(result.shield, 0)} shields · ${fmt(result.armor, 0)} armor</p>`
+        <p class="hint">${target}${pools}</p>`
       : `<p class="hint">${result.headline ?? `${result.evaluated} builds tried`} in ${result.elapsedMs} ms · ${target}</p>`}
     ${builds
       .map((build, index) => `<div class="build-card">
         <div class="build-head">
           <div>
-            <b>${index + 1}. ${build.weapon ? `${escapeHtml(build.weapon)} · ` : ''}${build.timeToKill === null ? 'cannot kill' : `${fmt(build.timeToKill, 2)}s`}</b>
+            <b>${index + 1}. ${build.weapon ? `${escapeHtml(build.weapon)} · ` : ''}${buildHeadline(build)}</b>
             <span class="meta">
               ${build.timeToKill === null ? '' : `<span class="chip">${fmt(build.killsPerMinute, 1)} kills/min</span>`}
               <span class="chip">${fmt(build.totalDps, 0)} dps</span>
@@ -2316,6 +2404,7 @@ function renderFind(result) {
           build.statusAtKill.heatStrip > 0.01 ? `<span class="chip subtle">heat strip ${pct(build.statusAtKill.heatStrip)}</span>` : ''}${
           build.damageBySource ? Object.entries(build.damageBySource).filter(([, v]) => v > 0).sort((a, b) => b[1] - a[1]).slice(0, 3)
             .map(([source, value]) => `<span class="chip subtle">${source} ${pct(value / Object.values(build.damageBySource).reduce((a, b) => a + b, 0))}</span>`).join('') : ''}</div>` : ''}
+        ${setChips(build)}
         ${build.incarnonNames?.length ? `<div class="meta">${build.incarnonNames.map((name) => `<span class="chip subtle">${name}</span>`).join('')}</div>` : ''}
         ${build.partialMods?.length ? `<p class="hint">lower bound: ${escapeHtml(build.partialMods.join(', '))}</p>` : ''}
         ${build.warnings?.length ? `<p class="hint">${escapeHtml(build.warnings.join(' · '))}</p>` : ''}
@@ -2541,6 +2630,9 @@ const TIPS = {
   'find-weapon': 'Weapon to search; empty uses the Build tab\'s.',
   'find-objective': 'Fastest kill of this target, highest damage per second against it, or most kills per minute when they come one after another (reloads between kills count).',
   'find-enemy': 'Target to optimise against.',
+  'find-all-rounder': 'One build for several enemies: each enemy\'s time to kill is compared with the best build on that enemy, and the build with the best average wins. Each enemy gets its own search first, so it takes longer.',
+  'find-enemies': 'The enemies of the all-rounder, all at the level below. Filled with one common heavy per faction.',
+  'find-faction-mods': 'Also search faction mods (Bane, Cleanse, Expel). Off: they are never picked, only kept when you fix them.',
   'find-level': 'Enemy level (node level when Steel Path adds 100).',
   'find-capacity': 'Mod capacity: 60 with an Orokin Catalyst.',
   'find-forma': 'Most Forma you will spend; empty = as many as needed.',
@@ -2898,6 +2990,16 @@ function bindEvents() {
     recalc();
   });
   for (const id of ['riven-input', 'find-riven-input']) autocomplete($(id), (text) => rivenSuggestions(text, rivenStatCatalog));
+  $('find-all-rounder').addEventListener('change', async (event) => {
+    const on = event.target.checked;
+    $('find-enemies-box').hidden = !on;
+    $('find-enemy').disabled = on;
+    if (on && !$('find-enemies').value.trim()) {
+      const { enemies } = await getJson('/api/bruteforce/all-rounder');
+      $('find-enemies').value = enemies.join(', ');
+    }
+  });
+  autocomplete($('find-enemies'), (text) => nameSuggestions(text, enemyNames));
   for (const id of ['find-must', 'find-exclude']) {
     autocomplete($(id), async (text) => nameSuggestions(text, await modNamesFor($('find-weapon').value.trim() || state.weapon)));
   }
@@ -3088,6 +3190,7 @@ async function loadStaticLists() {
   // Type filter options come from the mods we ship; filled on first weapon load.
   // Exalted weapons carry their Warframe in the hint, so typing the frame's name finds them.
   $('weapon-list').innerHTML = weapons.map((weapon) => listOption(weapon.name, weapon.exalted ? `exalted · ${weapon.exalted.frame}` : weapon.type)).join('');
+  enemyNames = enemies.map((enemy) => enemy.name);
   $('enemy-list').innerHTML = enemies.map((enemy) => listOption(enemy.name, `${enemy.faction ?? ''} hp${enemy.health}`.trim())).join('');
   $('arcane-list').innerHTML = arcanes.map((arcane) => listOption(arcane.name, arcaneHint(arcane))).join('');
   for (const arcane of arcanes) arcaneSlot.set(arcane.name, arcane.slot);

@@ -257,6 +257,11 @@ export interface BruteForceResult {
   builds: BruteForceBuild[];
   /** All-rounder searches: the set, and how the ratios were combined. `enemy` and the pools above are its first enemy. */
   set?: { aggregate: Aggregate; enemies: ResultEnemy[] };
+  /**
+   * Single-enemy searches: the best scores reached, while ranking and in the final order. An
+   * all-rounder search measures this enemy by them (EnemyEntry.best; the Find tab's GPU path).
+   */
+  best?: EnemyBest;
   assumptions: string[];
   notes: string[];
 }
@@ -1263,27 +1268,41 @@ export async function bruteForceFromCombinations(
   const plan = gpuPlan(snapshot, request);
   const limit = request.limit ?? 5;
   const pool = rerankPool(plan, request, limit);
-  checkCombinations(plan, combinations);
+  // An all-rounder's shortlists come from one GPU pass per enemy, each over its own candidates:
+  // a combination with a mod the set's plan does not search is skipped, not refused.
+  const usable = plan.set ? combinations.filter((names) => names.every((name) => plan.candidates.includes(name))) : combinations;
+  checkCombinations(plan, usable);
   // About 35 µs a build: below a few thousand combinations a thread's start-up costs more than it saves.
-  const workers = workersCanLoad(snapshot, request) ? Math.max(1, Math.min(request.workers ?? availableParallelism(), 64, Math.ceil(combinations.length / 1500))) : 1;
+  const workers = workersCanLoad(snapshot, request) ? Math.max(1, Math.min(request.workers ?? availableParallelism(), 64, Math.ceil(usable.length / 1500))) : 1;
   const parts = workers === 1
-    ? [scoreCombinations(snapshot, plan, combinations, pool)]
-    : await scoreInWorkers(plan, { snapshotPath: request.snapshotPath, workers, limit: pool }, combinations);
+    ? [scoreCombinations(snapshot, plan, usable, pool)]
+    : await scoreInWorkers(plan, { snapshotPath: request.snapshotPath, workers, limit: pool }, usable);
   const top = mergeTop(parts.map((part) => ({ ...part, combinations: 0 })), pool);
   const { result } = report(snapshot, plan, top, {
     limit, pool, workers, started, combinations: gpu.combinations,
     evaluated: parts.reduce((sum, part) => sum + part.evaluated, 0),
   });
   result.device = gpu.adapter ? `GPU: ${gpu.adapter}` : 'GPU';
-  const on = gpu.adapter ? ` on ${gpu.adapter}` : '';
-  result.notes.unshift(
-    `GPU pre-filter${on}: all ${gpu.combinations.toLocaleString('en-US')} combinations scored with a reduced model; `
-    + `the best ${combinations.length.toLocaleString('en-US')} were scored exactly. A build the reduced model ranks far too low can be missed.`,
-  );
+  result.notes.unshift(gpuNote(plan, gpu, { sent: combinations.length, scored: usable.length }));
   if (gpu.drift !== undefined && gpu.drift > 1e-3) {
     result.notes.unshift(`GPU and JS reduced models disagree by ${(gpu.drift * 100).toFixed(2)}%: the shader may be out of date.`);
   }
   return result;
+}
+
+/** What the GPU pre-filter did, and what it can miss. */
+function gpuNote(plan: BruteForcePlan, gpu: { combinations: number; adapter?: string }, shortlist: { sent: number; scored: number }): string {
+  const on = gpu.adapter ? ` on ${gpu.adapter}` : '';
+  const count = (value: number): string => value.toLocaleString('en-US');
+  if (!plan.set) {
+    return `GPU pre-filter${on}: all ${count(gpu.combinations)} combinations scored with a reduced model; `
+      + `the best ${count(shortlist.sent)} were scored exactly. A build the reduced model ranks far too low can be missed.`;
+  }
+  const skipped = shortlist.sent - shortlist.scored;
+  const skippedNote = skipped > 0 ? ` (${count(skipped)} with mods outside the set's candidates skipped)` : '';
+  return `GPU pre-filter${on}, once per enemy: ${count(gpu.combinations)} combinations scored with a reduced model; `
+    + `the ${count(shortlist.scored)} on some enemy's shortlist were scored exactly on the whole set${skippedNote}. `
+    + "A compromise build on no single enemy's shortlist can be missed.";
 }
 
 function candidateIndex(index: Map<string, number>, name: string): number {
@@ -1498,6 +1517,7 @@ function report(
     leftOut: plan.leftOut,
     builds: winners.map((winner) => describe(snapshot, plan, { scaled, set }, winner)),
     ...(plan.set && set ? { set: resultSet(plan.set, set) } : {}),
+    ...(!plan.set && best ? { best } : {}),
     assumptions: plan.assumptions,
     notes,
   };
