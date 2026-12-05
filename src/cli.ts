@@ -525,7 +525,8 @@ function report(snapshot: Snapshot, args: Args, mods: BuildMod[], label: string)
           capacityUsed: fit.capacityUsed,
           capacity: fit.capacity,
           formaNeeded: fit.formaNeeded,
-          fits: fit.fits,
+          fits: fit.fits && resolved.modsThatDoNotFit.length === 0,
+          modsThatDoNotFit: resolved.modsThatDoNotFit,
           warnings: allWarnings,
           unsupportedMods: resolved.unsupportedMods,
           inactiveConditions: resolved.inactiveConditions,
@@ -1241,7 +1242,8 @@ async function main(): Promise<void> {
               multiTargetFactor: round(hit.multiTargetFactor, 3),
               groupTimeToKill: hit.groupTimeToKill === null ? null : round(hit.groupTimeToKill, 2),
               capacityUsed: fit.capacityUsed, capacity: fit.capacity,
-              formaNeeded: fit.formaNeeded, fits: fit.fits,
+              formaNeeded: fit.formaNeeded, fits: fit.fits && resolved.modsThatDoNotFit.length === 0,
+              modsThatDoNotFit: resolved.modsThatDoNotFit,
               warnings: [...resolved.warnings, ...hit.warnings], unsupportedMods: resolved.unsupportedMods,
             }));
           } else {
