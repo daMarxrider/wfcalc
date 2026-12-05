@@ -216,6 +216,9 @@ function buildMods(unmatchedReport: string[]): Record<string, ModData> {
     }
 
     const classes = [entry.Type, entry.Class].filter((c): c is string => typeof c === 'string');
+    // The ammo mutations tagged LAUNCHER_AMMO (Sniper Ammo Mutation and its Primed version) also go
+    // on launchers (#145): a creator build runs Primed Sniper Ammo Mutation on Kuva Ogris.
+    if (luaArray(entry.CompatibilityTags as Loose | undefined).includes('LAUNCHER_AMMO')) classes.push(LAUNCHER_AMMO_CLASS);
     const mod: ModData = {
       id: name,
       name,
@@ -260,6 +263,9 @@ const CATEGORY_FILES: [file: string, category: string][] = [
   ['wfcd-SentinelWeapons.json', 'sentinel'],
 ];
 
+/** The mod class launchers take on top of Rifle: the ammo mutations the wiki tags LAUNCHER_AMMO. */
+const LAUNCHER_AMMO_CLASS = 'Launcher Ammo';
+
 /**
  * Which mod-compatibility classes a weapon accepts. The game has families
  * (Rifle covers rifles, launchers, sniper rifles and bows) and specialisations
@@ -271,6 +277,7 @@ function modClassesFor(category: string, type: string): string[] {
       if (type === 'Shotgun') return ['Shotgun'];
       if (type === 'Bow') return ['Rifle', 'Bow'];
       if (type === 'Sniper') return ['Rifle', 'Sniper'];
+      if (type === 'Launcher') return ['Rifle', LAUNCHER_AMMO_CLASS];
       return ['Rifle'];
     case 'secondary':
       return ['Pistol'];
@@ -410,6 +417,23 @@ interface RawIncarnonForm {
   spectral: boolean;
 }
 
+/**
+ * Weapon types from the wiki's class where WFCD's type gives the wrong mod family (#145): Coda
+ * Bubonico takes shotgun mods, Perigale Prime sniper mods, Mutalist Cernos bow mods. Only the
+ * classes that decide which mods fit are taken; Speargun, Crossbow and Launcher stay as WFCD has them.
+ */
+const WIKI_CLASS_TYPES: Record<string, string> = { Shotgun: 'Shotgun', 'Sniper Rifle': 'Sniper', Bow: 'Bow' };
+
+function readWikiPrimaryTypes(): Map<string, string> {
+  const module = readLua('module-weapons-primary.lua') as Loose;
+  const types = new Map<string, string>();
+  for (const [name, entry] of Object.entries<Loose>((module.Weapons ?? module) as Record<string, Loose>)) {
+    const type = WIKI_CLASS_TYPES[String(entry.Class ?? '')];
+    if (type) types.set(name, type);
+  }
+  return types;
+}
+
 /** Secondaries the wiki tags SECONDARYSHOTGUN (Detron, Bronco...): their pellets are one hit. */
 function readShotgunSidearms(): Set<string> {
   const module = readLua('module-weapons-secondary.lua') as Loose;
@@ -530,10 +554,11 @@ function buildWeapons(): Record<string, WeaponData> {
   // own stats are known, because statsFromDamage only fills keys the base already has.
   const incarnonForms = readIncarnonForms();
   const shotgunSidearms = readShotgunSidearms();
+  const wikiPrimaryTypes = readWikiPrimaryTypes();
   for (const [file, category] of CATEGORY_FILES) {
     for (const weapon of readJson(file)) {
       const name = String(weapon.name ?? '').trim();
-      const type = String(weapon.type ?? '');
+      const type = (category === 'primary' ? wikiPrimaryTypes.get(name) : undefined) ?? String(weapon.type ?? '');
       if (!name) continue;
       // Zaw/Kitgun components are crafting parts, not weapons.
       if (type.endsWith("Component") || name.endsWith("Component") || name.endsWith("Blueprint")) continue;

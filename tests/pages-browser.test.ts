@@ -7,55 +7,15 @@
  */
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { spawn, spawnSync } from 'node:child_process';
+import { spawnSync } from 'node:child_process';
 import { createServer } from 'node:http';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { extname, join, normalize } from 'node:path';
 import { handleApi } from '../src/api.ts';
-import { defined } from './builders.ts';
-
-// Chrome before Chromium: on GitHub's Ubuntu runners `chromium` never opened its debug port (likely the snap).
-const browser = [process.env.WFCALC_BROWSER, 'brave', 'google-chrome-stable', 'google-chrome', 'chromium']
-  .filter((name): name is string => Boolean(name))
-  .find((name) => spawnSync('which', [name]).status === 0);
+import { browserName, launchBrowser, type Browser } from './browser.ts';
 
 const MIME: Record<string, string> = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json' };
-
-/** Evaluates an async expression in the page at `url` over the DevTools protocol. */
-async function evaluate(port: number, url: string, expression: string): Promise<any> {
-  let targets: { type: string; webSocketDebuggerUrl: string }[] = [];
-  // The port can answer before the first page is listed (busy runner): wait on a time budget, not on errors only.
-  for (const until = Date.now() + 15000; !targets.length && Date.now() < until;) {
-    try { targets = ((await (await fetch(`http://127.0.0.1:${String(port)}/json`)).json()) as any[]).filter((t: any) => t.type === 'page'); }
-    catch { /* port not open yet */ }
-    if (!targets.length) await new Promise((r) => setTimeout(r, 100));
-  }
-  if (!targets.length) throw new Error(`${String(browser)} exposed no page (did it start?)`);
-  const socket = new WebSocket(targets[0].webSocketDebuggerUrl);
-  await new Promise((resolve) => { socket.addEventListener('open', resolve); });
-  let id = 0;
-  const pending = new Map<number, (message: any) => void>();
-  socket.addEventListener('message', (event) => {
-    const message = JSON.parse(String(event.data));
-    pending.get(message.id)?.(message);
-    pending.delete(message.id);
-  });
-  const send = (method: string, params = {}): Promise<any> => new Promise((resolve) => {
-    pending.set(++id, resolve);
-    socket.send(JSON.stringify({ id, method, params }));
-  });
-  try {
-    await send('Page.enable');
-    await send('Page.navigate', { url });
-    await new Promise((r) => setTimeout(r, 1500));
-    const reply = await send('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true });
-    if (reply.result?.exceptionDetails) throw new Error(JSON.stringify(reply.result.exceptionDetails));
-    return reply.result.result.value;
-  } finally {
-    socket.close();
-  }
-}
 
 /** What the Node API answers, through the same handleApi the worker runs. */
 async function nodeApi(path: string, body: object = {}): Promise<any> {
@@ -69,9 +29,8 @@ const BRUTE = { weapon: 'Soma Prime', enemy: 'Bombard', level: 150, pool: 14, si
 const RIVEN = { weapon: 'Soma Prime', form: 'normal', mods: [{ name: 'Serration' }, { name: 'Split Chamber' }, { name: 'Point Strike' }], enemy: 'Bombard', level: 150, stats: [], limit: 1 };
 const names = (build: { mods: { name: string }[] }) => build.mods.map((mod) => mod.name).sort();
 
-void test('GitHub Pages build answers every API kind from the Web Worker like the Node API', { skip: (!browser && 'no Chromium-family browser installed'), timeout: 300_000 }, async () => {
+void test('GitHub Pages build answers every API kind from the Web Worker like the Node API', { skip: (!browserName && 'no Chromium-family browser installed'), timeout: 300_000 }, async () => {
   const out = mkdtempSync(join(tmpdir(), 'wfcalc-pages-'));
-  const profile = mkdtempSync(join(tmpdir(), 'wfcalc-pages-profile-'));
   const built = spawnSync(process.execPath, ['tools/build-pages.ts', '--out', out], { encoding: 'utf8' });
   assert.equal(built.status, 0, built.stderr);
   // Static files only, under the project-site prefix: an absolute /api/ or /img/ path would miss.
@@ -90,11 +49,10 @@ void test('GitHub Pages build answers every API kind from the Web Worker like th
   });
   await new Promise<void>((resolve) => site.listen(0, '127.0.0.1', resolve));
   const sitePort = (site.address() as { port: number }).port;
-  const debugPort = 40_000 + Math.floor(Math.random() * 20_000);
-  const chrome = spawn(defined(browser), ['--headless=new', `--remote-debugging-port=${String(debugPort)}`, `--user-data-dir=${profile}`,
-    '--enable-unsafe-webgpu', '--no-first-run', 'about:blank'], { stdio: 'ignore' });
+  let browser: Browser | undefined;
   try {
-    const page = await evaluate(debugPort, `http://127.0.0.1:${String(sitePort)}/wfcalc/`, `(async () => {
+    browser = await launchBrowser();
+    const page: any = await browser.evaluate(`http://127.0.0.1:${String(sitePort)}/wfcalc/`, `(async () => {
       const post = (path, body, signal) => fetch(path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body), signal });
       const json = (path, body) => (body ? post(path, body) : fetch(path)).then((r) => r.json());
       const lines = async (response) => (await response.text()).split('\\n').filter(Boolean).map((line) => JSON.parse(line));
@@ -155,12 +113,8 @@ void test('GitHub Pages build answers every API kind from the Web Worker like th
     assert.ok(Math.abs(page.riven.picks[0].score - riven.picks[0].score) < 1e-9 * riven.picks[0].score, 'riven pick matches');
     assert.deepEqual(page.offsite, []);
   } finally {
-    // A browser that already died never sends 'exit' again: waiting for it hung CI for 300 s.
-    const closed = chrome.exitCode === null && chrome.signalCode === null ? new Promise((resolve) => chrome.once('exit', resolve)) : null;
-    chrome.kill();
     site.close();
-    await closed;
-    rmSync(profile, { recursive: true, force: true, maxRetries: 5 });
+    await browser?.close();
     rmSync(out, { recursive: true, force: true });
   }
 });

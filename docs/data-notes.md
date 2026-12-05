@@ -224,6 +224,15 @@ Cloudflare. Do not use it.
     `build-data.ts` (`addWfcdOnlyMods`) fills in weapon mods the wiki lacks (PvP excluded) from
     WFCD; they have no card image and copy the incompatibilities of their base mod.
 
+45. **WFCD's weapon type can be the wrong mod family** (#145). Coda Bubonico is a Rifle there but
+    takes shotgun mods, Perigale Prime a Rifle but a sniper, Mutalist Cernos a Rifle but a bow.
+    `build-data.ts` takes the wiki's `Class` for primaries when it is Shotgun, Sniper Rifle or Bow.
+    The ammo mutations are tagged `LAUNCHER_AMMO` on the wiki, so they get a `Launcher Ammo`
+    class that launchers take; no weapon carries that tag, so the launcher side is by type.
+
+46. **Some Incarnon Genesis pages write the heading as `=== Evolutions ===`** (15 of them: Vectis,
+    Stug, Angstrum...). `fetch-incarnon.ts` matches the heading with optional spaces.
+
 ## Coverage
 
 `npm run coverage` prints the current state (83% of weapon-relevant mods fully
