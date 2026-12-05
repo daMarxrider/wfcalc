@@ -215,6 +215,19 @@ void test('POST /api/calc: a level that is not a number is the caller\'s mistake
   assert.ok(text(reply.body, 'code'));
 });
 
+// A mod for another weapon class cannot go on the weapon, so it must not count (#144).
+void test('POST /api/calc: a rifle mod on a shotgun leaves the damage as it is with no mods', async () => {
+  const unmodded = (await post('/api/calc', { weapon: 'Hek', mods: [] })).body;
+  const withSerration = (await post('/api/calc', { weapon: 'Hek', mods: ['Serration'] })).body;
+  assert.deepEqual(at(withSerration, 'damage'), at(unmodded, 'damage'));
+});
+
+void test('POST /api/calc: a build with a rifle mod on a shotgun does not fit', async () => {
+  const reply = await post('/api/calc', { weapon: 'Hek', mods: ['Serration'] });
+  assert.equal(at(reply.body, 'fits'), false);
+  assert.deepEqual(list(reply.body, 'modsThatDoNotFit'), ['Serration']);
+});
+
 // ------------------------------------------------------------- /api/search
 
 void test('POST /api/search: an unknown weapon is 404', async () => {
