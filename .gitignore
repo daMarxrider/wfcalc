@@ -17,3 +17,6 @@ data/snapshot.prev.json
 !.vscode/tasks.json
 !.vscode/launch.json
 !.vscode/extensions.json
+
+# Creator builds read from YouTube videos (local research data)
+creator-builds/
