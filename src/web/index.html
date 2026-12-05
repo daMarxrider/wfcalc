@@ -383,6 +383,11 @@
             </select></label>
           <label class="field"><span>Enemy</span>
             <input id="find-enemy" list="enemy-list" placeholder="Bombard" autocomplete="off" /></label>
+          <div class="brute-only full all-rounder-box">
+            <label class="switch"><input type="checkbox" id="find-all-rounder" /> All-rounder <small>one build for several enemies</small></label>
+            <label class="field" id="find-enemies-box" hidden><span>Enemies (same level)</span>
+              <input id="find-enemies" placeholder="Heavy Gunner, Corpus Tech" autocomplete="off" /></label>
+          </div>
           <label class="field"><span>Level</span>
             <input id="find-level" type="number" min="1" max="9999" value="150" /></label>
           <div id="find-sp-box" class="steel-path full">
@@ -454,6 +459,7 @@
             <input id="find-must" placeholder="Serration, Hunter Munitions:R3" autocomplete="off" /></label>
           <label class="field"><span>Exclude (mods you don't own)</span>
             <input id="find-exclude" placeholder="Heavy Caliber" autocomplete="off" /></label>
+          <div class="full"><label class="switch"><input type="checkbox" id="find-faction-mods" /> Faction mods <small>Bane, Cleanse, Expel</small></label></div>
           <div class="brute-only full"><label class="switch"><input type="checkbox" id="find-arcane-auto" /> Brute force arcanes too <small>fills every empty arcane slot</small></label></div>
           <div class="field brute-only full"><label for="find-max-evals"><span>Max combinations</span></label>
             <div class="inline-pair">

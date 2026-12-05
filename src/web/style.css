@@ -701,6 +701,7 @@ input:hover, select:hover { border-color: var(--border-strong); }
 
 .brute-only { display: none; }
 .find-brute .brute-only { display: flex; }
+.find-brute .all-rounder-box { flex-direction: column; gap: 0.4rem; }
 .find-brute .greedy-only { display: none; }
 .parts-only { display: none; }
 .find-parts .parts-only { display: flex; }

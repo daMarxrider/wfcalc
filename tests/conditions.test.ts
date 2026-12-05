@@ -339,10 +339,13 @@ void test('an unknown mod only warns and changes nothing', () => {
   assert.deepEqual([resolved.damage.projectileTotal, resolved.warnings], [100, ['mod not found: No Such Mod']]);
 });
 
-void test('a mod for another weapon class warns that it does not fit', () => {
+void test('a mod for another weapon class warns that it does not fit and adds nothing', () => {
   const pistolMod = mod('Pistol Test', 5, ['+50% Damage'], { classes: ['Pistol'] });
-  const { warnings } = resolve([rifle()], [pistolMod], { mods: ['Pistol Test'] });
-  assert.deepEqual(warnings, ['Pistol Test does not fit a Rifle (Rifle)']);
+  const resolved = resolve([rifle()], [pistolMod], { mods: ['Pistol Test'] });
+  assert.deepEqual(
+    [resolved.damage.projectileTotal, resolved.warnings, resolved.modsThatDoNotFit],
+    [100, ['Pistol Test does not fit a Rifle (Rifle); ignored'], ['Pistol Test']],
+  );
 });
 
 void test('two incompatible mods warn', () => {
@@ -514,5 +517,5 @@ void test('max stacks with throwing ticked: the throw at 3 Power Throw stacks (8
 void test('a Thrown Melee mod fits a weapon with a throw and warns on one without', () => {
   const rifleWarnings = resolve([rifle()], [powerThrow()], {}).warnings;
   const glaiveWarnings = resolve([glaive()], [powerThrow()], { conditions: { throwing: true } }).warnings;
-  assert.deepEqual([glaiveWarnings, rifleWarnings], [[], ['Power Throw does not fit a Rifle (Rifle)']]);
+  assert.deepEqual([glaiveWarnings, rifleWarnings], [[], ['Power Throw does not fit a Rifle (Rifle); ignored']]);
 });

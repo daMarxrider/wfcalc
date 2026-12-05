@@ -215,6 +215,19 @@ void test('POST /api/calc: a level that is not a number is the caller\'s mistake
   assert.ok(text(reply.body, 'code'));
 });
 
+// A mod for another weapon class cannot go on the weapon, so it must not count (#144).
+void test('POST /api/calc: a rifle mod on a shotgun leaves the damage as it is with no mods', async () => {
+  const unmodded = (await post('/api/calc', { weapon: 'Hek', mods: [] })).body;
+  const withSerration = (await post('/api/calc', { weapon: 'Hek', mods: ['Serration'] })).body;
+  assert.deepEqual(at(withSerration, 'damage'), at(unmodded, 'damage'));
+});
+
+void test('POST /api/calc: a build with a rifle mod on a shotgun does not fit', async () => {
+  const reply = await post('/api/calc', { weapon: 'Hek', mods: ['Serration'] });
+  assert.equal(at(reply.body, 'fits'), false);
+  assert.deepEqual(list(reply.body, 'modsThatDoNotFit'), ['Serration']);
+});
+
 // ------------------------------------------------------------- /api/search
 
 void test('POST /api/search: an unknown weapon is 404', async () => {
@@ -267,6 +280,26 @@ void test('a weapon with an Incarnon form needs the form named: 400 choose_form'
     assert.equal(at(reply.body, 'code'), 'choose_form', path);
   }
   assert.equal((await post('/api/bruteforce', { ...QUICK, form: 'both' })).status, 400);
+});
+
+void test('GET /api/bruteforce/all-rounder: the default set, one known enemy per faction', async () => {
+  const names = list((await get('/api/bruteforce/all-rounder')).body, 'enemies').map(String);
+  assert.equal(names.length, 7);
+  const known = new Set(list((await get('/api/enemies')).body).map((enemy) => String(at(enemy, 'name'))));
+  for (const name of names) assert.ok(known.has(name), name);
+  assert.equal(new Set(names.map((name) => snapshot.enemies[name].faction)).size, 7);
+});
+
+void test('POST /api/bruteforce with enemies: one build scored on each, with its ratio to the best there', async () => {
+  const reply = await post('/api/bruteforce', { ...QUICK, enemies: ['Butcher', { enemy: 'Corpus Tech', weight: 2 }] });
+  assert.equal(reply.status, 200);
+  assert.deepEqual(list(reply.body, 'set', 'enemies').map((entry) => at(entry, 'weight')), [1, 2]);
+  const perEnemy = list(reply.body, 'builds', 0, 'enemies');
+  assert.deepEqual(perEnemy.map((entry) => at(entry, 'enemy')), ['Butcher', 'Corpus Tech']);
+  for (const entry of perEnemy) assert.ok(num(entry, 'ratio') >= 1 - 1e-9);
+  // The GPU path's set pass needs each enemy's best: without it the request is refused.
+  const finish = await post('/api/bruteforce/gpu-finish', { ...QUICK, enemies: ['Butcher', 'Corpus Tech'], combinations: [], gpu: {} });
+  assert.equal(finish.status, 400);
 });
 
 void test('POST /api/bruteforce/arcane-sets: a few sets of named arcanes for the weapon\'s slot', async () => {
