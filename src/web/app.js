@@ -9,6 +9,7 @@
 import { gpuAdapter, adapterName, gpuSearch, gpuRivenSearch } from './gpu-search.js';
 import { initDropsTab, showDropsTab, showRecipe } from './drops.js';
 import { showPrimesTab } from './primes.js';
+import { ARCANE_SET_TRIES, arcaneCandidates, bestSetResult } from './all-rounder.js';
 
 /** Artwork: the server caches it under img/ and card/; the GitHub Pages build ships the same folders (tools/build-pages.ts). */
 // Relative, so the same paths work from the Node server (/) and the Pages build (/wfcalc/).
@@ -2117,7 +2118,7 @@ async function runBruteForce(weapon) {
     fixed: parseFixed($('find-must').value),
     exclude: $('find-exclude').value.split(',').map((name) => name.trim()).filter(Boolean),
     factionMods: $('find-faction-mods').checked,
-    ...findEnemySet(),
+    ...(await findEnemySet()),
     requireStatus: [...document.querySelectorAll('#find-status input:checked')].map((box) => box.value),
     maxEvaluations: Number($('find-max-evals').value) || undefined,
     allCombinations: $('find-all').checked,
@@ -2125,10 +2126,6 @@ async function runBruteForce(weapon) {
     stream: true,
     base,
   };
-  if (payload.enemies && $('find-arcane-auto').checked) {
-    $('find-out').innerHTML = '<p class="error">An all-rounder search cannot choose the arcanes yet: pick them, or turn off "Brute force arcanes too".</p>';
-    return;
-  }
   const started = performance.now();
   const button = $('find-run');
   button.disabled = true;
@@ -2175,24 +2172,16 @@ async function runBruteForce(weapon) {
   };
   try {
     let result = null;
-    if ($('find-arcane-auto').checked) {
-      // Arcanes with the mods: the server ranks the arcane sets, each of the best few gets a brute force.
-      $('find-phase').textContent = 'Ranking the arcanes…';
-      const { stream, ...body } = payload;
-      const ranked = await fetch('/api/bruteforce/arcane-sets', {
-        method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body), signal: stopper.signal,
-      }).then((response) => response.json());
-      if (ranked.error) result = ranked;
-      else {
-        const results = [];
-        for (const [index, arcanes] of ranked.sets.entries()) {
-          const one = await runOne({ ...payload, base: { ...payload.base, arcanes } },
-            (done, total) => showProgress(index * total + done, ranked.sets.length * total));
-          if (!one || one.error) { result = one; break; }
-          results.push(one);
-        }
-        if (!result) result = bestArcaneSet(results, performance.now() - started);
-      }
+    const search = { runOne, signal: stopper.signal, started };
+    if ($('find-arcane-auto').checked && payload.enemies) {
+      const stages = (payload.enemies.length + 1) * ARCANE_SET_TRIES;
+      let stage = 0;
+      search.step = () => { const at = stage++; return (done, total) => showProgress(at * total + done, stages * total); };
+      result = await allRounderArcanes(payload, search);
+    } else if ($('find-arcane-auto').checked) {
+      let stage = 0;
+      search.step = () => { const at = stage++; return (done, total) => showProgress(at * total + done, ARCANE_SET_TRIES * total); };
+      result = await arcaneBruteForce(payload, search);
     } else {
       result = await runOne(payload, showProgress);
     }
@@ -2209,6 +2198,47 @@ async function runBruteForce(weapon) {
     clearInterval(clock);
     button.disabled = false;
   }
+}
+
+/**
+ * Arcanes with the mods: the server ranks the arcane sets, each of the best few gets a brute force.
+ * `search`: runOne, the stop signal, the start time and `step()`, a progress callback per brute force.
+ */
+async function arcaneBruteForce(payload, search) {
+  $('find-phase').textContent = 'Ranking the arcanes…';
+  const ranked = await postJson(search.signal)('/api/bruteforce/arcane-sets', withoutStream(payload));
+  if (ranked.error) return ranked;
+  const results = [];
+  for (const arcanes of ranked.sets) {
+    const one = await search.runOne({ ...payload, base: { ...payload.base, arcanes } }, search.step());
+    if (!one || one.error) return one;
+    results.push(one);
+  }
+  return bestArcaneSet(results, performance.now() - search.started);
+}
+
+/**
+ * Arcanes with an all-rounder, the same flow as bruteforce.ts bruteForceSet: each enemy's own
+ * brute force chooses its arcanes and gives that enemy's best; the arcane sets that won on most
+ * enemies then get one all-rounder search each, and all-rounder.js picks the best of those.
+ */
+async function allRounderArcanes(payload, search) {
+  const entries = [];
+  const winners = [];
+  for (const enemy of payload.enemies) {
+    const one = await arcaneBruteForce({ ...payload, enemies: undefined, enemy }, search);
+    if (!one || one.error) return one;
+    if (!one.best) return { error: `no build fits and kills ${enemy}, so it cannot be part of the set` };
+    entries.push({ enemy: one.enemy, best: one.best });
+    winners.push(one.builds[0]?.arcanes ?? []);
+  }
+  const results = [];
+  for (const arcanes of arcaneCandidates(winners)) {
+    const one = await search.runOne({ ...payload, enemies: entries, base: { ...payload.base, arcanes } }, search.step());
+    if (!one || one.error) return one;
+    results.push(one);
+  }
+  return bestSetResult(results, performance.now() - search.started);
 }
 
 /** Same pick as bruteforce.ts bestArcaneSet: the best of one brute force per arcane set. */
@@ -2261,10 +2291,11 @@ async function serverBruteForce(payload, signal, showProgress) {
 }
 
 /** The all-rounder fields of a brute force: the enemy list, when the toggle is on. */
-function findEnemySet() {
+async function findEnemySet() {
   if (!$('find-all-rounder').checked) return {};
   const enemies = $('find-enemies').value.split(',').map((name) => name.trim()).filter(Boolean);
-  return enemies.length ? { enemies } : { allRounder: true };
+  // An emptied list means the default set: named here, since the GPU path runs per enemy.
+  return { enemies: enemies.length ? enemies : (await getJson('/api/bruteforce/all-rounder')).enemies };
 }
 
 /** The request without its streaming switch: the GPU endpoints answer in one piece. */
@@ -2314,16 +2345,16 @@ async function gpuAllRounder(payload, signal, showProgress) {
   const union = new Map();
   const entries = [];
   const gpu = { combinations: 0, elapsedMs: 0, adapter: undefined, drift: 0 };
-  for (const [index, enemy] of body.enemies.entries()) {
+  // An entry may already carry its best (arcanes chosen per enemy first): then only its shortlist is needed.
+  for (const [index, entry] of body.enemies.entries()) {
+    const enemy = typeof entry === 'string' ? entry : entry.enemy;
     const single = { ...body, enemies: [], enemy, keep, limit: 1 };
     const progress = (done, total) => showProgress(index * total + done, body.enemies.length * total);
     const shortlist = await gpuShortlist(single, signal, progress);
     if (shortlist.error) return shortlist.error;
-    $('find-phase').textContent = `Scoring the best builds on ${enemy} exactly…`;
-    const one = await post('/api/bruteforce/gpu-finish', { ...single, ...shortlist });
-    if (one.error) return one;
-    if (!one.best) return { error: `no build fits and kills ${enemy}, so it cannot be part of the set` };
-    entries.push({ enemy: one.enemy, best: one.best });
+    const known = await enemyBest(entry, { ...single, ...shortlist }, post);
+    if (known.error) return known;
+    entries.push(known);
     for (const combo of shortlist.combinations) union.set([...combo].sort().join('|'), combo);
     gpu.combinations += shortlist.gpu.combinations;
     gpu.adapter = shortlist.gpu.adapter;
@@ -2332,6 +2363,16 @@ async function gpuAllRounder(payload, signal, showProgress) {
   $('find-phase').textContent = `Scoring ${fmt(union.size, 0)} builds on the whole set…`;
   gpu.elapsedMs = performance.now() - started;
   return post('/api/bruteforce/gpu-finish', { ...body, enemies: entries, combinations: [...union.values()], gpu });
+}
+
+/** An enemy of the set with its best: as given, or from the exact pass on its own GPU shortlist. */
+async function enemyBest(entry, finish, post) {
+  if (typeof entry !== 'string' && entry.best) return entry;
+  $('find-phase').textContent = `Scoring the best builds on ${finish.enemy} exactly…`;
+  const one = await post('/api/bruteforce/gpu-finish', finish);
+  if (one.error) return one;
+  if (!one.best) return { error: `no build fits and kills ${finish.enemy}, so it cannot be part of the set` };
+  return { enemy: one.enemy, best: one.best };
 }
 
 /** An all-rounder build's place against the best on each enemy, as chips. */
@@ -2642,7 +2683,7 @@ const TIPS = {
   'find-status': 'Only builds that deal these damage types, e.g. Blast for its procs or Viral for the damage bonus. Combined elements come from their mods\' order.',
   'find-all': 'Try every combination of every candidate mod, with no shortlist. Can take a very long time.',
   'find-incarnon': 'Let the quick search also pick Incarnon evolutions.',
-  'find-arcane-auto': 'Also choose the arcanes: every empty arcane slot is filled (arch-guns get a primary and a secondary arcane), arcanes typed above stay. The best 3 arcane sets each get a full brute force, so it takes about 3x as long.',
+  'find-arcane-auto': 'Also choose the arcanes: every empty arcane slot is filled (arch-guns get a primary and a secondary arcane), arcanes typed above stay. The best 3 arcane sets each get a full brute force, so it takes about 3x as long. With All-rounder, each enemy\'s own search chooses its arcanes, then the arcane sets that won on most enemies get one all-rounder search each.',
   'find-arcane': 'Weapon arcane, used as given (arch-guns: the Primary one).',
   'find-arcane2': 'Arch-guns only: the Secondary arcane.',
   'find-arcane3': 'Amps only: an Operator arcane.',

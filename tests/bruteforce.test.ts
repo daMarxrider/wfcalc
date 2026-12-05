@@ -18,6 +18,8 @@ import { parseModEffects } from '../src/mods/parse.ts';
 import type { EnemyData, ModData, Snapshot, WeaponData } from '../src/types.ts';
 import { lookup } from '../src/lookup.ts';
 import { defined } from './builders.ts';
+import { bestSetResult } from '../src/web/all-rounder.js';
+import type { BruteForceResult } from '../src/engine/bruteforce.ts';
 
 function mod(name: string, topRankStats: string[], overrides: Partial<ModData> = {}): ModData {
   const { effects } = parseModEffects([topRankStats]);
@@ -54,11 +56,16 @@ const shielded: EnemyData = {
   toxinBypassesShields: true,
 };
 
-function testSnapshot(mods: ModData[], enemies: EnemyData[] = [target]): Snapshot {
+/** A primary arcane with one always-on effect line. */
+function arcane(name: string, line: string) {
+  return { id: name, name, category: 'Primary Arcane', rarity: 'Rare', maxRank: 5, description: line, levels: [], effects: parseModEffects([[line]]).effects, slot: 'primary' };
+}
+
+function testSnapshot(mods: ModData[], enemies: EnemyData[] = [target], arcanes: ReturnType<typeof arcane>[] = []): Snapshot {
   const byName = <T extends { name: string }>(items: T[]) => Object.fromEntries(items.map((item) => [item.name, item]));
   return {
     version: 1, generatedAt: '', gameVersion: '',
-    weapons: byName([testWeapon]), mods: byName(mods), arcanes: {}, warframes: {}, abilities: {},
+    weapons: byName([testWeapon]), mods: byName(mods), arcanes: byName(arcanes), warframes: {}, abilities: {},
     enemies: byName(enemies),
     modifiers: { corrosive: { Grineer: 50 }, impact: { Grineer: 50 }, slash: {}, heat: {}, cold: {}, toxin: {}, viral: {}, blast: {}, gas: {}, magnetic: {}, radiation: {}, electricity: {} },
     healthTypes: { 'Alloy Armor': 'armor', 'Cloned Flesh': 'health', Shield: 'shield', Flesh: 'health' },
@@ -296,6 +303,46 @@ void test('the GPU path\'s exact pass on a set: each enemy\'s best from its own 
   await assert.rejects(bruteForceFromCombinations(snapshot, { ...request, enemies: ['Heavy', 'Tech'] }, every, { combinations: 1, elapsedMs: 0 }), { code: 'invalid_argument' });
 });
 
+void test('arcanes with an all-rounder: each enemy\'s best chooses its own, the set keeps the arcane set that does best overall', async () => {
+  // Grineer Arcane is best on the Grineer unit, Plain Arcane on the Corpus one: both get a set search.
+  const snapshot = testSnapshot(allRounderPool, [target, shielded], [arcane('Grineer Arcane', '+60% Damage to Grineer'), arcane('Plain Arcane', '+40% Damage')]);
+  const request = { weapon: 'Test Rifle', level: 120, fixed: allRounderFixed.slice(0, 5), simulate: false, limit: 1 };
+  const chosen = await bruteForce(snapshot, { ...request, enemies: ['Heavy', 'Tech'], chooseArcane: true });
+  // By hand: each enemy's best with its own arcanes, then one set search per arcane set with those bests.
+  const enemies: { enemy: string; best: NonNullable<BruteForceResult['best']>; arcane: string }[] = [];
+  for (const enemy of ['Heavy', 'Tech']) {
+    const single = await bruteForce(snapshot, { ...request, enemy, chooseArcane: true });
+    enemies.push({ enemy, best: defined(single.best), arcane: single.builds[0].arcanes.map((entry) => entry.name).join() });
+  }
+  assert.deepEqual(enemies.map((entry) => entry.arcane), ['Grineer Arcane', 'Plain Arcane']);
+  const byArcane = await Promise.all(['Grineer Arcane', 'Plain Arcane'].map((name) => bruteForce(snapshot, {
+    ...request, enemies: enemies.map(({ enemy, best }) => ({ enemy, best })), base: { arcanes: [{ name, rank: 5 }] },
+  })));
+  const ratio = (result: { builds: { aggregateRatio?: number }[] }): number => defined(result.builds[0].aggregateRatio);
+  const expected = ratio(byArcane[0]) <= ratio(byArcane[1]) ? byArcane[0] : byArcane[1];
+  assert.deepEqual(chosen.builds[0].arcanes, expected.builds[0].arcanes);
+  assert.deepEqual(chosen.builds[0].mods, expected.builds[0].mods);
+  assert.ok(Math.abs(ratio(chosen) - ratio(expected)) < 1e-12);
+  assert.ok(chosen.notes.some((note) => note.startsWith('Arcanes chosen with the mods') && note.includes('2 arcane sets')), chosen.notes.join('\n'));
+});
+
+void test('bestSetResult re-measures every arcane set\'s run by the highest best on each enemy before it picks', () => {
+  const run = (arcane: string, bests: number[], ratios: number[]) => ({
+    combinations: 1, evaluated: 1, notes: [],
+    set: { aggregate: 'mean', enemies: bests.map((final, i) => ({ enemy: `E${String(i)}`, weight: 1, best: { ranking: final, final } })) },
+    builds: [{ arcanes: [{ name: arcane }], aggregateRatio: (ratios[0] + ratios[1]) / 2, enemies: ratios.map((value) => ({ ratio: value })) }],
+  });
+  // A: 1.10 mean against its own bests; B: 1.15, but B's run raised the best on E0 by 20%.
+  const a = run('A', [1, 1], [1.0, 1.2]);
+  const b = run('B', [1.2, 1], [1.1, 1.2]);
+  const picked = bestSetResult([a, b] as unknown as BruteForceResult[], 5);
+  // Against the shared bests A is 1.2 and 1.2 (mean 1.2), B stays 1.15: B wins.
+  assert.equal(picked.builds[0].arcanes[0].name, 'B');
+  assert.ok(Math.abs(defined(picked.builds[0].aggregateRatio) - 1.15) < 1e-12);
+  assert.equal(picked.set?.enemies[0].best.final, 1.2);
+  assert.equal(picked.combinations, 2);
+});
+
 void test('a bad all-rounder set is an InputError with a code', async () => {
   const snapshot = setSnapshot();
   const request = { weapon: 'Test Rifle', simulate: false };
@@ -303,7 +350,6 @@ void test('a bad all-rounder set is an InputError with a code', async () => {
   await assert.rejects(bruteForce(snapshot, { ...request, enemies: ['Heavy', 'Tech'], weights: [1] }), { code: 'invalid_argument' });
   await assert.rejects(bruteForce(snapshot, { ...request, enemies: ['Heavy', 'Tech'], weights: [1, 0] }), { code: 'invalid_argument' });
   await assert.rejects(bruteForce(snapshot, { ...request, enemies: ['Heavy', 'Heavy'] }), { code: 'invalid_argument' });
-  await assert.rejects(bruteForce(snapshot, { ...request, enemies: ['Heavy', 'Tech'], chooseArcane: true }), { code: 'invalid_argument' });
 });
 
 // ------------------------------------------------------------------------------- real data

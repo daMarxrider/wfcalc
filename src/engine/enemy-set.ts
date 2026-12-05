@@ -15,6 +15,7 @@ import { InputError } from '../errors.ts';
 import { lookup } from '../lookup.ts';
 import type { Snapshot } from '../types.ts';
 import type { ScaledEnemy } from './enemy.ts';
+import { aggregateRatio as combineRatios } from '../web/all-rounder.js';
 
 /** How the per-enemy ratios combine: weighted mean, or the worst one (weights then only pick the set). */
 export type Aggregate = 'mean' | 'max';
@@ -78,11 +79,9 @@ export function setRatios(values: number[], targets: readonly { best: number }[]
   return values.map((value, i) => (value > 0 && Number.isFinite(value) ? targets[i].best / value : Infinity));
 }
 
-/** The set's aggregate ratio: weighted mean, or the worst. */
+/** The set's aggregate ratio: weighted mean, or the worst (shared with the browser: all-rounder.js). */
 export function aggregateRatio(ratios: number[], targets: readonly { weight: number }[], aggregate: Aggregate): number {
-  if (aggregate === 'max') return Math.max(...ratios);
-  const total = targets.reduce((sum, target) => sum + target.weight, 0);
-  return ratios.reduce((sum, ratio, i) => sum + targets[i].weight * ratio, 0) / total;
+  return combineRatios(ratios, targets.map((target) => target.weight), aggregate);
 }
 
 /**

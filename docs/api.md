@@ -198,6 +198,7 @@ arcanes, riven), plus:
 | `enemies` | All-rounder: one build for several enemies, names or `{ "enemy", "level", "steelPath", "weight", "best" }` (level and Steel Path default to the body's). Each enemy's score is divided by the best any build reaches there, found first by a single-enemy brute force per enemy unless `best` (`{ "ranking", "final" }`, from a single-enemy answer's `best`) is given |
 | `allRounder` | `true` without `enemies`: the default set, see `GET /api/bruteforce/all-rounder` |
 | `weights` / `aggregate` | One weight per enemy (default 1); `"mean"` (default) or `"max"`: minimise the weighted mean or the worst of the ratios |
+| `chooseArcane` | With `enemies`: each enemy's own brute force also chooses the arcanes (its best is then the best with any arcanes); the arcane sets that won on most enemies (at most 3) get one all-rounder brute force each, and the best of those is returned |
 
 ```json
 {"weapon": "Soma Prime", "enemy": "Heavy Gunner", "level": 200, "steelPath": true,

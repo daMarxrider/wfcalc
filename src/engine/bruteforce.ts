@@ -29,6 +29,7 @@ import { COMPRESSION_NOT_AIMING, incarnonFormOn, needsAiming, resolveBuild, stat
 import { DEFAULT_KILLS, GROUP_SIZE, hitEnemy } from './damage.ts';
 import type { SimulationResult } from './simulate.ts';
 import { scaleEnemy, type ScaledEnemy } from './enemy.ts';
+import { ARCANE_SET_TRIES, arcaneCandidates, bestSetResult } from '../web/all-rounder.js';
 import { aggregateRatio, enemyLabel, planSet, setRatios, setScore, type Aggregate, type EnemyBest, type EnemyEntry, type PlanEnemy, type PlanSet, type SetTarget } from './enemy-set.ts';
 import type { AttenuationProfile } from './attenuation.ts';
 import { DAMAGE_TARGETS, drawbackTwins, factionModsAssumption, fitMods, isDrawback, objectiveScore, rankArcaneSets, search, searchableMods } from './search.ts';
@@ -1182,27 +1183,55 @@ export async function bruteForce(snapshot: Snapshot, request: BruteForceRequest)
 /**
  * An all-rounder search: first a single-enemy brute force per enemy whose best is not known yet,
  * for the score each enemy is measured by, then one brute force over the whole set.
+ *
+ * With the arcanes chosen too, each enemy's own search chooses its arcanes (so its best is the best
+ * with any arcanes), the arcane sets that won on most enemies get one set search each, and the
+ * best of those wins (all-rounder.js bestSetResult).
  */
 async function bruteForceSet(snapshot: Snapshot, request: BruteForceRequest, set: PlanSet): Promise<BruteForceResult> {
-  if (request.chooseArcane) throw new InputError('an all-rounder search cannot choose the arcanes yet: pick them, then search', 'invalid_argument');
   const started = performance.now();
   const missing = set.enemies.filter((entry) => !entry.best);
-  const stages = missing.length + 1;
+  const tries = request.chooseArcane ? ARCANE_SET_TRIES : 1;
+  const stages = missing.length + tries;
   const { onProgress } = request;
   const stage = (index: number): BruteForceRequest['onProgress'] => onProgress && ((done, total) => { onProgress(index * total + done, stages * total); });
+  const winners: Arcanes[] = [];
   for (const [index, entry] of missing.entries()) {
-    const { best } = await bruteForceOnce(snapshot, {
+    const single = await bruteForce(snapshot, {
       ...request, enemies: [], allRounder: false, enemy: entry.enemy, level: entry.level, steelPath: entry.steelPath, limit: 1, onProgress: stage(index),
     });
-    if (!best) throw new InputError(`no build fits and kills ${enemyLabel(entry)}, so it cannot be part of the set`, 'no_build');
-    entry.best = best;
+    if (!single.best) throw new InputError(`no build fits and kills ${enemyLabel(entry)}, so it cannot be part of the set`, 'no_build');
+    entry.best = single.best;
+    winners.push(single.builds[0]?.arcanes ?? []);
   }
   const enemies: EnemyEntry[] = set.enemies.map((entry) => ({ ...entry, best: entry.best ?? undefined }));
-  const { result } = await bruteForceOnce(snapshot, { ...request, enemies, weights: undefined, aggregate: set.aggregate, onProgress: stage(missing.length) });
+  const arcaneSets = request.chooseArcane ? setArcaneCandidates(snapshot, request, winners) : [null];
+  const results: BruteForceResult[] = [];
+  for (const [index, arcanes] of arcaneSets.entries()) {
+    const base = arcanes ? { ...(request.base ?? {}), arcanes } : request.base;
+    const { result } = await bruteForceOnce(snapshot, {
+      ...request, base, chooseArcane: false, enemies, weights: undefined, aggregate: set.aggregate, onProgress: stage(missing.length + index),
+    });
+    results.push(result);
+  }
+  const result = request.chooseArcane ? bestSetResult(results, 0) : results[0];
   if (missing.length) {
-    result.notes.push(`Each enemy's best came from a single-enemy brute force first (${String(missing.length)} searches, included in the time).`);
+    const arcaneNote = request.chooseArcane ? ', each choosing its arcanes too' : '';
+    result.notes.push(`Each enemy's best came from a single-enemy brute force first (${String(missing.length)} searches${arcaneNote}, included in the time).`);
   }
   return { ...result, elapsedMs: Math.round(performance.now() - started) };
+}
+
+type Arcanes = { name: string; rank?: number }[];
+
+/**
+ * The arcane sets an all-rounder tries: those that won on most enemies. When every enemy's best
+ * was given (no single-enemy search ran, so none voted), the quick search's ranking on the first enemy.
+ */
+function setArcaneCandidates(snapshot: Snapshot, request: BruteForceRequest, winners: Arcanes[]): Arcanes[] {
+  if (winners.length) return arcaneCandidates(winners, ARCANE_SET_TRIES);
+  const first = planSet(snapshot, request)?.enemies[0];
+  return arcaneSetsFor(snapshot, { ...request, enemies: [], allRounder: false, enemy: first?.enemy, level: first?.level, steelPath: first?.steelPath }, ARCANE_SET_TRIES);
 }
 
 /** Worker threads load the snapshot from a path: the given one, or the bundled one when that is what runs. */
