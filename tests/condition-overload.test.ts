@@ -72,7 +72,7 @@ const MULTIPLYING_ATTACKS: [string, string, Kit, string][] = [
   ['Tombfinger / Brash / Arcroid', 'Normal Attack', 'rifle', 'Tombfinger (Primary) (Brash) Normal Attack'],
   ['Cedo', 'Alt-Fire Glaive', 'shotgun', 'Alt-fire'],
   ['Cedo Prime', 'Alt-Fire Glaive', 'shotgun', 'Alt-fire'],
-  ['Coda Bassocyst', 'Normal Attack', 'rifle', 'Normal Attack'],
+  ['Coda Bassocyst', 'Normal Attack', 'shotgun', 'Normal Attack'],
   ['Coda Hema', 'Normal Attack', 'rifle', 'Normal Attack'],
   ['Hema', 'Normal Attack', 'rifle', 'Normal Attack'],
   ['Mutalist Cernos', 'Uncharged Shot', 'rifle', 'Uncharged Attack'],

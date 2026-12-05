@@ -543,7 +543,7 @@ void test('melee combo multiplier follows the wiki ladder and caps at 12x', () =
 
 void test('combo-scaling mods multiply their bonus by (multiplier - 1)', () => {
   const bloodRush = mod('Blood Rush', 5, ['+40% Critical Chance stacks with Combo Multiplier'], { classes: ['Melee'] });
-  const snap = snapshot([weapon({ slash: 100, critChance: 0.2 })], [bloodRush]);
+  const snap = snapshot([weapon({ slash: 100, critChance: 0.2 }, { category: 'melee', type: 'Melee', modClasses: ['Melee'] })], [bloodRush]);
   const noCombo = resolveBuild(snap, { weapon: 'Test Weapon', mods: ['Blood Rush'] });
   const fullCombo = resolveBuild(snap, { weapon: 'Test Weapon', mods: ['Blood Rush'], comboHits: 220 });
   close(noCombo.critChance, 0.2); // 1x combo: no bonus at all
