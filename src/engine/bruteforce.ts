@@ -844,10 +844,14 @@ function makeValuer(snapshot: Snapshot, weapon: string, base: Partial<Build>, ta
   const options = { attenuation, steadyStatus: mode === 'steady', simulate: mode === 'simulate', kills, targets: objective === 'group' ? GROUP_SIZE : undefined };
   return (mods, exilus) => {
     try {
-      const resolved = resolveBuild(snapshot, { ...base, weapon, mods: exilus ? [...mods, exilus] : mods });
+      const input = { ...base, weapon, mods: exilus ? [...mods, exilus] : mods };
+      const resolved = resolveBuild(snapshot, input);
       if (requireStatus.some((type) => !isPositive(resolved.damage.perProjectile[type] ?? 0))) return null;
       const tie = 1 - 1e-9 * tiePenalty(snapshot, mods);
-      return enemies.map((enemy) => objectiveValue(hitEnemy(snapshot, resolved, enemy, options), objective, tie));
+      // The final, simulated order lets arcane stacks build up in the fight, as the reported build
+      // and /api/calc do (#143); the ranking leaves that out, it costs a resolve per stack step.
+      const hitOptions = mode === 'simulate' ? { ...options, input } : options;
+      return enemies.map((enemy) => objectiveValue(hitEnemy(snapshot, resolved, enemy, hitOptions), objective, tie));
     } catch {
       return null;
     }
@@ -1452,6 +1456,28 @@ function resultSet(set: PlanSet, targets: SetTargets): BruteForceResult['set'] {
 }
 
 /**
+ * Every elemental slot order of a kept build, the build's own first (#143). The search picks one
+ * order per set with its fast estimate, which can prefer another pairing than the final measure:
+ * on Cedo Prime against a Corpus Tech it took Cold + Electricity (Magnetic, 0.68 s) over Toxin +
+ * Cold (Viral, 0.40 s). The final pass tries them all again.
+ */
+function slotOrdersOf(snapshot: Snapshot, plan: BruteForcePlan): (mods: BuildMod[]) => BuildMod[][] {
+  const innate = innateElements(snapshot.weapons[plan.weapon], plan.base);
+  const elementOf = (name: string): BaseElement | null => modElement(snapshot.mods[name]);
+  return (mods) => elementalOrders(mods, elementOf, innate);
+}
+
+/** The order the score likes best; a tie keeps the first, the build's own. */
+function bestOrder(orders: BuildMod[][], score: (mods: BuildMod[]) => number): ScoredCombination {
+  let best: ScoredCombination = { mods: orders[0], score: score(orders[0]) };
+  for (const mods of orders.slice(1)) {
+    const candidate = score(mods);
+    if (candidate > best.score) best = { mods, score: candidate };
+  }
+  return best;
+}
+
+/**
  * The final order of an all-rounder search: each kept build valued on every enemy as the final
  * ranking measures it (simulated, when asked). When a single-enemy search's shortlist missed a
  * build that this search kept, that build's value on the enemy becomes its best, so no ratio
@@ -1462,13 +1488,19 @@ function rerankSet(snapshot: Snapshot, plan: BruteForcePlan, ranked: ScoredCombi
     objective: plan.objective, attenuation: plan.attenuation, mode: plan.simulate ? 'simulate' : 'plain', requireStatus: plan.requireStatus, kills: plan.kills,
     enemies: set.targets.map((target) => target.scaled),
   });
-  const values = ranked.map((winner) => valuesOf(winner.mods, plan.exilus));
+  // Each kept build in the slot order the final measure likes best, against the bests as they were.
+  const ordersOf = slotOrdersOf(snapshot, plan);
+  const ordered = ranked.map((winner) => bestOrder(ordersOf(winner.mods), (mods) => {
+    const value = valuesOf(mods, plan.exilus);
+    return value ? setScore(value, set.targets, set.aggregate) : -Infinity;
+  }).mods);
+  const values = ordered.map((mods) => valuesOf(mods, plan.exilus));
   const targets = set.targets.map((target, i) => ({ ...target, best: Math.max(target.best, ...values.map((value) => value?.[i] ?? -Infinity)) }));
   const raised = { ...set, targets };
   const winners = ranked
     .map((winner, k) => {
       const value = values[k];
-      return { ...winner, score: value ? setScore(value, targets, set.aggregate) : -Infinity };
+      return { ...winner, mods: ordered[k], score: value ? setScore(value, targets, set.aggregate) : -Infinity };
     })
     .sort((a, b) => b.score - a.score);
   return { winners, set: raised };
@@ -1485,8 +1517,9 @@ function finalOrder(snapshot: Snapshot, plan: BruteForcePlan, ranked: ScoredComb
   }
   if (!plan.simulate) return { winners: ranked, set, notes };
   const simulated = makeScorer(snapshot, plan.weapon, plan.base, { scaled, objective: plan.objective, attenuation: plan.attenuation, mode: 'simulate', requireStatus: plan.requireStatus, kills: plan.kills });
+  const ordersOf = slotOrdersOf(snapshot, plan);
   const winners = ranked
-    .map((winner) => ({ ...winner, score: simulated(winner.mods, plan.exilus) }))
+    .map((winner) => bestOrder(ordersOf(winner.mods), (mods) => simulated(mods, plan.exilus)))
     .sort((a, b) => b.score - a.score);
   return { winners, set, notes };
 }
