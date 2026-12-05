@@ -141,10 +141,6 @@ function chamberDamage(chamber: KitgunChamber, gripName: string): WikiDamage {
   return lookup(chamber.Damage, gripName) ?? chamber.Damage.Base;
 }
 
-function kitgunFalloff(chamber: KitgunChamber): WeaponMode['falloff'] {
-  return chamber.Falloff ? { start: chamber.Falloff.StartRange, end: chamber.Falloff.EndRange, reduction: chamber.Falloff.Reduction } : undefined;
-}
-
 /** Tombfinger's quick and charged explosions (TOMBFINGER_AOE) as extra AoE modes. */
 function tombfingerModes(chamber: KitgunChamber, own: WeaponStats, gripName: string, [quick, charged]: [number, number]): WeaponMode[] {
   const rest = Object.fromEntries(Object.entries(own).filter(([key]) => !DAMAGE_KEYS.includes(key as DamageType))) as Omit<WeaponStats, DamageType>;
@@ -179,16 +175,11 @@ function explosionModes(chamberName: string, gripName: string, own: WeaponStats,
   return { modes: [mode], total };
 }
 
-function kitgunModClass(type: string): string {
-  if (type === 'Shotgun' || type === 'Pistol') return type;
-  return 'Rifle';
-}
-
 export function assembleKitgun(source: ModularSource, slot: 'primary' | 'secondary', [chamberName, gripName, loaderName]: string[]): WeaponData {
   const table: KitgunParts = slot === 'primary' ? source.KitgunPrimary : source.KitgunSecondary;
   const chamber = table.Chamber[chamberName];
   const own = kitgunStats(chamber, table.Loader[loaderName], gripName);
-  const falloff = kitgunFalloff(chamber);
+  const falloff = chamber.Falloff ? { start: chamber.Falloff.StartRange, end: chamber.Falloff.EndRange, reduction: chamber.Falloff.Reduction } : undefined;
   const direct: WeaponMode = { name: 'Normal Attack', stats: own, trigger: chamber.ShotType ?? null, ...(falloff ? { falloff } : {}) };
   const explosions = slot === 'primary' ? explosionModes(chamberName, gripName, own, chamber) : { modes: [], total: own };
   const type = slot === 'secondary' ? 'Pistol' : PRIMARY_KITGUN_TYPE[chamberName] ?? 'Rifle';
@@ -196,7 +187,8 @@ export function assembleKitgun(source: ModularSource, slot: 'primary' | 'seconda
   return weapon(name, `kitgun-${slot}`, [chamberName, gripName, loaderName], {
     category: slot,
     type,
-    modClasses: [kitgunModClass(type)],
+    // Shotgun and pistol kitguns take their own mods; every other grip, rifle mods.
+    modClasses: [type === 'Shotgun' || type === 'Pistol' ? type : 'Rifle'],
     exilusPolarity: 'madurai',
     trigger: chamber.Trigger,
     description: `${slot === 'primary' ? 'Primary' : 'Secondary'} kitgun.`,

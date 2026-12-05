@@ -438,7 +438,7 @@ type ModScorer = (mods: BuildMod[], exilus: BuildMod | null) => number;
  * still fits) takes it, before the ranking, so set pieces in the eight slots are valued with it.
  * shortcut: picked once on the greedy builds, not searched per combination; pin one with --fixed to override.
  */
-function pickExilus(context: PlanContext, seedSets: string[][], scoreOf: ModScorer, excluded: Set<string>): void {
+function pickExilus(context: PlanContext, seedSets: string[][], scoreOf: ModScorer, excluded: Set<string>): BuildMod | null {
   const { snapshot, weapon, capacity, maxForma, fixed } = context;
   const fitsWith = (set: string[], drain: number): boolean => {
     const fit = fitMods(fitEntries(context, set.map((name) => ({ name, rank: snapshot.mods[name].maxRank }))), weapon, capacity - drain);
@@ -448,11 +448,13 @@ function pickExilus(context: PlanContext, seedSets: string[][], scoreOf: ModScor
     .filter((set) => fitsWith(set, exilusCost(snapshot, weapon, candidate, maxForma).drain))
     .map((set) => scoreOf([...fixed, ...set.map((name) => ({ name }))], candidate)));
   let best = bestWith(null);
+  let picked: BuildMod | null = null;
   for (const mod of searchableMods(snapshot, weapon, excluded, true)) {
     const candidate: BuildMod = { name: mod.name, rank: mod.maxRank };
     const score = bestWith(candidate);
-    if (score > best) [best, context.exilus, context.exilusPicked] = [score, candidate, true];
+    if (score > best) [best, picked] = [score, candidate];
   }
+  return picked;
 }
 
 /** A seed set with `name` added, or swapped into each of its slots when it is full. */
@@ -527,21 +529,9 @@ function settingAssumptions(context: PlanContext, requireStatus: DamageType[]): 
   if (request.steelPath) lines.push('Steel Path: target health and shields x2.5 (armour unchanged)');
   if (request.eximus) lines.push('Eximus target: raised base health/shields and Overguard');
   if (requireStatus.length) lines.push(`Every build carries ${requireStatus.join(', ')} damage`);
-  return [...lines, ...loadoutAssumptions(context)];
-}
-
-/** The mods the player fixed: an Exilus mod picked here is not one. */
-function pinnedMods({ fixed, exilus, exilusPicked }: PlanContext): BuildMod[] {
-  return [...fixed, ...(exilus && !exilusPicked ? [exilus] : [])];
-}
-
-const arcaneName = (entry: string | { name: string }): string => (typeof entry === 'string' ? entry : entry.name);
-
-/** What the player fixed: mods, buffs, Incarnon, arcanes. */
-function loadoutAssumptions(context: PlanContext): string[] {
-  const { base } = context;
-  const lines: string[] = [];
-  const pinned = pinnedMods(context);
+  // The loadout: an Exilus picked by the search is reported with the closing lines instead.
+  const { base, fixed, exilus } = context;
+  const pinned = exilus && !context.exilusPicked ? [...fixed, exilus] : fixed;
   const modLabel = (mod: BuildMod): string => `${mod.name} R${String(mod.rank)}`;
   if (pinned.length) lines.push(`Fixed mods: ${pinned.map(modLabel).join(', ')}`);
   const strength = base.abilityStrength ? ` at ${String(base.abilityStrength)}% Ability Strength` : '';
@@ -550,6 +540,8 @@ function loadoutAssumptions(context: PlanContext): string[] {
   if (base.arcanes?.length) lines.push(`Arcanes: ${base.arcanes.map(arcaneName).join(', ')}`);
   return lines;
 }
+
+const arcaneName = (entry: string | { name: string }): string => (typeof entry === 'string' ? entry : entry.name);
 
 /** Notes on the shortlist and assumptions on the Exilus slot and aiming, in the order the result shows them. */
 function closingLines(context: PlanContext, shortlisted: { candidates: string[]; ranked: string[]; exhaustive: boolean; maxEvaluations: number }, aimingOnly: string[]): void {
@@ -637,7 +629,10 @@ export function planBruteForce(snapshot: Snapshot, request: BruteForceRequest): 
     scaled, objective, attenuation: request.attenuation, mode: request.simulate === false ? 'plain' : 'steady', kills: request.kills ?? DEFAULT_KILLS,
   });
   const seedSets = greedySeeds(context, excluded, fixedNames);
-  if (!context.exilus) pickExilus(context, seedSets, scoreOf, excluded);
+  if (!context.exilus) {
+    context.exilus = pickExilus(context, seedSets, scoreOf, excluded);
+    context.exilusPicked = context.exilus !== null;
+  }
   const ranked = rankInSeeds(context, all, seedSets, scoreOf);
   const { candidates, exhaustive } = shortlist(context, ranked, seedSets, maxEvaluations);
   addTwins(candidates, all);
@@ -903,10 +898,6 @@ function combinationFit(snapshot: Snapshot, plan: BruteForcePlan, combination: S
   return { fit: fitMods(entries, weapon, plan.capacity - exilusDrain), exilusDrain, exilusForma };
 }
 
-function exilusOf(plan: BruteForcePlan): BruteForceBuild['exilus'] {
-  return plan.exilus ? { name: plan.exilus.name, rank: plan.exilus.rank ?? 0 } : null;
-}
-
 /** Damage composition per projectile, largest first. */
 function elementShares(resolved: ReturnType<typeof resolveBuild>): BruteForceBuild['elements'] {
   const total = resolved.damage.projectileTotal || 1;
@@ -914,10 +905,6 @@ function elementShares(resolved: ReturnType<typeof resolveBuild>): BruteForceBui
     .filter(([, amount]) => amount > 0)
     .map(([type, amount]) => ({ type, share: amount / total }))
     .sort((a, b) => b.share - a.share);
-}
-
-function simulationOf(hit: ReturnType<typeof hitEnemy>): Pick<BruteForceBuild, 'statusAtKill' | 'damageBySource'> {
-  return { statusAtKill: hit.simulation?.atEnd ?? null, damageBySource: hit.simulation?.damageBySource ?? null };
 }
 
 /** Full report for one winning combination. */
@@ -932,7 +919,7 @@ function describe(snapshot: Snapshot, plan: BruteForcePlan, scaled: ScaledEnemy,
     mods: fit.entries.map((entry) => ({ ...entry, fixed: fixedNames.has(entry.name) || entry.name === 'Riven' })),
     riven: resolved.rivenLines,
     arcanes: (plan.base.arcanes ?? []).map((entry) => (typeof entry === 'string' ? { name: entry } : { name: entry.name, rank: entry.rank })),
-    exilus: exilusOf(plan),
+    exilus: plan.exilus ? { name: plan.exilus.name, rank: plan.exilus.rank ?? 0 } : null,
     capacityUsed: fit.drain + exilusDrain,
     capacity: plan.capacity,
     formaNeeded: fit.formaNeeded + exilusForma,
@@ -949,7 +936,8 @@ function describe(snapshot: Snapshot, plan: BruteForcePlan, scaled: ScaledEnemy,
     statusChance: resolved.statusChance,
     multishot: resolved.multishot,
     elements: elementShares(resolved),
-    ...simulationOf(hit),
+    statusAtKill: hit.simulation?.atEnd ?? null,
+    damageBySource: hit.simulation?.damageBySource ?? null,
     warnings: [...resolved.warnings, ...hit.warnings],
   };
 }
@@ -1055,11 +1043,6 @@ export async function bruteForce(snapshot: Snapshot, request: BruteForceRequest)
   return bestArcaneSet(results, performance.now() - started);
 }
 
-/** The worker threads asked for, every core by default, at most 64. */
-function threadCount(request: BruteForceRequest): number {
-  return Math.max(1, Math.min(request.workers ?? availableParallelism(), 64));
-}
-
 /** Worker threads load the snapshot from a path: the given one, or the bundled one when that is what runs. */
 function workersCanLoad(snapshot: Snapshot, request: BruteForceRequest): boolean {
   return request.snapshotPath !== undefined || snapshot === loadSnapshot();
@@ -1079,7 +1062,7 @@ async function bruteForceOnce(snapshot: Snapshot, request: BruteForceRequest): P
   const plan = planBruteForce(snapshot, request);
   const limit = request.limit ?? 5;
   // Small trees are not worth a thread start-up each.
-  const workers = !workersCanLoad(snapshot, request) || plan.plannedCombinations < 2000 ? 1 : threadCount(request);
+  const workers = !workersCanLoad(snapshot, request) || plan.plannedCombinations < 2000 ? 1 : Math.max(1, Math.min(request.workers ?? availableParallelism(), 64));
   const { onProgress } = request;
   const progress = onProgress && ((done: number) => { onProgress(Math.min(done, plan.plannedCombinations), plan.plannedCombinations); });
   const pool = rerankPool(plan, request, limit);

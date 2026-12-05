@@ -726,10 +726,6 @@ class KillSimulation {
     if (this.buildUp.length) this.statusProcs.set(target.type, (this.statusProcs.get(target.type) ?? 0) + procs);
     if (target.stack >= 0) this.stackProcs[target.stack] += procs;
     if (target.tick >= 0) this.tickWeight[target.tick] += procs * crit;
-    this.countTyped(target, procs, crit);
-  }
-
-  countTyped(target: ProcTarget, procs: number, crit: number): void {
     if (target.tick === T_GAS) this.gasProcs += procs;
     if (target.heat) { this.heatProcs += procs; this.heatWeight += procs * crit; }
     if (target.type === 'toxin') this.toxinProcs += procs;

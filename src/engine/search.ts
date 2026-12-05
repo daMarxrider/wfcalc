@@ -339,11 +339,6 @@ function searchDefaults(request: SearchRequest): Pick<SearchSetup, 'objective' |
  * 1x, so a melee search assumes the 12x a player actually fights at unless told otherwise. An
  * explicit --combo-hits 0 means "no combo", and is respected.
  */
-function searchBase(weapon: WeaponData, request: SearchRequest): { assumedCombo: boolean; base: Partial<Build> } {
-  const assumedCombo = weapon.category === 'melee' && request.base?.comboHits === undefined;
-  const base = request.base ?? {};
-  return { assumedCombo, base: assumedCombo ? { ...base, comboHits: 220 } : base };
-}
 
 function searchTarget(snapshot: Snapshot, request: SearchRequest, level: number): Pick<SearchSetup, 'enemy' | 'scaled' | 'attenuation'> {
   const enemyName = request.enemy ?? 'Bombard';
@@ -360,7 +355,9 @@ function searchSetup(snapshot: Snapshot, request: SearchRequest): SearchSetup {
   const defaults = searchDefaults(request);
   const { mustInclude } = defaults;
   const excluded = new Set((request.exclude ?? []).map((n) => n.toLowerCase()));
-  const { assumedCombo, base } = searchBase(weapon, request);
+  // Melee without a stated combo: assumed at 12x (220 hits).
+  const assumedCombo = weapon.category === 'melee' && request.base?.comboHits === undefined;
+  const base = assumedCombo ? { ...request.base, comboHits: 220 } : request.base ?? {};
   const fitsWeapon = searchableMods(snapshot, weapon, excluded);
   const rivenMod = base.riven ? rivenAsMod(base.riven) : null;
   const rivenSlots = rivenMod ? 1 : 0;
@@ -794,13 +791,11 @@ function contextAssumptions(setup: SearchSetup, request: SearchRequest, strength
   if (attenuation) assumptions.push(`Damage attenuation: ${attenuation.id} (${String(Math.round(attenuation.mdpi))} per hit, ${String(Math.round(attenuation.mdps))} per second)`);
   if (base.buffs?.length) assumptions.push(`Buffs: ${base.buffs.join(', ')}`);
   if (base.frame) assumptions.push(`Warframe: ${base.frame}`);
-  return [...assumptions, ...strengthAssumption(base, strength)];
-}
-
-/** Ability Strength decides how much a Roar or Eclipse is worth, so it is stated, not implied. */
-function strengthAssumption(base: Partial<Build>, strength: number | undefined): string[] {
-  if (!base.buffs?.length || typeof strength !== 'number') return [];
-  return [`Ability Strength: ${strength.toFixed(0)}%${base.frameMods?.length ? ' (from the frame mods)' : ''}`];
+  // Ability Strength decides how much a Roar or Eclipse is worth, so it is stated, not implied.
+  if (base.buffs?.length && typeof strength === 'number') {
+    assumptions.push(`Ability Strength: ${strength.toFixed(0)}%${base.frameMods?.length ? ' (from the frame mods)' : ''}`);
+  }
+  return assumptions;
 }
 
 function searchAssumptions(setup: SearchSetup, request: SearchRequest, strength: number | undefined): string[] {

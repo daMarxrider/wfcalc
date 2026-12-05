@@ -577,12 +577,6 @@ function factionMultiplierOf(build: ResolvedBuild, faction: string | null | unde
 }
 
 /** Status debuffs the player keeps up on the target (and with `steadyStatus` the build's own). */
-function hitDebuffs(build: ResolvedBuild, armorBase: number | undefined, options: HitOptions): DotContext {
-  // The pool's amount is the level-1 armour, which a base-armour reduction has to be scaled by.
-  const debuffs: DotContext = { ...build.debuffs, armorBase };
-  if (options.steadyStatus) Object.assign(debuffs, steadyStatusDebuffs(build, options.at));
-  return debuffs;
-}
 
 function hitContext(snapshot: Snapshot, build: ResolvedBuild, scaled: ScaledEnemy, options: HitOptions): HitContext {
   const warnings: string[] = [];
@@ -592,7 +586,9 @@ function hitContext(snapshot: Snapshot, build: ResolvedBuild, scaled: ScaledEnem
   // Damage 3.0: the faction health class decides the modifier, once, for every pool. The
   // pools still say what exists (armour, shields, health) and how much of it, nothing else.
   if (!health.length) warnings.push('enemy has no health pool in the dataset; health damage is still reported');
-  const debuffs = hitDebuffs(build, armor?.amount, options);
+  // The pool's amount is the level-1 armour, which a base-armour reduction has to be scaled by.
+  const debuffs: DotContext = { ...build.debuffs, armorBase: armor?.amount };
+  if (options.steadyStatus) Object.assign(debuffs, steadyStatusDebuffs(build, options.at));
   const armorAfterStatus = effectiveArmor(scaled.armor, debuffs);
   return {
     snapshot, build, scaled, options, warnings, debuffs, armorAfterStatus,
@@ -737,10 +733,6 @@ function dotRates(context: HitContext, dot: DotEntry[], beam: number): { health:
 }
 
 /** `undefined` means "automatic" (Eidolons); `null`/"none" means the caller explicitly turned attenuation off. */
-function hitAttenuation(options: HitOptions, scaled: ScaledEnemy): ResolvedAttenuation | null {
-  const profile = options.attenuation === undefined ? automaticAttenuation(scaled.enemy) : options.attenuation;
-  return resolveAttenuation(profile, scaled.health);
-}
 
 const perSecondCap = (attenuation: ResolvedAttenuation): number => (attenuation.mdps > 0 ? attenuation.mdps : Infinity);
 
@@ -1027,13 +1019,6 @@ function steadyBuilds(build: ResolvedBuild, scaled: ScaledEnemy, options: HitOpt
 }
 
 /** Pulls per second, and with the steady estimate the beam ramp and the share of them firing now. */
-function fireRates(build: ResolvedBuild, options: HitOptions): { beam: number; pullsPerSecond: number; firePulls: number } {
-  // A ramping beam's hits and the procs they seed are weaker early on (steady estimate only).
-  const beam = options.steadyStatus ? options.beam ?? beamShare(build, Infinity) : 1;
-  const pullsPerSecond = sustainedPulls(build);
-  // Mid-fight (steady estimate): the trigger fires faster inside a magazine, not at all reloading.
-  return { beam, pullsPerSecond, firePulls: pullsPerSecond * (options.firing ?? 1) * beam };
-}
 
 function hitOnce(snapshot: Snapshot, input: ResolvedBuild, scaled: ScaledEnemy, options: HitOptions): EnemyHit {
   if (options.steadyStatus && options.at === undefined) return fightLengthHit(snapshot, input, scaled, options);
@@ -1043,8 +1028,13 @@ function hitOnce(snapshot: Snapshot, input: ResolvedBuild, scaled: ScaledEnemy, 
   // Sequential kill, as rates rather than shots so status damage counts:
   // shields first (shield-capable direct damage + DoT), then health (direct + DoT).
   const dot = hitDot(context);
-  const { beam, pullsPerSecond, firePulls } = fireRates(build, options);
-  const attenuation = hitAttenuation(options, scaled);
+  // A ramping beam's hits and the procs they seed are weaker early on (steady estimate only).
+  const beam = options.steadyStatus ? options.beam ?? beamShare(build, Infinity) : 1;
+  const pullsPerSecond = sustainedPulls(build);
+  // Mid-fight (steady estimate): the trigger fires faster inside a magazine, not at all reloading.
+  const firePulls = pullsPerSecond * (options.firing ?? 1) * beam;
+  const attenuationProfile = options.attenuation === undefined ? automaticAttenuation(scaled.enemy) : options.attenuation;
+  const attenuation = resolveAttenuation(attenuationProfile, scaled.health);
   // Shield-bypassing damage (Toxin) chews health while the shields are up.
   const layerDps = layerRates(context, shot, dotRates(context, dot, beam), { pullsPerSecond, firePulls, attenuation });
   const kill = killOf(context, layerDps, pullsPerSecond, attenuation);
