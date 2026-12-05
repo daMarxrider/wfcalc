@@ -215,6 +215,26 @@ void test('POST /api/calc: a level that is not a number is the caller\'s mistake
   assert.ok(text(reply.body, 'code'));
 });
 
+// The search endpoints read `form` for a weapon with an Incarnon form; /api/calc must read it the same
+// way (#142). Marked todo until the fix lands: drop the option then.
+const BOAR_PRIME_FORM = 'Incarnon form profile';
+
+void test('POST /api/calc: form "incarnon" gives the same result as asking for the form in the incarnon list', { todo: '#142: /api/calc ignores form' }, async () => {
+  const byForm = (await post('/api/calc', { weapon: 'Boar Prime', form: 'incarnon', mods: [] })).body;
+  const byPerk = (await post('/api/calc', { weapon: 'Boar Prime', incarnon: ['form'], mods: [] })).body;
+  assert.deepEqual(byForm, byPerk);
+});
+
+void test('POST /api/calc: form "incarnon" switches Boar Prime to its Incarnon form', { todo: '#142: /api/calc ignores form' }, async () => {
+  const reply = await post('/api/calc', { weapon: 'Boar Prime', form: 'incarnon', mods: [] });
+  assert.ok(list(reply.body, 'incarnon').includes(BOAR_PRIME_FORM));
+});
+
+void test('POST /api/calc: form "normal" keeps Boar Prime in its normal form even with "form" in the incarnon list', { todo: '#142: /api/calc ignores form' }, async () => {
+  const reply = await post('/api/calc', { weapon: 'Boar Prime', form: 'normal', incarnon: ['form'], mods: [] });
+  assert.deepEqual(list(reply.body, 'incarnon'), []);
+});
+
 // ------------------------------------------------------------- /api/search
 
 void test('POST /api/search: an unknown weapon is 404', async () => {
