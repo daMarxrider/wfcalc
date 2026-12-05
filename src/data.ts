@@ -96,8 +96,12 @@ export function augmentFits(weapon: WeaponData, modClass: string): boolean {
   return name === key || (VARIANT.exec(name))?.[1] === key;
 }
 
-/** Mods that fit a weapon, cheapest filter to build pickers from. */
-export function modsForWeapon(snap: Snapshot, weapon: WeaponData): ModData[] {
+/**
+ * Whether a mod can go on a weapon: one of its classes is the weapon's own, the category's catch-all
+ * ("Primary" mods such as Hunter Munitions fit every primary), or an augment or variant rule. The one
+ * rule both the pickers and the build use (#144).
+ */
+export function modFitter(weapon: WeaponData): (mod: ModData) => boolean {
   const classes = new Set(weapon.modClasses.map((c) => c.toLowerCase()));
   // No wildcard for the bare "Mod" and "Antique" classes: those are fusion cores, transmute
   // cores and Operator focus arcanes, none of which can be equipped on a weapon. Letting them
@@ -110,16 +114,18 @@ export function modsForWeapon(snap: Snapshot, weapon: WeaponData): ModData[] {
     archmelee: ['archmelee'],
     sentinel: ['companion', 'companion weapon', 'sentinel', 'robotic'],
   };
-  const extra = (categoryWildcards[weapon.category] ?? []).map((c) => c.toLowerCase());
+  const extra = categoryWildcards[weapon.category] ?? [];
+  return (mod) => mod.classes.some((c) => {
+    const key = c.toLowerCase();
+    return classes.has(key) || extra.includes(key) || augmentFits(weapon, c);
+  });
+}
 
-  return Object.values(snap.mods).filter((mod) =>
-    // Flawed mods are obsolete beginner variants and only clutter the picker.
-    !mod.name.startsWith("Flawed ") &&
-    mod.classes.some((c) => {
-      const key = c.toLowerCase();
-      return classes.has(key) || extra.includes(key) || augmentFits(weapon, c);
-    }),
-  );
+/** Mods that fit a weapon, cheapest filter to build pickers from. */
+export function modsForWeapon(snap: Snapshot, weapon: WeaponData): ModData[] {
+  const fits = modFitter(weapon);
+  // Flawed mods are obsolete beginner variants and only clutter the picker.
+  return Object.values(snap.mods).filter((mod) => !mod.name.startsWith("Flawed ") && fits(mod));
 }
 
 export type { EnemyData, ModData, Snapshot, WarframeData, WeaponData };

@@ -178,8 +178,8 @@ void test('Galvanized Chamber on Soma Prime with no kills: only the +80% passive
   close(resolve({ weapon: 'Soma Prime', mods: ['Galvanized Chamber'] }).multishot, 1.8);
 });
 
-void test('Split Chamber on Hek: 7 pellets x 1.9 = 13.3', () => {
-  close(resolve({ weapon: 'Hek', mods: ['Split Chamber'] }).multishot, 13.3);
+void test('Hell\'s Chamber on Hek: 7 pellets x 2.2 = 15.4', () => {
+  close(resolve({ weapon: 'Hek', mods: ['Hell\'s Chamber'] }).multishot, 15.4);
 });
 
 void test('Primed Chamber on Rubico Prime at max: the first of 5 shots doubles, +20% a shot on average', () => {
