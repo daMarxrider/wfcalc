@@ -46,14 +46,22 @@ const target: EnemyData = {
   toxinBypassesShields: true,
 };
 
-function testSnapshot(mods: ModData[]): Snapshot {
+/** A shielded Corpus unit: what a Grineer faction mod does nothing against. */
+const shielded: EnemyData = {
+  id: 'Tech', name: 'Tech', faction: 'corpus', healthClass: 'Corpus', kind: 'Corpus', baseLevel: 1,
+  health: 300, shield: 200, armor: 0,
+  pools: [{ type: 'Shield', category: 'shield', amount: 200 }, { type: 'Flesh', category: 'health', amount: 300 }],
+  toxinBypassesShields: true,
+};
+
+function testSnapshot(mods: ModData[], enemies: EnemyData[] = [target]): Snapshot {
   const byName = <T extends { name: string }>(items: T[]) => Object.fromEntries(items.map((item) => [item.name, item]));
   return {
     version: 1, generatedAt: '', gameVersion: '',
     weapons: byName([testWeapon]), mods: byName(mods), arcanes: {}, warframes: {}, abilities: {},
-    enemies: byName([target]),
+    enemies: byName(enemies),
     modifiers: { corrosive: { Grineer: 50 }, impact: { Grineer: 50 }, slash: {}, heat: {}, cold: {}, toxin: {}, viral: {}, blast: {}, gas: {}, magnetic: {}, radiation: {}, electricity: {} },
-    healthTypes: { 'Alloy Armor': 'armor', 'Cloned Flesh': 'health' },
+    healthTypes: { 'Alloy Armor': 'armor', 'Cloned Flesh': 'health', Shield: 'shield', Flesh: 'health' },
     incarnons: {}, setBonuses: {}, rivenStats: {},
   } as unknown as Snapshot;
 }
@@ -185,6 +193,91 @@ void test('bad input is an InputError with a code', () => {
     () => planBruteForce(snapshot, { weapon: 'Test Rifle', enemy: 'Heavy', fixed: ['Serration', 'Amalgam Serration'] }),
     { code: 'incompatible_mods' },
   );
+});
+
+// --------------------------------------------------------------------- all-rounder sets (#139)
+
+/** Seven fixed mods, so the one free slot decides between a Grineer-only mod and a neutral one. */
+const allRounderFixed = ['Serration', 'Split Chamber', 'Point Strike', 'Vital Sense', 'Hellfire', 'Rifle Aptitude', 'Speed Trigger'];
+const allRounderPool = [
+  ...pool.filter((entry) => allRounderFixed.includes(entry.name)),
+  mod('Bane of Grineer', ['+30% Damage to Grineer']),
+  // (2.65 + 0.78) / 2.65 = x1.294: 0.4% short of the Bane's x1.3 on Grineer, as good everywhere else.
+  mod('Heavy Damage', ['+78% Damage']),
+];
+const setSnapshot = (): Snapshot => testSnapshot(allRounderPool, [target, shielded]);
+const freeSlot = (build: { mods: { name: string }[] }): string | undefined => build.mods.find((entry) => !allRounderFixed.includes(entry.name))?.name;
+
+void test('an all-rounder set of one enemy ranks exactly like the single-enemy search', async () => {
+  const snapshot = testSnapshot(pool);
+  for (const simulate of [false, true]) {
+    const request = { weapon: 'Test Rifle', level: 120, fixed: ['Serration', 'Split Chamber'], limit: 5, simulate };
+    const single = await bruteForce(snapshot, { ...request, enemy: 'Heavy' });
+    const set = await bruteForce(snapshot, { ...request, enemies: ['Heavy'] });
+    assert.deepEqual(set.builds.map((build) => build.mods), single.builds.map((build) => build.mods), `simulate ${String(simulate)}`);
+    assert.deepEqual(set.builds.map((build) => build.timeToKill), single.builds.map((build) => build.timeToKill));
+    assert.equal(defined(set.builds[0].enemies)[0].ratio, 1);
+  }
+});
+
+void test('a Grineer-only mod wins on Grineer alone, but loses the set to a neutral mod within 1%', async () => {
+  const snapshot = setSnapshot();
+  const request = { weapon: 'Test Rifle', level: 120, fixed: allRounderFixed, simulate: false, limit: 1, factionMods: true };
+  const grineer = await bruteForce(snapshot, { ...request, enemy: 'Heavy' });
+  assert.equal(freeSlot(grineer.builds[0]), 'Bane of Grineer');
+  const set = await bruteForce(snapshot, { ...request, enemies: ['Heavy', 'Tech'] });
+  assert.equal(freeSlot(set.builds[0]), 'Heavy Damage');
+  // Weighted far enough towards Grineer, the faction mod is the better trade again.
+  const leaning = await bruteForce(snapshot, { ...request, enemies: ['Heavy', 'Tech'], weights: [50, 1] });
+  assert.equal(freeSlot(leaning.builds[0]), 'Bane of Grineer');
+});
+
+void test('faction mods are searched only when asked (many players do not run them)', async () => {
+  const snapshot = setSnapshot();
+  const request = { weapon: 'Test Rifle', enemy: 'Heavy', level: 120, fixed: allRounderFixed, simulate: false, limit: 1 };
+  const plain = await bruteForce(snapshot, request);
+  assert.ok(!plain.candidates.includes('Bane of Grineer'));
+  assert.ok(plain.assumptions.some((line) => line.startsWith('Faction mods')));
+  const withFaction = await bruteForce(snapshot, { ...request, factionMods: true });
+  assert.ok(withFaction.candidates.includes('Bane of Grineer'));
+  assert.ok(!withFaction.assumptions.some((line) => line.startsWith('Faction mods')));
+});
+
+void test('a build\'s aggregate is the weighted mean (or the worst) of its per-enemy ratios', async () => {
+  const snapshot = setSnapshot();
+  const request = { weapon: 'Test Rifle', level: 120, fixed: allRounderFixed.slice(0, 5), limit: 5, simulate: false };
+  for (const aggregate of ['mean', 'max'] as const) {
+    const result = await bruteForce(snapshot, { ...request, enemies: ['Heavy', 'Tech'], weights: [1, 3], aggregate });
+    const set = defined(result.set);
+    assert.equal(set.aggregate, aggregate);
+    assert.deepEqual(set.enemies.map((entry) => entry.weight), [1, 3]);
+    for (const build of result.builds) {
+      const [heavy, tech] = defined(build.enemies);
+      // A ratio is this build's time to kill over the best build's (the best's score is 1 / its time).
+      set.enemies.forEach((entry, i) => {
+        const onEnemy = [heavy, tech][i];
+        assert.ok(onEnemy.ratio >= 1 - 1e-9, `${entry.enemy}: no build beats the best`);
+        assert.ok(Math.abs(onEnemy.ratio - defined(onEnemy.timeToKill) * entry.best.final) < 1e-3 * onEnemy.ratio);
+      });
+      const expected = aggregate === 'mean' ? (heavy.ratio + 3 * tech.ratio) / 4 : Math.max(heavy.ratio, tech.ratio);
+      assert.ok(Math.abs(defined(build.aggregateRatio) - expected) < 1e-12, `${aggregate}: ${String(build.aggregateRatio)} vs ${String(expected)}`);
+      // The build's own fields are the first enemy's.
+      assert.equal(build.timeToKill, heavy.timeToKill);
+    }
+    for (let i = 1; i < result.builds.length; i++) {
+      assert.ok(defined(result.builds[i - 1].aggregateRatio) <= defined(result.builds[i].aggregateRatio) * (1 + 1e-6));
+    }
+  }
+});
+
+void test('a bad all-rounder set is an InputError with a code', async () => {
+  const snapshot = setSnapshot();
+  const request = { weapon: 'Test Rifle', simulate: false };
+  await assert.rejects(bruteForce(snapshot, { ...request, enemies: ['Heavy', 'Nobody'] }), { code: 'unknown_enemy' });
+  await assert.rejects(bruteForce(snapshot, { ...request, enemies: ['Heavy', 'Tech'], weights: [1] }), { code: 'invalid_argument' });
+  await assert.rejects(bruteForce(snapshot, { ...request, enemies: ['Heavy', 'Tech'], weights: [1, 0] }), { code: 'invalid_argument' });
+  await assert.rejects(bruteForce(snapshot, { ...request, enemies: ['Heavy', 'Heavy'] }), { code: 'invalid_argument' });
+  await assert.rejects(bruteForce(snapshot, { ...request, enemies: ['Heavy', 'Tech'], chooseArcane: true }), { code: 'invalid_argument' });
 });
 
 // ------------------------------------------------------------------------------- real data
