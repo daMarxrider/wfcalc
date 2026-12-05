@@ -66,8 +66,8 @@ for (const name of readdirSync(join(ROOT, 'src/web'))) {
 }
 cpSync(join(ROOT, 'src/pages/pages.js'), join(OUT, 'src/pages/pages.js'));
 cpSync(join(ROOT, 'data/snapshot.json'), join(OUT, 'data/snapshot.json'));
-// The Drops tab's data, read by src/drops/api.ts when the tab is first opened.
-for (const file of ['drops.json', 'baro.json']) cpSync(join(ROOT, 'data', file), join(OUT, 'data', file));
+// The reference tabs' data, read by src/drops/api.ts when a tab is first opened.
+for (const file of ['drops.json', 'baro.json', 'primes.json']) cpSync(join(ROOT, 'data', file), join(OUT, 'data', file));
 
 // Artwork ships with the site (GDPR: no visitor IP goes to the wiki or raw.githubusercontent.com).
 // Same caches and upstreams as src/server.ts; --art downloads what the cache is missing.

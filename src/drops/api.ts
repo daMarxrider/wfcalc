@@ -1,21 +1,25 @@
 /**
- * The Drops tab's endpoints: DE's drop tables and Baro Ki'Teer's history and forecast.
+ * The reference tabs' endpoints: DE's drop tables, Baro Ki'Teer's history and forecast, and the
+ * Prime release history and forecast.
  *
- * The two data files are read on first use, not at start-up: 1.2 MB of drop lines that only this
+ * The data files are read on first use, not at start-up: 1.2 MB of drop lines that only this
  * tab needs. See docs/api.md for the endpoints.
  */
 import { readFileSync } from 'node:fs';
 import { baroBacktest, baroForecast, baroHistory, nextVisitDate, type BaroBacktest, type BaroData } from './baro.ts';
+import { primeBacktest, primeForecast, primeHistory, primePace, standalonePrimes, type PrimeData } from './primes.ts';
 import { DROP_SECTIONS, dropsAt, dropsOf, effectiveChance, searchDrops, type Drop, type DropData } from './droptables.ts';
 
 const DROPS_PATH = new URL('../../data/drops.json', import.meta.url).pathname;
 const BARO_PATH = new URL('../../data/baro.json', import.meta.url).pathname;
+const PRIMES_PATH = new URL('../../data/primes.json', import.meta.url).pathname;
 /** Lines sent for one item or source; "Endo" alone has several hundred. */
 const MAX_LINES = 300;
 
 let drops: DropData | null = null;
 let baro: BaroData | null = null;
 let backtest: BaroBacktest | null = null;
+let primes: PrimeData | null = null;
 
 function dropData(): DropData {
   drops ??= JSON.parse(readFileSync(DROPS_PATH, 'utf8')) as DropData;
@@ -57,6 +61,17 @@ function baroReply(): DropsReply {
   };
 }
 
+function primesReply(): DropsReply {
+  primes ??= JSON.parse(readFileSync(PRIMES_PATH, 'utf8')) as PrimeData;
+  return {
+    status: 200,
+    body: {
+      source: primes.source, fetchedAt: primes.fetchedAt, pace: primePace(primes), backtest: primeBacktest(primes),
+      forecast: primeForecast(primes), history: primeHistory(primes), standalone: standalonePrimes(primes),
+    },
+  };
+}
+
 type Route = (query: URLSearchParams) => DropsReply;
 
 const ROUTES: Record<string, Route> = {
@@ -69,6 +84,7 @@ const ROUTES: Record<string, Route> = {
   '/api/drops/source': (query) => linesReply(query.get('name') ?? '', dropsAt(dropData(), query.get('name') ?? '')),
   '/api/baro': baroReply,
   '/api/baro/backtest': () => ({ status: 200, body: backtestOnce() }),
+  '/api/primes': primesReply,
 };
 
 /** Answers a Drops tab request; null when `url` is not one of its endpoints. */

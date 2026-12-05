@@ -8,6 +8,7 @@
 
 import { gpuAdapter, adapterName, gpuSearch, gpuRivenSearch } from './gpu-search.js';
 import { initDropsTab, showDropsTab } from './drops.js';
+import { showPrimesTab } from './primes.js';
 
 /** Artwork: the server caches it under img/ and card/; the GitHub Pages build ships the same folders (tools/build-pages.ts). */
 // Relative, so the same paths work from the Node server (/) and the Pages build (/wfcalc/).
@@ -533,6 +534,7 @@ function showTab(name) {
   renderStageSums();
   if (name === 'riven') renderRivenTab();
   if (name === 'drops') showDropsTab();
+  if (name === 'primes') showPrimesTab();
 }
 
 /**

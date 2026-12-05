@@ -899,7 +899,7 @@ label[title] > span:first-child, label.stack[title], .toggles label[title] { tex
 .pad { padding: 18px 20px; }
 
 /* ── Drops tab: drop table lookup and Baro Ki'Teer's forecast (drops.js) */
-.drops-panel .card h3 { margin-top: 0; }
+.drops-panel .card h3, .primes-panel .card h3 { margin-top: 0; }
 .drops-switch { align-self: flex-start; }
 .drops-view { display: flex; flex-direction: column; gap: 16px; }
 .drops-view[hidden], .drops-matches[hidden] { display: none; }
@@ -918,8 +918,8 @@ button.chip:hover { color: var(--text); border-color: var(--border-strong); }
 .drops-result-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px 12px; margin-bottom: 4px; }
 .drops-result-head h3 { margin: 0; font-size: 16px; }
 .table-scroll { overflow-x: auto; }
-table.drops-table, table.baro-table { font-size: 13px; margin-top: 4px; }
-table.drops-table th, table.drops-table td, table.baro-table th, table.baro-table td { padding: 7px 8px; vertical-align: middle; }
+table.drops-table, table.baro-table, table.ref-table { font-size: 13px; margin-top: 4px; }
+table.drops-table th, table.drops-table td, table.baro-table th, table.baro-table td, table.ref-table th, table.ref-table td { padding: 7px 8px; vertical-align: middle; }
 table.breakdown .num { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
 table.drops-table .eff { font-weight: 600; }
 table.drops-table .where { min-width: 92px; }
@@ -930,10 +930,10 @@ table.drops-table .where .sub:empty { display: none; }
   text-decoration: underline; text-decoration-color: var(--border-strong); text-underline-offset: 3px;
 }
 .linkish:hover { color: var(--accent); text-decoration-color: currentColor; }
-.baro-facts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px 24px; margin-bottom: 12px; }
-.baro-facts span { display: block; color: var(--muted); font-size: 13px; }
-.baro-facts b { font-weight: 600; font-size: 14px; }
-.drops-panel .card > .hint:last-child { margin-bottom: 0; max-width: 75ch; }
+.ref-facts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px 24px; margin-bottom: 12px; }
+.ref-facts span { display: block; color: var(--muted); font-size: 13px; }
+.ref-facts b { font-weight: 600; font-size: 14px; }
+.drops-panel .card > .hint:last-child, .primes-panel .card > .hint:last-child { margin-bottom: 0; max-width: 75ch; }
 .baro-filters { display: grid; grid-template-columns: minmax(0, 1fr) 240px; gap: 4px 14px; align-items: end; }
 .baro-filters .baro-groups { grid-column: 1 / -1; flex-wrap: wrap; justify-self: start; margin-bottom: 10px; }
 .baro-item { cursor: pointer; }
@@ -948,6 +948,26 @@ table.baro-table .baro-record td { padding: 10px 12px 14px; background: var(--pa
 .gap-bars { display: flex; align-items: flex-end; gap: 3px; height: 56px; margin: 10px 0 8px; overflow-x: auto; }
 .gap-bars i { flex: 0 0 8px; height: var(--h); border-radius: 2px 2px 0 0; background: var(--muted); }
 .gap-bars i.now { background: rgb(var(--acc) / .25); outline: 1.5px solid var(--accent); outline-offset: -1.5px; }
+/* ── Primes tab (primes.js): shares .ref-facts and table.ref-table with Drops */
+.primes-panel .nm { display: block; font-weight: 550; }
+.primes-panel .gear { color: var(--muted); }
+.primes-panel .gear b { color: var(--text); font-weight: 500; }
+.primes-forecast tr.next td { background: rgb(var(--acc) / .08); }
+.primes-panel .card > .hint { max-width: 75ch; }
+.primes-panel .expected, .primes-panel .window, .primes-panel .primed, .primes-panel .released { white-space: nowrap; }
+.primes-sub { margin-top: 22px; }
+.primes-standalone { margin: 0 0 12px; font-size: 13px; line-height: 1.7; max-width: 90ch; }
+.primes-standalone span { white-space: nowrap; }
+.primes-standalone small { color: var(--muted); }
+@media (max-width: 760px) {
+  /* Window, age and the base release give way to the order and the date; update and wait in the history. */
+  table.primes-forecast th:nth-child(4), table.primes-forecast td:nth-child(4), table.primes-forecast th:nth-child(5), table.primes-forecast td:nth-child(5),
+  table.primes-forecast th:nth-child(6), table.primes-forecast td:nth-child(6),
+  table.primes-history th:nth-child(3), table.primes-history td:nth-child(3), table.primes-history th:nth-child(5), table.primes-history td:nth-child(5),
+  table.primes-history th:nth-child(7), table.primes-history td:nth-child(7) { display: none; }
+  table.ref-table th, table.ref-table td { padding: 7px 5px; }
+  table.ref-table th.num { white-space: normal; }
+}
 @media (max-width: 760px) {
   /* The record under each row repeats what these columns hold. */
   table.baro-table th:nth-child(n+5), table.baro-table .baro-item td:nth-child(n+5) { display: none; }
@@ -955,7 +975,7 @@ table.baro-table .baro-record td { padding: 10px 12px 14px; background: var(--pa
   table.baro-table th, table.baro-table td { padding: 7px 5px; }
   .baro-item .chance .bar { display: none; }
   .baro-item .chance b { min-width: 0; }
-  .baro-facts { grid-template-columns: 1fr; gap: 8px; }
+  .ref-facts { grid-template-columns: 1fr; gap: 8px; }
   .baro-filters { grid-template-columns: 1fr 1fr; }
   /* Rarity and the share of the table give way to the chance per kill or roll. */
   table.drops-table th:nth-child(3), table.drops-table td:nth-child(3), table.drops-table th:nth-child(4), table.drops-table td:nth-child(4) { display: none; }
@@ -997,7 +1017,10 @@ table.baro-table .baro-record td { padding: 10px 12px 14px; background: var(--pa
   .stage .fields { grid-template-columns: 1fr; }
   .stage .fields > .full { grid-column: auto; }
   .panel { padding: 12px; }
-  .sidenav .tab { font-size: 10px; }
+  /* Nine tabs do not fit a phone: the bar scrolls sideways, and showTab keeps the chosen tab in view. */
+  .sidenav { justify-content: flex-start; overflow-x: auto; scrollbar-width: none; }
+  .sidenav::-webkit-scrollbar { display: none; }
+  .sidenav .tab { flex: 0 0 auto; min-width: 58px; padding-inline: 4px; font-size: 10px; }
 }
 @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }
 

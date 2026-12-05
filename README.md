@@ -135,8 +135,9 @@ build  —  Kuva Bramma (Bow) vs Bombard lv150
 Interactive UI: `wfcalc serve` → <http://127.0.0.1:7777>. Tabs: **Build** (mods, target,
 armour strip from Corrosive Projections / Shattering Impact / an ability), **Find** (the best
 eight-slot build for a target, with its Forma), **Abilities** (damage per cast), Compare,
-Saved, **Riven** (which riven to roll and which mod it replaces) and **Drops** (where an item
-drops and at what rate, and what Baro Ki'Teer is likely to bring next).
+Saved, **Riven** (which riven to roll and which mod it replaces), **Drops** (where an item
+drops and at what rate, and what Baro Ki'Teer is likely to bring next) and **Primes** (which
+Warframes and weapons are expected to be primed next).
 
 The Riven tab has no settings of its own besides the goal and a stat filter: it uses the Build
 tab's weapon, mods, target, arcanes, buffs, Incarnon perks, headshots and the Conditions & stacks
@@ -271,9 +272,31 @@ plain frequency. What carries it is the time away: a Primed mod returns within 5
 of the time per visit, and after 10 to 16 visits away about 20%. The method is in
 `src/drops/baro.ts`, the endpoints in [docs/api.md](docs/api.md).
 
-`npm run drops` refreshes both (`data/drops.json`, `data/baro.json`); `npm run update` runs it
-last. Links open a lookup directly: `?tab=drops&item=Serration`,
+`npm run drops` refreshes both (`data/drops.json`, `data/baro.json`) and the Prime history;
+`npm run update` runs it last. Links open a lookup directly: `?tab=drops&item=Serration`,
 `?tab=drops&source=Axi%20A1%20Relic`, `?tab=drops&drops=baro&baro=Primed%20Continuity`.
+
+## Primes
+
+The Primes tab lists the Warframes without a Prime in the order they are expected to get one,
+with an expected month, the weapons that came out in the Warframe's own update (the ones usually
+primed with it), and the full release history. It is an estimate from that history, not an
+announcement, and it shows how the rules behind it have done over the last 30 Primes:
+
+- **Age.** The primed Warframe was the oldest one waiting 70% of the time, and always among the
+  three oldest.
+- **Rotation.** Prime Warframes come in a male/female rhythm: two and two for years, one and one in
+  the latest releases. The forecast reads the rhythm off the last six releases and takes the oldest
+  waiting Warframe of the sex whose turn it is; that rule named 80% of the last 30. A Warframe that
+  is neither male nor female goes by age and does not use up a turn.
+- **Pace.** Expected dates step from the latest Prime by the middle gap of the last twelve
+  releases (about 98 days), with a window from the shortest and longest of those gaps.
+- **Weapons.** 79% of releases primed at least one weapon from the Warframe's own update. The wiki
+  data does not mark signature weapons, so the tab lists every unprimed weapon from that update.
+
+All of it is computed from the wiki's release data (`tools/fetch-primes.ts`, `src/drops/primes.ts`,
+`data/primes.json`, refreshed by `npm run drops`). For another reading of the same history see
+[jWFlab's Prime release order](https://jwflab.com/en/warframe-prime-order/).
 
 ## Keeping the data fresh
 
@@ -584,7 +607,8 @@ The **data** has its own terms and they are not all compatible with commercial u
 - DE's [official drop tables](https://www.warframe.com/droptables): drop sources and rates, kept
   as published in `data/drops.json`.
 - [wiki.warframe.com](https://wiki.warframe.com): **CC BY-NC-SA 3.0**. Mod descriptions, Incarnon
-  evolution trees, ability numbers, Baro Ki'Teer's offering history (`data/baro.json`) and the
+  evolution trees, ability numbers, Baro Ki'Teer's offering history (`data/baro.json`), the release history
+  behind the Primes tab (`data/primes.json`) and the
   formulas quoted in `docs/formulas.md` are derived from it. NC means non-commercial: a paid product built on this snapshot needs permission or a
   data source without that restriction. If you redistribute the snapshot, keep the attribution
   and share-alike terms. The GitHub Pages site serves the snapshot, so it carries the
