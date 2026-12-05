@@ -211,6 +211,25 @@ void test('Incarnon sentences: gates written after the stat, formulas and doubli
   assert.deepEqual(doubled.effects.map((e) => [e.value, e.form]), [[0.15, 'normal'], [0.3, 'incarnon']]);
 });
 
+// 15 Genesis pages (Vectis, Stug, Angstrum...) write the heading with spaces (#145).
+void test('the Evolutions table is found under a heading written with spaces', () => {
+  const options = parseEvolutions(`=== Evolutions ===
+{|
+|-
+! colspan="3" | Evolution
+! | {{Weapon|Vectis}}
+! | Notes
+|-
+! EVO2
+| '''Lone Enforcer''' [[File:X.png]]
+|
+* Increase Base Status Chance by '''+15%'''
+| -
+| -
+|}`, 'Vectis').Vectis;
+  assert.equal(options.length, 1);
+});
+
 void test('Braton Prime evolutions carry the Prime column and their gates (real data)', () => {
   const options = snapshot.incarnons['Braton Prime'];
   const effects = (name: string) => defined(options.find((option) => option.name === name)).effects;

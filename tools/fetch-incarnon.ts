@@ -204,6 +204,9 @@ function valuesOf(raw: string): Record<string, string> | null {
 const PLACEHOLDER = /(\+?)\b([XYZ])\b/g;
 const hasPlaceholder = (text: string): boolean => /\b[XYZ]\b/.test(text);
 
+/** The heading above the table; 15 Genesis pages write it with spaces ("=== Evolutions ===", #145). */
+const EVOLUTIONS_HEADING = /===\s*Evolutions\s*===/;
+
 /**
  * Extracts every EVO row of the "Evolutions" table, per weapon variant: the table has one value
  * column per variant ("X = 14" on the Braton, "X = 2" on the Braton Prime), and the perk text
@@ -211,7 +214,7 @@ const hasPlaceholder = (text: string): boolean => /\b[XYZ]\b/.test(text);
  * perk does not affect the Incarnon form scopes its effects to the normal form.
  */
 export function parseEvolutions(wikitext: string, fallbackWeapon: string): Record<string, IncarnonOption[]> {
-  const section = wikitext.split('===Evolutions===')[1] ?? '';
+  const section = wikitext.split(EVOLUTIONS_HEADING)[1] ?? '';
   const body = section.split('\n|}')[0];
   const rows = body.split(/\n\|-/);
   const header = rows.find((row) => row.includes('{{Weapon|') && !/EVO\d/.test(row)) ?? '';
@@ -364,7 +367,7 @@ async function main(): Promise<void> {
         });
         if (!response.ok) continue;
         const text = await response.text();
-        if (/<!DOCTYPE html>/i.test(text) || !text.includes('===Evolutions===')) continue;
+        if (/<!DOCTYPE html>/i.test(text) || !EVOLUTIONS_HEADING.test(text)) continue;
         wikitext = text;
         await writeFile(file, text);
         break;
