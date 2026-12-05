@@ -3,7 +3,8 @@
  * first request and served from disk afterwards, which keeps the tool offline once warm.
  */
 import type { ServerResponse } from 'node:http';
-import { readFile, writeFile, mkdir } from 'node:fs/promises';
+import { readFile, writeFile, mkdir, rename, rm } from 'node:fs/promises';
+import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 
 /** Where an image is cached and fetched from on first use. */
@@ -18,17 +19,33 @@ export async function serveImage(res: ServerResponse, file: string, source: Imag
     bytes = await readFile(cached);
   } catch {
     const upstream = await fetch(source.upstream(file), { headers: { 'user-agent': source.userAgent } });
-    if (!upstream.ok) {
+    // An error or rate-limit page sent with 200 is not an image: caching it would serve it for 30 days (#91).
+    if (!upstream.ok || !(upstream.headers.get('content-type') ?? '').startsWith('image/')) {
       res.writeHead(404, { 'content-type': 'text/plain' });
       res.end(source.missing);
       return;
     }
     bytes = Buffer.from(await upstream.arrayBuffer());
-    await writeFile(cached, bytes);
+    await writeAtomically(cached, bytes);
   }
   res.writeHead(200, {
     'content-type': file.toLowerCase().endsWith('.png') ? 'image/png' : 'image/jpeg',
     'cache-control': 'public, max-age=2592000',
   });
   res.end(bytes);
+}
+
+/**
+ * Writes to a temporary file next to `path`, then renames it into place, so a concurrent request
+ * never reads a half-written image (#91). Each writer has its own temporary name.
+ */
+async function writeAtomically(path: string, bytes: Buffer): Promise<void> {
+  const temporary = `${path}.${randomUUID()}.tmp`;
+  try {
+    await writeFile(temporary, bytes);
+    await rename(temporary, path);
+  } catch (error) {
+    await rm(temporary, { force: true });
+    throw error;
+  }
 }

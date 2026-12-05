@@ -63,6 +63,14 @@ void test('a fetched image is served as an image and kept in the cache', async (
   });
 });
 
+void test('a fetched image leaves no temporary file next to it', async () => {
+  await withUpstream(pngUpstream, async (source) => {
+    const { res } = recordingResponse();
+    await serveImage(res, 'Serration.png', source);
+    assert.deepEqual(await readdir(source.root), ['Serration.png']);
+  });
+});
+
 void test('an image upstream does not have is a 404 and leaves nothing in the cache', async () => {
   await withUpstream(missingUpstream, async (source) => {
     const { res, recorded } = recordingResponse();
@@ -81,8 +89,8 @@ void test('a body that breaks off midway leaves nothing in the cache', async () 
 });
 
 // #91: an upstream page that is not an image (an error or rate-limit page sent with 200) must not be
-// cached; today it is stored and served for 30 days as image/png. Marked todo until the fix lands.
-void test('an upstream answer that is not an image is not cached', { todo: '#91: upstream content type is not checked' }, async () => {
+// cached, or it would be served for 30 days as image/png.
+void test('an upstream answer that is not an image is not cached', async () => {
   await withUpstream(htmlUpstream, async (source) => {
     const { res } = recordingResponse();
     await serveImage(res, 'Serration.png', source);
@@ -90,7 +98,7 @@ void test('an upstream answer that is not an image is not cached', { todo: '#91:
   });
 });
 
-void test('an upstream answer that is not an image is not served as one', { todo: '#91: upstream content type is not checked' }, async () => {
+void test('an upstream answer that is not an image is not served as one', async () => {
   await withUpstream(htmlUpstream, async (source) => {
     const { res, recorded } = recordingResponse();
     await serveImage(res, 'Serration.png', source);
