@@ -243,3 +243,42 @@ void test('Braton Prime evolutions carry the Prime column and their gates (real 
     for (const option of list) for (const effect of option.effects) assert.ok(!/\b[XYZ]\b/.test(effect.raw), `${weapon} ${option.name}: ${effect.raw}`);
   }
 });
+
+// ------------------------------------------------------------- gun form ammo (#141)
+// The gun forms run on a charge pool and do not reload. build-data filled the form's magazine from
+// the wiki's AmmoCost (charge used per shot), so 59 forms got a magazine of 1 and reloaded after
+// every shot. The form holds the wiki's IncarnonCharges instead.
+
+/** Gun Incarnon forms (melee forms have no magazine) whose magazine holds a single shot. */
+const singleShotForms = (): string[] =>
+  Object.values(snapshot.weapons)
+    .filter((weapon) => weapon.category !== 'melee' && weapon.incarnonForm?.magazineSize === 1)
+    .map((weapon) => weapon.name);
+
+void test('no gun Incarnon form holds a single shot', () => {
+  // No form is known to hold one shot; if the wiki shows one, list it here with its page.
+  assert.deepEqual(singleShotForms(), []);
+});
+
+void test('reload speed does not change Boar Prime\'s sustained DPS in Incarnon form', () => {
+  const plain = resolveBuild(snapshot, { weapon: 'Boar Prime', mods: [], incarnon: ['form'] });
+  const fasterReload = resolveBuild(snapshot, { weapon: 'Boar Prime', mods: ['Primed Tactical Pump'], incarnon: ['form'] });
+  assert.equal(fasterReload.sustainedDps, plain.sustainedDps);
+});
+
+void test('Boar Prime in Incarnon form fires without reload pauses: sustained DPS equals burst DPS', () => {
+  const resolved = resolveBuild(snapshot, { weapon: 'Boar Prime', mods: [], incarnon: ['form'] });
+  assert.equal(resolved.sustainedDps, resolved.burstDps);
+});
+
+// Wiki, Boar Incarnon Genesis: "a separate 'magazine' ... to a maximum of 150" that "is not affected by mods".
+void test('Boar Prime\'s Incarnon form holds 150 rounds, and a magazine mod does not change that', () => {
+  const resolved = resolveBuild(snapshot, { weapon: 'Boar Prime', mods: ['Primed Ammo Stock'], incarnon: ['form'] });
+  assert.equal(resolved.magazineSize, 150);
+});
+
+void test('a magazine mod still counts on Boar Prime outside the Incarnon form', () => {
+  const plain = resolveBuild(snapshot, { weapon: 'Boar Prime', mods: [] });
+  const modded = resolveBuild(snapshot, { weapon: 'Boar Prime', mods: ['Primed Ammo Stock'] });
+  assert.ok(modded.magazineSize > plain.magazineSize);
+});

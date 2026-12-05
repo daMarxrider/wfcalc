@@ -723,6 +723,9 @@ function useIncarnonProfile(r: Resolving): void {
   if (!r.incarnonFormActive || !weapon.incarnonForm) return;
   const stats = { ...weapon.incarnonForm };
   r.incarnonLines.push('Incarnon form profile');
+  if (stats.reloadTime === 0) {
+    r.incarnonLines.push(`fires its ${String(stats.magazineSize)} charges without reloading; magazine and reload mods do not apply (wiki)`);
+  }
   if (weapon.incarnonFormSpectral) {
     r.incarnonLines.push('spectral hits ignore melee damage mods, stance and combo multiplier (wiki)');
   }
@@ -1431,8 +1434,11 @@ function firingOf(r: Resolving, bonus: Bonus): Firing {
   // bow (doubled) passes -100%, which would otherwise turn the rate and every DPS figure negative.
   const fireRate = fireRateLocked ? stats.fireRate
     : Math.max(MIN_FIRE_RATE, (stats.fireRate) * (1 + bonus('fireRate')) * (collected.byTarget.get('fireRateMult') ?? 1));
-  // Magazine is an integer in game: 6 x 2.1 shows as 13, not 12.6.
-  const magazineSize = Math.max(1, Math.round((stats.magazineSize) * (1 + bonus('magazine'))));
+  // Magazine is an integer in game: 6 x 2.1 shows as 13, not 12.6. The Incarnon form's charges are
+  // not (wiki, Boar and Phenmor: "Incarnon Form's magazine is not affected by mods", #141).
+  const magazineSize = r.incarnonFormActive
+    ? Math.max(1, stats.magazineSize)
+    : Math.max(1, Math.round((stats.magazineSize) * (1 + bonus('magazine'))));
   // The Incarnon forms fire from their own charges, not the shell tube.
   const shells = r.incarnonFormActive ? null : shellReload(r.weapon.name, stats.reloadTime, stats.magazineSize);
   return { fireRate, magazineSize, shells, reloadTime: reloadTimeOf(stats, shells, magazineSize, bonus) };
