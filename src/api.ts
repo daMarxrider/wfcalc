@@ -305,7 +305,9 @@ function calculate(body: JsonBody) {
     capacityUsed: capacity.capacityUsed,
     capacity: capacity.capacity,
     formaNeeded: capacity.formaNeeded,
-    fits: capacity.fits,
+    // A mod the weapon cannot take makes a build no player can put together, whatever the capacity (#144).
+    fits: capacity.fits && resolved.modsThatDoNotFit.length === 0,
+    modsThatDoNotFit: resolved.modsThatDoNotFit,
     elements: resolved.elements,
     procs: statusProcs(resolved),
     contributions: body.contributions ? contributionsOf(build, resolved) : null,

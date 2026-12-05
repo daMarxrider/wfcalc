@@ -29,7 +29,7 @@ import {
   type WeaponMode,
   type WeaponStats,
 } from '../types.ts';
-import { augmentFits, byExactName, findWarframe, normalizeName } from '../data.ts';
+import { byExactName, findWarframe, modFitter, normalizeName } from '../data.ts';
 import { abilityStrengthFromMods, buffById, buffEffects } from './buffs.ts';
 import { shardEffects, type ShardSpec } from './shards.ts';
 import { rivenEffects, type RivenSpec } from './riven.ts';
@@ -303,6 +303,8 @@ export interface ResolvedBuild {
   elements: { type: DamageType; share: number }[];
   /** Mods whose effects are not fully understood, so the result is a lower bound. */
   unsupportedMods: string[];
+  /** Mods the weapon cannot take: left out of every number, with a warning (#144). */
+  modsThatDoNotFit: string[];
   /** Conditional effects that were not active and therefore ignored. */
   inactiveConditions: string[];
   /**
@@ -426,6 +428,7 @@ interface Collected {
   baseAdds: { target: string; value: number; base: boolean; critChanceBelow?: number; label: string }[];
   inactive: string[];
   unsupported: string[];
+  modsThatDoNotFit: string[];
   warnings: string[];
 }
 
@@ -769,7 +772,7 @@ function comboMultiplierOf(weapon: WeaponData, build: Build): number {
 function emptyCollected(): Collected {
   return {
     byTarget: new Map(), elementBonuses: [], faction: new Map(), elementMultipliers: new Map(), forcedProcs: [], ammoBuffs: [],
-    ammoMultipliers: [], timed: null, conversions: [], baseAdds: [], inactive: [], unsupported: [], warnings: [],
+    ammoMultipliers: [], timed: null, conversions: [], baseAdds: [], inactive: [], unsupported: [], modsThatDoNotFit: [], warnings: [],
   };
 }
 
@@ -850,15 +853,21 @@ function directShareOf(radial: WeaponMode, radialFactor: number, modeStats: Weap
   return radialLeft > 0 ? directPart / (directPart + radialLeft) : 1;
 }
 
-/** Warnings for a mod that does not fit the weapon or clashes with one already equipped. */
-function checkModFits(r: Resolving, mod: ModData, equipped: string[]): void {
+/**
+ * Whether a mod can go on the weapon, with a warning when it cannot: the game will not equip it, so
+ * it adds nothing (#144). Also warns when it clashes with one already equipped.
+ */
+function checkModFits(r: Resolving, mod: ModData, equipped: string[]): boolean {
   const { weapon, collected } = r;
-  const fits = mod.classes.some((c) => weapon.modClasses.some((w) => w.toLowerCase() === c.toLowerCase()) || augmentFits(weapon, c))
-    || mod.classes.some((c) => ['Mod', 'Antique', 'Primary', 'Secondary'].includes(c));
-  if (!fits) collected.warnings.push(`${mod.name} does not fit a ${weapon.type} (${weapon.modClasses.join('/')})`);
+  if (!modFitter(weapon)(mod)) {
+    collected.warnings.push(`${mod.name} does not fit a ${weapon.type} (${weapon.modClasses.join('/')}); ignored`);
+    collected.modsThatDoNotFit.push(mod.name);
+    return false;
+  }
   if (mod.incompatible.some((other) => equipped.includes(other))) {
     collected.warnings.push(`${mod.name} cannot be equipped with ${mod.incompatible.filter((o) => equipped.includes(o)).join(', ')}`);
   }
+  return true;
 }
 
 /** A mod's effect sources: its card, and the ammo lines the card text does not give (ammo.ts), already at the equipped rank. */
@@ -884,7 +893,7 @@ function addModSources(r: Resolving): void {
       r.collected.warnings.push(`mod not found: ${wanted}`);
       continue;
     }
-    checkModFits(r, mod, equipped);
+    if (!checkModFits(r, mod, equipped)) continue;
     equipped.push(mod.name);
     r.sources.push(...modSources(r, mod, typeof entry === 'string' ? undefined : entry.rank));
   }
@@ -1962,6 +1971,7 @@ function resolveOnce(snapshot: Snapshot, build: Build): ResolvedBuild {
     debuffs: build.debuffs ?? {},
     elements: elementsOf(modded),
     unsupportedMods: collected.unsupported,
+    modsThatDoNotFit: collected.modsThatDoNotFit,
     inactiveConditions: collected.inactive,
     conditionalSources: [...conditional.values()].map((entry) => ({ ...entry, conditions: [...entry.conditions] })),
     warnings: collected.warnings,

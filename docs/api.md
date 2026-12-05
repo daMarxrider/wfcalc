@@ -322,9 +322,13 @@ Response (abridged):
   },
   "warnings": [],
   "unsupportedMods": [],
+  "modsThatDoNotFit": [],
   "inactiveConditions": ["..."]
 }
 ```
+
+A mod the weapon cannot take (a rifle mod on a shotgun) is left out of every number, gets a
+warning and is listed in `modsThatDoNotFit`; `fits` is then `false` whatever the capacity.
 
 Errors come back as `{ "error": "...", "suggestions": ["..."] }`. An unknown weapon, enemy or
 ability is a 404. A request that cannot describe a legal build is a 400 with a stable `code`:
