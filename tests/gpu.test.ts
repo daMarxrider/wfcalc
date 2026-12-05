@@ -205,3 +205,25 @@ void test('GPU pre-filter orders builds by the run of kills like the exact ranki
   assert.ok(run > 0.93, `run of kills: Spearman ${String(run)}`);
   assert.ok(run > single + 0.05, `run ${String(run)} vs single kill ${String(single)}`);
 });
+
+// #143: the exact pass must find the best slot order of a combination it is handed. A player puts
+// Contagious Spread, Primed Chilling Grasp and Primed Charged Shell in this order (Toxin + Cold =
+// Viral, Electricity on its own), and /api/calc scores that build at 0.397 s. Handed the same 8 mods,
+// the exact pass returned another pairing (Cold + Electricity = Magnetic, Toxin) at 0.671 s.
+// Marked todo until the fix lands: drop the option then.
+const CEDO_PLAYER_MODS = [
+  'Critical Deceleration', 'Contagious Spread', 'Galvanized Hell', 'Primed Chilling Grasp',
+  'Primed Charged Shell', 'Galvanized Savvy', 'Magnetic Strafe', 'Primed Ravage',
+];
+const CEDO_REQUEST = {
+  weapon: 'Cedo Prime', enemy: 'Corpus Tech', level: 200, steelPath: true, capacity: 60, limit: 1, workers: 1,
+  base: { stackMode: 'max' as const, conditions: { aiming: 1 }, arcanes: ['Primary Blight'] },
+};
+/** The player's slot order through /api/calc on the issue's setup, rounded up. */
+const CEDO_PLAYER_TTK = 0.3974;
+
+void test('the exact pass finds a slot order of Cedo Prime\'s player mods as fast as the player\'s own', { todo: '#143: Toxin + Cold pairing not reached' }, async () => {
+  const result = await bruteForceFromCombinations(snapshot, CEDO_REQUEST, [CEDO_PLAYER_MODS], { combinations: 1, elapsedMs: 0 });
+  const best = defined(result.builds[0].timeToKill, 'time to kill');
+  assert.ok(best <= CEDO_PLAYER_TTK, `${String(best)} s is slower than the player's ${String(CEDO_PLAYER_TTK)} s`);
+});
