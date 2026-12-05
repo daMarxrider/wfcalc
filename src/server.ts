@@ -147,13 +147,16 @@ const CARD_SOURCE: ImageSource = {
 };
 const IMG_SOURCE: ImageSource = { root: IMG_ROOT, upstream: (file) => `${IMG_UPSTREAM}/${file}`, userAgent: 'wfcalc/0.1', missing: 'no image' };
 
+/** Image routes by URL prefix, each cached on first request and served from disk afterwards. */
+const IMAGE_ROUTES: [string, ImageSource][] = [['/card/', CARD_SOURCE], ['/img/', IMG_SOURCE]];
+
 /**
  * Wiki file names can hold parentheses and apostrophes ("IncarnonReloadSpeed(xWhite).png");
  * still no slashes, so the name cannot leave the cache folder.
  */
-function cardName(pathname: string): string | null {
+function imageName(encoded: string): string | null {
   let file = '';
-  try { file = decodeURIComponent(pathname.slice(6)); } catch { /* malformed escape: rejected below */ }
+  try { file = decodeURIComponent(encoded); } catch { /* malformed escape: rejected below */ }
   return /^[\w.'()-]+\.(png|jpe?g|webp)$/i.test(file) && !file.startsWith('.') ? file : null;
 }
 
@@ -167,18 +170,11 @@ async function serveStatic(res: ServerResponse, url: URL): Promise<void> {
 
 async function route(req: IncomingMessage, res: ServerResponse, url: URL): Promise<void> {
   if (url.pathname.startsWith('/api/') && await serveApi(req, res, url)) return;
-  // Full mod cards from the wiki, cached on first use.
-  if (url.pathname.startsWith('/card/')) {
-    const file = cardName(url.pathname);
-    if (file === null) json(res, 400, { error: 'bad card name' });
-    else await serveImage(res, file, CARD_SOURCE);
-    return;
-  }
-  // Mod artwork: cached on first request, then served from disk.
-  if (url.pathname.startsWith('/img/')) {
-    const file = url.pathname.slice(5);
-    if (!/^[\w.-]+\.(png|jpe?g|webp)$/i.test(file)) json(res, 400, { error: 'bad image name' });
-    else await serveImage(res, file, IMG_SOURCE);
+  const image = IMAGE_ROUTES.find(([prefix]) => url.pathname.startsWith(prefix));
+  if (image) {
+    const file = imageName(url.pathname.slice(image[0].length));
+    if (file === null) json(res, 400, { error: 'bad image name' });
+    else await serveImage(res, file, image[1]);
     return;
   }
   await serveStatic(res, url);

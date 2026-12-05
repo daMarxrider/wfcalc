@@ -184,6 +184,7 @@ void test('the server hides internals, caps bodies, refuses foreign origins and 
     assert.equal((await fetch(`${base}/..`)).status < 500, true);
     assert.equal((await fetch(`${base}/card/..%2f..`)).status, 400);
     assert.equal((await fetch(`${base}/img/a/b.png`)).status, 400);
+    assert.equal((await fetch(`${base}/img/..%2f..%2fpackage.png`)).status, 400);
     // Last: a refused oversize upload can leave a reset socket that a following request would reuse.
     // The server may answer 400 or cut the connection while the body is still arriving; both refuse it.
     const big = await post('x'.repeat(1_100_000), { connection: 'close' }).then((response) => response.status, () => 'reset');
