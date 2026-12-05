@@ -29,7 +29,8 @@ import { resolveBuild, type Build, type BuildMod, type HitZone, type StackMode }
 import { search, type SearchRequest } from './engine/search.ts';
 import { modularParts } from './engine/modular.ts';
 import { partSearch } from './engine/part-search.ts';
-import { bruteForce } from './engine/bruteforce.ts';
+import { bruteForce, type BruteForceBuild, type BruteForceRequest, type BruteForceResult } from './engine/bruteforce.ts';
+import { enemyLabel } from './engine/enemy-set.ts';
 import { capacityOf } from './engine/capacity.ts';
 import { attenuationProfile, type AttenuationProfile } from './engine/attenuation.ts';
 import { abilityCast } from './engine/ability.ts';
@@ -297,6 +298,36 @@ function resolveEnemy(snapshot: Snapshot, args: Args) {
   return { enemy: item, level };
 }
 
+/** `--enemies`, `--all-rounder`, `--weights`, `--aggregate`: a brute force over several enemies at once (#139). */
+function enemySetFromArgs(args: Args): Pick<BruteForceRequest, 'enemies' | 'allRounder' | 'weights' | 'aggregate'> {
+  const list = (name: string): string[] => flagAll(args, name).flatMap((entry) => entry.split(',')).map((entry) => entry.trim()).filter(Boolean);
+  const aggregate = flag(args, 'aggregate');
+  if (aggregate !== undefined && aggregate !== 'mean' && aggregate !== 'max') throw new CliError('--aggregate must be mean or max', 'invalid_argument');
+  const weights = list('weights').map(Number);
+  return { enemies: list('enemies'), allRounder: args.flags.has('all-rounder'), weights: weights.length ? weights : undefined, aggregate };
+}
+
+/** An all-rounder build on each enemy of the set: its time to kill and its share of the best build's speed there. */
+function perEnemyLine(build: BruteForceBuild): string {
+  return (build.enemies ?? []).map((entry) => {
+    const ttk = entry.timeToKill === null ? 'no kill' : `${num(entry.timeToKill, 2)}s`;
+    return `${entry.enemy} ${ttk} (${pct(1 / entry.ratio)} of best)`;
+  }).join(' · ');
+}
+
+/** What a brute force was run against: one target, or the all-rounder set. */
+function bruteForceTarget(result: BruteForceResult): string {
+  if (result.set) return `all-rounder (${result.set.enemies.map(enemyLabel).join(', ')})`;
+  return `${result.enemy} lv${String(result.level)}${result.steelPath ? ' Steel Path' : ''}`;
+}
+
+/** The brute force's first line: the target with its pools, or the all-rounder set. */
+function bruteForceHeader(result: BruteForceResult, target: string): string {
+  if (result.set) return `${result.weapon} vs ${target}`;
+  const overguard = result.overguard > 0 ? `  overguard ${num(result.overguard, 0)}` : '';
+  return `${result.weapon} vs ${target}  —  hp ${num(result.health, 0)}  shields ${num(result.shield, 0)}  armor ${num(result.armor, 0)}${overguard}`;
+}
+
 /** `--eximus` / `--overguard N`: the target's extra layer. `--steel-path`: health and shields x2.5. */
 function targetScale(args: Args): { eximus?: boolean; overguard?: number; steelPath?: boolean } {
   const steelPath = args.flags.has('steel-path') ? { steelPath: true } : {};
@@ -494,7 +525,8 @@ function report(snapshot: Snapshot, args: Args, mods: BuildMod[], label: string)
           capacityUsed: fit.capacityUsed,
           capacity: fit.capacity,
           formaNeeded: fit.formaNeeded,
-          fits: fit.fits,
+          fits: fit.fits && resolved.modsThatDoNotFit.length === 0,
+          modsThatDoNotFit: resolved.modsThatDoNotFit,
           warnings: allWarnings,
           unsupportedMods: resolved.unsupportedMods,
           inactiveConditions: resolved.inactiveConditions,
@@ -654,6 +686,7 @@ function searchOptionsFromArgs(snapshot: Snapshot, args: Args): Omit<SearchReque
     capacity: flag(args, 'capacity') ? Number(flag(args, 'capacity')) : 60,
     maxForma: flag(args, 'forma') ? Number(flag(args, 'forma')) : null,
     exclude: commaList('exclude'),
+    factionMods: args.flags.has('faction-mods'),
     mustInclude: commaList('must'),
     limit: flag(args, 'top') ? Number(flag(args, 'top')) : 3,
     budget: flag(args, 'budget') ? Number(flag(args, 'budget')) : undefined,
@@ -929,11 +962,13 @@ async function main(): Promise<void> {
         weapon: item.name,
         objective,
         enemy: resolveEnemy(snapshot, args).enemy.name,
+        ...enemySetFromArgs(args),
         level: numeric('level') ?? 150,
         capacity: numeric('capacity') ?? 60,
         maxForma: numeric('forma') ?? null,
         fixed: commaList('fixed').map(parseModArg),
         exclude: commaList('exclude'),
+        factionMods: args.flags.has('faction-mods'),
         requireStatus: commaList('require-status'),
         pool: numeric('pool'),
         maxEvaluations: numeric('max-evals'),
@@ -958,16 +993,17 @@ async function main(): Promise<void> {
       const modList = (build: (typeof result.builds)[number]): string =>
         [...build.mods.map((mod) => `${mod.fixed ? '*' : ''}${mod.name}${mod.name === 'Riven' ? ` (${build.riven.join(', ')})` : mod.rank < 99 ? ` R${String(mod.rank)}` : ''}`),
           ...(build.exilus ? [`*${build.exilus.name} R${String(build.exilus.rank)} (exilus)`] : [])].join(', ');
-      const target = `${result.enemy} lv${String(result.level)}${result.steelPath ? ' Steel Path' : ''}`;
+      const target = bruteForceTarget(result);
       if (briefMode(args) !== 'off') {
         result.builds.forEach((build, index) => {
           const ttk = build.timeToKill === null ? 'cannot kill' : `${num(build.timeToKill, 2)}s`;
           console.log(`${String(index + 1)}. ${ttk} · ${num(build.totalDps)} dps · ${String(build.formaNeeded)}F · ${String(build.capacityUsed)}/${String(build.capacity)} cap · ${modList(build)}`);
+          if (build.enemies) console.log(`   ${perEnemyLine(build)}`);
         });
         if (briefMode(args) === 'full') console.log(`${result.weapon} vs ${target} · ${result.exhaustive ? 'exhaustive' : `shortlist ${String(result.candidates.length)}`} · ${num(result.combinations, 0)} combinations`);
         break;
       }
-      console.log(`${result.weapon} vs ${target}  —  hp ${num(result.health, 0)}  shields ${num(result.shield, 0)}  armor ${num(result.armor, 0)}${result.overguard > 0 ? `  overguard ${num(result.overguard, 0)}` : ''}`);
+      console.log(bruteForceHeader(result, target));
       console.log(`${num(result.combinations, 0)} combinations, ${num(result.evaluated, 0)} builds scored on ${String(result.workers)} thread(s) in ${(result.elapsedMs / 1000).toFixed(1)}s`
         + ` — ${result.exhaustive ? `exhaustive over all ${String(result.candidates.length)} candidate mods` : `exhaustive over a shortlist of ${String(result.candidates.length)}`}\n`);
       result.builds.forEach((build, index) => {
@@ -975,6 +1011,7 @@ async function main(): Promise<void> {
         console.log(`${String(index + 1)}. ${ttk}${build.timeToKill === null ? '' : `  ${num(build.killsPerMinute, 1)} kills/min`}  ${num(build.totalDps, 0)} dps on target (${num(build.sustainedDps, 0)} direct)  crit ${pct(build.critChance)}x${num(build.critMultiplier, 1)}  status ${pct(build.statusChance)}  multishot ${num(build.multishot, 2)}`);
         console.log(`   elements ${build.elements.slice(0, 4).map((entry) => `${entry.type} ${pct(entry.share)}`).join(', ')}`);
         console.log(`   capacity ${String(build.capacityUsed)}/${String(build.capacity)}${build.formaNeeded ? ` — ${String(build.formaNeeded)} forma` : ''}`);
+        if (build.enemies && build.aggregateRatio !== undefined) console.log(`   all-rounder ${pct(1 / build.aggregateRatio)} of the best: ${perEnemyLine(build)}`);
         console.log(`   ${modList(build)}\n`);
       });
       if (result.builds.some((build) => build.mods.some((mod) => mod.fixed) || build.exilus)) console.log('* fixed mod');
@@ -1205,7 +1242,8 @@ async function main(): Promise<void> {
               multiTargetFactor: round(hit.multiTargetFactor, 3),
               groupTimeToKill: hit.groupTimeToKill === null ? null : round(hit.groupTimeToKill, 2),
               capacityUsed: fit.capacityUsed, capacity: fit.capacity,
-              formaNeeded: fit.formaNeeded, fits: fit.fits,
+              formaNeeded: fit.formaNeeded, fits: fit.fits && resolved.modsThatDoNotFit.length === 0,
+              modsThatDoNotFit: resolved.modsThatDoNotFit,
               warnings: [...resolved.warnings, ...hit.warnings], unsupportedMods: resolved.unsupportedMods,
             }));
           } else {
@@ -1302,6 +1340,7 @@ Search options:
          --forma N             maximum Forma the search may spend
          --must "A,B"          mods that must be in the build
          --exclude "A,B"       mods the player does not own
+         --faction-mods        also search faction mods (Bane, Cleanse, Expel); off by default
          --top N               how many builds to return (default 3)
          --incarnon auto       also choose the Incarnon evolutions for the weapon
          --incarnon "EVO2:0"   use these evolutions instead
@@ -1315,7 +1354,13 @@ buffs, --strength, --incarnon and --arcane are fixed inputs, not searched):
          --max-evals N         combination budget; decides the shortlist (default 2000000)
          --all-combinations    no shortlist: every candidate mod, however long it takes
          --pool N              force a shortlist of N candidate mods
-         --workers N           threads (default: every core)`);
+         --workers N           threads (default: every core)
+         --enemies "A,B,C"     all-rounder: one build for several enemies (shared --level, --steel-path);
+                               each enemy's time to kill is divided by the best any build reaches there
+         --all-rounder         the default set: Heavy Gunner, Corpus Tech, Ancient Healer, Corrupted
+                               Bombard, Rogue Culverin, Techrot Obsolyte, Scaldra Eradicator
+         --weights 1,1,1       one weight per enemy of the set (default: equal)
+         --aggregate mean|max  minimise the weighted mean of the ratios (default) or the worst one`);
   }
 }
 

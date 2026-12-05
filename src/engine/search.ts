@@ -28,7 +28,7 @@ import { byCodeUnit } from '../sort.ts';
 export const DAMAGE_TARGETS = new Set([
   'baseDamage', 'multishot', 'critChance', 'critDamage', 'statusChance', 'statusDuration',
   'statusDamage', 'fireRate', 'reloadSpeed', 'magazine', 'element', 'forcedProc',
-  'directDamage', 'faction', 'headshotMultiplier', 'heavyAttackSpeed', 'comboDuration',
+  'directDamage', 'factionDamage', 'headshotMultiplier', 'heavyAttackSpeed', 'comboDuration',
   'convert', 'ammoMax', 'blastRadius',
 ]);
 
@@ -85,6 +85,8 @@ export interface SearchRequest {
   exclude?: string[];
   /** Mods that must be in the build, e.g. one the player already has equipped. */
   mustInclude?: string[];
+  /** Search faction mods (Bane, Cleanse, Expel) too. Off by default: many players do not run them. */
+  factionMods?: boolean;
   /**
    * Let the search choose the Incarnon evolutions. Off by default: the Incarnon form is an
    * endgame unlock (built through the Circuit, with a transformation to manage), so assuming
@@ -167,10 +169,32 @@ export interface SearchResult {
 }
 
 /**
- * Mods worth searching for a weapon: they fit it, can change damage, are not Conclave, Flawed or
- * Exilus, and the player owns them (`excluded` holds lower-cased names).
+ * A faction mod (Bane, Cleanse, Expel): its only damage is against one faction. Mods with general
+ * stats and a faction bonus besides (Sacrificial Steel) are plain mods.
  */
-export function searchableMods(snapshot: Snapshot, weapon: WeaponData, excluded = new Set<string>(), exilus = false): ModData[] {
+export function isFactionMod(mod: ModData): boolean {
+  const live = mod.effects.filter((effect) => DAMAGE_TARGETS.has(String(effect.target)));
+  return live.length > 0 && live.every((effect) => effect.target === 'factionDamage');
+}
+
+/** Which mods a search may pick besides the plain ones: Exilus mods (for that slot only), faction mods. */
+export interface SearchableOptions {
+  exilus?: boolean;
+  factionMods?: boolean;
+}
+
+/** Says that faction mods were left out, when one would fit the weapon. */
+export function factionModsAssumption(snapshot: Snapshot, weapon: WeaponData, factionMods: boolean | undefined): string[] {
+  if (factionMods || !modsForWeapon(snapshot, weapon).some(isFactionMod)) return [];
+  return ['Faction mods (Bane, Cleanse, Expel) not searched; turn them on to include them'];
+}
+
+/**
+ * Mods worth searching for a weapon: they fit it, can change damage, are not Conclave, Flawed or
+ * Exilus, and the player owns them (`excluded` holds lower-cased names). Faction mods only when asked.
+ */
+export function searchableMods(snapshot: Snapshot, weapon: WeaponData, excluded = new Set<string>(), options: SearchableOptions = {}): ModData[] {
+  const { exilus = false, factionMods = false } = options;
   // modsForWeapon also accepts the category-wide classes ("Primary": Hunter Munitions), which a
   // match on the weapon's own class ("Rifle") alone left out of every search.
   return modsForWeapon(snapshot, weapon).filter((mod) => {
@@ -178,6 +202,7 @@ export function searchableMods(snapshot: Snapshot, weapon: WeaponData, excluded 
     if (excluded.has(mod.name.toLowerCase())) return false;
     // Exilus mods only fit the Exilus slot, and nothing else does.
     if (Boolean(mod.isExilus) !== exilus) return false;
+    if (!factionMods && isFactionMod(mod)) return false;
     // Cannonade mods lock the trigger to semi-auto, so they only fit weapons that have one.
     if (mod.effects.some((effect) => effect.target === 'requiresSemiTrigger') && weapon.trigger !== 'Semi') return false;
     // A set piece counts towards its set bonus even when its own line does nothing for damage
@@ -300,6 +325,8 @@ interface Best { score: number; names: string[] }
 /** The request checked against the snapshot, with every default filled in. */
 interface SearchSetup {
   weapon: WeaponData;
+  /** Says that faction mods were left out (factionModsAssumption), or nothing. */
+  factionNote: string[];
   objective: Objective;
   level: number;
   capacity: number;
@@ -358,7 +385,7 @@ function searchSetup(snapshot: Snapshot, request: SearchRequest): SearchSetup {
   // Melee without a stated combo: assumed at 12x (220 hits).
   const assumedCombo = weapon.category === 'melee' && request.base?.comboHits === undefined;
   const base = assumedCombo ? { ...request.base, comboHits: 220 } : request.base ?? {};
-  const fitsWeapon = searchableMods(snapshot, weapon, excluded);
+  const fitsWeapon = searchableMods(snapshot, weapon, excluded, { factionMods: request.factionMods });
   const rivenMod = base.riven ? rivenAsMod(base.riven) : null;
   const rivenSlots = rivenMod ? 1 : 0;
   const slots = SEARCH_SLOTS - rivenSlots;
@@ -368,7 +395,8 @@ function searchSetup(snapshot: Snapshot, request: SearchRequest): SearchSetup {
     const mod = lookup(snapshot.mods, name);
     if (mod) pool.set(name, mod);
   }
-  return { weapon, ...defaults, assumedCombo, base, rivenMod, slots, pool, ...searchTarget(snapshot, request, defaults.level) };
+  const factionNote = factionModsAssumption(snapshot, weapon, request.factionMods);
+  return { weapon, factionNote, ...defaults, assumedCombo, base, rivenMod, slots, pool, ...searchTarget(snapshot, request, defaults.level) };
 }
 
 /** The objective's score for one hit, higher is better. */
@@ -787,6 +815,7 @@ function contextAssumptions(setup: SearchSetup, request: SearchRequest, strength
   const { base, scaled, attenuation } = setup;
   const assumptions: string[] = [];
   if (request.steelPath) assumptions.push('Steel Path: target health and shields x2.5');
+  assumptions.push(...setup.factionNote);
   if (scaled.overguard > 0) assumptions.push(`Target Overguard: ${String(Math.round(scaled.overguard))}`);
   if (attenuation) assumptions.push(`Damage attenuation: ${attenuation.id} (${String(Math.round(attenuation.mdpi))} per hit, ${String(Math.round(attenuation.mdps))} per second)`);
   if (base.buffs?.length) assumptions.push(`Buffs: ${base.buffs.join(', ')}`);

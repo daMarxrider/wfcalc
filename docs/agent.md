@@ -113,7 +113,8 @@ wfcalc calc "Soma Prime" --mod Serration --mod "Split Chamber" ... --enemy Bomba
 
 Read the brief line: burst, sustained, `total ... with status`, TTK, effective armour, capacity/
 Forma and the equipped arcane. The full report adds an `arcane` and a `capacity` line, and the
-JSON carries `arcanes`, `capacityUsed`, `capacity`, `formaNeeded` and `fits`.
+JSON carries `arcanes`, `capacityUsed`, `capacity`, `formaNeeded` and `fits` (false too when a
+mod does not fit the weapon: it is then left out and listed in `modsThatDoNotFit`).
 Drop `--brief` when the player asks "why" — the text report shows the element split, status
 ticks and per-type damage. With `--json`, read `sustainedDps`, `totalDps`, `timeToKill`,
 `killsPerMinute` (a stream of these targets, reloads between kills counted), `unsupportedMods`
