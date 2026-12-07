@@ -227,3 +227,26 @@ void test('the exact pass finds a slot order of Cedo Prime\'s player mods as fas
   const best = defined(result.builds[0].timeToKill, 'time to kill');
   assert.ok(best <= CEDO_PLAYER_TTK, `${String(best)} s is slower than the player's ${String(CEDO_PLAYER_TTK)} s`);
 });
+
+// #143, the pre-filter half: the ranking counted Primary Blight at its 40 stacks (stackMode max),
+// while the simulation that picks the winner builds them up from 0 (under 1 by the kill). Builds that
+// keep Toxin apart ranked ~3x too fast (0.25 s against 0.69 s simulated) and crowded the player's
+// Viral build out of the shortlist. Both rankings now price the stacks reached halfway through the kill.
+const CEDO_OLD_WINNER = [
+  'Primed Chilling Grasp', 'Primed Charged Shell', 'Contagious Spread', 'Shotgun Barrage',
+  'Accelerated Blast', 'Critical Deceleration', 'Galvanized Hell', 'Galvanized Savvy',
+];
+
+void test('build-up arcanes: the ranking and the GPU pre-filter price Primary Blight at the stacks the fight reaches', async () => {
+  const plan = gpuPlan(snapshot, CEDO_REQUEST);
+  const model = gpuModel(snapshot, CEDO_REQUEST, 1);
+  const seconds = await Promise.all([CEDO_PLAYER_MODS, CEDO_OLD_WINNER].map(async (names) => {
+    const estimate = 1 / defined(scoreCombinations(snapshot, plan, [names], 1).top[0]).score;
+    const proxy = 1 / proxyScore(model, names.map((name) => model.candidates.indexOf(name)).sort((a, b) => a - b));
+    const simulated = defined((await bruteForceFromCombinations(snapshot, CEDO_REQUEST, [names], { combinations: 1, elapsedMs: 0 })).builds[0].timeToKill);
+    assert.ok(Math.abs(estimate / simulated - 1) < 0.02, `estimate ${String(estimate)} s, simulated ${String(simulated)} s`);
+    assert.ok(Math.abs(proxy / estimate - 1) < 0.01, `proxy ${String(proxy)} s, estimate ${String(estimate)} s`);
+    return estimate;
+  }));
+  assert.ok(seconds[0] < seconds[1], `player ${String(seconds[0])} s ranks behind the old winner ${String(seconds[1])} s`);
+});

@@ -620,7 +620,8 @@ function resolveGated(snapshot: Snapshot, build: Build): ResolvedBuild {
   return { ...gated, inactiveConditions };
 }
 
-function resolveCounted(snapshot: Snapshot, build: Build): ResolvedBuild {
+/** resolveBuild without the gating of sources the build never triggers: what the build counts when they do. */
+export function resolveCounted(snapshot: Snapshot, build: Build): ResolvedBuild {
   if (build.conditions?.statusTypes !== undefined) return resolveOnce(snapshot, build);
   const extra = Math.max(0, build.extraStatusTypes ?? 0);
   const withCount = (count: number): Build => ({ ...build, conditions: { ...(build.conditions ?? {}), statusTypes: Math.max(1, count) } });

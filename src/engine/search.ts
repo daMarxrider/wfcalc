@@ -506,7 +506,7 @@ class ModSearch {
     let scored: Scored;
     try {
       const resolved = resolveBuild(this.snapshot, build);
-      const hit = hitEnemy(this.snapshot, resolved, this.setup.scaled, { ...this.hitOptions(), steadyStatus: this.request.simulate });
+      const hit = hitEnemy(this.snapshot, resolved, this.setup.scaled, { ...this.hitOptions(), steadyStatus: this.request.simulate, input: build });
       scored = { score: hitScore(this.setup.objective, hit), build, resolved, hit };
     } catch {
       return -1;

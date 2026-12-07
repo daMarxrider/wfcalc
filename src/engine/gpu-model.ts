@@ -6,7 +6,8 @@
  * bonuses (Galvanized Aptitude, Condition Overload) scale with each combination's own types.
  */
 import type { BuildMod } from './build.ts';
-import { quantizeCritBase, resolveBuild } from './build.ts';
+import { quantizeCritBase, resolveBuild, resolveCounted } from './build.ts';
+import { arcaneBuildUp, type BuildUpSource } from './arcanes.ts';
 import { exilusCost, gpuPlan, modElement, twinRequirements, type BruteForcePlan, type BruteForceRequest } from './bruteforce.ts';
 import { MAX_KILLS } from './damage.ts';
 import { effectiveArmor, shieldTakes } from './dot.ts';
@@ -16,7 +17,7 @@ import { rivenAsMod, type RivenSpec } from './riven.ts';
 import { beamStart } from './simulate.ts';
 import { spoolSeconds } from './traits.ts';
 import { BASE_ELEMENTS, DAMAGE_TYPES, type EnemyData, type Snapshot, type WeaponData } from '../types.ts';
-import { AMMO_FIELDS, AMMO_SLOTS, CH, CHANNELS, P, STRIDE, binomial } from '../web/gpu-search.js';
+import { AMMO_FIELDS, AMMO_SLOTS, CH, CHANNELS, P, STRIDE, UP, UP_FIELDS, UP_SLOTS, binomial } from '../web/gpu-search.js';
 import { lookup } from '../lookup.ts';
 
 export interface GpuModel {
@@ -60,7 +61,6 @@ const SUMMED_CHANNELS = ['baseDamage', 'overloadAdd', 'directDamage', 'critChanc
   'statusDuration', 'weakPointDamage', 'headshotMultiplier', 'bodyshotMultiplier', 'weakPointCritChance', 'baseDamageFlat'];
 
 type Resolved = ReturnType<typeof resolveBuild>;
-type Resolver = (mods: BuildMod[], statusTypes: number, riven?: RivenSpec) => Resolved;
 
 /** The damage-type channels: physical bonuses, added elements and the weapon's element bonus. */
 function typeChannels(out: number[], resolved: Resolved): void {
@@ -296,28 +296,57 @@ function capacityParams({ snapshot, plan, weapon, params }: ParamSource): void {
   params[P.kills] = Math.min(MAX_KILLS, Math.max(1, Math.floor(plan.kills)));
 }
 
+/** A build-up arcane's slot fields (gpu-search.js UP_FIELDS): kind, status type, chance, seconds, stacks. */
+function upFields(up: BuildUpSource): number[] {
+  const { trigger } = up;
+  if (typeof trigger !== 'object') return [UP[trigger], 0, up.chance, up.seconds, up.stacks];
+  if (trigger.status === 'any') return [UP.anyStatus, 0, up.chance, up.seconds, up.stacks];
+  return [UP.status, DAMAGE_TYPES.indexOf(trigger.status), up.chance, up.seconds, up.stacks];
+}
+
 /** The flat arrays for a set of items over a plan's fixed loadout (see src/web/gpu-search.js). */
 export function vectorModel(snapshot: Snapshot, plan: ModelPlan, items: ModelItem[], selection: { keep: number; requires: number[] }): GpuModel {
   const weapon = snapshot.weapons[plan.weapon];
   const enemy = snapshot.enemies[plan.enemy];
   const baseMods: BuildMod[] = [...plan.fixed, ...(plan.exilus ? [plan.exilus] : [])];
   const faction = (enemy.faction ?? '').toLowerCase();
-  const resolve: Resolver = (mods, statusTypes, riven) => resolveBuild(snapshot, {
+  const resolve = (mods: BuildMod[], statusTypes: number, riven?: RivenSpec, stacks: Record<string, number> = {}): Resolved => resolveBuild(snapshot, {
     ...plan.base, weapon: weapon.name, mods, quantize: false, ...(riven ? { riven } : {}),
     conditions: { ...(plan.base.conditions ?? {}), statusTypes },
+    sourceStacks: { ...(plan.base.sourceStacks ?? {}), ...stacks },
   });
-  const channels = (mods: BuildMod[], statusTypes: number, riven?: RivenSpec): number[] => channelsOf(snapshot, resolve(mods, statusTypes, riven), mods, faction);
+  const channelsAt = (stacks: Record<string, number>) => (mods: BuildMod[], statusTypes: number, riven?: RivenSpec): number[] => channelsOf(snapshot, resolve(mods, statusTypes, riven, stacks), mods, faction);
+  const zeros = (sources: BuildUpSource[]): Record<string, number> => Object.fromEntries(sources.map((up) => [up.name, 0]));
+  /** A build-up arcane's A and B channels at its counted stacks over the base with `pinned` at 0. */
+  const upVector = (up: BuildUpSource, pinned: Record<string, number>): number[] => {
+    const at = (stacks: Record<string, number>, types: number): number[] => channelsAt(stacks)(baseMods, types);
+    const [a0, b0, a, b] = [at(pinned, 1), at(pinned, 2), at({ ...pinned, [up.name]: up.stacks }, 1), at({ ...pinned, [up.name]: up.stacks }, 2)];
+    return [...a.map((value, c) => value - a0[c]), ...b.map((value, c) => value - a[c] - (b0[c] - a0[c]))];
+  };
 
+  // Build-up arcanes (gpu-search.js UP_SLOTS): every vector at 0 of their stacks, each one's own
+  // channels apart. Found without the gating, which drops one the fixed mods alone never trigger;
+  // one that moves no channel (Arcane Pistoleer's ammo buff) stays counted.
+  const probe = { ...plan.base, weapon: weapon.name, mods: baseMods, quantize: false };
+  const found = arcaneBuildUp(snapshot, probe, resolveCounted(snapshot, probe));
+  const ups = found.filter((up) => upVector(up, zeros(found)).some((value) => value !== 0)).slice(0, UP_SLOTS);
+  const atZero = zeros(ups);
+  const channels = channelsAt(atZero);
   const baseA = channels(baseMods, 1);
   const baseB = channels(baseMods, 2).map((value, c) => value - baseA[c]);
+  const upVectors = Array.from({ length: UP_SLOTS }, (_, i) => {
+    const up = ups.at(i);
+    return up ? upVector(up, atZero) : new Array<number>(2 * NC).fill(0);
+  });
   const vectors = itemVectors(snapshot, items, channels, { mods: baseMods, a: baseA, b: baseB });
   const names = items.map((item) => item.name);
   const clash = clashMasks(snapshot, names);
 
-  const zero = resolve(baseMods, Number(plan.base.conditions?.statusTypes ?? 1));
+  const zero = resolve(baseMods, Number(plan.base.conditions?.statusTypes ?? 1), undefined, atZero);
   const scaled = scaleEnemy(snapshot, enemy, plan.level, { eximus: plan.eximus, overguard: plan.overguard, steelPath: plan.steelPath });
   const source: ParamSource = { snapshot, plan, weapon, enemy, zero, scaled, params: new Array<number>(P.size).fill(0) };
   for (const fill of [damageParams, weaponParams, ammoParams, extraParams, targetParams, statusParams, capacityParams]) fill(source);
+  ups.forEach((up, i) => { source.params.splice(P.buildUp + i * UP_FIELDS, UP_FIELDS, ...upFields(up)); });
 
   const slots = Math.min(plan.freeSlots, items.length);
   return {
@@ -325,7 +354,7 @@ export function vectorModel(snapshot: Snapshot, plan: ModelPlan, items: ModelIte
     slots,
     keep: selection.keep,
     combinations: binomial(items.length, slots),
-    params: [...source.params, ...baseA, ...baseB],
+    params: [...source.params, ...baseA, ...baseB, ...upVectors.flat()],
     vectors,
     clash,
     requires: selection.requires,

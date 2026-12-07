@@ -42,6 +42,15 @@ export const STRIDE = 2 * NC + 2;
  */
 export const AMMO_SLOTS = 3;
 export const AMMO_FIELDS = 6;
+/**
+ * Arcanes whose stacks build up in a fight (arcanes.ts arcaneBuildUp): slots of kind (UP), status
+ * type index, chance per trigger, seconds and the stacks counted. Each slot's channels at those
+ * stacks follow the base A and B halves in `params` (2 x NC per slot); the candidates and the
+ * base carry them at 0 stacks.
+ */
+export const UP_SLOTS = 3;
+export const UP_FIELDS = 5;
+export const UP = { status: 1, anyStatus: 2, crit: 3, hit: 4, kill: 5 };
 /** Additive Ammo Efficiency cap (ammo.ts AMMO_EFFICIENCY_CAP). */
 const AMMO_CAP = 0.75;
 
@@ -62,7 +71,7 @@ export const P = (() => {
   field('reloadFixed'); field('reloadPerShell'); field('shellMagazine'); field('cryogenic'); field('madurai');
   field('ammoEfficiency'); field('ammoScale'); field('plainAmmoScale'); field('killBuffs');
   field('ammoBuffs', AMMO_SLOTS * AMMO_FIELDS); field('beamStart'); field('encumber'); field('debilitate'); field('boss'); field('continuity'); field('vitality');
-  field('quantize'); field('spoolSum'); field('shieldTakes', 16); field('kills');
+  field('quantize'); field('spoolSum'); field('shieldTakes', 16); field('kills'); field('buildUp', UP_SLOTS * UP_FIELDS);
   layout.size = at;
   return layout;
 })();
@@ -267,10 +276,68 @@ function scoreOrder(params, A, B, order) {
  * Ammo buffs a kill triggers (Arcane Pistoleer) need the kill spacing: scored once without them,
  * then again with that spacing (damage.ts ammoHit repeats this until it settles).
  * shortcut: one round, and 1 / score as the spacing (exact: shots to kill at the sustained rate).
+ * Build-up arcanes the same way (damage.ts builtUpHit): first at the stacks counted, then at the
+ * stacks halfway through that kill (upFraction).
  */
 function scoreAmmo(params, A, B, order, plain) {
-  const first = scoreState(params, A, B, order, plain, 0);
-  return params[P.killBuffs] > 0 && first > 0 ? scoreState(params, A, B, order, plain, 1 / first) : first;
+  const ups = upCount(params);
+  let fractions = new Array(ups).fill(1);
+  let spacing = 0;
+  let score = 0;
+  for (let k = 0; k < 2; k++) {
+    const out = {};
+    score = scoreState(params, withUps(params, A, 0, fractions), withUps(params, B, NC, fractions), order, plain, spacing, out);
+    if (!(score > 0) || k === 1 || !(params[P.killBuffs] > 0 || ups > 0)) break;
+    if (params[P.killBuffs] > 0) spacing = 1 / score;
+    fractions = fractions.map((_, i) => upFraction(params, i, plain, out));
+  }
+  return score;
+}
+
+/** Build-up slots in use. */
+function upCount(params) {
+  let ups = 0;
+  for (let i = 0; i < UP_SLOTS; i++) if (params[P.buildUp + i * UP_FIELDS] > 0) ups = i + 1;
+  return ups;
+}
+
+/** A half (offset 0: A, NC: B) plus each build-up slot's channels at its share of the counted stacks. */
+function withUps(params, half, offset, fractions) {
+  if (!fractions.length) return half;
+  return half.map((value, c) => fractions.reduce((sum, f, i) => sum + f * params[P.size + 2 * NC * (i + 1) + offset + c], value));
+}
+
+/**
+ * Share of the counted stacks a build-up slot holds halfway through the kill `out` describes
+ * (arcanes.ts buildUpStacksAt). Without the build-up (simulate off, or the plain state of a
+ * timed buff) the counted stacks, or none when the build never triggers it (build.ts resolveGated).
+ */
+function upFraction(params, i, plain, out) {
+  const at = P.buildUp + i * UP_FIELDS;
+  const [kind, , chance, life, cap] = params.slice(at, at + UP_FIELDS);
+  const perPull = out.perPull[i];
+  if (!(params[P.steady] > 0) || plain) return kind === UP.kill || perPull > 0 ? 1 : 0;
+  const seconds = out.kill / 2;
+  if (kind === UP.kill) return Math.max(0, cap - Math.floor(seconds / life)) / cap;
+  const rate = perPull * chance;
+  const gained = rate * out.firedBy(seconds);
+  const window = gained - rate * out.firedBy(seconds - life);
+  return gained > 0 ? ((1 - Math.exp(-window)) * Math.min(cap, Math.max(1, gained))) / cap : 0;
+}
+
+/** Each build-up slot's triggers per trigger pull (damage.ts triggersPerPull). */
+function upPerPull(params, damage, total, status, multishot, pCrit, forcedOf) {
+  return Array.from({ length: UP_SLOTS }, (_, i) => {
+    const kind = params[P.buildUp + i * UP_FIELDS];
+    if (kind === UP.crit) return multishot * pCrit;
+    if (kind === UP.hit) return multishot;
+    if (kind !== UP.status && kind !== UP.anyStatus) return 0;
+    let procs = 0;
+    for (let t = 0; t < 16; t++) {
+      if (kind === UP.anyStatus || t === params[P.buildUp + i * UP_FIELDS + 1]) procs += (status * damage[t]) / total + forcedOf(t, pCrit);
+    }
+    return 1 - Math.exp(-multishot * procs);
+  });
 }
 
 /** Share of the time a timed ammo buff is up at `interval` seconds between its events (ammo.ts ammoBuffUptime). */
@@ -321,7 +388,7 @@ function ammoCostOf(params, plain, shells, fireRate, reload, multishot, killSpac
  * Kill speed with the timed buff on, or `plain` without its fire rate and Infinite Ammo;
  * `killSpacing` seconds between kills for kill-triggered ammo buffs (0: off).
  */
-function scoreState(params, A, B, order, plain, killSpacing) {
+function scoreState(params, A, B, order, plain, killSpacing, out = {}) {
   const stats = params.slice(P.stats, P.stats + 16);
   // Status types: the build's own (types it deals, forced ones) plus the extra ones, unless pinned.
   const shape = composition(params, A.map((a, c) => a + B[c]), 1, order);
@@ -382,6 +449,7 @@ function scoreState(params, A, B, order, plain, killSpacing) {
   const forcedOf = (t, pCrit) => S[CH['forcedCrit:impact'] + t] * pCrit + S[CH['forced:impact'] + t];
   // build.ts gates the overlap on the body-shot crit chance.
   const impact = impactChances(S, fireRate, Math.min(1, Math.max(0, critBase)));
+  out.perPull = upPerPull(params, damage, total, status, multishot, Math.min(1, crit0), forcedOf);
   // Without the status build-up (simulate off) only the player's own stacks count.
   const steady = params[P.steady] > 0;
   const seed = (baseTotal + S[CH.baseDamageFlat]) * db * finalFactor;
@@ -391,6 +459,7 @@ function scoreState(params, A, B, order, plain, killSpacing) {
     const cycles = Math.floor(seconds / cycle);
     return (cycles * fireTime + Math.min(fireTime, seconds - cycles * cycle)) * fireRate;
   };
+  out.firedBy = firedBy;
   // Seconds of sustained fire in the `life` seconds up to `at` (damage.ts firedWithin).
   const within = (at, life) => (at === Infinity ? life : (firedBy(at) - firedBy(at - life)) / pulls);
   // Beam ramp averaged over the fire between `from` and `to` (damage.ts beamShare).
@@ -530,6 +599,8 @@ function scoreState(params, A, B, order, plain, killSpacing) {
   // at a magazine's end no longer jumps by a whole reload.
   const kills = Math.max(1, Math.floor(params[P.kills]) || 1);
   const finish = (seconds) => {
+    // Seconds per kill, for the build-up arcanes (upFraction).
+    out.kill = kills > 1 ? secondsToFire(kills * firedBy(seconds)) / kills : seconds;
     if (kills > 1) return kills / secondsToFire(kills * firedBy(seconds));
     return params[P.kpm] > 0 ? pulls / firedBy(seconds) : 1 / seconds;
   };
@@ -745,17 +816,56 @@ fn scoreOrder(order: array<u32, 4>, len: u32) -> f32 {
   return uptime * on + (1.0 - uptime) * plain;
 }
 
-// Kill-triggered ammo buffs: scored without them, then with that kill spacing (JS scoreAmmo).
+// Kill-triggered ammo buffs: scored without them, then with that kill spacing; build-up arcanes at
+// the stacks counted, then halfway through that kill (JS scoreAmmo).
 // One call site in a loop: the compiler inlines scoreState at each call (SwiftShader took 19x longer with two).
 fn scoreAmmo(order: array<u32, 4>, len: u32, plain: bool) -> f32 {
+  var ups = 0u;
+  for (var i = 0u; i < ${UP_SLOTS}u; i++) { if (params[${P.buildUp}u + i * ${UP_FIELDS}u] > 0.0) { ups = i + 1u; } }
+  let a0 = A;
+  let b0 = B;
+  var fractions = array<f32, ${UP_SLOTS}>(${new Array(UP_SLOTS).fill('1.0').join(', ')});
   var score = 0.0;
   var spacing = 0.0;
   for (var k = 0u; k < 2u; k++) {
+    if (ups > 0u) {
+      for (var c = 0u; c < NC; c++) {
+        var a = a0[c];
+        var b = b0[c];
+        for (var i = 0u; i < ups; i++) {
+          let at = ${P.size}u + 2u * NC * (i + 1u) + c;
+          a += fractions[i] * params[at];
+          b += fractions[i] * params[at + NC];
+        }
+        A[c] = a;
+        B[c] = b;
+      }
+    }
     score = scoreState(order, len, plain, spacing);
-    if (!(params[${P.killBuffs}u] > 0.0 && score > 0.0)) { break; }
-    spacing = 1.0 / score;
+    if (!(score > 0.0) || k == 1u || !(params[${P.killBuffs}u] > 0.0 || ups > 0u)) { break; }
+    if (params[${P.killBuffs}u] > 0.0) { spacing = 1.0 / score; }
+    for (var i = 0u; i < ups; i++) { fractions[i] = upFraction(i, plain); }
   }
+  if (ups > 0u) { A = a0; B = b0; }
   return score;
+}
+
+// Share of the counted stacks a build-up slot holds halfway through the last kill (JS upFraction).
+fn upFraction(i: u32, plain: bool) -> f32 {
+  let at = ${P.buildUp}u + i * ${UP_FIELDS}u;
+  let kind = params[at];
+  let perPull = kUpPerPull[i];
+  if (!kSteady || plain) { return select(0.0, 1.0, kind == ${UP.kill}.0 || perPull > 0.0); }
+  let chance = params[at + 2u];
+  let life = params[at + 3u];
+  let cap = params[at + 4u];
+  let seconds = kKill / 2.0;
+  if (kind == ${UP.kill}.0) { return max(0.0, cap - floor(seconds / life)) / cap; }
+  let rate = perPull * chance;
+  let gained = rate * firedBy(seconds);
+  let window = gained - rate * firedBy(seconds - life);
+  if (!(gained > 0.0)) { return 0.0; }
+  return (1.0 - exp(-window)) * min(cap, max(1.0, gained)) / cap;
 }
 
 fn ammoUptime(chance: f32, seconds: f32, refreshes: bool, interval: f32) -> f32 {
@@ -901,6 +1011,24 @@ fn scoreState(order: array<u32, 4>, len: u32, plain: bool, killSpacing: f32) -> 
   kMagazine = magazine;
   kBeamStart = params[${P.beamStart}u];
   kRestart = max(kBeamStart, 1.0 - (1.0 - kBeamStart) * max(0.0, pause - ${BEAM_DECAY_DELAY.toFixed(2)}) / ${BEAM_DECAY_TIME.toFixed(2)});
+  // Build-up arcanes' triggers per pull (JS upPerPull).
+  let pUp = min(1.0, kCrit0);
+  for (var i = 0u; i < ${UP_SLOTS}u; i++) {
+    let kind = params[${P.buildUp}u + i * ${UP_FIELDS}u];
+    var perPull = 0.0;
+    if (kind == ${UP.crit}.0) { perPull = kMultishot * pUp; }
+    if (kind == ${UP.hit}.0) { perPull = kMultishot; }
+    if (kind == ${UP.status}.0 || kind == ${UP.anyStatus}.0) {
+      var procs = 0.0;
+      for (var t = 0u; t < 16u; t++) {
+        if (kind == ${UP.anyStatus}.0 || f32(t) == params[${P.buildUp}u + i * ${UP_FIELDS}u + 1u]) {
+          procs += kStatus * dmg[t] / total + S[${CH['forcedCrit:impact']}u + t] * pUp + S[${CH['forced:impact']}u + t];
+        }
+      }
+      perPull = 1.0 - exp(-kMultishot * procs);
+    }
+    kUpPerPull[i] = perPull;
+  }
 
   // Kill progress summed over time steps, as damage.ts fightLengthHit does.
   let start = vec3<f32>(params[${P.overguard}u], params[${P.shield}u], params[${P.health}u]);
@@ -1015,6 +1143,8 @@ fn beamShare(a: f32, b: f32, inf: bool) -> f32 {
 fn finish(seconds: f32) -> f32 {
   // A run of kills (JS finish): N times the pulls this kill took, with whole reloads, per kill.
   let kills = max(1.0, floor(params[${P.kills}u]));
+  kKill = seconds;
+  if (kills > 1.0) { kKill = secondsToFire(kills * firedBy(seconds)) / kills; }
   if (kills > 1.0) { return kills / secondsToFire(kills * firedBy(seconds)); }
   if (params[${P.kpm}u] > 0.0) { return kPulls / firedBy(seconds); }
   return 1.0 / seconds;
@@ -1043,6 +1173,9 @@ var<private> kBeamStart: f32;
 var<private> kRestart: f32;
 // The target's Overguard, shields and health still standing (spendLayers).
 var<private> kPools: vec3<f32>;
+// Build-up arcanes: triggers per pull, and the seconds per kill finish saw (JS out).
+var<private> kUpPerPull: array<f32, ${UP_SLOTS}>;
+var<private> kKill: f32;
 
 // Pulls fired in the first s seconds: a magazine at the fire rate, then the reload (damage.ts pullsBy).
 fn firedBy(s: f32) -> f32 {

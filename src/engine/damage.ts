@@ -11,7 +11,7 @@
  */
 import { DAMAGE_TYPES, type DamageType, type Snapshot } from '../types.ts';
 import { resolveBuild, type Build, type ResolvedBuild } from './build.ts';
-import { arcaneBuildUp } from './arcanes.ts';
+import { arcaneBuildUp, buildUpStacksAt, type BuildUpSource } from './arcanes.ts';
 import { armorDamageReduction, type ScaledEnemy } from './enemy.ts';
 import { arcaneProcRates, atLeastTen, computeDot, procRates, pullsBy, shieldTakes, sustainedPulls, effectiveArmor, TICK_DAMAGE_TYPE, viralMultiplier, type DotContext, type DotEntry } from './dot.ts';
 import { automaticAttenuation, resolveAttenuation, type AttenuationProfile, type ResolvedAttenuation } from './attenuation.ts';
@@ -57,9 +57,10 @@ export interface HitOptions {
    */
   simulate?: boolean;
   /**
-   * The build as entered: with `simulate`, arcanes whose stacks move in a fight (arcanes.ts
-   * arcaneBuildUp) build up from 0 or decay instead of holding the counted stacks. Costs a
-   * resolve per stack step, so searches leave it out.
+   * The build as entered: arcanes whose stacks move in a fight (arcanes.ts arcaneBuildUp) build
+   * up from 0 or decay instead of holding the counted stacks. With `simulate` step by step (a
+   * resolve per stack step), with `steadyStatus` at the stacks halfway through the kill (one
+   * more resolve, builtUpHit).
    */
   input?: Build;
   /**
@@ -203,7 +204,7 @@ const healthModifier = (snapshot: Snapshot, type: DamageType, healthType: string
  * shortcut: Overdrive's precedence over Arcane Pistoleer is not modelled; both count when equipped.
  */
 export function hitEnemy(snapshot: Snapshot, build: ResolvedBuild, scaled: ScaledEnemy, options: HitOptions = {}): EnemyHit {
-  const on = ammoHit(snapshot, build, scaled, options);
+  const on = builtUpHit(snapshot, build, scaled, options);
   const timed = build.timedBuff;
   if (!timed?.off || on.timeToKill === null) return on;
   // shortcut: arcane build-up runs in the buffed state only; the off state keeps its counted stacks.
@@ -215,6 +216,41 @@ export function hitEnemy(snapshot: Snapshot, build: ResolvedBuild, scaled: Scale
   const refresh = timed.refresh ? '' : ' (no refresh)';
   const blended = blendedHit({ ...on, timeToKill: on.timeToKill }, off, uptime);
   return { ...blended, warnings: [...on.warnings, `${timed.name}: ${String(timed.seconds)}s buff up ${(uptime * 100).toFixed(0)}% of the fight${refresh}`] };
+}
+
+/**
+ * The steady estimate with build-up arcanes (arcaneBuildUp) at the stacks they reach halfway
+ * through the kill, not the counted ones (#143: Primary Blight counted at 40 stacks made builds
+ * that keep Toxin apart look 3x faster than the simulation that picks the winner). Scored at the
+ * counted stacks for the kill time, then once more at those stacks; the GPU pre-filter mirrors it
+ * (src/web/gpu-search.js scoreAmmo).
+ * shortcut: one round from the counted stacks' kill time, so a slow build-up is priced a bit high.
+ */
+function builtUpHit(snapshot: Snapshot, build: ResolvedBuild, scaled: ScaledEnemy, options: HitOptions): EnemyHit {
+  const first = ammoHit(snapshot, build, scaled, options);
+  const { input } = options;
+  if (!input || !options.steadyStatus || options.simulate || options.at !== undefined || first.timeToKill === null) return first;
+  const sources = arcaneBuildUp(snapshot, input, build);
+  const half = first.timeToKill / 2;
+  const stacks = sources.map((source) => buildUpStacksAt(source, triggersPerPull(build, source), (seconds) => pullsBy(build, seconds), half));
+  if (sources.every((source, i) => stacks[i] >= source.stacks)) return first;
+  const sourceStacks = { ...(input.sourceStacks ?? {}), ...Object.fromEntries(sources.map((source, i) => [source.name, stacks[i]])) };
+  return ammoHit(snapshot, resolveBuild(snapshot, { ...input, sourceStacks }), scaled, options);
+}
+
+/** A build-up source's triggers per trigger pull (simulate.ts triggersOf): one per hit however many pellets proc. */
+function triggersPerPull(build: ResolvedBuild, source: BuildUpSource): number {
+  const pCrit = Math.min(1, hitProfile(build, null).critChance);
+  if (source.trigger === 'kill') return 0;
+  if (source.trigger === 'crit') return build.multishot * pCrit;
+  if (source.trigger === 'hit') return build.multishot;
+  const { status } = source.trigger;
+  const damage = build.damage.perProjectile;
+  const total = Object.values(damage).reduce((sum, value) => sum + value, 0);
+  const procsOf = (type: DamageType): number => build.forcedProcs.filter((proc) => proc.type === type).reduce((sum, proc) => sum + proc.chance * (proc.requiresCrit ? pCrit : 1), 0)
+    + (total > 0 ? (Math.max(0, build.statusChance) * (damage[type] ?? 0)) / total : 0);
+  const types = status === 'any' ? [...new Set([...(Object.keys(damage) as DamageType[]), ...build.forcedProcs.map((proc) => proc.type)])] : [status];
+  return 1 - Math.exp(-build.multishot * types.reduce((sum, type) => sum + procsOf(type), 0));
 }
 
 /** The buffed (`on`) and plain (`off`) fights blended by the buff's uptime. */

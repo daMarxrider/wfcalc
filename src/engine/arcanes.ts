@@ -297,6 +297,21 @@ export interface BuildUpSource {
   stacks: number;
 }
 
+/**
+ * A build-up source's stacks `seconds` into one fight, in closed form (simulate.ts
+ * advanceBuildUp): kill ones lose one per timer; the others hold the triggers so far (at least
+ * one, at most the cap) while the last timer window saw a trigger. `perPull` is the triggers one
+ * pull gives before the source's chance, `firedBy` the pulls fired by a time. The GPU pre-filter
+ * mirrors it (src/web/gpu-search.js upStacks).
+ */
+export function buildUpStacksAt(source: BuildUpSource, perPull: number, firedBy: (seconds: number) => number, seconds: number): number {
+  if (source.trigger === 'kill') return Math.max(0, source.stacks - Math.floor(seconds / source.seconds));
+  const rate = perPull * source.chance;
+  const gained = rate * firedBy(seconds);
+  const window = gained - rate * firedBy(seconds - source.seconds);
+  return gained > 0 ? (1 - Math.exp(-window)) * Math.min(source.stacks, Math.max(1, gained)) : 0;
+}
+
 const TRIGGERS: [RegExp, (match: RegExpExecArray) => BuildUpSource['trigger']][] = [
   [/^on_status_effect$/, () => ({ status: 'any' })],
   [/^on_(\w+)_status_effect$/, (match) => ({ status: match[1] as DamageType })],

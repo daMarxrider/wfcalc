@@ -848,9 +848,9 @@ function makeValuer(snapshot: Snapshot, weapon: string, base: Partial<Build>, ta
       const resolved = resolveBuild(snapshot, input);
       if (requireStatus.some((type) => !isPositive(resolved.damage.perProjectile[type] ?? 0))) return null;
       const tie = 1 - 1e-9 * tiePenalty(snapshot, mods);
-      // The final, simulated order lets arcane stacks build up in the fight, as the reported build
-      // and /api/calc do (#143); the ranking leaves that out, it costs a resolve per stack step.
-      const hitOptions = mode === 'simulate' ? { ...options, input } : options;
+      // Arcane stacks build up in the fight, as the reported build and /api/calc do (#143): the
+      // simulated final order step by step, the ranking at the stacks halfway through the kill.
+      const hitOptions = mode === 'plain' ? options : { ...options, input };
       return enemies.map((enemy) => objectiveValue(hitEnemy(snapshot, resolved, enemy, hitOptions), objective, tie));
     } catch {
       return null;
