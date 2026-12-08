@@ -27,6 +27,8 @@ const REQUESTS = [
   { weapon: 'Coda Hema', enemy: 'Heavy Gunner', level: 150, pool: 14, simulate: false, kills: 1, limit: 1, base: { frame: 'Ash', frameMods: ['Vitality'] } },
   // Impact-proc mods (#120): Magnetic per Impact proc onto shields.
   { weapon: 'Hek', enemy: 'Corpus Tech', level: 150, pool: 14, simulate: true, kills: 1, limit: 1, fixed: ['Magnetic Welt'] },
+  // Build-up arcane (#143): Primary Blight's stacks from the Toxin procs each order makes.
+  { weapon: 'Hek', enemy: 'Corpus Tech', level: 150, pool: 14, simulate: true, kills: 1, limit: 1, base: { stackMode: 'max' as const, arcanes: ['Primary Blight'] } },
 ];
 
 /** What the page sends back from a GPU search and its exact pass. */
