@@ -84,13 +84,13 @@ const VARIANT = /^(?:(?:kuva|tenet|coda|prisma|rakta|vaykor|sancti|synoid|secura
 /**
  * Mod classes a weapon takes beyond its own `modClasses`. Weapon augments carry the weapon's name as
  * their class; variants take them too (Ballistica -> Rakta Ballistica, Ballistica Prime). "Assault
- * Rifle" mods (Tainted Mag, Spring-Loaded Chamber) fit every plain rifle, not bows or snipers (wiki).
- * shortcut: launchers are left out, the wiki is unclear on them; add them if a mod page says they fit.
+ * Rifle" mods (Tainted Mag, Spring-Loaded Chamber) fit plain rifles and launchers, not bows or snipers
+ * (wiki: Tainted Mag "will work on launchers like the Tonkor"); the tags in modFitter rule out the rest.
  */
 export function augmentFits(weapon: WeaponData, modClass: string): boolean {
   const name = weapon.name.toLowerCase();
   const key = modClass.toLowerCase();
-  if (key === 'assault rifle') return weapon.category === 'primary' && weapon.type === 'Rifle';
+  if (key === 'assault rifle') return weapon.category === 'primary' && (weapon.type === 'Rifle' || weapon.type === 'Launcher');
   // Glaive mods (Power Throw, Whirlwind, Rebound) fit every weapon the data gives a throw.
   if (key === 'thrown melee' || key === 'thrown') return weapon.modes.some((mode) => mode.trigger === 'Thrown');
   return name === key || (VARIANT.exec(name))?.[1] === key;
@@ -115,7 +115,23 @@ export function modFitter(weapon: WeaponData): (mod: ModData) => boolean {
     sentinel: ['companion', 'companion weapon', 'sentinel', 'robotic'],
   };
   const extra = categoryWildcards[weapon.category] ?? [];
-  return (mod) => mod.classes.some((c) => {
+  // The game's tags (#117). A weapon tag blocks a mod (Tactical Reload never on an AOE weapon). Of the
+  // tags a mod needs only the ammo pool counts: the wiki leaves the rest off many weapons (no glaive
+  // has THROWN, no launcher LAUNCHER_AMMO), so Rifle Ammo Mutation needs ASSAULT_AMMO only where the
+  // weapon names its ammo pool at all.
+  const tags = new Set(weapon.tags ?? []);
+  // Stale in the wiki's mod data: Update 38.5 re-enabled Acolyte, Amalgam and combo mods on every
+  // Exalted weapon, but Blood Rush and the rest still list POWER_WEAPON as blocking.
+  tags.delete('POWER_WEAPON');
+  if (weapon.type === 'Launcher') tags.add('LAUNCHER_AMMO');
+  const isAmmo = (tag: string): boolean => tag.endsWith('_AMMO');
+  const knowsAmmo = [...tags].some(isAmmo);
+  const tagsAllow = (mod: ModData): boolean => {
+    if (mod.incompatibilityTags?.some((tag) => tags.has(tag))) return false;
+    const ammo = mod.compatibilityTags?.filter(isAmmo) ?? [];
+    return !knowsAmmo || !ammo.length || ammo.some((tag) => tags.has(tag));
+  };
+  return (mod) => tagsAllow(mod) && mod.classes.some((c) => {
     const key = c.toLowerCase();
     return classes.has(key) || extra.includes(key) || augmentFits(weapon, c);
   });

@@ -43,13 +43,34 @@ void test('Perigale Prime takes Sniper mods: Target Acquired fits', () => {
 });
 
 // A creator build runs Primed Sniper Ammo Mutation in Kuva Ogris's Exilus slot; the wiki tags the
-// ammo mutations SNIPER_AMMO and LAUNCHER_AMMO, so every launcher takes them.
+// ammo mutations SNIPER_AMMO and LAUNCHER_AMMO, and every launcher counts as LAUNCHER_AMMO.
 void test('Kuva Ogris takes Primed Sniper Ammo Mutation', () => {
   assert.equal(takes('Kuva Ogris', 'Primed Sniper Ammo Mutation'), true);
 });
 
 void test('a launcher takes no other Sniper mod: Target Acquired does not fit Kuva Ogris', () => {
   assert.equal(takes('Kuva Ogris', 'Target Acquired'), false);
+});
+
+// #117: Assault Rifle mods fit launchers (wiki, Tainted Mag: "will work on launchers like the Tonkor"),
+// and the game's tags rule out the ones a launcher can't take.
+void test('a launcher takes Assault Rifle mods: Tainted Mag fits Tonkor', () => {
+  assert.equal(takes('Tonkor', 'Tainted Mag'), true);
+});
+
+// Wiki, Rifle: "Rifle Ammo Mutation can be equipped on the Braton but not on an Ogris, a launcher."
+void test('Rifle Ammo Mutation needs the rifle ammo pool: Braton Prime yes, Ogris no', () => {
+  assert.deepEqual([takes('Braton Prime', 'Rifle Ammo Mutation'), takes('Ogris', 'Rifle Ammo Mutation')], [true, false]);
+});
+
+// Tactical Reload is tagged incompatible with AOE weapons (the wiki lists Ogris, Tonkor, Acceltra...).
+void test('Tactical Reload never goes on an AOE weapon: Braton Prime yes, Acceltra Prime and Tonkor no', () => {
+  assert.deepEqual(['Braton Prime', 'Acceltra Prime', 'Tonkor'].map((weapon) => takes(weapon, 'Tactical Reload')), [true, false, false]);
+});
+
+// Update 38.5 re-enabled combo mods on Exalted weapons; the wiki's mod data still tags them POWER_WEAPON.
+void test('Exalted weapons keep combo mods: Blood Rush fits Exalted Blade', () => {
+  assert.equal(takes('Exalted Blade', 'Blood Rush'), true);
 });
 
 // The wiki's class is Bow; WFCD lists it as a Rifle, which kept every bow mod off it.

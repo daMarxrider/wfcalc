@@ -93,6 +93,7 @@ export function exaltedFromModules(modules: [module: Loose, category: string][])
         stats: modes[0].stats,
         modes,
         hasRivenSlot: false,
+        tags,
         exalted: {
           frames: list(entry.Users).map(String),
           family: String(entry.Family ?? name),

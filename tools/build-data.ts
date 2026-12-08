@@ -244,6 +244,8 @@ function buildMods(unmatchedReport: string[]): Record<string, ModData> {
       // The wiki category misses some (Galvanized Acceleration); the export's isUtility is the game's own flag.
       isExilus: exilusNames.has(name) || (Boolean(source?.isUtility) && /^(Primary|Secondary|Shotgun|Melee) Mod$/.test(String(source?.type))),
       conclave: Boolean(entry.Conclave),
+      ...tagField('compatibilityTags', entry.CompatibilityTags),
+      ...tagField('incompatibilityTags', entry.IncompatibilityTags),
     };
     out[name] = mod;
   }
@@ -434,6 +436,25 @@ function readWikiPrimaryTypes(): Map<string, string> {
   return types;
 }
 
+/** A tag list as an optional field: left out when the wiki gives none. */
+function tagField(field: string, value: unknown): Record<string, string[]> {
+  const tags = luaArray(value as Loose | undefined).filter((tag): tag is string => typeof tag === 'string');
+  return tags.length ? { [field]: tags } : {};
+}
+
+/** Each wiki weapon's CompatibilityTags, which decide with the mods' tags what fits (#117). */
+function readWeaponTags(): Map<string, string[]> {
+  const tags = new Map<string, string[]>();
+  for (const file of ['module-weapons-primary.lua', 'module-weapons-secondary.lua', 'module-weapons-melee.lua']) {
+    const module = readLua(file) as Loose;
+    for (const [name, entry] of Object.entries<Loose>(module.Weapons ?? module)) {
+      // Lower case: WFCD writes "Ax-52", the wiki "AX-52".
+      tags.set(name.toLowerCase(), luaArray(entry?.CompatibilityTags).filter((tag): tag is string => typeof tag === 'string'));
+    }
+  }
+  return tags;
+}
+
 /** Secondaries the wiki tags SECONDARYSHOTGUN (Detron, Bronco...): their pellets are one hit. */
 function readShotgunSidearms(): Set<string> {
   const module = readLua('module-weapons-secondary.lua') as Loose;
@@ -554,6 +575,7 @@ function buildWeapons(): Record<string, WeaponData> {
   // own stats are known, because statsFromDamage only fills keys the base already has.
   const incarnonForms = readIncarnonForms();
   const shotgunSidearms = readShotgunSidearms();
+  const weaponTags = readWeaponTags();
   const wikiPrimaryTypes = readWikiPrimaryTypes();
   for (const [file, category] of CATEGORY_FILES) {
     for (const weapon of readJson(file)) {
@@ -605,6 +627,7 @@ function buildWeapons(): Record<string, WeaponData> {
         modes,
         hasRivenSlot: category !== 'sentinel',
         ...(shotgunSidearms.has(name) ? { shotgunSidearm: true } : {}),
+        ...(weaponTags.has(name.toLowerCase()) ? { tags: weaponTags.get(name.toLowerCase()) } : {}),
         ...(lookup(incarnonForms, name)
           ? {
               // Curated form corrections (the Ceramic Dagger fires two spectral daggers, and the

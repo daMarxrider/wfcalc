@@ -205,6 +205,8 @@ export interface WeaponData {
   hasRivenSlot: boolean;
   /** Shotgun sidearm (wiki tag SECONDARYSHOTGUN): its pellets count as one hit for on-hit effects. */
   shotgunSidearm?: boolean;
+  /** The wiki's CompatibilityTags (AOE, SINGLESHOT, ASSAULT_AMMO...); absent when the wiki has no entry. */
+  tags?: string[];
   /** Assembled from modular parts (src/engine/modular.ts), never stored in the snapshot file. */
   modular?: { kind: ModularKind; parts: string[] };
   /**
@@ -412,6 +414,10 @@ export interface ModData {
   isExilus?: boolean;
   /** Conclave (PvP) mods are excluded from PvE builds. */
   conclave: boolean;
+  /** Wiki CompatibilityTags: the weapon needs one of these (Rifle Ammo Mutation: ASSAULT_AMMO). */
+  compatibilityTags?: string[];
+  /** Wiki IncompatibilityTags: no weapon with one of these (Tactical Reload: AOE). */
+  incompatibilityTags?: string[];
 }
 
 export interface ArcaneData {
