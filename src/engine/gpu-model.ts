@@ -347,6 +347,8 @@ export function vectorModel(snapshot: Snapshot, plan: ModelPlan, items: ModelIte
   const source: ParamSource = { snapshot, plan, weapon, enemy, zero, scaled, params: new Array<number>(P.size).fill(0) };
   for (const fill of [damageParams, weaponParams, ammoParams, extraParams, targetParams, statusParams, capacityParams]) fill(source);
   ups.forEach((up, i) => { source.params.splice(P.buildUp + i * UP_FIELDS, UP_FIELDS, ...upFields(up)); });
+  // Pruning the second pass needs a slot that only adds; a kill buff's spacing or a timed trait's blend can raise it.
+  source.params[P.upPrune] = ups.length && upVectors.flat().every((value) => value >= 0) && !(source.params[P.killBuffs] > 0) && !(source.params[P.timedSeconds] > 0) ? 1 : 0;
 
   const slots = Math.min(plan.freeSlots, items.length);
   return {
@@ -354,7 +356,9 @@ export function vectorModel(snapshot: Snapshot, plan: ModelPlan, items: ModelIte
     slots,
     keep: selection.keep,
     combinations: binomial(items.length, slots),
-    params: [...source.params, ...baseA, ...baseB, ...upVectors.flat()],
+    // The base at the counted stacks: gpu-search.js scores those first, then moves to the share reached.
+    params: [...source.params, ...baseA.map((value, c) => upVectors.reduce((sum, up) => sum + up[c], value)),
+      ...baseB.map((value, c) => upVectors.reduce((sum, up) => sum + up[NC + c], value)), ...upVectors.flat()],
     vectors,
     clash,
     requires: selection.requires,

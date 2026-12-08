@@ -45,8 +45,8 @@ export const AMMO_FIELDS = 6;
 /**
  * Arcanes whose stacks build up in a fight (arcanes.ts arcaneBuildUp): slots of kind (UP), status
  * type index, chance per trigger, seconds and the stacks counted. Each slot's channels at those
- * stacks follow the base A and B halves in `params` (2 x NC per slot); the candidates and the
- * base carry them at 0 stacks.
+ * stacks follow the base A and B halves in `params` (2 x NC per slot). The base carries them at
+ * the counted stacks, the candidates at 0 (so a candidate's vector never holds an arcane's share).
  */
 export const UP_SLOTS = 3;
 export const UP_FIELDS = 5;
@@ -71,7 +71,7 @@ export const P = (() => {
   field('reloadFixed'); field('reloadPerShell'); field('shellMagazine'); field('cryogenic'); field('madurai');
   field('ammoEfficiency'); field('ammoScale'); field('plainAmmoScale'); field('killBuffs');
   field('ammoBuffs', AMMO_SLOTS * AMMO_FIELDS); field('beamStart'); field('encumber'); field('debilitate'); field('boss'); field('continuity'); field('vitality');
-  field('quantize'); field('spoolSum'); field('shieldTakes', 16); field('kills'); field('buildUp', UP_SLOTS * UP_FIELDS);
+  field('quantize'); field('spoolSum'); field('shieldTakes', 16); field('kills'); field('buildUp', UP_SLOTS * UP_FIELDS); field('upPrune');
   layout.size = at;
   return layout;
 })();
@@ -301,10 +301,10 @@ function upCount(params) {
   return ups;
 }
 
-/** A half (offset 0: A, NC: B) plus each build-up slot's channels at its share of the counted stacks. */
+/** A half (offset 0: A, NC: B) with each build-up slot moved from the counted stacks to its share of them. */
 function withUps(params, half, offset, fractions) {
-  if (!fractions.length) return half;
-  return half.map((value, c) => fractions.reduce((sum, f, i) => sum + f * params[P.size + 2 * NC * (i + 1) + offset + c], value));
+  if (fractions.every((f) => f === 1)) return half;
+  return half.map((value, c) => fractions.reduce((sum, f, i) => sum + (f - 1) * params[P.size + 2 * NC * (i + 1) + offset + c], value));
 }
 
 /**
@@ -820,34 +820,35 @@ fn scoreOrder(order: array<u32, 4>, len: u32) -> f32 {
 // the stacks counted, then halfway through that kill (JS scoreAmmo).
 // One call site in a loop: the compiler inlines scoreState at each call (SwiftShader took 19x longer with two).
 fn scoreAmmo(order: array<u32, 4>, len: u32, plain: bool) -> f32 {
-  var ups = 0u;
-  for (var i = 0u; i < ${UP_SLOTS}u; i++) { if (params[${P.buildUp}u + i * ${UP_FIELDS}u] > 0.0) { ups = i + 1u; } }
-  let a0 = A;
-  let b0 = B;
-  var fractions = array<f32, ${UP_SLOTS}>(${new Array(UP_SLOTS).fill('1.0').join(', ')});
+  kUps = 0u;
+  for (var i = 0u; i < ${UP_SLOTS}u; i++) {
+    kUpFrac[i] = 1.0;
+    if (params[${P.buildUp}u + i * ${UP_FIELDS}u] > 0.0) { kUps = i + 1u; }
+  }
   var score = 0.0;
   var spacing = 0.0;
   for (var k = 0u; k < 2u; k++) {
-    if (ups > 0u) {
-      for (var c = 0u; c < NC; c++) {
-        var a = a0[c];
-        var b = b0[c];
-        for (var i = 0u; i < ups; i++) {
-          let at = ${P.size}u + 2u * NC * (i + 1u) + c;
-          a += fractions[i] * params[at];
-          b += fractions[i] * params[at + NC];
-        }
-        A[c] = a;
-        B[c] = b;
-      }
-    }
+    if (k == 1u) { applyUps(1.0); }
     score = scoreState(order, len, plain, spacing);
-    if (!(score > 0.0) || k == 1u || !(params[${P.killBuffs}u] > 0.0 || ups > 0u)) { break; }
+    if (k == 1u) { applyUps(-1.0); }
+    if (!(score > 0.0) || k == 1u || !(params[${P.killBuffs}u] > 0.0 || kUps > 0u)) { break; }
+    // With only bonuses in the slots, fewer stacks never score higher: an order that cannot beat the
+    // shortlist's threshold or this combination's best order skips the second pass (upPrune). The JS
+    // proxy always runs it, so a skipped order only differs below that bound.
+    if (params[${P.upPrune}u] > 0.0 && score <= max(kBound, kBest)) { break; }
     if (params[${P.killBuffs}u] > 0.0) { spacing = 1.0 / score; }
-    for (var i = 0u; i < ups; i++) { fractions[i] = upFraction(i, plain); }
+    for (var i = 0u; i < kUps; i++) { kUpFrac[i] = upFraction(i, plain); }
   }
-  if (ups > 0u) { A = a0; B = b0; }
   return score;
+}
+
+// Moves the build-up slots in A and B from the counted stacks (the base) to kUpFrac of them (sign 1), or back (sign -1).
+fn applyUps(sign: f32) {
+  for (var i = 0u; i < kUps; i++) {
+    let at = ${P.size}u + 2u * NC * (i + 1u);
+    let f = sign * (kUpFrac[i] - 1.0);
+    for (var c = 0u; c < NC; c++) { A[c] += f * params[at + c]; B[c] += f * params[at + NC + c]; }
+  }
 }
 
 // Share of the counted stacks a build-up slot holds halfway through the last kill (JS upFraction).
@@ -1013,7 +1014,7 @@ fn scoreState(order: array<u32, 4>, len: u32, plain: bool, killSpacing: f32) -> 
   kRestart = max(kBeamStart, 1.0 - (1.0 - kBeamStart) * max(0.0, pause - ${BEAM_DECAY_DELAY.toFixed(2)}) / ${BEAM_DECAY_TIME.toFixed(2)});
   // Build-up arcanes' triggers per pull (JS upPerPull).
   let pUp = min(1.0, kCrit0);
-  for (var i = 0u; i < ${UP_SLOTS}u; i++) {
+  for (var i = 0u; i < kUps; i++) {
     let kind = params[${P.buildUp}u + i * ${UP_FIELDS}u];
     var perPull = 0.0;
     if (kind == ${UP.crit}.0) { perPull = kMultishot * pUp; }
@@ -1175,6 +1176,12 @@ var<private> kRestart: f32;
 var<private> kPools: vec3<f32>;
 // Build-up arcanes: triggers per pull, and the seconds per kill finish saw (JS out).
 var<private> kUpPerPull: array<f32, ${UP_SLOTS}>;
+// Build-up slots in use and each one's share of its counted stacks (scoreAmmo).
+var<private> kUps: u32;
+var<private> kUpFrac: array<f32, ${UP_SLOTS}>;
+// The score an order must beat to matter: the shortlist's threshold, and the best order so far (upPrune).
+var<private> kBound: f32;
+var<private> kBest: f32;
 var<private> kKill: f32;
 
 // Pulls fired in the first s seconds: a magazine at the fire rate, then the reload (damage.ts pullsBy).
@@ -1403,6 +1410,7 @@ fn bestScore(mask: u32) -> f32 {
   for (var e = 0u; e < 4u; e++) { if ((mask & (1u << e)) != 0u) { count++; } }
   var best = 0.0;
   if (count == 0u) {
+    kBest = best;
     best = scoreOrder(array<u32, 4>(0u, 0u, 0u, 0u), 0u);
   } else {
     var items: array<u32, 4>;
@@ -1411,6 +1419,7 @@ fn bestScore(mask: u32) -> f32 {
     for (var p = 0u; p < PERM_COUNT[count]; p++) {
       var order: array<u32, 4>;
       for (var j = 0u; j < count; j++) { order[j] = items[PERMS[(PERM_START[count] + p) * 4u + j]]; }
+      kBest = best;
       best = max(best, scoreOrder(order, count));
     }
   }
@@ -1484,6 +1493,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>, @builtin(num_workgroups) 
     let element = vectors[at + 2u * NC + 1u];
     if (element >= 0.0) { mask |= 1u << u32(element); }
   }
+  kBound = batch.threshold;
   let best = bestScore(mask);
   if (best > batch.threshold) {
     let slot = atomicAdd(&counter, 1u);
@@ -1522,6 +1532,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>, @builtin(num_workgroups) 
     let element = vectors[at + 2u * NC + 1u];
     if (element >= 0.0) { mask |= 1u << u32(element); }
   }
+  kBound = -1.0;
   scores[idx] = bestScore(mask);
 }
 `;
