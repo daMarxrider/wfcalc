@@ -13,6 +13,8 @@ import { resolveBuild as resolveQuantized, type Build } from '../src/engine/buil
 import { hitEnemy, statusProcs } from '../src/engine/damage.ts';
 import { impactHitRatio } from '../src/engine/dot.ts';
 import { scaleEnemy } from '../src/engine/enemy.ts';
+import { critTierAverage } from '../src/engine/hit.ts';
+import { critTierAverage as gpuCritTierAverage } from '../src/web/gpu-search.js';
 import { abilityCast } from '../src/engine/ability.ts';
 import { findRivenAttribute, rivenClass, rivenEffects } from '../src/engine/riven.ts';
 import { findEnemy, findWeapon, loadSnapshot } from '../src/data.ts';
@@ -254,6 +256,47 @@ void test('a critical multiplier under 1x lowers the damage on the enemy too, no
   const none = critOf('-118.8% Critical Damage').hit;
   close(halved.totalDps / plain.totalDps, 0.9, 1e-9);
   close(none.totalDps / plain.totalDps, 0.8, 1e-9);
+});
+
+// Above 100% crit chance a hit is one of two adjacent tiers, each floored at 0 on its own (#136).
+// 150% at 0.4x: tier 1 deals 0.4x, tier 2 deals 1 + 2 x -0.6 = -0.2, so 0x; half each is 0.2x.
+// Averaging the tiers first would give 1 + 1.5 x -0.6 = 0.1x.
+void test('150% crit chance at 0.4x: each tier floors at 0 on its own, so the average is 0.2x, not 0.1x', () => {
+  close(critTierAverage(1.5, 0, -0.6), 0.2);
+});
+
+void test('the arsenal figure and the damage on the enemy floor each crit tier at 0 (150% crit chance, 0.4x)', () => {
+  const steady = weapon({ impact: 100, critChance: 1.5, critMultiplier: 2 });
+  const of = (line: string) => {
+    const snap = snapshot([steady], [mod('Riven Malus', 5, [line])], [dummy]);
+    const resolved = resolveQuantized(snap, { weapon: 'Test Weapon', mods: ['Riven Malus'], quantize: false });
+    return { resolved, hit: hitEnemy(snap, resolved, scaleEnemy(snap, dummy, 1)) };
+  };
+  const low = of('-80% Critical Damage');
+  close(low.resolved.critMultiplier, 0.4);
+  close(low.resolved.averageShotDamage, 100 * 0.2);
+  // At 1.4x no tier goes negative, so the average is the linear 1 + 1.5 x 0.4 = 1.6x.
+  const high = of('-30% Critical Damage');
+  close(low.hit.totalDps / high.hit.totalDps, 0.2 / 1.6, 1e-9);
+});
+
+void test('with no tier below 0 the average stays linear in crit chance, Vigilante tiers included', () => {
+  close(critTierAverage(0.3, 0.1, 1.5), 1 + (0.3 + 0.3 * 0.1) * 1.5);
+  close(critTierAverage(2.4, 0.15, 2), 1 + (2.4 + 0.15) * 2);
+  close(critTierAverage(0, 0.1, -0.5), 1);
+});
+
+void test('Vigilante under 1x: a tier-2 crit floors at 0 even below 100% crit chance', () => {
+  // 50% crit chance at 0.4x, 20% of the crits one tier higher (-0.2x, so 0x): 0.5 + 0.5 x 0.8 x 0.4.
+  close(critTierAverage(0.5, 0.2, -0.6), 0.5 + 0.5 * 0.8 * 0.4);
+});
+
+void test('the GPU pre-filter averages the crit tiers like the engine', () => {
+  for (const chance of [0, 0.35, 1, 1.5, 2.75, 3.2]) {
+    for (const bonus of [0, 0.15]) {
+      for (const perTier of [-1, -0.6, -0.2, 0.5, 3]) close(gpuCritTierAverage(chance, bonus, perTier), critTierAverage(chance, bonus, perTier), 1e-12);
+    }
+  }
 });
 
 // ------------------------------------------------------------- Internal Bleeding and several Impact procs

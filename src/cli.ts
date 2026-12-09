@@ -31,6 +31,7 @@ import { modularParts } from './engine/modular.ts';
 import { partSearch } from './engine/part-search.ts';
 import { bruteForce, type BruteForceBuild, type BruteForceRequest, type BruteForceResult } from './engine/bruteforce.ts';
 import { enemyLabel } from './engine/enemy-set.ts';
+import { critAverages } from './engine/hit.ts';
 import { capacityOf } from './engine/capacity.ts';
 import { attenuationProfile, type AttenuationProfile } from './engine/attenuation.ts';
 import { abilityCast } from './engine/ability.ts';
@@ -543,7 +544,7 @@ function report(snapshot: Snapshot, args: Args, mods: BuildMod[], label: string)
   console.log('─'.repeat(78));
   console.log(
     `  damage/shot  ${num(resolved.damage.projectileTotal, 2).padStart(9)}  ` +
-      `×${resolved.multishot.toFixed(2)} multishot  ×${(1 + resolved.critChance * (resolved.critMultiplier - 1)).toFixed(2)} crit avg`,
+      `×${resolved.multishot.toFixed(2)} multishot  ×${critAverages(resolved, resolved.critChance, resolved.critMultiplier, false).averageCrit.toFixed(2)} crit avg`,
   );
   // The headline damage/shot is the arsenal number (raw, before the target). This is what one
   // pull actually removes from the thing in front of you.

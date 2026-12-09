@@ -14,5 +14,6 @@ export const RELOAD_FIELDS: number;
 export const RELOAD_FOREVER: number;
 export const UP: { status: number; anyStatus: number; crit: number; hit: number; kill: number };
 export function binomial(n: number, k: number): number;
+export function critTierAverage(crit: number, tier: number, perTier: number): number;
 export function proxyScore(model: GpuModel, combo: number[]): number;
 export function cpuSearch(model: GpuModel, limit?: number): { combo: number[]; score: number }[];

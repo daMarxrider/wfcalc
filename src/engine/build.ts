@@ -37,7 +37,7 @@ import { arcaneEffectsAt, arcaneScopeMiss, energyDepletedUptime, enervateCritCha
 import { ammoCost, incarnonAmmoEffects, modAmmoEffects, weaponAmmoEffects, type AmmoBuff } from './ammo.ts';
 import { COMBO, NEXT_SHOT, necrophagicVigor, shellReload, spoolSeconds, weaponTraitEffects } from './traits.ts';
 import { arcaneProcRates, procRates, sustainedPulls } from './dot.ts';
-import { hitProfile } from './hit.ts';
+import { critTierAverage, hitProfile } from './hit.ts';
 import { InputError } from '../errors.ts';
 import { overloadMultiplies } from './overload.ts';
 import { EXALTED, exaltedDefaultMode, exaltedSetup, type ChromaticElement } from './exalted.ts';
@@ -1766,8 +1766,7 @@ function critMultiplierOf(r: Resolving, bonus: Bonus, critChance: number, dought
  * piece, so it adds `vigilante` tiers on the share of hits that crit, red crits included.
  */
 function averageCritOf(critChance: number, crit: number, vigilante: number, nonCritBonus: number): number {
-  if (critChance >= 1) return Math.max(0, 1 + (critChance + vigilante) * (crit - 1));
-  return (1 - critChance) * (1 + nonCritBonus) + critChance * Math.max(0, crit + vigilante * (crit - 1));
+  return critTierAverage(critChance, vigilante, crit - 1) + (1 - Math.min(1, critChance)) * nonCritBonus;
 }
 
 /**
@@ -1785,10 +1784,10 @@ function weakPointsOf(r: Resolving, bonus: Bonus): { hitZone: HitZone; weakPoint
 }
 
 /** Head crits double the critical multiplier (wiki: Critical Headshots), weak point crit chance included. */
-function shownCritOf(hit: { hitZone: HitZone; critChance: number; weakPointCritChance: number; crit: number; nonCritBonus: number; averageCritMultiplier: number }): number {
+function shownCritOf(hit: { hitZone: HitZone; critChance: number; weakPointCritChance: number; crit: number; vigilante: number; nonCritBonus: number; averageCritMultiplier: number }): number {
   if (hit.hitZone !== 'head') return hit.averageCritMultiplier;
   const chance = hit.critChance + hit.weakPointCritChance;
-  return Math.max(1 - Math.min(1, chance), 1 + chance * (2 * hit.crit - 1)) + (1 - Math.min(1, chance)) * hit.nonCritBonus;
+  return critTierAverage(chance, hit.vigilante, 2 * hit.crit - 1) + (1 - Math.min(1, chance)) * hit.nonCritBonus;
 }
 
 /**
@@ -1847,7 +1846,7 @@ function shotOf(r: Resolving, bonus: Bonus, modded: Modded): Shot {
   // Heavy attacks spend the combo counter for a damage multiplier (wiki: Melee Combo).
   const heavyMultiplier = r.build.heavyAttack && !r.spectralForm ? r.comboMultiplier : 1;
   const shotDamage = modded.projectileTotal * multishot * headshotMultiplier * heavyMultiplier;
-  const averageShotDamage = shotDamage * shownCritOf({ hitZone, critChance, weakPointCritChance, crit, nonCritBonus, averageCritMultiplier });
+  const averageShotDamage = shotDamage * shownCritOf({ hitZone, critChance, weakPointCritChance, crit, vigilante, nonCritBonus, averageCritMultiplier });
   // How many of the pellets crit: with 10 pellets at 35% you get ~3.5 crits, and the
   // chance of a shot with no crit at all is (1 - 0.35)^10 ≈ 1.3%.
   const critVariance = {

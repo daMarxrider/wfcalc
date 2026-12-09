@@ -51,7 +51,6 @@ export function hitProfile(build: ResolvedBuild, faction: string | null | undefi
   const critChance = Math.max(0, build.critChance + (head ? build.weakPointCritChance : 0));
   // Not below zero (build.ts): under 1x a crit deals less than a plain hit, and at 0 or less nothing.
   const critDamage = Math.max(0, build.critMultiplier);
-  // Expected crit tier equals the crit chance at any value, so the average is linear in it.
   const critHeadshot = head && !NO_CRIT_HEADSHOT.has((faction ?? '').toLowerCase());
   const { averageCrit, critOnCrit } = critAverages(build, critChance, critDamage, critHeadshot);
   return { zone: head ? 'head' : 'body', location, critChance, averageCrit, critOnCrit, critHeadshot };
@@ -61,11 +60,24 @@ export function hitProfile(build: ResolvedBuild, faction: string | null | undefi
 export function critAverages(build: ResolvedBuild, critChance: number, critDamage: number, critHeadshot: boolean): { averageCrit: number; critOnCrit: number } {
   const perTier = critHeadshot ? 2 * critDamage - 1 : critDamage - 1;
   const p = Math.min(1, critChance);
-  // Vigilante: a hit that crits gains one more tier at `critTierBonus` odds.
-  // Under 1x the tiers pull the average down; the hits that crit deal no less than nothing.
-  // shortcut: above 100% crit chance the tiers are averaged before that floor, not floored one by one.
-  const crits = Math.max(1 - p, 1 + (critChance + p * build.critTierBonus) * perTier);
+  const crits = critTierAverage(critChance, build.critTierBonus, perTier);
   const critOnCrit = p > 0 ? (crits - (1 - p)) / p : 1 + perTier;
   // Cull the Weak: "Non-critical hits deal +240%" lifts only the share that does not crit.
   return { averageCrit: crits + (1 - p) * build.nonCritBonus, critOnCrit };
+}
+
+/**
+ * Average multiplier over all hits, the share that does not crit at 1x. Tier `t` deals
+ * `1 + t × perTier` (wiki `Critical Hit`), floored at 0 on its own: under 1x a crit deals less than
+ * a plain hit and from 0 down nothing. Up to 100% crit chance a hit is tier 0 or 1; above it, one of
+ * the two tiers around the crit chance (150%: tier 1 or 2, half each). Vigilante raises a crit by one
+ * more tier at `tierBonus` odds. With no tier below 0 this is `1 + (critChance + p × tierBonus) × perTier`.
+ */
+export function critTierAverage(critChance: number, tierBonus: number, perTier: number): number {
+  const p = Math.max(0, Math.min(1, critChance));
+  const low = Math.max(1, Math.floor(critChance));
+  const upper = critChance > 1 ? critChance - low : 0;
+  const tier = (t: number) => Math.max(0, 1 + t * perTier);
+  const withBonus = (t: number) => (1 - tierBonus) * tier(t) + tierBonus * tier(t + 1);
+  return 1 - p + p * ((1 - upper) * withBonus(low) + upper * withBonus(low + 1));
 }

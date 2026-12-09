@@ -68,8 +68,9 @@ Rate, doubled on bows (wiki `Riven Mods`, the table of each weapon class). So af
   -118.8%. Under 1x a critical hit deals less than a plain one (wiki `Critical Hit`: the tier formula
   `1 + tier × (multiplier − 1)` states no minimum), and from 0 down it deals nothing (wiki `Riven
   Mods/Patch History`, Update 25.0.4: enemies "properly take 0 Damage from a negative Critical
-  Multiplier weapon"). Above 100% crit chance the engine averages the tiers before that floor rather
-  than flooring each tier. Not measured in game;
+  Multiplier weapon"). The floor applies to each tier on its own: at 150% crit chance and 0.4x, half
+  the hits are tier 1 (0.4x) and half tier 2 (1 + 2 × −0.6 = −0.2, so 0x), 0.2x on average. Not
+  measured in game;
 - fire rate stops at 0.05 shots a second (wiki `Fire Rate`: "cannot drop below 0.05 rounds per second");
 - multishot stops at 1 (wiki `Multishot`: "When affected by a Multishot curse, Multishot can no
   longer go below 1"). The same sentence names beam weapons among those a curse still affects; the
