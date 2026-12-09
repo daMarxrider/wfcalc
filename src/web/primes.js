@@ -3,6 +3,8 @@
  * All markup is in index.html; rows are cloned from its templates. Endpoint: /api/primes (docs/api.md).
  */
 
+import { showLive } from './live.js';
+
 const byId = (id) => document.getElementById(id);
 const fromTemplate = (id) => byId(id).content.firstElementChild.cloneNode(true);
 const day = (iso) => new Date(`${iso}T00:00:00Z`).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' });
@@ -83,6 +85,7 @@ let loaded = null;
 
 /** Called when the Primes tab is opened; the data is asked for once. */
 export function showPrimesTab() {
+  showLive('resurgence');
   loaded ??= load().catch((error) => {
     loaded = null;
     byId('primes-meta').textContent = `Could not load: ${error.message}`;

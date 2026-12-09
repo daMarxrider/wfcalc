@@ -1,8 +1,11 @@
 /**
  * The Drops tab: DE's drop tables (search, then every line of an item or a source) and Baro
- * Ki'Teer's forecast and record. All markup is in index.html; rows are cloned from its templates.
+ * Ki'Teer's forecast and record; his current visit is live.js. All markup is in index.html; rows
+ * are cloned from its templates.
  * Endpoints: docs/api.md (/api/drops*, /api/baro*).
  */
+
+import { showLive } from './live.js';
 
 const byId = (id) => document.getElementById(id);
 const fromTemplate = (id) => byId(id).content.firstElementChild.cloneNode(true);
@@ -180,7 +183,7 @@ async function loadBaro() {
   const reply = await getJson('/api/baro');
   const records = new Map(reply.history.map((record) => [record.name, record]));
   baro = { items: reply.forecast.map((entry) => ({ ...entry, record: records.get(entry.name) })) };
-  byId('baro-next').textContent = `${day(reply.nextVisit)}, if he keeps to two weeks`;
+  byId('baro-next').textContent = `expected ${day(reply.nextVisit)} (usually every two weeks)`;
   byId('baro-visits').textContent = `${number(reply.visits)} since ${day(reply.firstVisit)}`;
   renderBaro();
   const test = await getJson('/api/baro/backtest');
@@ -235,6 +238,7 @@ function showView() {
   const view = document.querySelector('input[name="drops-view"]:checked').value;
   byId('drops-tables').hidden = view !== 'tables';
   byId('drops-baro').hidden = view !== 'baro';
+  if (view === 'baro') showLive('baro');
   // Each view asks for its data once, the first time it is shown.
   loaded[view] ??= LOADERS[view]().catch((error) => {
     loaded[view] = null;

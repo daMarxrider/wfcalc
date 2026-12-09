@@ -1,0 +1,98 @@
+{
+ "Time": 1795843368,
+ "BuildLabel": "2026.10.28.09.54/8e7dGXr3Omgob8q-e55qeg",
+ "VoidTraders": [
+  {
+   "_id": {
+    "$oid": "5d1e07a0a38e4a4fdd7cefca"
+   },
+   "Activation": {
+    "$date": {
+     "$numberLong": "1795788000000"
+    }
+   },
+   "Expiry": {
+    "$date": {
+     "$numberLong": "1795960800000"
+    }
+   },
+   "Character": "Baro'Ki Teel",
+   "Node": "EarthHUB",
+   "Manifest": [
+    {
+     "ItemType": "/Lotus/StoreItems/Upgrades/Mods/Melee/Expert/WeaponMeleeDamageModExpert",
+     "PrimePrice": 385,
+     "RegularPrice": 300000
+    },
+    {
+     "ItemType": "/Lotus/StoreItems/Weapons/Grineer/LongGuns/VoidTraderGorgon/VTGorgon",
+     "PrimePrice": 600,
+     "RegularPrice": 50000
+    },
+    {
+     "ItemType": "/Lotus/StoreItems/Types/Recipes/Components/CorruptedBombardBallBlueprint",
+     "PrimePrice": 100,
+     "RegularPrice": 50000
+    },
+    {
+     "ItemType": "/Lotus/StoreItems/Types/StoreItems/AvatarImages/Seasonal/AvatarImageCNY2025SnakeGlyphA",
+     "PrimePrice": 55,
+     "RegularPrice": 45000
+    },
+    {
+     "ItemType": "/Lotus/StoreItems/Types/BoosterPacks/BaroTreasureBox",
+     "PrimePrice": 0,
+     "RegularPrice": 50000,
+     "Limit": 1
+    }
+   ]
+  }
+ ],
+ "PrimeVaultTraders": [
+  {
+   "_id": {
+    "$oid": "631f8c4ac36af423770eaa97"
+   },
+   "Activation": {
+    "$date": {
+     "$numberLong": "1795719600000"
+    }
+   },
+   "InitialStartDate": {
+    "$date": {
+     "$numberLong": "1662738144266"
+    }
+   },
+   "Node": "TradeHUB1",
+   "Manifest": [
+    {
+     "ItemType": "/Lotus/Types/StoreItems/Packages/MegaPrimeVault/MPVSevagothPrimeSinglePack",
+     "PrimePrice": 6
+    },
+    {
+     "ItemType": "/Lotus/Types/StoreItems/Packages/MegaPrimeVault/MPVSevagothHydroidPrimeDualPack",
+     "PrimePrice": 10
+    },
+    {
+     "ItemType": "/Lotus/Types/StoreItems/Packages/MegaPrimeVault/MPVHydroidPrimeSinglePack",
+     "PrimePrice": 6
+    }
+   ],
+   "Expiry": {
+    "$date": {
+     "$numberLong": "1799349600000"
+    }
+   },
+   "EvergreenManifest": [
+    {
+     "ItemType": "/Lotus/StoreItems/Weapons/Tenno/Rifle/BratonPrime",
+     "PrimePrice": 1
+    },
+    {
+     "ItemType": "/Lotus/StoreItems/Weapons/Tenno/LongGuns/PrimeBurston/PrimeBurston",
+     "PrimePrice": 2
+    }
+   ]
+  }
+ ]
+}

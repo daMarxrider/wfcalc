@@ -418,9 +418,18 @@ their event spacing (a weak-point kill per kill time, a hit per pellet): refresh
 with the kill time. Sources: riven stat, Velox (40% with Protea), Magnus/Akmagnus Prime, Athodai
 (Prime), Dual Toxocyst, Knell (Prime), Perigale (Prime), Brain Storm, Skull Shots, Zazvat-Kar,
 Arcane Pistoleer, Akimbo Slip Shot, Primary Crux, Primary Compression, the Braton/Boltor/Bronco/
-Dera/Felarx/Laetum/Lex/Lato/Vasto Incarnon evolutions. AX-52 (hip-fire). Not modelled:
-amp and Warframe ammo (Eternal Logistics, Zid-An Haras, Vikla-Safor), Void Fuel (Focus), the
-relic Reactant buff.
+Dera/Felarx/Laetum/Lex/Lato/Vasto Incarnon evolutions. AX-52 (hip-fire). Picked buffs (max rank):
+Void Fuel (Focus, +40%, `void-fuel`), Zid-An Haras (`zid-an-haras`: +48% on Warframe weapons after
+Tauron Strike, +18% on amps), and, amps only, Vikla-Safor (`vikla-safor`: +30%, plus +30% Fire Rate)
+and Astral Bond (`astral-bond`: +30%). Tektolyst Artifacts and companions have no slot in a build, so
+they are buffs. Amps: their energy is the magazine, so Ammo Efficiency stretches the pool the same
+way, under the same 75% cap (wiki: Update 44.1.3); Eternal Logistics adds +12.5%/rank after a Void
+Sling (the `onVoidSling` condition). Eternal Onslaught counts for its share of shots (crit is per
+shot): fire = magazine / cost / fire rate seconds, the last 25 / pool of them at or below 25 energy;
+the buff holds through the delay and the refill back over 25 and ends 8 s later, so
+max(0, 8 − refill × (1 − 25 / pool)) seconds carry into the next magazine. Share =
+min(1, 25 / pool + carry / fire); 0 at cost 0 (the pool never drains). Not modelled: the relic
+Reactant buff (a mission pickup with no duration on the wiki).
 
 **Fight simulation** (default in calc, search, brute force, batch and the API; `--no-sim` turns
 it off): `src/engine/simulate.ts` walks the fight in steps of 10 ms or finer on expected values. Shots follow
@@ -672,3 +681,37 @@ modes and conditions apply to them:
 Not modelled: utility (pinning, stagger, movement or projectile speed, ammo maximum), alt-fire
 charge mechanics, field and orb mechanics, reload mini-games, random buffs (Amanata), Vadarya
 Prime's lightning, block charges, the Kohm family's pellet and ammo spool.
+
+## 22. Modular weapons (`src/engine/modular.ts`, wiki `Module:Modular`)
+
+**Zaw slams: class-default shortcut.** No source has slam or heavy slam values for zaws: the
+wiki's `Module:Modular/data` has none, and DE's Public Export lists zaw strikes with zero damage.
+Ordinary melee weapons of one class share one template, though (DE's export and the wiki's weapon
+data agree for almost every weapon), and a zaw's class is its strike's type for the grip's hand
+type. So a zaw gets the template of its class, in the same shape the wiki gives ordinary melee:
+
+```
+Slam Attack        2 × total damage, Impact (Polearm: Blast), forced Impact proc (Hammer: none),
+                   falls linearly to 50% at the slam radius
+Heavy Slam Attack  3 × total damage, Blast, falls linearly to 70% at the heavy slam radius
+both               10% status chance, crit and attack speed of the normal attack
+```
+
+| Class | Slam / heavy slam radius |
+|---|---|
+| Dagger | 5 / 6 m |
+| Machete | 8 / 9 m |
+| Rapier, Nikana, Staff | 6 / 7 m |
+| Sword, Polearm | 7 / 8 m |
+| Scythe, Heavy Blade | 8 / 9 m |
+| Hammer | 9 / 10 m |
+
+As for ordinary melee, the direct slam hit (DE: 3x, heavy slam 3.5-5x) is not a mode: the wiki
+data the engine reads lists only the radial hit. Heavy attacks are not a mode either: for every
+melee weapon `--heavy` is the normal attack × the combo multiplier (section 7), without the class's
+heavy attack multiplier or wind-up. Upgrade when an in-game check of a zaw differs from its class.
+
+**Zaw slides** use the strike's `Multi[hand type].Slide` from `Module:Modular/data` (2.14x to 3x).
+These values date from January 2019 (the module's history), before the melee rework, and differ
+from today's ordinary-weapon class values (DE and wiki: 1x for Sword, Staff and Rapier, 2x for the
+other classes zaws use). Kept, since nothing zaw-specific confirms either; open question on #24.

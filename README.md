@@ -136,8 +136,8 @@ Interactive UI: `wfcalc serve` → <http://127.0.0.1:7777>. Tabs: **Build** (mod
 armour strip from Corrosive Projections / Shattering Impact / an ability), **Find** (the best
 eight-slot build for a target, with its Forma), **Abilities** (damage per cast), Compare,
 Saved, **Riven** (which riven to roll and which mod it replaces), **Drops** (where an item
-drops and at what rate, and what Baro Ki'Teer is likely to bring next) and **Primes** (which
-Warframes and weapons are expected to be primed next).
+drops and at what rate, what Baro Ki'Teer sells now and is likely to bring next) and **Primes**
+(which Warframes and weapons are expected to be primed next, and what Prime Resurgence sells now).
 
 The Riven tab has no settings of its own besides the goal and a stat filter: it uses the Build
 tab's weapon, mods, target, arcanes, buffs, Incarnon perks, headshots and the Conditions & stacks
@@ -159,6 +159,10 @@ build link (the URL fragment) opens the same build for anyone.
   without it the Find tab uses the CPU brute force.
 - Mod and weapon art is linked from the WFCD repo and the wiki rather than cached; the 13 mods
   whose art only the raw exports know show none.
+- What Baro Ki'Teer and Varzia sell right now comes from [WFCD's Warframe API](https://docs.warframestat.us)
+  (DE's world state sends no CORS header, so a browser cannot read it): the one request the site
+  makes to another server, named in the privacy note in Settings. If it fails, the copy of the
+  world state made when the site was built is shown, with its age.
 
 Every push to `main` publishes it through `.github/workflows/pages.yml` once the `tests` workflow
 passes on that commit (repo Settings → Pages → Source: GitHub Actions). To build and preview it locally:
@@ -265,8 +269,9 @@ The Drops tab is a reference beside the calculator, with two views:
   Type an item to see every place it drops, best chance first, or a mission, relic, bounty or
   enemy to see what it drops. "Per kill or roll" is the figure to compare: for an enemy it is the
   chance that it rolls its table at all times the item's share of that table.
-- **Baro Ki'Teer**: every item he still sells, with the chance that it is in his next visit, how
-  many visits it has been away, and how long such items usually take to return. Select a row for
+- **Baro Ki'Teer**: where he is now or when he arrives, with his stock while he is here (DE's
+  world state, read live), then every item he still sells, with the chance that it is in his next
+  visit, how many visits it has been away, and how long such items usually take to return. Select a row for
   its whole record. Time is counted in visits (one every two weeks, weekly during some events);
   TennoCon relay visits are left out, since everything is on offer there.
 
@@ -276,7 +281,10 @@ plain frequency. What carries it is the time away: a Primed mod returns within 5
 of the time per visit, and after 10 to 16 visits away about 20%. The method is in
 `src/drops/baro.ts`, the endpoints in [docs/api.md](docs/api.md).
 
-`npm run drops` refreshes both (`data/drops.json`, `data/baro.json`) and the Prime history;
+`npm run drops` refreshes both (`data/drops.json`, `data/baro.json`), the Prime history, and the
+copy of the world state with its item names (`data/worldstate.json`, the fallback when the live
+read fails; from a copy days old the tab estimates his next visit, as he usually comes every two
+weeks; if DE cannot be reached, the old copy is kept with a warning);
 `npm run update` runs it last. Links open a lookup directly: `?tab=drops&item=Serration`,
 `?tab=drops&source=Axi%20A1%20Relic`, `?tab=drops&drops=baro&baro=Primed%20Continuity`.
 

@@ -14,8 +14,8 @@ import type { Recipe, RecipeData } from '../src/drops/recipes.ts';
 
 const ROOT = new URL('..', import.meta.url).pathname;
 const OUT = join(ROOT, 'data/recipes.json');
-const INDEX_URL = 'https://origin.warframe.com/PublicExport/index_en.txt.lzma';
-const MANIFEST_URL = 'https://content.warframe.com/PublicExport/Manifest';
+export const INDEX_URL = 'https://origin.warframe.com/PublicExport/index_en.txt.lzma';
+export const MANIFEST_URL = 'https://content.warframe.com/PublicExport/Manifest';
 /** The export files whose entries can be a recipe's result or ingredient; each holds one list under its own name. */
 const NAMED = ['ExportWeapons', 'ExportResources', 'ExportGear', 'ExportWarframes', 'ExportSentinels'];
 /** Fewer than this and a download or the export's layout is broken (2026-12: about 500 weapon recipes). */
@@ -64,8 +64,11 @@ export function recipesFromExport(recipes: ExportRecipe[], named: ExportEntry[],
   return out;
 }
 
-async function download(url: string): Promise<Uint8Array> {
-  const reply = await fetch(url, { headers: { 'user-agent': 'wfcalc/0.1 (data update)' } });
+/** A stalled download fails instead of hanging the data update; the largest export file is a few MB. */
+const DOWNLOAD_TIMEOUT = 120_000;
+
+export async function download(url: string): Promise<Uint8Array> {
+  const reply = await fetch(url, { headers: { 'user-agent': 'wfcalc/0.1 (data update)' }, signal: AbortSignal.timeout(DOWNLOAD_TIMEOUT) });
   if (!reply.ok) throw new Error(`${url}: HTTP ${String(reply.status)}`);
   return new Uint8Array(await reply.arrayBuffer());
 }

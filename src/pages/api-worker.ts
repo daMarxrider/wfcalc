@@ -3,6 +3,11 @@
  * /api/ requests here and gets back what the Node server would have sent.
  */
 import { handleApi } from '../api.ts';
+import { setLiveWorldState } from '../drops/api.ts';
+import { readWarframestat } from '../drops/worldstate.ts';
+
+// DE's world state sends no CORS header; WFCD's API does (the privacy note in index.html names it).
+setLiveWorldState(readWarframestat);
 
 // The worker scope, typed by hand: tsconfig has no DOM or WebWorker lib.
 const scope = globalThis as unknown as { onmessage: (event: { data: WorkerMessage }) => void; postMessage: (message: object) => void };
