@@ -1021,7 +1021,7 @@ function groupClear(context: HitContext, group: Group, kill: Kill & { timeToKill
   const zone = residualZoneDamage(context, timeToKill);
   const steadySpread = zone + exodiaDps * timeToKill + rates.beam * rates.dot.filter((entry) => entry.type === 'electricity' || entry.type === 'gas').reduce((sum, entry) => sum + entry.dps, 0) * timeToKill + blastPendingOf(build, rates.dot, timeToKill);
   const spreadSeconds = simulation?.timeToKill ?? timeToKill;
-  const spread = simulation?.timeToKill ? simulation.spreadDamage + zone + exodiaDps * spreadSeconds : steadySpread;
+  const spread = simulation?.timeToKill ? simulation.spreadDamage + residualZoneDamage(context, spreadSeconds) + exodiaDps * spreadSeconds : steadySpread;
   const carried = Math.min(1, spread / scaled.health);
   let work = 0;
   for (let enemy = 0; enemy < targets; enemy++) work += Math.max(0, 1 - enemy * carried);

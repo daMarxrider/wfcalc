@@ -955,12 +955,10 @@ function arcaneCandidates(snapshot: Snapshot, request: SearchRequest, { weapon, 
     && request.base?.residualElement === undefined;
   const givenNames = new Set(given.map((entry) => entry.name));
   const heavyAttack = Boolean(request.base?.heavyAttack);
-  // Malodor and Viremia also leave a damaging zone, which only the group objective counts.
-  const group = request.objective === 'group';
-  const effects = (arcane: ArcaneData) => arcaneEffectsAt(arcane, arcane.maxRank, { heavyAttack });
+  // Malodor's and Viremia's zone damage is too small to pick them for (at most 96 per kill per neighbour).
   const useful = (arcane: ArcaneData): boolean => (arcane.name in RESIDUAL_ARCANE_ELEMENT
-    ? theorem || (group && effects(arcane).some((effect) => effect.target === 'residualZone'))
-    : effects(arcane).some((effect) => RELEVANT_ARCANE_TARGETS.has(String(effect.target))));
+    ? theorem
+    : arcaneEffectsAt(arcane, arcane.maxRank, { heavyAttack }).some((effect) => RELEVANT_ARCANE_TARGETS.has(String(effect.target))));
   return Object.values(snapshot.arcanes).filter(
     (arcane) => arcane.slot && allowed.includes(arcane.slot) && !givenNames.has(arcane.name)
       && (free.get(arcaneGroupOf(weapon, arcane.slot).group) ?? 0) > 0 && useful(arcane),

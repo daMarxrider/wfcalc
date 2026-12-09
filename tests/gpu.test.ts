@@ -91,6 +91,16 @@ void test('GPU pre-filter reloads shell by shell like the exact ranking (Strun w
   assert.ok(ratio > 0.99 && ratio < 1.01, `proxy/exact kills per minute ${String(ratio)}`);
 });
 
+void test('GPU pre-filter holds a Pax Charge recharge delay at 0.5 s like the exact ranking (#26)', () => {
+  const request = { weapon: 'Tombfinger / Gibber / Zip', enemy: 'Bombard', level: 150, pool: 30, limit: 1, workers: 1, simulate: false, objective: 'kpm' as const, fixed: ['Quickdraw'], base: { arcanes: ['Pax Charge'] } };
+  const model = gpuModel(snapshot, request, 150);
+  const combo = ['Galvanized Shot', 'Hornet Strike', 'Lethal Torrent', 'Barrel Diffusion'].map((name) => model.candidates.indexOf(name)).sort((a, b) => a - b);
+  assert.ok(!combo.includes(-1), 'all mods are candidates');
+  const exact = scoreCombinations(snapshot, gpuPlan(snapshot, request), [combo.map((i) => model.candidates[i])], 1).top[0];
+  const ratio = (60 * proxyScore(model, combo)) / exact.score;
+  assert.ok(ratio > 0.99 && ratio < 1.01, `proxy/exact kills per minute ${String(ratio)}`);
+});
+
 void test('GPU pre-filter refills a Pax Charge battery like the exact ranking: per round, not sped up by reload mods (#26)', () => {
   const request = { weapon: 'Catchmoon / Gibber / Bashrack', enemy: 'Bombard', level: 150, pool: 30, limit: 1, workers: 1, simulate: false, objective: 'kpm' as const, base: { arcanes: ['Pax Charge'] } };
   const model = gpuModel(snapshot, request, 150);

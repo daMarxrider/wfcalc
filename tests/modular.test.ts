@@ -154,7 +154,8 @@ void test('arcane auto fills the weapon and the modular slot: a Residual arcane 
   // Without Theorem a Residual arcane does no single-target damage, so it is not picked. Pax Charge
   // is: this chamber's battery (1.7 / 1.5 + 11 / 50 = 1.35 s) cycles faster than its 1.7 s reload.
   const plain = search(snapshot, { weapon: kitgun, objective: 'dps', enemy: 'Bombard', level: 100, limit: 1, chooseArcane: true }).builds[0];
-  assert.deepEqual(plain.arcanes.map((arcane) => [snapshot.arcanes[arcane.name].slot, arcane.name]).filter(([slot]) => slot === 'kitgun'), [['kitgun', 'Pax Charge']]);
+  assert.deepEqual(plain.arcanes.map((arcane) => snapshot.arcanes[arcane.name].slot).sort(), ['kitgun', 'secondary']);
+  assert.ok(plain.arcanes.some((arcane) => arcane.name === 'Pax Charge'));
 
   const zaw = search(snapshot, { weapon: 'Balla / Kroostra / Vargeet Jai II', objective: 'group', enemy: 'Bombard', level: 100, limit: 1, chooseArcane: true }).builds[0];
   assert.ok(zaw.arcanes.some((arcane) => arcane.name === 'Exodia Force'));
@@ -175,6 +176,13 @@ void test('Pax Charge: the kitgun becomes a battery, reload-triggered effects ne
   const awakening = { warframeArcanes: ['Arcane Awakening'], stackMode: 'max' as const };
   close(resolve(kitgun, { arcanes: ['Pax Charge'], ...awakening }).averageShotDamage, resolve(kitgun, { arcanes: ['Pax Charge'] }).averageShotDamage);
   assert.ok(resolve(kitgun, awakening).averageShotDamage > resolve(kitgun).averageShotDamage * 2);
+  // Arcane names match without case, as the arcane lookup does.
+  close(resolve(kitgun, { arcanes: ['pax charge'] }).reloadTime, 1.7 / 1.5 + 11 / 50);
+});
+
+void test('Pax Charge: the recharge delay never drops below 0.5 s (wiki Reload) (#26)', () => {
+  // Tombfinger secondary: 0.9 s reload, 9 rounds at 50/s. 0.9 / (1 + 50% + 48% Quickdraw) = 0.455 s -> 0.5 s.
+  close(resolve('Tombfinger / Gibber / Zip', { mods: ['Quickdraw'], arcanes: ['Pax Charge'] }).reloadTime, 0.5 + 9 / 50);
 });
 
 void test('Residual Malodor: 20% of kills leave a 40 Cold/s zone on the group (#26)', () => {
@@ -190,4 +198,5 @@ void test('Residual Malodor: 20% of kills leave a 40 Cold/s zone on the group (#
   const carried = (0.2 * 40 * Math.min(12, ttk)) / charger.health;
   close(defined(withZone.groupTimeToKill), ttk * (5 - (1 + 2 + 3 + 4) * carried), 1e-6);
   assert.equal(resolve(kitgun, { arcanes: ['Residual Shock'] }).residualZone, null); // no damage rate known
+  assert.deepEqual(resolve(kitgun, { arcanes: ['residual malodor'] }).residualZone, zone.residualZone);
 });

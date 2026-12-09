@@ -1172,14 +1172,19 @@ function setValue(r: Resolving, set: string): number {
   return thresholds.length ? lookup(bonus.table, String(thresholds[0])) ?? 0 : 0;
 }
 
+/** Shortest recharge delay of a battery weapon (wiki Reload). */
+export const BATTERY_MIN_DELAY = 0.5;
+
 const RELOAD_CONDITION = /\bonReload(Empty)?\b/;
 
 /** reloadConditionUptime, 0 with Pax Charge: a battery never reloads, so reload-triggered mods and arcanes never fire (wiki). */
 const reloadUptime = (r: Resolving, seconds: number): number => (hasBattery(r) ? 0 : reloadConditionUptime(r.stats, seconds));
 
 /** Pax Charge on a kitgun. Read off the build, not the bonus pools: reload effects are gated before the arcanes are collected. */
-const hasBattery = (r: Resolving): boolean => Boolean(r.weapon.modular?.kind.startsWith('kitgun'))
-  && (r.build.arcanes ?? []).some((entry) => (typeof entry === 'string' ? entry : entry.name) === 'Pax Charge');
+const hasBattery = (r: Resolving): boolean => Boolean(r.weapon.modular?.kind.startsWith('kitgun')) && weaponArcaneNames(r.build).includes(normalizeName('Pax Charge'));
+
+/** The build's weapon arcane names, normalized: arcane lookup ignores case. */
+const weaponArcaneNames = (build: Build): string[] => (build.arcanes ?? []).map((entry) => normalizeName(typeof entry === 'string' ? entry : entry.name));
 
 /**
  * On-reload effects: up for the share of the fight after a reload, or at the fight moment the build
@@ -1478,13 +1483,17 @@ function firingOf(r: Resolving, bonus: Bonus): Firing {
     : Math.max(1, Math.round((stats.magazineSize) * (1 + bonus('magazine'))));
   // The Incarnon forms fire from their own charges, not the shell tube.
   const shells = r.incarnonFormActive ? null : shellReload(r.weapon.name, stats.reloadTime, stats.magazineSize);
-  return { fireRate, magazineSize, shells, reloadTime: reloadTimeOf(stats, shells, magazineSize, bonus) + batteryRefill(r, magazineSize) };
+  return { fireRate, magazineSize, shells, reloadTime: batteryCycle(r, reloadTimeOf(stats, shells, magazineSize, bonus), magazineSize) };
 }
 
-/** Pax Charge (arcanes.ts): after the recharge delay the battery refills at the chamber's own rate, which mods do not change. */
-function batteryRefill(r: Resolving, magazineSize: number): number {
+/**
+ * Pax Charge (arcanes.ts): the reload time is the recharge delay, at least 0.5 s (wiki Reload:
+ * "Recharge Delay for battery weapons cannot go below 0.5s"); then the battery refills at the
+ * chamber's own rate, which mods do not change.
+ */
+function batteryCycle(r: Resolving, reloadTime: number, magazineSize: number): number {
   const rate = r.stats.rechargeRate ?? 0;
-  return hasBattery(r) && rate > 0 ? magazineSize / rate : 0;
+  return hasBattery(r) && rate > 0 ? Math.max(BATTERY_MIN_DELAY, reloadTime) + magazineSize / rate : reloadTime;
 }
 
 /**
@@ -1899,7 +1908,8 @@ function traitLinesOf(r: Resolving, parts: { innateProcs: DamageType[]; weaponTr
 /** Residual Malodor/Viremia's zone (arcanes.ts): the equipped Residual arcane's element, its damage per second and seconds. */
 function residualZoneOf(build: Build, bonus: Bonus): ResolvedBuild['residualZone'] {
   const dps = bonus('residualZone');
-  const type = (build.arcanes ?? []).map((entry) => RESIDUAL_ARCANE_ELEMENT[typeof entry === 'string' ? entry : entry.name]).find(Boolean);
+  const names = weaponArcaneNames(build);
+  const type = Object.entries(RESIDUAL_ARCANE_ELEMENT).find(([name]) => names.includes(normalizeName(name)))?.[1];
   return dps > 0 && type ? { type, dps, seconds: bonus('residualZoneSeconds') } : null;
 }
 
