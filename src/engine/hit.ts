@@ -9,6 +9,8 @@
  *         head crits double the critical multiplier: 1 + tier × (2 × CD − 1), except on heads
  *         that cannot be crit-headshot (Corpus, most Murmur and Techrot)
  *   body  multiplier = 1 + Σ bodyshot damage (Meticulous Aim −45%)
+ *   Radial damage gets no headshot bonus (Update 32): a head shot is a headshot on its direct share
+ *   (ResolvedBuild.headShare) and a body hit on the rest, crits included.
  *
  * The same location multiplier and crit multiplier carry into status ticks (wiki:
  * Damage_over_Time → DoT Damage Scaling lists body part multipliers and critical hits).
@@ -39,22 +41,50 @@ export interface HitProfile {
   averageCrit: number;
   /** Average crit multiplier of a hit that did crit (orange/red tiers included). */
   critOnCrit: number;
-  /** Whether crits on this hit double the critical multiplier (a critical headshot). */
+  /** Whether crits on the head share double the critical multiplier (a critical headshot). */
   critHeadshot: boolean;
+  /** Share of the damage (location included) that hit the head; the rest is radial and lands as a body hit (Update 32). */
+  headWeight: number;
+  /** Crit chance of the head share (weak point crit chance included) and of the body share. */
+  critChanceHead: number;
+  critChanceBody: number;
 }
 
 export function hitProfile(build: ResolvedBuild, faction: string | null | undefined): HitProfile {
   const head = build.hitZone === 'head';
-  const location = head
-    ? ((build.weakPointOverride || weakPointBase(faction)) + 1.5 * build.weakPointDamageBonus) * (1 + build.headshotMultiplierBonus) * build.headshotFactor
-    : Math.max(0, 1 + build.bodyshotMultiplierBonus);
-  const critChance = Math.max(0, build.critChance + (head ? build.weakPointCritChance : 0));
+  // Radial damage gets no headshot bonus (Update 32): only the direct share of a head shot is a headshot.
+  const share = head ? build.headShare : 0;
+  const body = Math.max(0, 1 + build.bodyshotMultiplierBonus);
+  const headLocation = ((build.weakPointOverride || weakPointBase(faction)) + 1.5 * build.weakPointDamageBonus) * (1 + build.headshotMultiplierBonus) * build.headshotFactor;
+  const location = share * headLocation + (1 - share) * body;
+  const headWeight = location > 0 ? (share * headLocation) / location : share;
+  const critChanceHead = Math.max(0, build.critChance + build.weakPointCritChance);
+  const critChanceBody = Math.max(0, build.critChance);
   // Not below zero (build.ts): under 1x a crit deals less than a plain hit, and at 0 or less nothing.
   const critDamage = Math.max(0, build.critMultiplier);
-  // Expected crit tier equals the crit chance at any value, so the average is linear in it.
   const critHeadshot = head && !NO_CRIT_HEADSHOT.has((faction ?? '').toLowerCase());
-  const { averageCrit, critOnCrit } = critAverages(build, critChance, critDamage, critHeadshot);
-  return { zone: head ? 'head' : 'body', location, critChance, averageCrit, critOnCrit, critHeadshot };
+  const profile = { headWeight, critChanceHead, critChanceBody, critHeadshot };
+  const { averageCrit, critOnCrit, critChance } = profileCrit(build, profile, critDamage);
+  return { zone: head ? 'head' : 'body', location, critChance, averageCrit, critOnCrit, ...profile };
+}
+
+/**
+ * The crit numbers of a hit profile, `extraChance` added to both shares (Puncture stacks): the head
+ * share's and the body share's averages, weighted by the damage each carries.
+ */
+export function profileCrit(build: ResolvedBuild, hit: Pick<HitProfile, 'headWeight' | 'critChanceHead' | 'critChanceBody' | 'critHeadshot'>, critDamage: number, extraChance = 0): { averageCrit: number; critOnCrit: number; critChance: number } {
+  const w = hit.headWeight;
+  const headChance = hit.critChanceHead + extraChance;
+  const bodyChance = hit.critChanceBody + extraChance;
+  // Expected crit tier equals the crit chance at any value, so the average is linear in it.
+  const head = w > 0 ? critAverages(build, headChance, critDamage, hit.critHeadshot) : { averageCrit: 0, critOnCrit: 0 };
+  if (w >= 1) return { ...head, critChance: headChance };
+  const body = critAverages(build, bodyChance, critDamage, false);
+  return {
+    averageCrit: w * head.averageCrit + (1 - w) * body.averageCrit,
+    critOnCrit: w * head.critOnCrit + (1 - w) * body.critOnCrit,
+    critChance: w * headChance + (1 - w) * bodyChance,
+  };
 }
 
 /** Average crit multiplier over all hits and over the hits that crit. */
