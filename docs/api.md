@@ -283,7 +283,7 @@ The finish request may be up to 24 MB (every other route: 1 MB).
   `mdpt`/`mdps`/`flatDr`/`statusDr` at the top level are shorthand for a custom profile
   (`flatDr`/`statusDr` in percent). Eidolons apply theirs automatically.
 - `aoeDistance` (metres) applies the weapon's own AoE falloff; omitted means blast centre.
-- `comboHits` drives the melee combo multiplier; `heavyAttack` applies it to damage.
+- `comboHits` drives the melee combo multiplier; `heavyAttack` fires a heavy attack: the weapon's heavy attack damage (wiki HeavyAttack) x the combo multiplier, at the wind-up rate (docs/formulas.md, section 7).
 - `frame` is optional: it validates Helminth availability of the requested buffs.
 - `warframeArcanes` apply to the weapon and to Ability Strength (Molt Augmented).
 - `debuffs` are status stacks kept up on the target: Viral amplifies health damage, Corrosive strips armour.

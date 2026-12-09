@@ -18,7 +18,7 @@ import { rivenAsMod, type RivenSpec } from './riven.ts';
 import { beamStart } from './simulate.ts';
 import { spoolSeconds } from './traits.ts';
 import { BASE_ELEMENTS, DAMAGE_TYPES, type EnemyData, type Snapshot, type WeaponData } from '../types.ts';
-import { AMMO_FIELDS, AMMO_SLOTS, CH, CHANNELS, P, RELOAD_FIELDS, RELOAD_FOREVER, RELOAD_SLOTS, ROOM, STRIDE, UP, UP_FIELDS, UP_SLOTS, binomial } from '../web/gpu-search.js';
+import { AMMO_FIELDS, AMMO_SLOTS, CH, CHANNELS, P, RELOAD_FIELDS, RELOAD_FOREVER, RELOAD_SLOTS, ROOM, ROOM_SPREAD, STRIDE, UP, UP_FIELDS, UP_SLOTS, binomial } from '../web/gpu-search.js';
 import { lookup } from '../lookup.ts';
 
 export interface GpuModel {
@@ -64,7 +64,7 @@ export interface ModelItem {
 /** Bonus totals copied channel for channel. */
 const SUMMED_CHANNELS = ['baseDamage', 'overloadAdd', 'directDamage', 'critChance', 'critChanceFlat', 'critDamage', 'critDamageFlat',
   'statusChance', 'statusChanceFlat', 'multishot', 'fireRate', 'fireRateLock', 'reloadSpeed', 'magazine', 'statusDamage',
-  'statusDuration', 'weakPointDamage', 'headshotMultiplier', 'bodyshotMultiplier', 'weakPointCritChance', 'baseDamageFlat', 'blastRadius'];
+  'statusDuration', 'weakPointDamage', 'headshotMultiplier', 'bodyshotMultiplier', 'weakPointCritChance', 'baseDamageFlat', 'blastRadius', 'heavyAttackSpeed'];
 
 type Resolved = ReturnType<typeof resolveBuild>;
 
@@ -201,6 +201,7 @@ function weaponParams({ plan, weapon, zero, params }: ParamSource): void {
   params[P.statusChance] = stats.statusChance;
   params[P.multishot] = stats.multishot;
   params[P.fireRate] = stats.fireRate;
+  params[P.windUp] = zero.windUp;
   // Shell-by-shell reloads (traits.ts): the delay here, the per-shell part scales with the capacity.
   params[P.reloadFixed] = zero.shellReload ? 0 : stats.reloadDelay ?? 0;
   params[P.reloadTime] = (zero.shellReload ? zero.shellReload.delay : stats.reloadTime) - params[P.reloadFixed];
@@ -263,6 +264,7 @@ function targetParams({ enemy, zero, scaled, params }: ParamSource): void {
   params[P.overguard] = scaled.overguard;
   params[P.toxinBypass] = enemy.toxinBypassesShields ? 1 : 0;
   params[P.head] = zero.hitZone === 'head' ? 1 : 0;
+  params[P.headShare] = zero.headShare;
   params[P.weakPointBase] = weakPointBase(enemy.faction);
   params[P.critHeadshot] = hitProfile({ ...zero, hitZone: 'head' }, enemy.faction).critHeadshot ? 1 : 0;
   params[P.weakPointOverride] = zero.weakPointOverride;
@@ -325,8 +327,11 @@ function roomParams({ plan, zero, params }: ParamSource): void {
   if (plan.objective !== 'group') return;
   params[P.room] = 1;
   const positions = roomPositions(roomEnemies(plan.density));
-  const radii = [...Array.from({ length: ROOM.near - 1 }, (_, i) => 3 + 0.3 * i), 5];
-  radii.forEach((radius, i) => { params[P.roomNear + i] = neighbours(positions, radius); });
+  // Each ROOM_SPREAD entry's neighbours per stack count, then those within ROOM.reach.
+  ROOM_SPREAD.forEach((entry, i) => {
+    for (let k = 0; k < ROOM.stacks; k++) params[P.roomNear + i * ROOM.stacks + k] = neighbours(positions, entry.radius + entry.growth * k);
+  });
+  params[P.roomNear + ROOM.near - 1] = neighbours(positions, ROOM.reach);
   params[P.exodia] = 0.5 * zero.exodiaForceShare;
   // Without a radial hit every row is the same.
   const rows = roomAreaHit(zero, 1).aoe ? ROOM.size : 1;
@@ -336,7 +341,7 @@ function roomParams({ plan, zero, params }: ParamSource): void {
     for (let c = 0; c < ROOM.spread; c++) {
       const share = (c / (ROOM.spread - 1)) ** 2;
       params[P.roomWork + i * ROOM.spread + c] = i < rows
-        ? clearWork({ ...area, spread: [{ radius: 6, share, byTime: true }] }, positions)
+        ? clearWork({ ...area, spread: [{ radius: ROOM.reach, share, byTime: true }] }, positions)
         : params[P.roomWork + c];
     }
   }

@@ -27,6 +27,14 @@ void test('a found build is legal: eight slots, capacity respected, formes withi
   }
 });
 
+void test('a heavy attack build takes the Wind Up Speed mod: Amalgam Organ Shatter over Organ Shatter (#175)', () => {
+  const names = (heavyAttack: boolean) => defined(search(snapshot, { weapon: 'Ack & Brunt', enemy: 'Heavy Gunner', level: 100, base: { heavyAttack } }).builds[0]).mods.map((mod) => mod.name);
+  const heavy = names(true);
+  const normal = names(false);
+  assert.ok(heavy.includes('Amalgam Organ Shatter') && !heavy.includes('Organ Shatter'), heavy.join(', '));
+  assert.ok(normal.includes('Organ Shatter') && !normal.includes('Amalgam Organ Shatter'), normal.join(', '));
+});
+
 void test('no Forma available still yields a build that fits', () => {
   const result = search(snapshot, { weapon: 'Soma Prime', objective: 'dps', enemy: 'Bombard', level: 150, maxForma: 0 });
   assert.ok(result.builds.length > 0);

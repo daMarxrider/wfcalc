@@ -2680,7 +2680,7 @@ const TIPS = {
   'riven-rank': 'For stats without a value: the riven\'s rank, 8 = full value.',
   'incarnon-picker': 'Pick one evolution per tier (click again to drop it); they work untransformed too. The form switch transforms the weapon. The Find tab uses these as they are.',
   'combo-input': 'Melee combo counter hits.',
-  'heavy': 'Count a heavy attack (spends the combo for its multiplier).',
+  'heavy': 'Count a heavy attack: the weapon\'s heavy attack damage after its wind-up, times the combo multiplier it spends.',
   'aoe-input': 'Distance from the blast centre, for explosion falloff.',
   'density-input': 'Enemies per m² in a 10 m x 10 m room (0.5 = 50 enemies): the result adds the time to clear it, blast radius and falloff, chains and Electricity/Gas/Blast spread counted. 0: no room.',
   'find-density': 'Enemies per m² in the 10 m x 10 m room the "fastest room clear" objective clears (0.5 = 50 enemies, at most 2).',

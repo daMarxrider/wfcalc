@@ -31,6 +31,8 @@ export const CHANNELS = [
   'impactProc:slash', 'impactProc:magnetic',
   // Blast radius bonus (Firestorm): the room clear's work comes from it (ROOM).
   'blastRadius',
+  // Wind Up Speed (Killing Blow): shortens a heavy attack's wind-up, P.windUp (build.ts heavyRateOf).
+  'heavyAttackSpeed',
 ];
 export const CH = Object.fromEntries(CHANNELS.map((name, index) => [name, index]));
 const NC = CHANNELS.length;
@@ -70,12 +72,26 @@ const RELOAD_PASSES = 4;
  * ROOM.from in ROOM.step steps) and spread (ROOM.spread columns), filled by gpu-model.ts from the
  * engine; the score is divided by it, interpolated bilinearly. `room` 0: no room (the
  * single-target objectives).
- * The spread column: each kill's Electricity, Gas, Blast and Exodia Force shares of health, times
- * the neighbours in each radius (`roomNear`: 3 m to 6 m in 0.3 m steps, then 5 m), as one share at
- * 6 m (the widest); column c holds the share (c / (ROOM.spread - 1))², dense where shares are small.
- * shortcut: the radii collapse into one and the Blast burst counts like the DoT (room.ts byTime).
+ * The spread column: each kill's ROOM_SPREAD and Exodia Force shares of health, times the
+ * neighbours in each radius (`roomNear`), as one share at ROOM.reach (Exodia Force's 6 m, the
+ * widest); column c holds the share (c / (ROOM.spread - 1))², dense where shares are small.
+ * shortcut: the radii collapse into one and a burst counts like the DoT (room.ts byTime); the
+ * Residual zone is left out (the exact pass counts it).
  */
-export const ROOM = { from: -1, step: 1 / 32, size: 97, spread: 17, near: 12 };
+/**
+ * The DoT statuses whose damage spreads to the neighbours (damage.ts SPREADS), one entry each: the
+ * type, the radius at one stack and its growth per further stack (stacks held over `life` s, at most
+ * ROOM.stacks), and `burst`: the stacks pending at death go off at `multiplier` x instead of ticking
+ * over the kill, those of the last `delay` s, or all of the kill's from 10 stacks (Blast). JS and WGSL
+ * are generated from it; gpu-model.ts fills each entry's neighbours per stack count.
+ */
+export const ROOM_SPREAD = [
+  { type: T.electricity, radius: 3, growth: 0 },
+  { type: T.gas, radius: 3, growth: 0.3, life: 6 },
+  { type: T.blast, radius: 5, growth: 0, burst: { delay: 1.5, multiplier: 10 } },
+];
+const ROOM_STACKS = 10;
+export const ROOM = { from: -1, step: 1 / 32, size: 97, spread: 17, reach: 6, stacks: ROOM_STACKS, near: ROOM_SPREAD.length * ROOM_STACKS + 1 };
 /** Additive Ammo Efficiency cap (ammo.ts AMMO_EFFICIENCY_CAP). */
 const AMMO_CAP = 0.75;
 
@@ -85,10 +101,10 @@ export const P = (() => {
   let at = 0;
   const field = (name, size = 1) => { layout[name] = at; at += size; };
   field('stats', 16); field('critChance'); field('critMultiplier'); field('statusChance'); field('multishot');
-  field('fireRate'); field('reloadTime'); field('comboFactor');
+  field('fireRate'); field('reloadTime'); field('comboFactor'); field('windUp');
   field('healthMod', 16); field('overguardMod', 16);
   field('armor'); field('armored'); field('health'); field('shield'); field('overguard'); field('toxinBypass');
-  field('head'); field('weakPointBase'); field('critHeadshot'); field('weakPointOverride');
+  field('head'); field('headShare'); field('weakPointBase'); field('critHeadshot'); field('weakPointOverride');
   field('viralFloor'); field('corrosiveFloor'); field('corrosiveCap'); field('toxinStatusBonus'); field('overguardMultiplier');
   field('fixedStatusTypes'); field('extraStatusTypes'); field('requireMask'); field('fixedElementMask');
   field('vigilante', 8); field('gladiator', 8); field('capacityHalf'); field('steady');
@@ -283,34 +299,49 @@ export function roomWork(params, bonus, spread = 0) {
   return lo + (hi - lo) * (y - k);
 }
 
-/** Records a DoT type's health dps (and procs) the room's spread takes (roomSpread). */
+/** Records a DoT type's health dps and procs for the room's spread (ROOM_SPREAD, roomSpread). */
 function noteSpread(spread, t, dps, procs) {
-  if (t === T.electricity) spread.electricity = dps;
-  if (t === T.gas) Object.assign(spread, { gas: dps, gasProcs: procs });
-  if (t === T.blast) Object.assign(spread, { blastDps: dps, blastProcs: procs });
+  ROOM_SPREAD.forEach((entry, i) => {
+    if (entry.type !== t) return;
+    spread.dps[i] = dps;
+    spread.procs[i] = procs;
+  });
+}
+
+/** Enemies within ROOM_SPREAD entry i's radius at `stacks`, linear between stack counts (roomNear). */
+function roomNear(params, i, stacks) {
+  const at = Math.min(ROOM_STACKS - 1, Math.max(0, stacks - 1));
+  const s = Math.min(ROOM_STACKS - 2, Math.floor(at));
+  const base = P.roomNear + i * ROOM_STACKS;
+  return params[base + s] + (params[base + s + 1] - params[base + s]) * (at - s);
+}
+
+/** One ROOM_SPREAD entry's health damage per neighbour per kill, and the stacks its radius grows with. */
+function spreadEntry(entry, dps, procs, killTime, duration) {
+  const stacks = entry.growth > 0 ? Math.min(ROOM_STACKS, procs * entry.life * duration) : 1;
+  const { burst } = entry;
+  if (!burst) return { damage: dps * killTime, stacks };
+  const pending = procs * burst.delay * duration < 10 ? burst.delay * duration : killTime;
+  return { damage: burst.multiplier * dps * pending, stacks };
 }
 
 /**
- * The spread one kill takes off the room, as the share of a kill each enemy within 6 m loses
- * (ROOM): the settled DoT health dps (Electricity, Gas), Exodia Force and the Blast stacks pending
- * at death (damage.ts spreadOf, blastPendingOf) over the kill, each times its neighbours.
+ * The spread one kill takes off the room, as the share of a kill each enemy within ROOM.reach loses
+ * (ROOM): each ROOM_SPREAD entry's settled DoT health dps over the kill (a burst: its pending
+ * stacks) and Exodia Force (damage.ts SPREADS), each times its neighbours.
  */
 function roomSpread(params, spread, killTime, duration) {
   const health = params[P.health];
   if (params[P.room] <= 0 || health <= 0) return 0;
+  const reach = params[P.roomNear + ROOM.near - 1];
+  if (!(reach > 0)) return 0;
   const share = (damage) => Math.min(1, damage / health);
-  const near = (index) => params[P.roomNear + index];
-  const gasStacks = Math.min(10, spread.gasProcs * 6 * duration);
-  // The Gas cloud's radius, 3 m + 0.3 m per stack (damage.ts gasRadius): roomNear's step.
-  const gasAt = Math.max(1, gasStacks) - 1;
-  const g = Math.min(9, Math.floor(gasAt));
-  const gasNear = near(g) + (near(g + 1) - near(g)) * (gasAt - g);
-  const blastStacks = spread.blastProcs * 1.5 * duration;
-  const blast = 10 * spread.blastDps * (blastStacks < 10 ? 1.5 * duration : killTime);
-  const exodia = params[P.exodia] * spread.direct * killTime;
-  const reached = share(spread.electricity * killTime) * near(0) + share(spread.gas * killTime) * gasNear
-    + share(blast) * near(11) + share(exodia) * near(10);
-  return near(10) > 0 ? reached / near(10) : 0;
+  let reached = share(params[P.exodia] * spread.direct * killTime) * reach;
+  ROOM_SPREAD.forEach((entry, i) => {
+    const { damage, stacks } = spreadEntry(entry, spread.dps[i], spread.procs[i], killTime, duration);
+    reached += share(damage) * roomNear(params, i, stacks);
+  });
+  return reached / reach;
 }
 
 /** Proxy score (higher is better: 1 / seconds to kill, or to clear the room) of one combination of candidate indices. 0 = infeasible. */
@@ -378,6 +409,12 @@ function withReloads(params, half, offset, reloads, shares) {
     for (let c = 0; c < NC; c++) out[c] += f * params[reloadVector(j) + offset + c];
   }
   return out;
+}
+
+/** A heavy attack winds up first, shortened by Wind Up Speed only (build.ts heavyRateOf). */
+function heavyRate(params, S, swingRate) {
+  const windUp = params[P.windUp];
+  return windUp > 0 ? 1 / (windUp / Math.max(0.01, 1 + S[CH.heavyAttackSpeed]) + 1 / swingRate) : swingRate;
 }
 
 /** The fire rate with every active reload buff off, from the long-fight state `out` (damage.ts: the first magazine). */
@@ -576,7 +613,8 @@ function scoreState(params, A, B, order, plain, killSpacing, out = {}) {
   const critMods = params[P.critMultiplier] * (1 + S[CH.critDamage]) + S[CH.critDamageFlat];
   // Floors as in build.ts: multishot not below 1 (a held beam: 0), fire rate not below 0.05.
   const multishot = Math.max(params[P.beamStart] > 0 ? 0 : Math.min(1, params[P.multishot]), params[P.multishot] * (1 + S[CH.multishot]));
-  const fireRate = S[CH.fireRateLock] > 0 ? params[P.fireRate] : Math.max(0.05, params[P.fireRate] * (1 + S[CH.fireRate] - (plain ? params[P.timedFireRate] : 0)));
+  const swingRate = S[CH.fireRateLock] > 0 ? params[P.fireRate] : Math.max(0.05, params[P.fireRate] * (1 + S[CH.fireRate] - (plain ? params[P.timedFireRate] : 0)));
+  const fireRate = heavyRate(params, S, swingRate);
   // Shell-by-shell reloads load the real capacity, not the Ammo Efficiency stretched magazine.
   const shells = Math.max(1, Math.round(params[P.shellMagazine] * (1 + S[CH.magazine])));
   const timedReload = (params[P.reloadTime] + params[P.reloadPerShell] * shells) / (1 + S[CH.reloadSpeed]);
@@ -589,10 +627,16 @@ function scoreState(params, A, B, order, plain, killSpacing, out = {}) {
   const status = Math.max(0, params[P.statusChance] * (1 + S[CH.statusChance]) + S[CH.statusChanceFlat]);
   const tier = pieces(P.vigilante, S[CH.vigilante]);
   const head = params[P.head] > 0;
-  const location = head
-    ? ((params[P.weakPointOverride] || params[P.weakPointBase]) + 1.5 * S[CH.weakPointDamage]) * (1 + S[CH.headshotMultiplier])
-    : Math.max(0, 1 + S[CH.bodyshotMultiplier]);
-  const crit0 = Math.max(0, critBase + (head ? params[P.critChance] * S[CH.weakPointCritChance] : 0));
+  // Radial damage gets no headshot bonus (hit.ts hitProfile): the head share is the direct hit's,
+  // `headWeight` its share of the damage; the body share keeps plain crits.
+  const share = head ? params[P.headShare] : 0;
+  const bodyLocation = Math.max(0, 1 + S[CH.bodyshotMultiplier]);
+  const headLocation = ((params[P.weakPointOverride] || params[P.weakPointBase]) + 1.5 * S[CH.weakPointDamage]) * (1 + S[CH.headshotMultiplier]);
+  const location = share * headLocation + (1 - share) * bodyLocation;
+  const headWeight = location > 0 ? (share * headLocation) / location : share;
+  const headCrit0 = Math.max(0, critBase + params[P.critChance] * S[CH.weakPointCritChance]);
+  const bodyCrit0 = Math.max(0, critBase);
+  const crit0 = headWeight * headCrit0 + (1 - headWeight) * bodyCrit0;
   const faction = 1 + S[CH.faction];
 
   const fireTime = magazine / Math.max(0.01, fireRate);
@@ -659,14 +703,21 @@ function scoreState(params, A, B, order, plain, killSpacing, out = {}) {
     // Not below zero (build.ts): under 1x a crit deals less than a plain hit; each tier no less than nothing (critTierAverage).
     const critDamage = Math.max(0, critMods + coldBonus(cold, coldRate, duration, !boss));
     const chance = status * (1 + Math.min(1, 0.1 * tau));
-    const perTier = head && params[P.critHeadshot] > 0 ? 2 * critDamage - 1 : critDamage - 1;
-    const averageCrit = critTierAverage(crit, tier, perTier);
+    // Average crit and crit-on-crit of each share (hit.ts profileCrit), critical headshots on the head share.
+    const doubled = head && params[P.critHeadshot] > 0;
+    const averageOf = (c, cd, dbl) => critTierAverage(c, tier, dbl ? 2 * cd - 1 : cd - 1);
+    const onCritOf = (c, cd, dbl) => {
+      const p = Math.min(1, c);
+      if (p > 0) return (averageOf(c, cd, dbl) - (1 - p)) / p;
+      return dbl ? 2 * cd : cd;
+    };
+    const blend = (of, cd, add) => (headWeight > 0 ? headWeight * of(headCrit0 + add, cd, doubled) : 0) + (headWeight < 1 ? (1 - headWeight) * of(bodyCrit0 + add, cd, false) : 0);
+    const averageCrit = blend(averageOf, critDamage, 0.05 * puncture);
     // On Overguard only Cold lands: at most 4 stacks, no freeze, no Puncture (damage.ts withSteadyCrit).
     const guardCritDamage = Math.max(0, critMods + coldBonus(stacks(coldRate, 6 * duration, 4), coldRate, duration, false));
-    const guardPerTier = head && params[P.critHeadshot] > 0 ? 2 * guardCritDamage - 1 : guardCritDamage - 1;
-    const guardCrit = critTierAverage(crit0, tier, guardPerTier);
+    const guardCrit = blend(averageOf, guardCritDamage, 0);
     const pCrit = Math.min(1, crit);
-    const critOnCrit = pCrit > 0 ? (averageCrit - (1 - pCrit)) / pCrit : 1 + perTier;
+    const critOnCrit = blend(onCritOf, critDamage, 0.05 * puncture);
     // With the build-up's crit and status (damage.ts steadyStatusDebuffs, computeDot).
     const extra = arcaneExtra(params, (t) => rateAt(t, chance, pCrit), chance, multishot, pulls, duration, impact, damage[T.impact] / total);
     const rate = (t) => rateAt(t, chance, pCrit) + extra[t];
@@ -696,7 +747,7 @@ function scoreState(params, A, B, order, plain, killSpacing, out = {}) {
     const perShot = averageCrit * multishot * faction;
 
     // Status DoT (dot.ts computeDot), only the ticks that land by `at`.
-    const spread = { electricity: 0, gas: 0, gasProcs: 0, blastDps: 0, blastProcs: 0, direct: 0 };
+    const spread = { dps: ROOM_SPREAD.map(() => 0), procs: ROOM_SPREAD.map(() => 0), direct: 0 };
     let dotDps = 0;
     let dotShield = 0;
     for (const [t, coefficient, fixedTicks, delay, length] of DOT) {
@@ -1208,6 +1259,8 @@ fn scoreState(order: array<u32, 4>, len: u32, plain: bool, killSpacing: f32) -> 
   if (plain) { timedFireRate = params[${P.timedFireRate}u]; }
   kFireRate = max(0.05, params[${P.fireRate}u] * (1.0 + S[${CH.fireRate}u] - timedFireRate));
   if (S[${CH.fireRateLock}u] > 0.0) { kFireRate = params[${P.fireRate}u]; }
+  // A heavy attack winds up first (JS fireRate).
+  if (params[${P.windUp}u] > 0.0) { kFireRate = 1.0 / (params[${P.windUp}u] / max(0.01, 1.0 + S[${CH.heavyAttackSpeed}u]) + 1.0 / kFireRate); }
   let shells = max(1.0, round(params[${P.shellMagazine}u] * (1.0 + S[${CH.magazine}u])));
   var reload = (params[${P.reloadTime}u] + params[${P.reloadPerShell}u] * shells) / (1.0 + S[${CH.reloadSpeed}u]);
   if (params[${P.rechargePerRound}u] > 0.0) { reload = max(0.5, reload) + params[${P.rechargePerRound}u] * shells; }
@@ -1226,11 +1279,20 @@ fn scoreState(order: array<u32, 4>, len: u32, plain: bool, killSpacing: f32) -> 
   kImpact = vec2<f32>(
     min(1.0, S[${CH['impactProc:slash']}u] * impactDouble) * (1.0 - min(1.0, S[${CH['forced:impact'] + T.slash}u])) * (1.0 - min(1.0, S[${CH['forcedCrit:impact'] + T.slash}u] * pBody)),
     min(1.0, S[${CH['impactProc:magnetic']}u] * impactDouble) * (1.0 - min(1.0, S[${CH['forced:impact'] + T.magnetic}u])) * (1.0 - min(1.0, S[${CH['forcedCrit:impact'] + T.magnetic}u] * pBody)));
+  // Radial damage gets no headshot bonus (JS head share): blend the head and body shares by damage.
+  kCritBody0 = kCrit0;
+  kCritHead0 = max(0.0, critBase + params[${P.critChance}u] * S[${CH.weakPointCritChance}u]);
+  kHeadWeight = 0.0;
   if (kHead) {
     var wp = params[${P.weakPointOverride}u];
     if (wp == 0.0) { wp = params[${P.weakPointBase}u]; }
-    kZoneMul = (wp + 1.5 * S[${CH.weakPointDamage}u]) * (1.0 + S[${CH.headshotMultiplier}u]);
-    kCrit0 = max(0.0, critBase + params[${P.critChance}u] * S[${CH.weakPointCritChance}u]);
+    let headLocation = (wp + 1.5 * S[${CH.weakPointDamage}u]) * (1.0 + S[${CH.headshotMultiplier}u]);
+    let share = params[${P.headShare}u];
+    let blended = share * headLocation + (1.0 - share) * kZoneMul;
+    kHeadWeight = share;
+    if (blended > 0.0) { kHeadWeight = share * headLocation / blended; }
+    kZoneMul = blended;
+    kCrit0 = kHeadWeight * kCritHead0 + (1.0 - kHeadWeight) * kCritBody0;
   }
   kFaction = 1.0 + S[${CH.faction}u];
   kTotal = total;
@@ -1387,6 +1449,9 @@ fn finish(seconds: f32) -> f32 {
 // What scoreOrder's kill rate needs that does not change during the fight.
 var<private> kTotal: f32;
 var<private> kCrit0: f32;
+var<private> kCritHead0: f32;
+var<private> kCritBody0: f32;
+var<private> kHeadWeight: f32;
 var<private> kCritMods: f32;
 var<private> kMultishot: f32;
 var<private> kFireRate: f32;
@@ -1419,10 +1484,11 @@ var<private> kKill: f32;
 // Active reload slots (bit j) and each one's share of the fight in the current pass (scoreAmmo).
 var<private> kReloads: u32;
 var<private> kShare: array<f32, ${RELOAD_SLOTS}>;
-// The settled fight's spread for the room (JS settledSpread): Electricity, Gas, Blast and direct
-// health dps (the last times the status chance), Gas and Blast procs; then the share (roomSpread).
-var<private> kSpreadDps: vec4<f32>;
-var<private> kSpreadProcs: vec2<f32>;
+// The settled fight's spread for the room (JS lastSpread): each ROOM_SPREAD entry's health dps and
+// procs, the direct health dps times the status chance (Exodia Force); then the share (roomSpread).
+var<private> kSpreadDps: array<f32, ${ROOM_SPREAD.length}>;
+var<private> kSpreadProcs: array<f32, ${ROOM_SPREAD.length}>;
+var<private> kDirect: f32;
 var<private> kSpread: f32;
 
 // Pulls fired in the first s seconds: a magazine at the fire rate, then the reload (damage.ts pullsBy).
@@ -1523,14 +1589,27 @@ fn layerDps(at: f32, firing: f32, inf: bool, beam: f32) -> vec4<f32> {
   let critDamage = max(0.0, kCritMods + coldCrit(cold, coldRate, d, !boss));
   // On Overguard only Cold lands: at most 4 stacks, no freeze, no Puncture (JS layerDps).
   let guardCritDamage = max(0.0, kCritMods + coldCrit(stacksAt(coldRate, 6.0 * d, 4.0, at, inf), coldRate, d, false));
-  var guardPerTier = guardCritDamage - 1.0;
-  if (kHead && params[${P.critHeadshot}u] > 0.0) { guardPerTier = 2.0 * guardCritDamage - 1.0; }
-  let guardCrit = critTiers(kCrit0, kTier, guardPerTier);
-  var perTier = critDamage - 1.0;
-  if (kHead && params[${P.critHeadshot}u] > 0.0) { perTier = 2.0 * critDamage - 1.0; }
-  let averageCrit = critTiers(crit, kTier, perTier);
-  var critOnCrit = 1.0 + perTier;
-  if (pCrit > 0.0) { critOnCrit = (averageCrit - (1.0 - pCrit)) / pCrit; }
+  // Each share's average crit and crit-on-crit (JS blend), critical headshots on the head share only.
+  let doubled = kHead && params[${P.critHeadshot}u] > 0.0;
+  let w = kHeadWeight;
+  let add = 0.05 * puncture;
+  let cH = kCritHead0 + add;
+  let cB = kCritBody0 + add;
+  var headTier = critDamage - 1.0;
+  var guardHeadTier = guardCritDamage - 1.0;
+  if (doubled) { headTier = 2.0 * critDamage - 1.0; guardHeadTier = 2.0 * guardCritDamage - 1.0; }
+  let bodyTier = critDamage - 1.0;
+  let avgH = critTiers(cH, kTier, headTier);
+  let avgB = critTiers(cB, kTier, bodyTier);
+  let guardH = critTiers(kCritHead0, kTier, guardHeadTier);
+  let guardB = critTiers(kCritBody0, kTier, guardCritDamage - 1.0);
+  var onH = 1.0 + headTier;
+  if (min(1.0, cH) > 0.0) { onH = (avgH - (1.0 - min(1.0, cH))) / min(1.0, cH); }
+  var onB = 1.0 + bodyTier;
+  if (min(1.0, cB) > 0.0) { onB = (avgB - (1.0 - min(1.0, cB))) / min(1.0, cB); }
+  let guardCrit = w * guardH + (1.0 - w) * guardB;
+  let averageCrit = w * avgH + (1.0 - w) * avgB;
+  let critOnCrit = w * onH + (1.0 - w) * onB;
   let viral = viralMul(max(params[${P.viralFloor}u], stacksAt(rateAt(${T.viral}u, chance, pCrit) + extraProc[${T.viral}u], 6.0 * d, 10.0, at, inf)));
   // Magnetic amplifies damage to shields and Overguard (JS layerDps).
   let magnetic = viralMul(stacksAt(rateAt(${T.magnetic}u, chance, pCrit) + extraProc[${T.magnetic}u], 6.0 * d, 10.0, at, inf));
@@ -1563,7 +1642,7 @@ fn layerDps(at: f32, firing: f32, inf: bool, beam: f32) -> vec4<f32> {
 
   var dotDps = 0.0;
   var dotShield = 0.0;
-  if (inf) { kSpreadDps = vec4<f32>(0.0); kSpreadProcs = vec2<f32>(0.0); }
+  if (inf) { for (var i = 0u; i < ${ROOM_SPREAD.length}u; i++) { kSpreadDps[i] = 0.0; kSpreadProcs[i] = 0.0; } }
   var dotTypes = array<u32, 6>(${DOT.map(([t]) => `${t}u`).join(', ')});
   var dotC = array<f32, 6>(${DOT.map(([, c]) => c.toFixed(2)).join(', ')});
   var dotTicks = array<f32, 6>(${DOT.map(([, , n]) => n.toFixed(1)).join(', ')});
@@ -1611,9 +1690,7 @@ fn layerDps(at: f32, firing: f32, inf: bool, beam: f32) -> vec4<f32> {
     if (merged) { mergedOne = (1.0 - exp(-stacked)) * scale; }
     let landed = (weighted * rawTick * ticks * kept + mergedOne) * kZoneMul * (1.0 + hm) * landedShare;
     dotDps += landed * (1.0 - tdr) * viral * beam;
-    if (inf && t == ${T.electricity}u) { kSpreadDps.x = landed * (1.0 - tdr) * viral * beam; }
-    if (inf && t == ${T.gas}u) { kSpreadDps.y = landed * (1.0 - tdr) * viral * beam; kSpreadProcs.x = procs; }
-    if (inf && t == ${T.blast}u) { kSpreadDps.z = landed * (1.0 - tdr) * viral * beam; kSpreadProcs.y = procs; }
+    ${ROOM_SPREAD.map((entry, i) => `if (inf && t == ${entry.type}u) { kSpreadDps[${i}u] = landed * (1.0 - tdr) * viral * beam; kSpreadProcs[${i}u] = procs; }`).join('\n    ')}
     var tickType = t;
     if (t == ${T.slash}u) { tickType = ${T.true}u; }
     if (params[${P.shield}u] > 0.0 && !(t == ${T.toxin}u && params[${P.toxinBypass}u] > 0.0)) { dotShield += landed * beam * magnetic * params[${P.shieldTakes}u + tickType]; }
@@ -1621,7 +1698,7 @@ fn layerDps(at: f32, firing: f32, inf: bool, beam: f32) -> vec4<f32> {
 
   let fired = perShot * kPulls * firing * beam;
   let healthDps = health * fired + dotDps;
-  if (inf) { kSpreadDps.w = health * fired * min(1.0, kStatus); }
+  if (inf) { kDirect = health * fired * min(1.0, kStatus); }
   let shieldDps = shield * fired + dotShield;
   let overguardDps = overguard * guardCrit * kMultishot * kFaction * kPulls * firing * beam;
   return vec4<f32>(overguardDps, shieldDps, healthDps, bypass * fired);
@@ -1664,22 +1741,30 @@ fn roomWork(bonus: f32, spread: f32) -> f32 {
   return mix(lo, hi, y - f32(k));
 }
 
-// The share of a kill one kill's spread takes off each enemy within 6 m (JS roomSpread).
+// Enemies within ROOM_SPREAD entry i's radius at this many stacks (JS roomNear).
+fn roomNear(i: u32, stacks: f32) -> f32 {
+  let at = clamp(stacks - 1.0, 0.0, ${ROOM_STACKS - 1}.0);
+  let s = min(${ROOM_STACKS - 2}u, u32(floor(at)));
+  let base = ${P.roomNear}u + i * ${ROOM_STACKS}u;
+  return mix(params[base + s], params[base + s + 1u], at - f32(s));
+}
+
+// The share of a kill one kill's spread takes off each enemy within ROOM.reach (JS roomSpread),
+// one block per ROOM_SPREAD entry (JS spreadEntry).
 fn roomSpread(killTime: f32) -> f32 {
   let health = params[${P.health}u];
-  let near = ${P.roomNear}u;
-  if (!(params[${P.room}u] > 0.0) || !(health > 0.0) || !(params[near + 10u] > 0.0)) { return 0.0; }
+  let reach = params[${P.roomNear + ROOM.near - 1}u];
+  if (!(params[${P.room}u] > 0.0) || !(health > 0.0) || !(reach > 0.0)) { return 0.0; }
   let d = kDuration;
-  let gasAt = max(1.0, min(10.0, kSpreadProcs.x * 6.0 * d)) - 1.0;
-  let g = min(9u, u32(floor(gasAt)));
-  let gasNear = mix(params[near + g], params[near + g + 1u], gasAt - f32(g));
-  var blastSeconds = killTime;
-  if (kSpreadProcs.y * 1.5 * d < 10.0) { blastSeconds = 1.5 * d; }
-  let reached = min(1.0, kSpreadDps.x * killTime / health) * params[near]
-    + min(1.0, kSpreadDps.y * killTime / health) * gasNear
-    + min(1.0, 10.0 * kSpreadDps.z * blastSeconds / health) * params[near + 11u]
-    + min(1.0, params[${P.exodia}u] * kSpreadDps.w * killTime / health) * params[near + 10u];
-  return reached / params[near + 10u];
+  var reached = min(1.0, params[${P.exodia}u] * kDirect * killTime / health) * reach;
+  ${ROOM_SPREAD.map((entry, i) => `{
+    var stacks = 1.0;
+    ${entry.growth > 0 ? `stacks = min(${ROOM_STACKS}.0, kSpreadProcs[${i}u] * ${entry.life.toFixed(1)} * d);` : ''}
+    var seconds = killTime;
+    ${entry.burst ? `seconds = ${entry.burst.multiplier.toFixed(1)} * select(killTime, ${entry.burst.delay.toFixed(2)} * d, kSpreadProcs[${i}u] * ${entry.burst.delay.toFixed(2)} * d < 10.0);` : ''}
+    reached += min(1.0, kSpreadDps[${i}u] * seconds / health) * roomNear(${i}u, stacks);
+  }`).join('\n  ')}
+  return reached / reach;
 }
 
 // The best score over every order of the distinct elements in mask (at most 4! = 24).

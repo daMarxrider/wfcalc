@@ -213,6 +213,8 @@ export interface ResolvedBuild {
   traitLines: string[];
   /** Multiplier on headshot damage from multiplicative sources (Cernos Prime), 1 when none. */
   headshotFactor: number;
+  /** Share of the damage a headshot multiplies: the direct hit's, the rest is radial and lands as a body hit (Update 32). */
+  headShare: number;
   /** Seconds a magazine loses to spool-up (traits.ts), 0 for weapons without one. */
   spoolSeconds: number;
   /** Durations of the on-reload buffs counted in this build (Infinity: until the next reload); empty when none (#127). */
@@ -225,6 +227,8 @@ export interface ResolvedBuild {
   incarnonLines: string[];
   /** Melee combo multiplier in effect (1 when no combo). */
   comboMultiplier: number;
+  /** Heavy attack wind-up in seconds before Wind Up Speed, 0 when the attack has none (firingOf). */
+  windUp: number;
   /** Flat punch-through in metres. */
   punchThrough: number;
   /** Per-shot crit spread, useful for shotguns where the average hides a wide range. */
@@ -738,6 +742,8 @@ interface Resolving {
   collected: Collected;
   sources: Source[];
   comboMultiplier: number;
+  /** A heavy attack's wind-up in seconds (useHeavyAttack), 0 for any other attack. */
+  windUp: number;
   /** Share of base damage in the direct hit: direct-only multipliers scale by it. */
   directShare: number;
   /** Equipped pieces per set. */
@@ -829,6 +835,34 @@ function comboMultiplierOf(weapon: WeaponData, build: Build): number {
   return comboHits < combo.hitsPerStep ? 1 : Math.min(combo.max, 2 + Math.floor((comboHits - combo.hitsPerStep) / combo.hitsPerStep));
 }
 
+/** The weapon's own swing: no named mode other than "Normal Attack", no Incarnon form. */
+const isNormalAttack = (r: Resolving): boolean => !r.incarnonFormActive && (!r.mode || /^normal attack$/i.test(r.mode.name));
+
+/** The heavy attack's total over the normal attack's (Ack & Brunt: 745 / 149 = 5x); 1 without data. */
+function heavyMultiplierOf(weapon: WeaponData): number {
+  const normalTotal = baseSum(weapon.stats);
+  return weapon.heavyAttack && normalTotal > 0 ? weapon.heavyAttack / normalTotal : 1;
+}
+
+/**
+ * Heavy attack (wiki: Melee, Heavy Attack Damage): the weapon's own heavy attack total (wiki
+ * HeavyAttack, Ack & Brunt 745 for a 149 normal attack) in the normal attack's damage split, x the
+ * combo multiplier it spends, and its wind-up (firingOf). Everything downstream (mods, crits, status,
+ * kill time) then acts on that profile. A named mode or the glaive's charged throw takes the combo
+ * multiplier alone; so does a normal attack the data gives no heavy attack, with a warning.
+ * Melee Incarnon forms: their spectral hits take neither (wiki).
+ */
+function useHeavyAttack(r: Resolving, throwing: boolean): string | null {
+  const { weapon } = r;
+  if (!r.build.heavyAttack || r.spectralForm) return null;
+  const normalAttack = !throwing && isNormalAttack(r);
+  const factor = (normalAttack ? heavyMultiplierOf(weapon) : 1) * r.comboMultiplier;
+  if (factor !== 1) r.stats = { ...r.stats, ...Object.fromEntries(DAMAGE_TYPES.map((type) => [type, (lookup(r.stats, type) ?? 0) * factor])) };
+  if (!normalAttack) return null;
+  r.windUp = weapon.windUp ?? 0;
+  return weapon.heavyAttackNote ?? (weapon.heavyAttack ? null : `${weapon.name} has no heavy attack data: the heavy attack is the normal attack x the combo multiplier`);
+}
+
 function emptyCollected(): Collected {
   return {
     byTarget: new Map(), elementBonuses: [], faction: new Map(), elementMultipliers: new Map(), forcedProcs: [], ammoBuffs: [],
@@ -836,13 +870,31 @@ function emptyCollected(): Collected {
   };
 }
 
+/**
+ * Update 32: "Radial damage no longer gains extra headshot damage or triggers headshot conditions".
+ * A radial attack aimed at the head lands as a body hit: the mode fired, or with none named the
+ * weapon's own first attack when that is radial (Talons, Glory: the arsenal block is the explosion).
+ * The Incarnon form keeps its zone: an Incarnon AoE mode fires the whole form, direct hit included.
+ * A direct hit with an explosion (a launcher's default) is split by headShareOf instead.
+ */
+function radialAsBody(build: Build, attack: { weapon: WeaponData; mode: WeaponMode | null; incarnonFormActive: boolean }): { build: Build; warning: string | null } {
+  const radial = attack.mode ?? lookup(attack.weapon.modes, 0);
+  if (attack.incarnonFormActive || radial?.trigger !== 'AoE' || hitZoneOf(build) !== 'head') return { build, warning: null };
+  return { build: { ...build, hit: 'body', headshot: false }, warning: `${radial.name} is radial damage: no headshot bonus (Update 32), counted as a body hit` };
+}
+
+/** Share of the damage a headshot multiplies: the direct hit's (radial damage lands as a body hit, Update 32); all of the Incarnon form. */
+const headShareOf = (r: Resolving): number => (r.incarnonFormActive ? 1 : r.directShare);
+
 /** The attack, the profile and its setup warnings: everything before the effect sources. */
 function startResolving(snapshot: Snapshot, build: Build, weapon: WeaponData): { r: Resolving; innateProcs: DamageType[]; elementBonus: ReturnType<typeof weaponElementBonus> } {
   const { throwing, throwMode, resolved } = attackOf(weapon, build);
   const { mode } = resolved;
   const incarnonFormActive = incarnonFormOn(weapon, build);
+  const radial = radialAsBody(build, { weapon, mode, incarnonFormActive });
   const r: Resolving = {
-    snapshot, build, weapon, mode, incarnonFormActive,
+    snapshot, weapon, mode, incarnonFormActive,
+    build: radial.build,
     conditions: build.conditions ?? {},
     stats: resolved.stats,
     spectralForm: Boolean(incarnonFormActive && weapon.incarnonFormSpectral),
@@ -850,11 +902,13 @@ function startResolving(snapshot: Snapshot, build: Build, weapon: WeaponData): {
     collected: emptyCollected(),
     sources: [],
     comboMultiplier: comboMultiplierOf(weapon, build),
+    windUp: 0,
     directShare: 1,
     setPieces: new Map(),
     reloadBuffs: new Set(),
   };
   useIncarnonProfile(r);
+  const heavyWarning = useHeavyAttack(r, Boolean(throwMode));
   const elementBonus = weaponElementBonus(weapon, build.elementBonus);
   const bonusWarning = elementBonusWarning(weapon, build.elementBonus);
   useElementBonus(r, elementBonus);
@@ -862,7 +916,7 @@ function startResolving(snapshot: Snapshot, build: Build, weapon: WeaponData): {
   const innateProcs = innateProcsOf(snapshot, weapon, mode, incarnonFormActive);
   for (const type of innateProcs) r.collected.forcedProcs.push({ type, chance: 1, requiresCrit: false });
   const noThrow = throwing && !build.mode && !throwMode ? `${weapon.name} has no throw attack; "throwing" ignored` : null;
-  r.collected.warnings.push(...[aoeWarning, noThrow, bonusWarning].filter((warning) => warning !== null));
+  r.collected.warnings.push(...[aoeWarning, noThrow, bonusWarning, radial.warning, heavyWarning].filter((warning) => warning !== null));
   return { r, innateProcs, elementBonus };
 }
 
@@ -1308,12 +1362,42 @@ function scaledEffectValue(r: Resolving, source: Source, effect: Effect, stacks:
   const bowFactor = effect.doublesForBows && /bow/i.test(r.weapon.type) ? 2 : 1;
   const setFactor = 1 + amplifyFor(r, source.set, source.name);
   const directOnly = effect.perStatusType || effect.overloadBucket ? r.directShare : 1;
-  return effect.value * rankFraction * stacks * comboFactor * bowFactor * setFactor * directOnly * motovoreFactor(r, source, effect);
+  return effect.value * rankFraction * stacks * comboFactor * bowFactor * setFactor * directOnly * motovoreFactor(r, source, effect) * heavyFactor(r, source, effect);
+}
+
+/**
+ * On a heavy attack (wiki: Melee, Interactions with Heavy Attacks): True Steel's family ("x2 for
+ * Heavy Attacks") and a melee riven's Critical Chance count twice. Incarnon flat base damage skips
+ * the heavy attack multiplier but takes the combo one (useHeavyAttack scaled the profile before it).
+ */
+function heavyFactor(r: Resolving, source: Source, effect: Effect): number {
+  if (!r.build.heavyAttack || r.spectralForm) return 1;
+  if (effect.target === 'critChance' && (/x2 for heavy attacks/i.test(effect.raw) || (source.kind === 'riven' && r.weapon.category === 'melee'))) return 2;
+  return effect.target === 'baseDamage' && effect.flat ? r.comboMultiplier : 1;
 }
 
 const addTo = (map: Map<string, number>, key: string, value: number): void => {
   map.set(key, (map.get(key) ?? 0) + value);
 };
+
+/** Damage bonuses for one attack: they join the base damage bucket on that attack only. */
+function routeAttackDamage(r: Resolving, source: Source, effect: Effect, value: number): boolean {
+  const { collected } = r;
+  if (effect.target === 'throwDamage') {
+    // "Throw Damage" (Power Throw) counts on the thrown glaive only, like any other damage bonus there.
+    // shortcut: the bounce and recall explosions are left out; the wiki only names the thrown hit.
+    if (r.mode?.trigger === 'Thrown') addTo(collected.byTarget, 'baseDamage', value);
+    else collected.inactive.push(`${source.name}: ${effect.raw} (throws only: tick "throwing")`);
+  } else if (effect.target === 'heavyAttackDamage') {
+    // Killing Blow: "Damage bonus is additive to mods such as Pressure Point" (wiki), on heavy attacks;
+    // on a glaive only the explosion, it "will not affect the damage of the thrown weapon itself".
+    if (r.build.heavyAttack && r.mode?.trigger !== 'Thrown') addTo(collected.byTarget, 'baseDamage', value);
+    else collected.inactive.push(`${source.name}: ${effect.raw} (heavy attacks only, not a glaive's thrown hit)`);
+  } else {
+    return false;
+  }
+  return true;
+}
 
 /**
  * Effects kept apart from the bonus pools: throw damage, timed ammo buffs (their value is the
@@ -1321,12 +1405,8 @@ const addTo = (map: Map<string, number>, key: string, value: number): void => {
  */
 function routeSpecial(r: Resolving, source: Source, effect: Effect, value: number): boolean {
   const { collected } = r;
-  if (effect.target === 'throwDamage') {
-    // "Throw Damage" (Power Throw) counts on the thrown glaive only, like any other damage bonus there.
-    // shortcut: the bounce and recall explosions are left out; the wiki only names the thrown hit.
-    if (r.mode?.trigger === 'Thrown') addTo(collected.byTarget, 'baseDamage', value);
-    else collected.inactive.push(`${source.name}: ${effect.raw} (throws only: tick "throwing")`);
-  } else if (effect.target === 'ammoBuff' && effect.ammoBuff) {
+  if (routeAttackDamage(r, source, effect, value)) return true;
+  if (effect.target === 'ammoBuff' && effect.ammoBuff) {
     if (value > 0) collected.ammoBuffs.push({ ...effect.ammoBuff, name: source.name, chance: value });
   } else if (effect.target === 'ammoEfficiencyMult') {
     collected.ammoMultipliers.push(value);
@@ -1517,6 +1597,16 @@ function reloadTimeOf(stats: WeaponStats, shells: Firing['shells'], magazineSize
   return reloadDelay + ((shells ? shells.delay + shells.perShell * magazineSize : stats.reloadTime) - reloadDelay) / (1 + bonus('reloadSpeed'));
 }
 
+/**
+ * Heavy attacks per second (wiki: Melee, Wind Up): the wind-up, which only Wind Up Speed shortens
+ * (Killing Blow), then the swing at the modded attack speed. shortcut: the swing takes one normal
+ * attack's time (no data on the heavy animation), and every heavy attack lands at the build's combo
+ * (Initial Combo, Heavy Attack Efficiency and rebuilding the combo between heavies are not modelled).
+ */
+function heavyRateOf(windUp: number, swingRate: number, windUpSpeed: number): number {
+  return windUp > 0 ? 1 / (windUp / Math.max(0.01, 1 + windUpSpeed) + 1 / swingRate) : swingRate;
+}
+
 function firingOf(r: Resolving, bonus: Bonus): Firing {
   const { stats, collected } = r;
   // "Fire Rate cannot be modified" (Cannonade mods) locks the rate to the weapon's own.
@@ -1524,8 +1614,9 @@ function firingOf(r: Resolving, bonus: Bonus): Firing {
   // Multiplicative fire rate traits (Dual Toxocyst's Frenzy) apply on top of the additive bucket.
   // Floor (wiki: Fire Rate): "cannot drop below 0.05 rounds per second". A riven's negative on a
   // bow (doubled) passes -100%, which would otherwise turn the rate and every DPS figure negative.
-  const fireRate = fireRateLocked ? stats.fireRate
+  const swingRate = fireRateLocked ? stats.fireRate
     : Math.max(MIN_FIRE_RATE, (stats.fireRate) * (1 + bonus('fireRate')) * (collected.byTarget.get('fireRateMult') ?? 1));
+  const fireRate = heavyRateOf(r.windUp, swingRate, bonus('heavyAttackSpeed'));
   // Magazine is an integer in game: 6 x 2.1 shows as 13, not 12.6. The Incarnon form's charges are
   // not (wiki, Boar and Phenmor: "Incarnon Form's magazine is not affected by mods", #141).
   const magazineSize = r.incarnonFormActive
@@ -1851,21 +1942,25 @@ function averageCritOf(critChance: number, crit: number, vigilante: number, nonC
  * Hit location (wiki: Enemy Body Parts). The arsenal figure assumes the usual 3x head; the
  * target's own faction multiplier is applied in hit.ts.
  */
-function weakPointsOf(r: Resolving, bonus: Bonus): { hitZone: HitZone; weakPointOverride: number; weakPointCritChance: number; headshotMultiplier: number } {
+function weakPointsOf(r: Resolving, bonus: Bonus): { hitZone: HitZone; weakPointOverride: number; weakPointCritChance: number; headshotMultiplier: number; headWeight: number } {
   const hitZone = hitZoneOf(r.build);
   const weakPointOverride = r.collected.byTarget.get('weakPointOverride') ?? 0;
   const weakPointCritChance = (r.stats.critChance) * bonus('weakPointCritChance');
-  const headshotMultiplier = hitZone === 'head'
-    ? ((weakPointOverride || 3) + 1.5 * bonus('weakPointDamage')) * (1 + bonus('headshotMultiplier'))
-    : Math.max(0, 1 + bonus('bodyshotMultiplier'));
-  return { hitZone, weakPointOverride, weakPointCritChance, headshotMultiplier };
+  const body = Math.max(0, 1 + bonus('bodyshotMultiplier'));
+  if (hitZone !== 'head') return { hitZone, weakPointOverride, weakPointCritChance, headshotMultiplier: body, headWeight: 0 };
+  // The radial share of the shot lands as a body hit (headShareOf).
+  const head = ((weakPointOverride || 3) + 1.5 * bonus('weakPointDamage')) * (1 + bonus('headshotMultiplier'));
+  const share = headShareOf(r);
+  const headshotMultiplier = share * head + (1 - share) * body;
+  return { hitZone, weakPointOverride, weakPointCritChance, headshotMultiplier, headWeight: headshotMultiplier > 0 ? (share * head) / headshotMultiplier : share };
 }
 
-/** Head crits double the critical multiplier (wiki: Critical Headshots), weak point crit chance included. */
-function shownCritOf(hit: { hitZone: HitZone; critChance: number; weakPointCritChance: number; crit: number; vigilante: number; nonCritBonus: number; averageCritMultiplier: number }): number {
+/** Head crits double the critical multiplier (wiki: Critical Headshots), weak point crit chance included; the body share keeps the plain average. */
+function shownCritOf(hit: { hitZone: HitZone; headWeight: number; critChance: number; weakPointCritChance: number; crit: number; vigilante: number; nonCritBonus: number; averageCritMultiplier: number }): number {
   if (hit.hitZone !== 'head') return hit.averageCritMultiplier;
   const chance = hit.critChance + hit.weakPointCritChance;
-  return critTierAverage(chance, hit.vigilante, 2 * hit.crit - 1) + (1 - Math.min(1, chance)) * hit.nonCritBonus;
+  const head = critTierAverage(chance, hit.vigilante, 2 * hit.crit - 1) + (1 - Math.min(1, chance)) * hit.nonCritBonus;
+  return hit.headWeight * head + (1 - hit.headWeight) * hit.averageCritMultiplier;
 }
 
 /**
@@ -1920,11 +2015,10 @@ function shotOf(r: Resolving, bonus: Bonus, modded: Modded): Shot {
   const crit = Math.max(0, critMultiplier);
   const nonCritBonus = bonus('nonCritDamage');
   const averageCritMultiplier = averageCritOf(critChance, crit, vigilante, nonCritBonus);
-  const { hitZone, weakPointOverride, weakPointCritChance, headshotMultiplier } = weakPointsOf(r, bonus);
-  // Heavy attacks spend the combo counter for a damage multiplier (wiki: Melee Combo).
-  const heavyMultiplier = r.build.heavyAttack && !r.spectralForm ? r.comboMultiplier : 1;
-  const shotDamage = modded.projectileTotal * multishot * headshotMultiplier * heavyMultiplier;
-  const averageShotDamage = shotDamage * shownCritOf({ hitZone, critChance, weakPointCritChance, crit, vigilante, nonCritBonus, averageCritMultiplier });
+  const { hitZone, weakPointOverride, weakPointCritChance, headshotMultiplier, headWeight } = weakPointsOf(r, bonus);
+  // A heavy attack's multipliers are in the profile already (useHeavyAttack).
+  const shotDamage = modded.projectileTotal * multishot * headshotMultiplier;
+  const averageShotDamage = shotDamage * shownCritOf({ hitZone, headWeight, critChance, weakPointCritChance, crit, vigilante, nonCritBonus, averageCritMultiplier });
   // How many of the pellets crit: with 10 pellets at 35% you get ~3.5 crits, and the
   // chance of a shot with no crit at all is (1 - 0.35)^10 ≈ 1.3%.
   const critVariance = {
@@ -2057,6 +2151,7 @@ function resolveOnce(snapshot: Snapshot, build: Build): ResolvedBuild {
     weakPointDamageBonus: bonus('weakPointDamage'),
     headshotMultiplierBonus: bonus('headshotMultiplier'),
     headshotFactor: collected.byTarget.get('headshotMultiplierMult') ?? 1,
+    headShare: headShareOf(r),
     bodyshotMultiplierBonus: bonus('bodyshotMultiplier'),
     weakPointCritChance: shot.weakPointCritChance,
     weakPointOverride: shot.weakPointOverride,
@@ -2086,6 +2181,7 @@ function resolveOnce(snapshot: Snapshot, build: Build): ResolvedBuild {
     nonCritBonus: shot.nonCritBonus,
     bonusTotals: Object.fromEntries(collected.byTarget),
     baseStats: r.stats,
+    windUp: r.windUp,
     overguardDamageMultiplier: bonus('overguardDamage') || 1,
     procDamage: bonus('procDamage'),
     elementBonuses: elementBonusTotals(collected),

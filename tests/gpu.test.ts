@@ -144,6 +144,9 @@ const mirrored: [string, Record<string, unknown>][] = [
   ['riven with -Damage on a pistol', { weapon: 'Lex Prime', enemy: 'Heavy Gunner', base: { riven: { stats: ['multishot', 'crit-chance'], malus: 'damage', roll: 1.1 } } }],
   ['riven with -Critical Damage', { weapon: 'Soma Prime', enemy: 'Heavy Gunner', base: { riven: { stats: ['multishot', 'toxin'], malus: 'crit-damage', roll: 1.1 } } }],
   ['riven with -Multishot on a held beam', { weapon: 'Glaxion Vandal', enemy: 'Heavy Gunner', base: { riven: { stats: ['crit-chance', 'toxin'], malus: 'multishot', roll: 1.1 } } }],
+  // Radial damage gets no headshot bonus (#22): a launcher's head shot is a headshot on the direct share only.
+  ['launcher head shot, direct share only (Kuva Bramma)', { weapon: 'Kuva Bramma', enemy: 'Heavy Gunner', base: { hit: 'head' } }],
+  ['launcher head shot, direct share only (Ogris)', { weapon: 'Ogris', enemy: 'Bombard', base: { hit: 'head' } }],
   ['Madurai Phoenix Talons', { weapon: 'Hek', enemy: 'Corpus Tech', base: { buffs: ['phoenix-talons'] } }],
   ['Focus Void Strike + Void Fuel', { weapon: 'Hek', enemy: 'Corpus Tech', base: { buffs: ['void-strike', 'void-fuel'] } }],
   ['Infinite Ammo on hit (Chamber Cascade)', { weapon: 'Magnus Prime', enemy: 'Heavy Gunner', base: { stackMode: 'max' } }],
@@ -213,6 +216,19 @@ const spearman = (a: number[], b: number[]): number => {
   x.forEach((value, i) => { sum += (value - mid) * (y[i] - mid); vx += (value - mid) ** 2; vy += (y[i] - mid) ** 2; });
   return sum / Math.sqrt(vx * vy);
 };
+
+void test('GPU pre-filter matches the exact static score on a heavy attack: wind-up and Killing Blow', () => {
+  const request = { weapon: 'Ack & Brunt', enemy: 'Bombard', level: 150, pool: 40, limit: 1, workers: 1, simulate: false, base: { heavyAttack: true, comboHits: 100 } };
+  const model = gpuModel(snapshot, request, 5);
+  assert.ok(model.params[P.windUp] > 0);
+  for (const mods of [['Killing Blow', 'Primed Pressure Point'], ['Primed Pressure Point', 'Organ Shatter']]) {
+    const combo = mods.map((name) => model.candidates.indexOf(name)).sort((a, b) => a - b);
+    assert.ok(combo.every((i) => i >= 0), `${mods.join(', ')} not in ${model.candidates.join(', ')}`);
+    const exact = scoreCombinations(snapshot, gpuPlan(snapshot, request), [[...mods]], 1).top[0];
+    const ratio = proxyScore(model, combo) / exact.score;
+    assert.ok(Math.abs(ratio - 1) < 1e-3, `${mods.join(', ')}: proxy/exact ${String(ratio)}`);
+  }
+});
 
 // A run of kills (#74): the proxy fires N times the first kill's pulls through the magazine cycle.
 // Against the exact 10-kill ranking that orders the shortlist far better than one kill at a time.

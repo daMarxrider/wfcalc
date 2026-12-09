@@ -17,6 +17,7 @@ import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from
 import { join } from 'node:path';
 import { parseLuaModule } from './parse-lua.ts';
 import { parseRivenStats } from './lib/riven-stats.ts';
+import { heavyAttacksFrom } from './lib/heavy-attacks.ts';
 import { cleanStatText, parseModEffects } from '../src/mods/parse.ts';
 import {
   DAMAGE_TYPES,
@@ -576,6 +577,8 @@ function buildWeapons(): Record<string, WeaponData> {
   const incarnonForms = readIncarnonForms();
   const shotgunSidearms = readShotgunSidearms();
   const weaponTags = readWeaponTags();
+  // Heavy attack totals, wind-ups and notes (#175), overrides applied.
+  const heavyAttacks = heavyAttacksFrom(readLua('module-weapons-melee.lua'), overrides);
   const wikiPrimaryTypes = readWikiPrimaryTypes();
   for (const [file, category] of CATEGORY_FILES) {
     for (const weapon of readJson(file)) {
@@ -628,6 +631,7 @@ function buildWeapons(): Record<string, WeaponData> {
         hasRivenSlot: category !== 'sentinel',
         ...(shotgunSidearms.has(name) ? { shotgunSidearm: true } : {}),
         ...(weaponTags.has(name.toLowerCase()) ? { tags: weaponTags.get(name.toLowerCase()) } : {}),
+        ...(category === 'melee' ? heavyAttacks.get(name.toLowerCase()) : {}),
         ...(lookup(incarnonForms, name)
           ? {
               // Curated form corrections (the Ceramic Dagger fires two spectral daggers, and the

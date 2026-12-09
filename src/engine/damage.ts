@@ -1027,12 +1027,6 @@ function blastPendingOf(build: ResolvedBuild, dot: DotEntry[], timeToKill: numbe
 /** Exodia Force (zaw arcane): half of the status events hit every enemy within 6 m for its share of the weapon's damage. */
 const exodiaDpsOf = (build: ResolvedBuild, rates: FightRates): number => 0.5 * build.exodiaForceShare * Math.min(1, build.statusChance) * rates.directHealthDps;
 
-/** Radii of the spread (wiki): Electricity 3 m, Blast 5 m, Exodia Force 6 m, Residual zone 9 m; Gas grows (gasRadius). */
-const SPREAD_RADIUS = { electricity: 3, blast: 5, exodia: 6, zone: 9 } as const;
-
-/** Health damage one kill spreads to each neighbour in range, by source, and the kill's seconds. */
-interface Spread { electricity: number; gas: number; blast: number; exodia: number; zone: number; seconds: number }
-
 /**
  * Residual Malodor/Viremia (build.ts residualZone): a kitgun kill leaves a zone at the kill spot
  * with 20% chance, dealing its damage per second to the enemies within 9 m of it (wiki). In the
@@ -1049,30 +1043,53 @@ function residualZoneDamage(context: HitContext, timeToKill: number): number {
   return 0.2 * zone.dps * Math.min(zone.seconds, timeToKill) * perHealth;
 }
 
+/** What a spread source deals each neighbour per kill: the kill (steady or simulated) and the fight's rates. */
+interface SpreadInput { context: HitContext; timeToKill: number; simulated: boolean; spreadDamage: number; damageBySource: Record<string, number>; rates: FightRates }
+
 /**
- * Health damage each neighbour in range takes from one kill's Electricity ticks, Gas cloud, Blast
- * burst, Exodia Force and Residual zone. The simulation counts what it saw (pending Blast at the kill included);
- * the steady estimate takes the Electricity and Gas dps over the kill plus the Blast stacks
- * pending at death (1.5 s of procs, 300% instead of 30%).
+ * What spreads from a kill to the enemies around it (wiki), one entry per source: its radius, whether
+ * its share scales with the health the target had left (`byTime`: it ticks while the target dies;
+ * otherwise a burst at death or a zone for the next kill), and the health damage it deals each
+ * neighbour per kill. A DoT status (`dot`) deals what the simulation counted for its type, or the
+ * steady DoT dps over the kill. The GPU proxy mirrors the DoT ones (gpu-search.js ROOM_SPREAD).
+ */
+interface SpreadSource { name: string; dot?: DamageType; byTime: boolean; radius: (build: ResolvedBuild, dot: DotEntry[]) => number; damage?: (input: SpreadInput) => number }
+
+/** The DoT statuses' spread in what the simulation counted (the rest of `spreadDamage` is Blast's burst). */
+const dotSpreadOf = (input: SpreadInput): number => SPREADS.reduce((sum, source) => sum + (source.dot ? dotSpread(source.dot, input) : 0), 0);
+
+function dotSpread(type: DamageType, { simulated, damageBySource, rates, timeToKill }: SpreadInput): number {
+  if (simulated) return lookup(damageBySource, type) ?? 0;
+  return rates.beam * rates.dot.filter((entry) => entry.type === type).reduce((sum, entry) => sum + entry.dps, 0) * timeToKill;
+}
+
+const SPREADS: SpreadSource[] = [
+  { name: 'Electricity', dot: 'electricity', byTime: true, radius: () => 3 },
+  { name: 'Gas', dot: 'gas', byTime: true, radius: (build, dot) => gasRadius(build, dot) },
+  // 10 Blast stacks pending at death burst at 300% instead of 30% (blastPendingOf).
+  {
+    name: 'Blast', byTime: false, radius: () => 5,
+    damage: (input) => (input.simulated ? Math.max(0, input.spreadDamage - dotSpreadOf(input)) : blastPendingOf(input.context.build, input.rates.dot, input.timeToKill)),
+  },
+  { name: 'Exodia Force', byTime: true, radius: () => 6, damage: ({ context, rates, timeToKill }) => exodiaDpsOf(context.build, rates) * timeToKill },
+  // The zone ticks while the next target dies, whatever this one had left.
+  { name: 'Residual zone', byTime: false, radius: () => 9, damage: ({ context, timeToKill }) => residualZoneDamage(context, timeToKill) },
+];
+
+/** Health damage one kill spreads to each neighbour in range, per SPREADS entry, and the kill's seconds. */
+interface Spread { damage: number[]; seconds: number }
+
+/**
+ * Health damage each neighbour in range takes from one kill, per SPREADS source. The simulation
+ * counts what it saw (pending Blast at the kill included); the steady estimate takes the DoT dps
+ * over the kill plus the Blast stacks pending at death (1.5 s of procs, 300% instead of 30%).
  */
 function spreadOf(context: HitContext, kill: Kill & { timeToKill: number }, rates: FightRates): Spread {
-  const { build } = context;
-  const { timeToKill, simulation } = kill;
-  const exodiaDps = exodiaDpsOf(build, rates);
-  const dpsOf = (type: DamageType): number => rates.dot.filter((entry) => entry.type === type).reduce((sum, entry) => sum + entry.dps, 0);
-  if (simulation?.timeToKill) {
-    const electricity = lookup(simulation.damageBySource, 'electricity') ?? 0;
-    const gas = lookup(simulation.damageBySource, 'gas') ?? 0;
-    return { electricity, gas, blast: Math.max(0, simulation.spreadDamage - electricity - gas), exodia: exodiaDps * simulation.timeToKill, zone: residualZoneDamage(context, simulation.timeToKill), seconds: simulation.timeToKill };
-  }
-  return {
-    electricity: rates.beam * dpsOf('electricity') * timeToKill,
-    gas: rates.beam * dpsOf('gas') * timeToKill,
-    blast: blastPendingOf(build, rates.dot, timeToKill),
-    exodia: exodiaDps * timeToKill,
-    zone: residualZoneDamage(context, timeToKill),
-    seconds: timeToKill,
-  };
+  const { simulation } = kill;
+  const simulated = Boolean(simulation?.timeToKill);
+  const timeToKill = simulated ? simulation?.timeToKill ?? kill.timeToKill : kill.timeToKill;
+  const input: SpreadInput = { context, timeToKill, simulated, spreadDamage: simulation?.spreadDamage ?? 0, damageBySource: simulation?.damageBySource ?? {}, rates };
+  return { damage: SPREADS.map((source) => (source.dot ? dotSpread(source.dot, input) : source.damage?.(input) ?? 0)), seconds: timeToKill };
 }
 
 /**
@@ -1101,16 +1118,8 @@ function spreadShares(context: HitContext, kill: Kill, rates: FightRates): RoomH
   const { build, scaled } = context;
   const { timeToKill } = kill;
   if (timeToKill === null || !isPositive(scaled.health)) return [];
-  const spread = spreadOf(context, { ...kill, timeToKill }, rates);
-  const share = (damage: number): number => Math.min(1, damage / scaled.health);
-  return [
-    { radius: SPREAD_RADIUS.electricity, share: share(spread.electricity), byTime: true },
-    { radius: gasRadius(build, rates.dot), share: share(spread.gas), byTime: true },
-    { radius: SPREAD_RADIUS.blast, share: share(spread.blast), byTime: false },
-    { radius: SPREAD_RADIUS.exodia, share: share(spread.exodia), byTime: true },
-    // The zone ticks while the next target dies, whatever this one had left.
-    { radius: SPREAD_RADIUS.zone, share: share(spread.zone), byTime: false },
-  ];
+  const { damage } = spreadOf(context, { ...kill, timeToKill }, rates);
+  return SPREADS.map((source, i) => ({ radius: source.radius(build, rates.dot), share: Math.min(1, damage[i] / scaled.health), byTime: source.byTime }));
 }
 
 /**
@@ -1140,8 +1149,10 @@ export function roomAreaHit(build: ResolvedBuild, blastRadiusMultiplier = build.
 
 /** The multi-target report's spread lines: the Residual zone's damage and the share of health per kill. */
 function spreadWarnings(context: HitContext, spread: Spread, carried: number): void {
-  if (spread.zone > 0) context.warnings.push(`Residual zone (20% of kills): ${spread.zone.toFixed(1)} expected damage per kill on each neighbour`);
-  context.warnings.push(`Spread: Electricity/Gas/Blast take ${(carried * 100).toFixed(0)}% of each neighbour's health per kill`);
+  const zone = spread.damage[SPREADS.findIndex((source) => source.name === 'Residual zone')];
+  if (zone > 0) context.warnings.push(`Residual zone (20% of kills): ${zone.toFixed(1)} expected damage per kill on each neighbour`);
+  const names = SPREADS.filter((_, i) => spread.damage[i] > 0).map((source) => source.name).join('/');
+  context.warnings.push(`Spread: ${names} take ${(carried * 100).toFixed(0)}% of each neighbour's health per kill`);
 }
 
 /**
@@ -1160,7 +1171,7 @@ function multiTarget(context: HitContext, kill: Kill, rates: FightRates): Group 
   const { timeToKill } = kill;
   if (timeToKill === null || !isPositive(scaled.health)) return group;
   const spread = spreadOf(context, { ...kill, timeToKill }, rates);
-  const perNeighbour = spread.electricity + spread.gas + spread.blast + spread.exodia + spread.zone;
+  const perNeighbour = spread.damage.reduce((sum, damage) => sum + damage, 0);
   if (!isPositive(perNeighbour)) return group;
   const dps = (group.dps ?? totalDps) + (targets - 1) * perNeighbour / spread.seconds;
   spreadWarnings(context, spread, Math.min(1, perNeighbour / scaled.health));
