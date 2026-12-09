@@ -39,5 +39,17 @@
     "incarnonForm": {
       "multishot": 2
     }
+  },
+  "Hespar": {
+    "note": "The wiki weapon module HeavyAttack is the bugged 18x arsenal figure; wiki Hespar, Bugs: \"1680 x 3 = 5040, is actually 1680 / 3 = 560 per hit\", so the real total is 6x the normal attack, the Heavy Scythe class value (#175).",
+    "heavyAttack": 1680
+  },
+  "Pride": {
+    "note": "The wiki weapon module HeavyAttack is the bugged 18x arsenal figure; inferred from wiki Hespar (same 18x figure, same class), Bugs: \"1680 x 3 = 5040, is actually 1680 / 3 = 560 per hit\", so the real total is 6x the normal attack, the Heavy Scythe class value (#175).",
+    "heavyAttack": 1500
+  },
+  "Wrath": {
+    "note": "The wiki weapon module HeavyAttack is the bugged 18x arsenal figure; inferred from wiki Hespar (same 18x figure, same class), Bugs: \"1680 x 3 = 5040, is actually 1680 / 3 = 560 per hit\", so the real total is 6x the normal attack, the Heavy Scythe class value (#175).",
+    "heavyAttack": 1320
   }
 }

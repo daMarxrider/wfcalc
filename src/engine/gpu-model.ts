@@ -63,7 +63,7 @@ export interface ModelItem {
 /** Bonus totals copied channel for channel. */
 const SUMMED_CHANNELS = ['baseDamage', 'overloadAdd', 'directDamage', 'critChance', 'critChanceFlat', 'critDamage', 'critDamageFlat',
   'statusChance', 'statusChanceFlat', 'multishot', 'fireRate', 'fireRateLock', 'reloadSpeed', 'magazine', 'statusDamage',
-  'statusDuration', 'weakPointDamage', 'headshotMultiplier', 'bodyshotMultiplier', 'weakPointCritChance', 'baseDamageFlat'];
+  'statusDuration', 'weakPointDamage', 'headshotMultiplier', 'bodyshotMultiplier', 'weakPointCritChance', 'baseDamageFlat', 'heavyAttackSpeed'];
 
 type Resolved = ReturnType<typeof resolveBuild>;
 
@@ -200,6 +200,7 @@ function weaponParams({ plan, weapon, zero, params }: ParamSource): void {
   params[P.statusChance] = stats.statusChance;
   params[P.multishot] = stats.multishot;
   params[P.fireRate] = stats.fireRate;
+  params[P.windUp] = zero.windUp;
   // Shell-by-shell reloads (traits.ts): the delay here, the per-shell part scales with the capacity.
   params[P.reloadFixed] = zero.shellReload ? 0 : stats.reloadDelay ?? 0;
   params[P.reloadTime] = (zero.shellReload ? zero.shellReload.delay : stats.reloadTime) - params[P.reloadFixed];

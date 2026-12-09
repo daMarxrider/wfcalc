@@ -29,6 +29,8 @@ export const CHANNELS = [
   'vigilante', 'gladiator', 'baseDamageFlat',
   // Internal Bleeding / Hemorrhage (Slash) and Magnetic Welt: raw chance per Impact proc (build.ts impactProcs).
   'impactProc:slash', 'impactProc:magnetic',
+  // Wind Up Speed (Killing Blow): shortens a heavy attack's wind-up, P.windUp (build.ts heavyRateOf).
+  'heavyAttackSpeed',
 ];
 export const CH = Object.fromEntries(CHANNELS.map((name, index) => [name, index]));
 const NC = CHANNELS.length;
@@ -72,7 +74,7 @@ export const P = (() => {
   let at = 0;
   const field = (name, size = 1) => { layout[name] = at; at += size; };
   field('stats', 16); field('critChance'); field('critMultiplier'); field('statusChance'); field('multishot');
-  field('fireRate'); field('reloadTime'); field('comboFactor');
+  field('fireRate'); field('reloadTime'); field('comboFactor'); field('windUp');
   field('healthMod', 16); field('overguardMod', 16);
   field('armor'); field('armored'); field('health'); field('shield'); field('overguard'); field('toxinBypass');
   field('head'); field('headShare'); field('weakPointBase'); field('critHeadshot'); field('weakPointOverride');
@@ -319,6 +321,12 @@ function withReloads(params, half, offset, reloads, shares) {
   return out;
 }
 
+/** A heavy attack winds up first, shortened by Wind Up Speed only (build.ts heavyRateOf). */
+function heavyRate(params, S, swingRate) {
+  const windUp = params[P.windUp];
+  return windUp > 0 ? 1 / (windUp / Math.max(0.01, 1 + S[CH.heavyAttackSpeed]) + 1 / swingRate) : swingRate;
+}
+
 /** The fire rate with every active reload buff off, from the long-fight state `out` (damage.ts: the first magazine). */
 function offFireRate(params, out, reloads) {
   if (out.fireRateLocked) return out.fireRate;
@@ -513,7 +521,8 @@ function scoreState(params, A, B, order, plain, killSpacing, out = {}) {
   const critMods = params[P.critMultiplier] * (1 + S[CH.critDamage]) + S[CH.critDamageFlat];
   // Floors as in build.ts: multishot not below 1 (a held beam: 0), fire rate not below 0.05.
   const multishot = Math.max(params[P.beamStart] > 0 ? 0 : Math.min(1, params[P.multishot]), params[P.multishot] * (1 + S[CH.multishot]));
-  const fireRate = S[CH.fireRateLock] > 0 ? params[P.fireRate] : Math.max(0.05, params[P.fireRate] * (1 + S[CH.fireRate] - (plain ? params[P.timedFireRate] : 0)));
+  const swingRate = S[CH.fireRateLock] > 0 ? params[P.fireRate] : Math.max(0.05, params[P.fireRate] * (1 + S[CH.fireRate] - (plain ? params[P.timedFireRate] : 0)));
+  const fireRate = heavyRate(params, S, swingRate);
   // Shell-by-shell reloads load the real capacity, not the Ammo Efficiency stretched magazine.
   const shells = Math.max(1, Math.round(params[P.shellMagazine] * (1 + S[CH.magazine])));
   const timedReload = (params[P.reloadTime] + params[P.reloadPerShell] * shells) / (1 + S[CH.reloadSpeed]);
@@ -1152,6 +1161,8 @@ fn scoreState(order: array<u32, 4>, len: u32, plain: bool, killSpacing: f32) -> 
   if (plain) { timedFireRate = params[${P.timedFireRate}u]; }
   kFireRate = max(0.05, params[${P.fireRate}u] * (1.0 + S[${CH.fireRate}u] - timedFireRate));
   if (S[${CH.fireRateLock}u] > 0.0) { kFireRate = params[${P.fireRate}u]; }
+  // A heavy attack winds up first (JS fireRate).
+  if (params[${P.windUp}u] > 0.0) { kFireRate = 1.0 / (params[${P.windUp}u] / max(0.01, 1.0 + S[${CH.heavyAttackSpeed}u]) + 1.0 / kFireRate); }
   let shells = max(1.0, round(params[${P.shellMagazine}u] * (1.0 + S[${CH.magazine}u])));
   var reload = (params[${P.reloadTime}u] + params[${P.reloadPerShell}u] * shells) / (1.0 + S[${CH.reloadSpeed}u]);
   if (params[${P.rechargePerRound}u] > 0.0) { reload = max(0.5, reload) + params[${P.rechargePerRound}u] * shells; }
