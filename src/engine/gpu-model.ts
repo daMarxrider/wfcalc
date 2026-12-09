@@ -181,6 +181,12 @@ function damageParams({ snapshot, enemy, zero, params }: ParamSource): void {
 }
 
 /** The fixed build's crit, status, fire rate and reload. */
+/** Pax Charge (build.ts batteryRefill): seconds of refill per round, not shortened by reload speed; 0 without a battery. */
+function rechargePerRound(zero: Resolved): number {
+  const rate = zero.baseStats.rechargeRate ?? 0;
+  return (lookup(zero.bonusTotals, 'battery') ?? 0) > 0 && rate > 0 ? 1 / rate : 0;
+}
+
 function weaponParams({ plan, weapon, zero, params }: ParamSource): void {
   const stats = zero.baseStats;
   params[P.critChance] = stats.critChance;
@@ -198,6 +204,7 @@ function weaponParams({ plan, weapon, zero, params }: ParamSource): void {
   params[P.reloadFixed] = zero.shellReload ? 0 : stats.reloadDelay ?? 0;
   params[P.reloadTime] = (zero.shellReload ? zero.shellReload.delay : stats.reloadTime) - params[P.reloadFixed];
   params[P.reloadPerShell] = zero.shellReload?.perShell ?? 0;
+  params[P.rechargePerRound] = rechargePerRound(zero);
   params[P.shellMagazine] = stats.magazineSize;
 }
 

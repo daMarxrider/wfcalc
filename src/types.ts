@@ -125,6 +125,8 @@ export interface WeaponStats {
   energyPool?: number;
   /** Melee only: heavy attack wind-up in seconds. */
   heavyAttackSpeed?: number;
+  /** Kitgun only: rounds per second a Pax Charge battery refills at (not changed by mods). */
+  rechargeRate?: number;
 }
 
 export interface WeaponMode {

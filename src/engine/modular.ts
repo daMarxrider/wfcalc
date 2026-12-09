@@ -53,6 +53,13 @@ const TOMBFINGER_AOE: Record<string, [number, number]> = {
   Brash: [30, 412], Palmaris: [35, 417], Shrewd: [40, 422], Steadyslam: [79, 461], Tremor: [108, 490],
 };
 const TOMBFINGER_RADIUS = { quick: { radius: 1.7, reduction: 0.25 }, charged: { radius: 6.2, reduction: 0.7 } };
+/**
+ * Pax Charge battery refill per chamber, rounds per second: [primary, secondary] (wiki Pax Charge,
+ * after Update 24.2). Mods and abilities do not change it.
+ */
+const KITGUN_RECHARGE: Record<string, [number, number]> = {
+  Catchmoon: [5, 50], Gaze: [50, 50], Rattleguts: [50, 50], Sporelacer: [5, 25], Tombfinger: [50, 50], Vermisplicer: [50, 25],
+};
 /** Gaze primary: a 3 m field at the impact point deals the beam's damage again, unaffected by multishot (wiki Gaze). */
 const GAZE_FIELD_RADIUS = 3;
 
@@ -155,8 +162,9 @@ function slamModes(meleeClass: string, total: number, rest: Omit<WeaponStats, Da
 }
 
 /** Crit, status, fire rate, multishot, magazine and reload of a chamber with a grip and a loader. */
-function kitgunStats(chamber: KitgunChamber, loader: KitgunLoader, gripName: string): WeaponStats {
+function kitgunStats(chamber: KitgunChamber, loader: KitgunLoader, gripName: string, rechargeRate: number | undefined): WeaponStats {
   return stats(chamberDamage(chamber, gripName), {
+    ...(rechargeRate ? { rechargeRate } : {}),
     critChance: chamber.CritChance + loader.CritChance,
     critMultiplier: chamber.CritMultiplier + loader.CritMultiplier,
     statusChance: chamber.StatusChance + loader.StatusChance,
@@ -206,12 +214,17 @@ function explosionModes(chamberName: string, gripName: string, own: WeaponStats,
   return { modes: [mode], total };
 }
 
+/** The chamber's own shot, with its falloff when it has one. */
+function directMode(chamber: KitgunChamber, own: WeaponStats): WeaponMode {
+  const falloff = chamber.Falloff ? { start: chamber.Falloff.StartRange, end: chamber.Falloff.EndRange, reduction: chamber.Falloff.Reduction } : undefined;
+  return { name: 'Normal Attack', stats: own, trigger: chamber.ShotType ?? null, ...(falloff ? { falloff } : {}) };
+}
+
 export function assembleKitgun(source: ModularSource, slot: 'primary' | 'secondary', [chamberName, gripName, loaderName]: string[]): WeaponData {
   const table: KitgunParts = slot === 'primary' ? source.KitgunPrimary : source.KitgunSecondary;
   const chamber = table.Chamber[chamberName];
-  const own = kitgunStats(chamber, table.Loader[loaderName], gripName);
-  const falloff = chamber.Falloff ? { start: chamber.Falloff.StartRange, end: chamber.Falloff.EndRange, reduction: chamber.Falloff.Reduction } : undefined;
-  const direct: WeaponMode = { name: 'Normal Attack', stats: own, trigger: chamber.ShotType ?? null, ...(falloff ? { falloff } : {}) };
+  const own = kitgunStats(chamber, table.Loader[loaderName], gripName, lookup(KITGUN_RECHARGE, chamberName)?.[slot === 'primary' ? 0 : 1]);
+  const direct = directMode(chamber, own);
   const explosions = slot === 'primary' ? explosionModes(chamberName, gripName, own, chamber) : { modes: [], total: own };
   const type = slot === 'secondary' ? 'Pistol' : PRIMARY_KITGUN_TYPE[chamberName] ?? 'Rifle';
   const name = `${chamberName} / ${gripName} / ${loaderName}`;
