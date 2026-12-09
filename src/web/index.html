@@ -717,6 +717,22 @@
 
     <!-- Baro Ki'Teer: what the next visit is likely to hold, and each item's record -->
     <div id="drops-baro" class="drops-view" hidden>
+      <!-- right now, from the world state (live.js) -->
+      <div class="card pad live-card">
+        <h3>Right now</h3>
+        <div class="ref-facts">
+          <div><span>Baro Ki'Teer</span><b id="baro-now-state">reading the world state…</b></div>
+          <div><span>Where</span><b id="baro-now-where"></b></div>
+          <div><span>Data</span><b id="baro-now-age"></b></div>
+        </div>
+        <div class="table-scroll" id="baro-now-stock" hidden>
+          <table class="breakdown ref-table live-stock">
+            <thead><tr><th>Item</th><th class="num">Ducats</th><th class="num">Credits</th></tr></thead>
+            <tbody id="baro-now-rows"></tbody>
+          </table>
+        </div>
+        <p class="hint" id="baro-now-meta"></p>
+      </div>
       <div class="card pad">
         <div class="ref-facts">
           <div><span>Next visit</span><b id="baro-next"></b></div>
@@ -762,6 +778,7 @@
         <td class="num away"></td><td class="num half"></td><td class="num most"></td><td class="num gap"></td><td class="num times"></td><td class="last"></td>
       </tr>
     </template>
+    <template id="live-stock-row"><tr><td class="nm"></td><td class="num prime"></td><td class="num regular"></td></tr></template>
     <template id="baro-record">
       <tr class="baro-record"><td colspan="8">
         <p class="hint summary"></p>
@@ -786,6 +803,23 @@
       <p class="hint" id="primes-track"></p>
       <p class="hint">An estimate from the release history, not an announcement. The order follows the male/female rotation of the latest
         releases, oldest Warframe first within it; the dates step from the latest Prime by the usual gap between two.</p>
+    </div>
+
+    <!-- Varzia's current rotation, from the world state (live.js) -->
+    <div class="card pad live-card">
+      <h3>Prime Resurgence now</h3>
+      <div class="ref-facts">
+        <div><span>Varzia</span><b id="resurgence-now-state">reading the world state…</b></div>
+        <div><span>Where</span><b id="resurgence-now-where"></b></div>
+        <div><span>Data</span><b id="resurgence-now-age"></b></div>
+      </div>
+      <div class="table-scroll" id="resurgence-now-stock" hidden>
+        <table class="breakdown ref-table live-stock">
+          <thead><tr><th>Item</th><th class="num">Regal Aya</th><th class="num">Aya</th></tr></thead>
+          <tbody id="resurgence-now-rows"></tbody>
+        </table>
+      </div>
+      <p class="hint" id="resurgence-now-meta"></p>
     </div>
 
     <div class="card pad">
@@ -845,14 +879,22 @@
       <a href="https://wiki.warframe.com">wiki.warframe.com</a> (<a href="https://creativecommons.org/licenses/by-nc-sa/3.0/">CC BY-NC-SA 3.0</a>),
       which is also where Baro Ki'Teer's offering history and the Prime release history come from. Drop tables: Digital Extremes'
       <a href="https://www.warframe.com/droptables">official drop tables</a>, copied when the data was last updated.
+      What Baro Ki'Teer and Varzia sell right now: Digital Extremes' world state, on this website through
+      <a href="https://docs.warframestat.us">WFCD's Warframe API</a>, item names from DE's Public Export.
       Warframe and its artwork belong to Digital Extremes; this is an unofficial fan tool.
       Source: <a href="https://github.com/daMarxrider/wfcalc">github.com/daMarxrider/wfcalc</a> (GPL-3.0).</p>
     </div>
     <div class="card pad"><h3>Privacy</h3>
     <p class="hint">No tracking, no analytics, no cookies, no ads. Every calculation runs in your browser, and
-      all files, artwork included, come from this site; nothing is loaded from other servers.
+      all files, artwork included, come from this site.
       The website version is hosted on GitHub Pages: GitHub receives your IP address to deliver the pages and may log it
       (<a href="https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement">GitHub Privacy Statement</a>).
+      One exception: when you open Baro Ki'Teer on the Drops tab or the Primes tab, the website asks
+      <a href="https://docs.warframestat.us">api.warframestat.us</a> (WFCD's public Warframe API) what Baro and Varzia sell right now:
+      two requests, one per trader. It asks again when you reload the page, when a countdown runs out, and while Baro is here
+      but his stock is not listed yet; never more than once a minute. That server receives your IP address and what every
+      browser request carries (browser name, this site's address); no data of yours is sent. If it cannot be reached,
+      both show the copy made when the website was built. The version you run yourself asks Digital Extremes' server instead, from your computer.
       Saved builds and settings such as the theme stay in this browser's local storage until you delete them.</p>
     </div>
   </section>

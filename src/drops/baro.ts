@@ -291,7 +291,7 @@ export function baroBacktest(data: BaroData, visits = 60): BaroBacktest {
   };
 }
 
-/** The date of the visit after the latest on record: two weeks on, as he comes outside events. */
+/** An estimate of the visit after the latest on record: two weeks on, his usual gap (weekly during some events). */
 export function nextVisitDate(data: BaroData): string {
   const latest = new Date(`${data.visits[data.visits.length - 1]}T00:00:00Z`);
   latest.setUTCDate(latest.getUTCDate() + 14);

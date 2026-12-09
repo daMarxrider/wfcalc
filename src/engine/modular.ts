@@ -15,15 +15,16 @@
  *           shots, refilled after the recharge delay at the recharge rate.
  *
  *           The Slide Attack mode is the total damage x the strike's Slide multiplier for the grip's
- *           hand type (the wiki's SlideDamage), with the same crit, status and speed.
+ *           hand type (the wiki's SlideDamage), with the same crit, status and speed. Slam and Heavy
+ *           Slam Attack are the radial hits of the strike's melee class template (slamModes).
  *
  * Kitgun explosions are modelled where the wiki gives numbers: Tombfinger's quick and charged
  * explosions as extra AoE modes, Gaze's 3 m field as a second hit of the beam's damage.
  * Not modelled: Sporelacer and Tombfinger secondary explosions (no damage numbers; the chamber's
- * elemental part may already be the explosion, unconfirmed), chain tendrils (#9), zaw slam, heavy
- * slam and heavy attacks and their wind-up (the wiki lists none for zaws, and no melee weapon
- * has a heavy wind-up in the data), the Leap and Wall multipliers in Module:Modular/data (the
- * wiki never uses them), amp energy regeneration while firing.
+ * elemental part may already be the explosion, unconfirmed), chain tendrils (#9), zaw heavy
+ * attacks and their wind-up (the engine models no melee weapon's heavy attack multiplier or
+ * wind-up: a heavy attack is the normal attack x the combo multiplier), the Leap and Wall
+ * multipliers in Module:Modular/data (the wiki never uses them), amp energy regeneration while firing.
  */
 import type { AmpPart, DamageType, KitgunChamber, KitgunLoader, KitgunParts, ModularKind, ModularSource, Snapshot, WeaponData, WeaponMode, WeaponStats, WikiAttack, WikiDamage } from '../types.ts';
 import { lookup } from '../lookup.ts';
@@ -55,6 +56,17 @@ const TOMBFINGER_AOE: Record<string, [number, number]> = {
 const TOMBFINGER_RADIUS = { quick: { radius: 1.7, reduction: 0.25 }, charged: { radius: 6.2, reduction: 0.7 } };
 /** Gaze primary: a 3 m field at the impact point deals the beam's damage again, unaffected by multishot (wiki Gaze). */
 const GAZE_FIELD_RADIUS = 3;
+
+/**
+ * Zaw slam radii per melee class (the strike's class for the grip's hand type): [slam, heavy slam]
+ * in metres. shortcut: class defaults, not per-zaw values (no source has zaw slams). DE's Public
+ * Export and the wiki's weapon data agree on these for almost every ordinary weapon of the class;
+ * upgrade if an in-game zaw check ever differs.
+ */
+const ZAW_SLAM_RADIUS: Record<string, [number, number]> = {
+  Dagger: [5, 6], Machete: [8, 9], Rapier: [6, 7], Sword: [7, 8], Nikana: [6, 7],
+  Scythe: [8, 9], Staff: [6, 7], Polearm: [7, 8], Hammer: [9, 10], 'Heavy Blade': [8, 9],
+};
 
 const DAMAGE_KEYS: DamageType[] = ['impact', 'puncture', 'slash', 'heat', 'cold', 'electricity', 'toxin', 'blast', 'corrosive', 'gas', 'magnetic', 'radiation', 'viral', 'true', 'void', 'tau'];
 
@@ -120,8 +132,27 @@ export function assembleZaw(source: ModularSource, strikeName: string, gripName:
     modes: [
       { name: 'Normal Attack', stats: own, trigger: null },
       { name: 'Slide Attack', stats: slide, trigger: null },
+      ...slamModes(strike.Type[grip.Type], total, rest),
     ],
   });
+}
+
+/**
+ * Slam and Heavy Slam radial hits from the class template, the way the wiki lists them for ordinary
+ * melee: 2x total damage as Impact (Blast for polearms) to 50% at the edge, 3x as Blast to 70%, 10%
+ * status, crit and speed of the normal attack. The direct slam hit is left out, as for ordinary melee.
+ */
+function slamModes(meleeClass: string, total: number, rest: Omit<WeaponStats, DamageType>): WeaponMode[] {
+  const radius = lookup(ZAW_SLAM_RADIUS, meleeClass);
+  if (!radius) return [];
+  const aoe = { ...rest, statusChance: 0.1 };
+  const slam = (name: string, damage: WikiDamage, end: number, reduction: number): WeaponMode => ({
+    name, stats: stats(damage, aoe), trigger: 'AoE', falloff: { start: 0, end, reduction },
+  });
+  return [
+    slam('Slam Attack', { [meleeClass === 'Polearm' ? 'Blast' : 'Impact']: total * 2 }, radius[0], 0.5),
+    slam('Heavy Slam Attack', { Blast: total * 3 }, radius[1], 0.3),
+  ];
 }
 
 /** Crit, status, fire rate, multishot, magazine and reload of a chamber with a grip and a loader. */
@@ -294,6 +325,7 @@ export function addModularWeapons(snapshot: Snapshot): void {
     for (const combination of combinations(parts[kind])) {
       defineLazily(snapshot, source, kind, combination);
       addForcedProcs(snapshot, kitgunChamber(source, kind, combination[0]), combination.join(' / '));
+      if (kind === 'zaw') addSlamProc(snapshot, source, combination);
     }
   }
   for (const name of Object.keys(source.Amp)) {
@@ -319,6 +351,14 @@ function kitgunChamber(source: ModularSource, kind: ModularKind, chamberName: st
   if (kind === 'kitgun-primary') return source.KitgunPrimary.Chamber[chamberName];
   if (kind === 'kitgun-secondary') return source.KitgunSecondary.Chamber[chamberName];
   return null;
+}
+
+/** The zaw's Slam Attack forces an Impact proc, as for ordinary melee (wiki ForcedProcs); hammers knock down instead. */
+function addSlamProc(snapshot: Snapshot, source: ModularSource, combination: string[]): void {
+  const [strikeName, gripName] = combination;
+  if (source.Zaw.Strike[strikeName].Type[source.Zaw.Grip[gripName].Type] === 'Hammer') return;
+  snapshot.forcedProcs ??= {};
+  snapshot.forcedProcs[combination.join(' / ')] = { 'Slam Attack': ['impact'] };
 }
 
 /** A kitgun chamber's guaranteed procs, into `snapshot.forcedProcs`. */

@@ -193,6 +193,15 @@ function coldBonus(procs, rate, duration, canFreeze) {
 }
 
 const armorReduction = (armor) => (armor <= 0 ? 0 : armor <= 2700 ? Math.min(0.9, 0.9 * Math.sqrt(armor / 2700)) : armor / (armor + 300));
+/** Average crit multiplier, each tier floored at 0 on its own (hit.ts critTierAverage). */
+export function critTierAverage(crit, tier, perTier) {
+  const p = Math.max(0, Math.min(1, crit));
+  const low = Math.max(1, Math.floor(crit));
+  const upper = crit > 1 ? crit - low : 0;
+  const at = (t) => Math.max(0, 1 + t * perTier);
+  const withBonus = (t) => (1 - tier) * at(t) + tier * at(t + 1);
+  return 1 - p + p * ((1 - upper) * withBonus(low) + upper * withBonus(low + 1));
+}
 const viralMultiplier = (stacks) => (stacks <= 0 ? 1 : 1 + Math.min(3.25, 1 + 0.25 * (stacks - 1)));
 const corrosiveMultiplier = (stacks) => (stacks <= 0 ? 1 : 1 - Math.min(1, 0.26 + 0.06 * (stacks - 1)));
 
@@ -587,12 +596,12 @@ function scoreState(params, A, B, order, plain, killSpacing, out = {}) {
     const cold = stacks(coldRate, 6 * duration, boss ? 4 : Infinity);
     const tau = stacks(rateAt(T.tau, status, pCrit0), 8 * duration, 10);
     const crit = crit0 + 0.05 * puncture;
-    // Not below zero (build.ts): under 1x a crit deals less than a plain hit; the crits no less than nothing (hit.ts critAverages).
+    // Not below zero (build.ts): under 1x a crit deals less than a plain hit; each tier no less than nothing (critTierAverage).
     const critDamage = Math.max(0, critMods + coldBonus(cold, coldRate, duration, !boss));
     const chance = status * (1 + Math.min(1, 0.1 * tau));
     // Average crit and crit-on-crit of each share (hit.ts profileCrit), critical headshots on the head share.
     const doubled = head && params[P.critHeadshot] > 0;
-    const averageOf = (c, cd, dbl) => Math.max(1 - Math.min(1, c), 1 + (c + Math.min(1, c) * tier) * (dbl ? 2 * cd - 1 : cd - 1));
+    const averageOf = (c, cd, dbl) => critTierAverage(c, tier, dbl ? 2 * cd - 1 : cd - 1);
     const onCritOf = (c, cd, dbl) => {
       const p = Math.min(1, c);
       if (p > 0) return (averageOf(c, cd, dbl) - (1 - p)) / p;
@@ -847,6 +856,14 @@ fn armorDr(a: f32) -> f32 {
   if (a <= 0.0) { return 0.0; }
   if (a <= 2700.0) { return min(0.9, 0.9 * sqrt(a / 2700.0)); }
   return a / (a + 300.0);
+}
+fn critTiers(crit: f32, tier: f32, perTier: f32) -> f32 {
+  let p = clamp(crit, 0.0, 1.0);
+  let low = max(1.0, floor(crit));
+  let upper = select(0.0, crit - low, crit > 1.0);
+  let lowAt = (1.0 - tier) * max(0.0, 1.0 + low * perTier) + tier * max(0.0, 1.0 + (low + 1.0) * perTier);
+  let highAt = (1.0 - tier) * max(0.0, 1.0 + (low + 1.0) * perTier) + tier * max(0.0, 1.0 + (low + 2.0) * perTier);
+  return 1.0 - p + p * ((1.0 - upper) * lowAt + upper * highAt);
 }
 fn viralMul(s: f32) -> f32 { if (s <= 0.0) { return 1.0; } return 1.0 + min(3.25, 1.0 + 0.25 * (s - 1.0)); }
 fn corrMul(s: f32) -> f32 { if (s <= 0.0) { return 1.0; } return 1.0 - min(1.0, 0.26 + 0.06 * (s - 1.0)); }
@@ -1447,7 +1464,7 @@ fn layerDps(at: f32, firing: f32, inf: bool, beam: f32) -> vec4<f32> {
   let boss = params[${P.boss}u] > 0.0;
   let cold = stacksAt(coldRate, 6.0 * d, select(1e30, 4.0, boss), at, inf);
   let crit = kCrit0 + 0.05 * puncture;
-  // Not below zero, the crits no less than nothing (JS layerDps).
+  // Not below zero, each tier no less than nothing (JS critTierAverage).
   let critDamage = max(0.0, kCritMods + coldCrit(cold, coldRate, d, !boss));
   // On Overguard only Cold lands: at most 4 stacks, no freeze, no Puncture (JS layerDps).
   let guardCritDamage = max(0.0, kCritMods + coldCrit(stacksAt(coldRate, 6.0 * d, 4.0, at, inf), coldRate, d, false));
@@ -1461,10 +1478,10 @@ fn layerDps(at: f32, firing: f32, inf: bool, beam: f32) -> vec4<f32> {
   var guardHeadTier = guardCritDamage - 1.0;
   if (doubled) { headTier = 2.0 * critDamage - 1.0; guardHeadTier = 2.0 * guardCritDamage - 1.0; }
   let bodyTier = critDamage - 1.0;
-  let avgH = max(1.0 - min(1.0, cH), 1.0 + (cH + min(1.0, cH) * kTier) * headTier);
-  let avgB = max(1.0 - min(1.0, cB), 1.0 + (cB + min(1.0, cB) * kTier) * bodyTier);
-  let guardH = max(1.0 - min(1.0, kCritHead0), 1.0 + (kCritHead0 + min(1.0, kCritHead0) * kTier) * guardHeadTier);
-  let guardB = max(1.0 - min(1.0, kCritBody0), 1.0 + (kCritBody0 + min(1.0, kCritBody0) * kTier) * (guardCritDamage - 1.0));
+  let avgH = critTiers(cH, kTier, headTier);
+  let avgB = critTiers(cB, kTier, bodyTier);
+  let guardH = critTiers(kCritHead0, kTier, guardHeadTier);
+  let guardB = critTiers(kCritBody0, kTier, guardCritDamage - 1.0);
   var onH = 1.0 + headTier;
   if (min(1.0, cH) > 0.0) { onH = (avgH - (1.0 - min(1.0, cH))) / min(1.0, cH); }
   var onB = 1.0 + bodyTier;

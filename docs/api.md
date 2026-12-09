@@ -397,6 +397,37 @@ awarded, a Kuva or Tenet weapon).
 
 `source` is what `/api/drops/best` gives for the ingredient: its best drop, Baro, or `null`.
 
+## `GET /api/worldstate`
+
+What Baro Ki'Teer and Varzia (Prime Resurgence) offer right now, from DE's world state. The local
+server reads <https://api.warframe.com/cdn/worldState.php>; the GitHub Pages build reads WFCD's
+<https://api.warframestat.us/pc/voidTrader> and `/pc/vaultTrader`, since DE's file has no CORS
+header. Read at most once a minute. If the read fails, the answer comes from `data/worldstate.json`
+(`npm run drops`; the Pages build refreshes it) with `live: false` and the reason in `error`.
+
+```json
+{ "source": "https://api.warframe.com/cdn/worldState.php", "fetchedAt": "2026-12-09T15:37:00.185Z",
+  "live": true, "error": null, "now": 1796830620043,
+  "baro": { "state": "coming", "until": 1796997600000, "activation": 1796997600000, "expiry": 1797170400000,
+            "location": "Larunda Relay (Mercury)", "items": null, "projected": false },
+  "resurgence": { "state": "here", "until": 1799349600000, "activation": 1795719600000, "expiry": 1799349600000,
+                  "location": "Maroo's Bazaar (Mars)", "projected": false,
+                  "items": [{ "name": "Sevagoth Prime", "primePrice": 3, "regularPrice": 0 }] } }
+```
+
+- Times are epoch milliseconds. `state` is `coming`, `here` or `gone`, worked out for `now`;
+  `until` is when it changes (`null` once gone).
+- `items`: Baro's in ducats (`primePrice`) and credits (`regularPrice`), Varzia's rotation in
+  Regal Aya and Aya. `null` while the world state lists none: Baro before he arrives.
+- `projected`: the copy is older than Baro's visit in it, so the dates are an estimate, stepped on
+  by his usual two weeks (sometimes it is one or three, and the UTC hour moves with US daylight
+  saving); his stock and relay (`location: null`) are unknown. A Prime Resurgence rotation that
+  ended in the copy is `gone`.
+- Baro is picked from DE's `VoidTraders` by name, so a second visit (TennoCon) cannot replace him.
+  A reply with an unreadable date is treated as a failed read.
+- Names come from DE's Public Export; one it lacks is spelled out from its internal path
+  ("Sevagoth Hydroid Prime Dual Pack").
+
 ## `GET /api/primes`
 
 Prime release history and forecast, from the wiki's Warframe, weapon and version modules

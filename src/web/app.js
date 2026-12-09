@@ -1659,7 +1659,6 @@ function renderResults(result) {
   const target = result.target;
   const dot = target?.dot ?? [];
   const dotDps = dot.reduce((sum, entry) => sum + entry.dps, 0);
-  const critAvg = 1 + result.critChance * (result.critMultiplier - 1);
 
   // Headline numbers, like the game's "total damage" block.
   $('weapon-summary').innerHTML = `
