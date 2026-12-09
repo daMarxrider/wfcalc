@@ -3193,7 +3193,7 @@ function bindEvents() {
   $('compare-swap').onclick = () => {
     if (!compareB) return;
     const previousA = JSON.parse(JSON.stringify(state));
-    state = { ...compareB.state };
+    state = { ...emptyState(), ...compareB.state };
     setCompareB('previous A', previousA);
     dedupeMods();
     syncInputs();
