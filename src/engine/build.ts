@@ -1784,10 +1784,10 @@ function weakPointsOf(r: Resolving, bonus: Bonus): { hitZone: HitZone; weakPoint
 }
 
 /** Head crits double the critical multiplier (wiki: Critical Headshots), weak point crit chance included. */
-function shownCritOf(hit: { hitZone: HitZone; critChance: number; weakPointCritChance: number; crit: number; nonCritBonus: number; averageCritMultiplier: number }): number {
+function shownCritOf(hit: { hitZone: HitZone; critChance: number; weakPointCritChance: number; crit: number; vigilante: number; nonCritBonus: number; averageCritMultiplier: number }): number {
   if (hit.hitZone !== 'head') return hit.averageCritMultiplier;
   const chance = hit.critChance + hit.weakPointCritChance;
-  return critTierAverage(chance, 0, 2 * hit.crit - 1) + (1 - Math.min(1, chance)) * hit.nonCritBonus;
+  return critTierAverage(chance, hit.vigilante, 2 * hit.crit - 1) + (1 - Math.min(1, chance)) * hit.nonCritBonus;
 }
 
 /**
@@ -1846,7 +1846,7 @@ function shotOf(r: Resolving, bonus: Bonus, modded: Modded): Shot {
   // Heavy attacks spend the combo counter for a damage multiplier (wiki: Melee Combo).
   const heavyMultiplier = r.build.heavyAttack && !r.spectralForm ? r.comboMultiplier : 1;
   const shotDamage = modded.projectileTotal * multishot * headshotMultiplier * heavyMultiplier;
-  const averageShotDamage = shotDamage * shownCritOf({ hitZone, critChance, weakPointCritChance, crit, nonCritBonus, averageCritMultiplier });
+  const averageShotDamage = shotDamage * shownCritOf({ hitZone, critChance, weakPointCritChance, crit, vigilante, nonCritBonus, averageCritMultiplier });
   // How many of the pellets crit: with 10 pellets at 35% you get ~3.5 crits, and the
   // chance of a shot with no crit at all is (1 - 0.35)^10 ≈ 1.3%.
   const critVariance = {
