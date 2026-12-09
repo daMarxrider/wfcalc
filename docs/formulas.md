@@ -313,6 +313,39 @@ scales heavy attacks (which spend the counter) and combo-scaling effects:
 
 Mods marked `scalesWithCombo` by the parser are multiplied by `(multiplier − 1)`.
 
+### Heavy attacks (`Melee`, Heavy Attack Damage and Wind Up)
+
+```
+heavy base   = the weapon's HeavyAttack total (wiki Module:Weapons), in the normal attack's damage split
+             = base damage x the class's heavy attack multiplier (Ack & Brunt: 745 = 5 x 149)
+heavy damage = heavy base x (1 + damage mods + Killing Blow) x ... x combo multiplier
+heavy rate   = 1 / (WindUp / (1 + Wind Up Speed) + 1 / modded attack speed)
+```
+
+`--heavy` (Build.heavyAttack) puts `heavy base x combo` in the weapon's profile before any mod,
+so crits, status, DoT and the kill time all follow it (`useHeavyAttack` in build.ts). Killing
+Blow's "Melee Damage on Heavy Attack" adds to Pressure Point (wiki: Killing Blow). Attack speed
+does not shorten the wind-up, only the time between heavy attacks (wiki: Wind Up); Wind Up Speed
+(Killing Blow, Melee Elementalist, Amalgam Organ Shatter) shortens the wind-up alone. The GPU
+pre-filter mirrors the rate (`P.windUp`, the `heavyAttackSpeed` channel).
+
+- A named mode (Heavy Slam Attack, a "First Heavy Attack" mode) and a glaive's charged throw take
+  the combo multiplier alone: their base damage is already that attack's.
+- A normal attack the wiki gives no HeavyAttack (glaives, Amanata, Arch-melee) keeps the normal
+  attack x combo, with a warning.
+- Zaws: the class default from #24 (Dagger 2x, Rapier 4.5x, Sword, Nikana and Staff 5x, Machete,
+  Scythe, Polearm, Hammer and Heavy Blade 6x the total; wind-up per class), `ZAW_HEAVY` in modular.ts.
+- shortcut: the swing after the wind-up takes one normal attack's time; there is no data on the
+  heavy animation.
+- shortcut: every heavy attack lands at the build's combo. Heavy attacks spend the combo; Initial
+  Combo, Heavy Attack Efficiency and rebuilding the combo between heavies are not modelled.
+- Not modelled: "x2 for Heavy Attacks" on True Steel and riven Critical Chance (wiki: Melee,
+  Interactions with Heavy Attacks); Incarnon flat base damage, which takes the combo but not the
+  heavy attack multiplier, gets neither here.
+- Sources disagree for some weapons: the wiki's HeavyAttack (used here) sums multi-hit heavies
+  (Desert Wind 3,750, Redeemer Prime 3,200) where DE's Public Export `heavyAttackDamage` gives one
+  hit (2,083, 1,060); a few others differ the other way (Sun & Moon, Thalys, Wolf Sledge).
+
 ## 8. Incarnon evolutions
 
 Each weapon's tree comes from its "X Incarnon Genesis" wiki page. Perk bullets are
@@ -668,9 +701,9 @@ both               10% status chance, crit and attack speed of the normal attack
 | Hammer | 9 / 10 m |
 
 As for ordinary melee, the direct slam hit (DE: 3x, heavy slam 3.5-5x) is not a mode: the wiki
-data the engine reads lists only the radial hit. Heavy attacks are not a mode either: for every
-melee weapon `--heavy` is the normal attack × the combo multiplier (section 7), without the class's
-heavy attack multiplier or wind-up. Upgrade when an in-game check of a zaw differs from its class.
+data the engine reads lists only the radial hit. Heavy attacks are not a mode either: `--heavy`
+uses the class's heavy attack multiple and wind-up (`ZAW_HEAVY`, section 7). Upgrade when an
+in-game check of a zaw differs from its class.
 
 **Zaw slides** use the strike's `Multi[hand type].Slide` from `Module:Modular/data` (2.14x to 3x).
 These values date from January 2019 (the module's history), before the melee rework, and differ

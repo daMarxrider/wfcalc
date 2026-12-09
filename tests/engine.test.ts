@@ -556,6 +556,41 @@ void test('only heavy attacks get the combo damage multiplier', () => {
   const heavy = resolveBuild(snap, { weapon: 'Test Weapon', mods: [], comboHits: 120, heavyAttack: true });
   close(normal.shotDamage, 100);
   close(heavy.shotDamage, 100 * 7); // 120 hits -> 7x
+  // No heavy attack data: the normal attack x combo, and the report says so.
+  assert.ok(heavy.warnings.some((line) => line.includes('no heavy attack data')), JSON.stringify(heavy.warnings));
+});
+
+// A sword with a 100 normal attack (80 Slash, 20 Impact) at 1 swing/s, a 500 heavy attack and 0.5 s wind-up.
+const heavySword = weapon({ slash: 80, impact: 20, fireRate: 1 }, { category: 'melee', type: 'Melee', modClasses: ['Melee'], heavyAttack: 500, windUp: 0.5 });
+const killingBlow = mod('Killing Blow', 5, ['+120% Melee Damage on Heavy Attack', '+60% Heavy Attack Wind Up Speed'], { classes: ['Melee'] });
+const pressurePoint = mod('Pressure Point', 5, ['+120% Melee Damage'], { classes: ['Melee'] });
+
+void test('a heavy attack deals the weapon\'s heavy attack total in the normal split, x combo, after its wind-up', () => {
+  const snap = snapshot([heavySword], []);
+  const heavy = resolveBuild(snap, { weapon: 'Test Weapon', mods: [], heavyAttack: true });
+  close(heavy.damage.projectileTotal, 500);
+  close(defined(heavy.damage.perProjectile.slash), 400);
+  close(defined(heavy.damage.perProjectile.impact), 100);
+  close(heavy.fireRate, 1 / (0.5 + 1)); // 0.5 s wind-up, then one 1 s swing
+  close(heavy.windUp, 0.5);
+  assert.ok(!heavy.warnings.some((line) => line.includes('heavy attack')), JSON.stringify(heavy.warnings));
+  // 120 hits -> 7x combo on top: 3,500.
+  close(resolveBuild(snap, { weapon: 'Test Weapon', mods: [], heavyAttack: true, comboHits: 120 }).damage.projectileTotal, 3500);
+  // Without --heavy nothing changes.
+  const normal = resolveBuild(snap, { weapon: 'Test Weapon', mods: [] });
+  close(normal.damage.projectileTotal, 100);
+  close(normal.fireRate, 1);
+});
+
+void test('Killing Blow adds to Pressure Point and shortens the wind-up, on heavy attacks only', () => {
+  const snap = snapshot([heavySword], [killingBlow, pressurePoint]);
+  const heavy = resolveBuild(snap, { weapon: 'Test Weapon', mods: ['Killing Blow', 'Pressure Point'], heavyAttack: true });
+  close(heavy.damage.projectileTotal, 500 * (1 + 1.2 + 1.2));
+  close(heavy.fireRate, 1 / (0.5 / 1.6 + 1));
+  const normal = resolveBuild(snap, { weapon: 'Test Weapon', mods: ['Killing Blow', 'Pressure Point'] });
+  close(normal.damage.projectileTotal, 100 * 2.2);
+  close(normal.fireRate, 1);
+  assert.ok(normal.inactiveConditions.some((line) => line.includes('Killing Blow')), JSON.stringify(normal.inactiveConditions));
 });
 
 void test('Incarnon flat base damage is added and scaled by damage mods', () => {

@@ -28,7 +28,7 @@ import { byCodeUnit } from '../sort.ts';
 export const DAMAGE_TARGETS = new Set([
   'baseDamage', 'multishot', 'critChance', 'critDamage', 'statusChance', 'statusDuration',
   'statusDamage', 'fireRate', 'reloadSpeed', 'magazine', 'element', 'forcedProc',
-  'directDamage', 'factionDamage', 'headshotMultiplier', 'heavyAttackSpeed', 'comboDuration',
+  'directDamage', 'factionDamage', 'headshotMultiplier', 'heavyAttackDamage', 'heavyAttackSpeed', 'comboDuration',
   'convert', 'ammoMax', 'blastRadius',
 ]);
 

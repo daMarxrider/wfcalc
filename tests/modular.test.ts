@@ -41,6 +41,13 @@ void test('zaw: Slam and Heavy Slam radial hits from the melee class template (#
   assert.deepEqual(resolve('Rabvee / Kroostra / Vargeet Jai II', { mode: 'Slam Attack' }).forcedProcs, []);
 });
 
+void test('zaw heavy attack: the class default, a Balla staff 5x its 230 total after a 0.5 s wind-up', () => {
+  const heavy = resolve('Balla / Kroostra / Vargeet Jai II', { heavyAttack: true, quantize: false });
+  close(heavy.damage.projectileTotal, 230 * 5);
+  close(heavy.fireRate, 1 / (0.5 + 1 / 1.1));
+  assert.ok(!heavy.warnings.some((line) => line.includes('heavy attack')), JSON.stringify(heavy.warnings));
+});
+
 void test('kitgun: damage and fire rate from the chamber per grip, crit/status/magazine from the loader', () => {
   const kitgun = snapshot.weapons['Catchmoon / Gibber / Bashrack'];
   close(kitgun.stats.heat, 119);

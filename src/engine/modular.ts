@@ -21,10 +21,9 @@
  * Kitgun explosions are modelled where the wiki gives numbers: Tombfinger's quick and charged
  * explosions as extra AoE modes, Gaze's 3 m field as a second hit of the beam's damage.
  * Not modelled: Sporelacer and Tombfinger secondary explosions (no damage numbers; the chamber's
- * elemental part may already be the explosion, unconfirmed), chain tendrils (#9), zaw heavy
- * attacks and their wind-up (the engine models no melee weapon's heavy attack multiplier or
- * wind-up: a heavy attack is the normal attack x the combo multiplier), the Leap and Wall
- * multipliers in Module:Modular/data (the wiki never uses them), amp energy regeneration while firing.
+ * elemental part may already be the explosion, unconfirmed), chain tendrils (#9), the Leap and
+ * Wall multipliers in Module:Modular/data (the wiki never uses them), amp energy regeneration while
+ * firing. Zaw heavy attacks take their class default (ZAW_HEAVY), like the slams.
  */
 import type { AmpPart, DamageType, KitgunChamber, KitgunLoader, KitgunParts, ModularKind, ModularSource, Snapshot, WeaponData, WeaponMode, WeaponStats, WikiAttack, WikiDamage } from '../types.ts';
 import { lookup } from '../lookup.ts';
@@ -65,6 +64,16 @@ const GAZE_FIELD_RADIUS = 3;
 const ZAW_SLAM_RADIUS: Record<string, [number, number]> = {
   Dagger: [5, 6], Machete: [8, 9], Rapier: [6, 7], Sword: [7, 8], Nikana: [6, 7],
   Scythe: [8, 9], Staff: [6, 7], Polearm: [7, 8], Hammer: [9, 10], 'Heavy Blade': [8, 9],
+};
+
+/**
+ * Zaw heavy attacks per melee class (the strike's class for the grip's hand type): [multiple of the
+ * total damage, wind-up seconds]. shortcut: the class's usual value over ordinary weapons in DE's
+ * Public Export and the wiki's weapon data (#24), not per-zaw values (no source has zaw heavies).
+ */
+const ZAW_HEAVY: Record<string, [number, number]> = {
+  Dagger: [2, 0.4], Machete: [6, 0.7], Rapier: [4.5, 0.5], Sword: [5, 0.6], Nikana: [5, 0.5],
+  Scythe: [6, 1], Staff: [5, 0.5], Polearm: [6, 0.9], Hammer: [6, 1.2], 'Heavy Blade': [6, 1.1],
 };
 
 const DAMAGE_KEYS: DamageType[] = ['impact', 'puncture', 'slash', 'heat', 'cold', 'electricity', 'toxin', 'blast', 'corrosive', 'gas', 'magnetic', 'radiation', 'viral', 'true', 'void', 'tau'];
@@ -121,7 +130,9 @@ export function assembleZaw(source: ModularSource, strikeName: string, gripName:
   const own = stats(split(total), rest);
   const slide = stats(split(total * strike.Multi[grip.Type].Slide), rest);
   const name = `${strikeName} / ${gripName} / ${linkName}`;
+  const heavy = lookup(ZAW_HEAVY, strike.Type[grip.Type]);
   return weapon(name, 'zaw', [strikeName, gripName, linkName], {
+    ...(heavy ? { heavyAttack: total * heavy[0], windUp: heavy[1] } : {}),
     category: 'melee',
     type: 'Melee',
     modClasses: ['Melee'],

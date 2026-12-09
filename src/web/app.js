@@ -2669,7 +2669,7 @@ const TIPS = {
   'riven-rank': 'For stats without a value: the riven\'s rank, 8 = full value.',
   'incarnon-picker': 'Pick one evolution per tier (click again to drop it); they work untransformed too. The form switch transforms the weapon. The Find tab uses these as they are.',
   'combo-input': 'Melee combo counter hits.',
-  'heavy': 'Count a heavy attack (spends the combo for its multiplier).',
+  'heavy': 'Count a heavy attack: the weapon\'s heavy attack damage after its wind-up, times the combo multiplier it spends.',
   'aoe-input': 'Distance from the blast centre, for explosion falloff.',
   'element-select': 'Kuva/Tenet/Coda bonus element, switchable in game with an Elemental Vice. Not picked: 60% Heat.',
   'element-input': 'Bonus element share of base damage: 25-60% in game.',

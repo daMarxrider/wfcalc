@@ -173,6 +173,19 @@ void test('GPU pre-filter matches the exact static score: quantization and spool
   }
 });
 
+void test('GPU pre-filter matches the exact static score on a heavy attack: wind-up and Killing Blow', () => {
+  const request = { weapon: 'Ack & Brunt', enemy: 'Bombard', level: 150, pool: 40, limit: 1, workers: 1, simulate: false, base: { heavyAttack: true, comboHits: 100 } };
+  const model = gpuModel(snapshot, request, 5);
+  assert.ok(model.params[P.windUp] > 0);
+  for (const mods of [['Killing Blow', 'Primed Pressure Point'], ['Primed Pressure Point', 'Organ Shatter']]) {
+    const combo = mods.map((name) => model.candidates.indexOf(name)).sort((a, b) => a - b);
+    assert.ok(combo.every((i) => i >= 0), `${mods.join(', ')} not in ${model.candidates.join(', ')}`);
+    const exact = scoreCombinations(snapshot, gpuPlan(snapshot, request), [[...mods]], 1).top[0];
+    const ratio = proxyScore(model, combo) / exact.score;
+    assert.ok(Math.abs(ratio - 1) < 1e-3, `${mods.join(', ')}: proxy/exact ${String(ratio)}`);
+  }
+});
+
 // A run of kills (#74): the proxy fires N times the first kill's pulls through the magazine cycle.
 // Against the exact 10-kill ranking that orders the shortlist far better than one kill at a time.
 void test('GPU pre-filter orders builds by the run of kills like the exact ranking (Soma Prime vs Bombard)', () => {

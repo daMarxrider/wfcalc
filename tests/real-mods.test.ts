@@ -331,6 +331,18 @@ void test('Glaive Prime throwing with a heavy attack: the Charged Throw, 54 + 54
   close(resolve({ weapon: 'Glaive Prime', mods: [], quantize: false, heavyAttack: true, conditions: { throwing: true } }).damage.projectileTotal, 360);
 });
 
+void test('Ack & Brunt heavy attack: wiki HeavyAttack 745 (5x the 149 normal), x combo, after its 0.7 s wind-up', () => {
+  const at = (comboHits: number) => resolve({ weapon: 'Ack & Brunt', mods: [], quantize: false, heavyAttack: true, comboHits });
+  const single = at(0);
+  close(single.damage.projectileTotal, 745);
+  // The normal split: 119.2 of 149 is Slash, so 596 of 745.
+  close(defined(single.damage.perProjectile.slash), 745 * 119.2 / 149, 1e-3);
+  // 0.7 s wind-up, then a swing at 0.8333/s (1.2 s): 0.526 heavy attacks a second.
+  close(single.fireRate, 1 / (0.7 + 1 / 0.83333337));
+  // 100 hits: 2 + floor(80 / 20) = 6x combo, so 745 x 6 = 4,470.
+  close(at(100).damage.projectileTotal, 4470);
+});
+
 void test('Glaive Prime throwing with 3 Power Throw stacks: 180 x (1 + 3 x 1.0) = 720', () => {
   close(resolve({ weapon: 'Glaive Prime', mods: ['Power Throw'], quantize: false, conditions: { throwing: true, consecutiveThrow: 3 } }).damage.projectileTotal, 720);
 });
