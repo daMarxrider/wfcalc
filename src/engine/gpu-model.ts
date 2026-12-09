@@ -7,7 +7,7 @@
  */
 import type { BuildMod } from './build.ts';
 import { quantizeCritBase, resolveBuild, resolveCounted } from './build.ts';
-import { arcaneBuildUp, type BuildUpSource } from './arcanes.ts';
+import { arcaneBuildUp, reloadConditionUptime, type BuildUpSource } from './arcanes.ts';
 import { exilusCost, gpuPlan, modElement, twinRequirements, type BruteForcePlan, type BruteForceRequest } from './bruteforce.ts';
 import { MAX_KILLS } from './damage.ts';
 import { effectiveArmor, shieldTakes } from './dot.ts';
@@ -17,7 +17,7 @@ import { rivenAsMod, type RivenSpec } from './riven.ts';
 import { beamStart } from './simulate.ts';
 import { spoolSeconds } from './traits.ts';
 import { BASE_ELEMENTS, DAMAGE_TYPES, type EnemyData, type Snapshot, type WeaponData } from '../types.ts';
-import { AMMO_FIELDS, AMMO_SLOTS, CH, CHANNELS, P, STRIDE, UP, UP_FIELDS, UP_SLOTS, binomial } from '../web/gpu-search.js';
+import { AMMO_FIELDS, AMMO_SLOTS, CH, CHANNELS, P, RELOAD_FIELDS, RELOAD_FOREVER, RELOAD_SLOTS, STRIDE, UP, UP_FIELDS, UP_SLOTS, binomial } from '../web/gpu-search.js';
 import { lookup } from '../lookup.ts';
 
 export interface GpuModel {
@@ -37,9 +37,14 @@ export interface GpuModel {
 const NC = CHANNELS.length;
 const SETS = { vigilante: 'Vigilante Set', gladiator: 'Gladiator Set' } as const;
 
-export function gpuModel(snapshot: Snapshot, request: BruteForceRequest, keep = 20_000): GpuModel {
+/**
+ * `reloadTiming` turns on the reload buffs' timing in the pre-filter (#127: off until the first
+ * reload). Off, they keep their long-fight share there, as before: the timing costs up to 3x the
+ * GPU time on a pool with a reload mod. The exact pass times them either way.
+ */
+export function gpuModel(snapshot: Snapshot, request: BruteForceRequest, keep = 20_000, { reloadTiming = false } = {}): GpuModel {
   const plan = gpuPlan(snapshot, request);
-  return vectorModel(snapshot, plan, plan.candidates.map((name) => ({ name, mods: [{ name }] })), { keep, requires: twinRequirements(snapshot, plan) });
+  return vectorModel(snapshot, plan, plan.candidates.map((name) => ({ name, mods: [{ name }] })), { keep, requires: twinRequirements(snapshot, plan), reloadTiming });
 }
 
 /** What a model needs from a plan: the target, the fixed loadout and the capacity. */
@@ -304,16 +309,54 @@ function upFields(up: BuildUpSource): number[] {
   return [UP.status, DAMAGE_TYPES.indexOf(trigger.status), up.chance, up.seconds, up.stacks];
 }
 
+/** One reload slot (gpu-search.js RELOAD_SLOTS): its item (-1: the fixed part), seconds, long-fight share and on-minus-off channels. */
+interface ReloadSlot { item: number; seconds: number; share: number; vector: number[] }
+
+/**
+ * On-reload buffs (#127): the fixed part's and each item's A and B channels with the buffs fully on
+ * (Build.reloadedAgo 0) minus off (Infinity), an item's over the fixed part's. A slot needs a
+ * channel that moves (Plated Round's damage is not a channel, so it keeps its long-fight share).
+ * shortcut: one duration per slot, the first the item brings; no mod has two.
+ */
+function reloadSlots({ items, baseMods, zero, resolve, secondsOf }: {
+  items: ModelItem[];
+  baseMods: BuildMod[];
+  zero: Resolved;
+  resolve: (mods: BuildMod[], statusTypes: number, riven: RivenSpec | undefined, reloadedAgo: number) => number[];
+  secondsOf: (mods: BuildMod[], riven: RivenSpec | undefined) => number[];
+}): ReloadSlot[] {
+  const delta = (mods: BuildMod[], riven?: RivenSpec): number[] => {
+    const [a0, b0, a1, b1] = [resolve(mods, 1, riven, Infinity), resolve(mods, 2, riven, Infinity), resolve(mods, 1, riven, 0), resolve(mods, 2, riven, 0)];
+    return [...a1.map((value, c) => value - a0[c]), ...b1.map((value, c) => value - a1[c] - (b0[c] - a0[c]))];
+  };
+  const slotOf = (item: number, seconds: number | undefined, vector: number[]): ReloadSlot | null => (seconds === undefined || vector.every((value) => value === 0) ? null
+    : { item, seconds: Number.isFinite(seconds) ? seconds : RELOAD_FOREVER, share: reloadConditionUptime(zero.baseStats, seconds), vector });
+  const fixed = zero.reloadBuffSeconds.length ? delta(baseMods) : new Array<number>(2 * NC).fill(0);
+  const slots = [slotOf(-1, zero.reloadBuffSeconds.at(0), fixed)];
+  items.forEach((item, i) => {
+    const mods = [...baseMods, ...(item.mods ?? [])];
+    let added: number | undefined;
+    try {
+      added = secondsOf(mods, item.riven).find((seconds) => !zero.reloadBuffSeconds.includes(seconds));
+    } catch {
+      return; // itemVectors marks it unbuildable
+    }
+    if (added !== undefined) slots.push(slotOf(i, added, delta(mods, item.riven).map((value, c) => value - fixed[c])));
+  });
+  return slots.filter((slot): slot is ReloadSlot => slot !== null).slice(0, RELOAD_SLOTS);
+}
+
 /** The flat arrays for a set of items over a plan's fixed loadout (see src/web/gpu-search.js). */
-export function vectorModel(snapshot: Snapshot, plan: ModelPlan, items: ModelItem[], selection: { keep: number; requires: number[] }): GpuModel {
+export function vectorModel(snapshot: Snapshot, plan: ModelPlan, items: ModelItem[], selection: { keep: number; requires: number[]; reloadTiming?: boolean }): GpuModel {
   const weapon = snapshot.weapons[plan.weapon];
   const enemy = snapshot.enemies[plan.enemy];
   const baseMods: BuildMod[] = [...plan.fixed, ...(plan.exilus ? [plan.exilus] : [])];
   const faction = (enemy.faction ?? '').toLowerCase();
-  const resolve = (mods: BuildMod[], statusTypes: number, riven?: RivenSpec, stacks: Record<string, number> = {}): Resolved => resolveBuild(snapshot, {
+  const resolve = (mods: BuildMod[], statusTypes: number, riven?: RivenSpec, stacks: Record<string, number> = {}, reloadedAgo?: number): Resolved => resolveBuild(snapshot, {
     ...plan.base, weapon: weapon.name, mods, quantize: false, ...(riven ? { riven } : {}),
     conditions: { ...(plan.base.conditions ?? {}), statusTypes },
     sourceStacks: { ...(plan.base.sourceStacks ?? {}), ...stacks },
+    ...(reloadedAgo === undefined ? {} : { reloadedAgo }),
   });
   const channelsAt = (stacks: Record<string, number>) => (mods: BuildMod[], statusTypes: number, riven?: RivenSpec): number[] => channelsOf(snapshot, resolve(mods, statusTypes, riven, stacks), mods, faction);
   const zeros = (sources: BuildUpSource[]): Record<string, number> => Object.fromEntries(sources.map((up) => [up.name, 0]));
@@ -343,10 +386,16 @@ export function vectorModel(snapshot: Snapshot, plan: ModelPlan, items: ModelIte
   const clash = clashMasks(snapshot, names);
 
   const zero = resolve(baseMods, Number(plan.base.conditions?.statusTypes ?? 1), undefined, atZero);
+  const reloads = !selection.reloadTiming ? [] : reloadSlots({
+    items, baseMods, zero,
+    resolve: (mods, types, riven, reloadedAgo) => channelsOf(snapshot, resolve(mods, types, riven, atZero, reloadedAgo), mods, faction),
+    secondsOf: (mods, riven) => resolve(mods, 1, riven, atZero).reloadBuffSeconds,
+  });
   const scaled = scaleEnemy(snapshot, enemy, plan.level, { eximus: plan.eximus, overguard: plan.overguard, steelPath: plan.steelPath });
   const source: ParamSource = { snapshot, plan, weapon, enemy, zero, scaled, params: new Array<number>(P.size).fill(0) };
   for (const fill of [damageParams, weaponParams, ammoParams, extraParams, targetParams, statusParams, capacityParams]) fill(source);
   ups.forEach((up, i) => { source.params.splice(P.buildUp + i * UP_FIELDS, UP_FIELDS, ...upFields(up)); });
+  reloads.forEach((slot, j) => { source.params.splice(P.reload + j * RELOAD_FIELDS, RELOAD_FIELDS, 1, slot.item, slot.seconds, slot.share); });
   // Pruning the second pass needs a slot that only adds; a kill buff's spacing or a timed trait's blend can raise it.
   source.params[P.upPrune] = ups.length && upVectors.flat().every((value) => value >= 0) && !(source.params[P.killBuffs] > 0) && !(source.params[P.timedSeconds] > 0) ? 1 : 0;
 
@@ -358,7 +407,8 @@ export function vectorModel(snapshot: Snapshot, plan: ModelPlan, items: ModelIte
     combinations: binomial(items.length, slots),
     // The base at the counted stacks: gpu-search.js scores those first, then moves to the share reached.
     params: [...source.params, ...baseA.map((value, c) => upVectors.reduce((sum, up) => sum + up[c], value)),
-      ...baseB.map((value, c) => upVectors.reduce((sum, up) => sum + up[NC + c], value)), ...upVectors.flat()],
+      ...baseB.map((value, c) => upVectors.reduce((sum, up) => sum + up[NC + c], value)), ...upVectors.flat(),
+      ...Array.from({ length: RELOAD_SLOTS }, (_, j) => reloads.at(j)?.vector ?? new Array<number>(2 * NC).fill(0)).flat()],
     vectors,
     clash,
     requires: selection.requires,

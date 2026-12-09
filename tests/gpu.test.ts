@@ -250,3 +250,21 @@ void test('build-up arcanes: the ranking and the GPU pre-filter price Primary Bl
   }));
   assert.ok(seconds[0] < seconds[1], `player ${String(seconds[0])} s ranks behind the old winner ${String(seconds[1])} s`);
 });
+
+// #127: the GPU proxy gave Spring-Loaded Chamber its long-fight share from the first shot (0.70 s
+// against 1.01 s estimated and simulated on this setup); it now moves the buff to the fight's share.
+void test('reload buffs: with reloadTiming the GPU proxy prices Spring-Loaded Chamber at the share the fight reaches', () => {
+  const request = { weapon: 'Braton Prime', enemy: 'Heavy Gunner', level: 30, limit: 1, workers: 1, simulate: true, base: { stackMode: 'max' as const, conditions: { aiming: 1 } } };
+  const names = ['Serration', 'Split Chamber', 'Point Strike', 'Vital Sense', 'Hellfire', 'Infected Clip', 'Stormbringer', 'Spring-Loaded Chamber'];
+  const model = gpuModel(snapshot, request, 1, { reloadTiming: true });
+  const estimate = 1 / defined(scoreCombinations(snapshot, gpuPlan(snapshot, request), [names], 1).top[0]).score;
+  const proxy = 1 / proxyScore(model, names.map((name) => model.candidates.indexOf(name)).sort((a, b) => a - b));
+  assert.ok(Math.abs(proxy / estimate - 1) < 0.01, `proxy ${String(proxy)} s, estimate ${String(estimate)} s`);
+});
+
+// Off by default (up to 3x the GPU time): the model has no reload slots and scores as before #127.
+void test('reload buffs: without reloadTiming the GPU model has no reload slots', () => {
+  const request = { weapon: 'Braton Prime', enemy: 'Heavy Gunner', level: 30, limit: 1, workers: 1, simulate: true, base: { stackMode: 'max' as const, conditions: { aiming: 1 } } };
+  assert.equal(gpuModel(snapshot, request, 1).params[P.reload], 0);
+  assert.equal(gpuModel(snapshot, request, 1, { reloadTiming: true }).params[P.reload], 1);
+});

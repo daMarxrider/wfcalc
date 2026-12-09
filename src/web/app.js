@@ -19,6 +19,8 @@ const cardUrl = (file) => `card/${encodeURIComponent(file)}`;
 const MAX_SLOTS = 8; // plus exilus; melee also gets a stance slot that adds capacity
 const STORAGE_KEY = 'wfcalc.builds';
 const GPU_KEY = 'wfcalc.gpu';
+/** Reload buffs timed in the GPU pre-filter (#127): more accurate, up to 3x the GPU time. */
+const GPU_RELOAD_KEY = 'wfcalc.gpuReloads';
 
 const ELEMENT_COLORS = {
   impact: '#8b93a8', puncture: '#a08a6a', slash: '#c0504d', heat: '#f0793a',
@@ -875,6 +877,7 @@ function renderRivenResult(result) {
 
 // A per-browser preference: storage can be missing (private windows), so every access is guarded.
 const gpuSetting = () => { try { return localStorage.getItem(GPU_KEY) === '1'; } catch { return false; } };
+const gpuReloadSetting = () => { try { return localStorage.getItem(GPU_RELOAD_KEY) === '1'; } catch { return false; } };
 let adapterLookup = null;
 const findAdapter = () => (adapterLookup ??= gpuAdapter());
 
@@ -882,8 +885,12 @@ async function initSettings() {
   const box = $('setting-gpu');
   box.checked = gpuSetting();
   box.onchange = () => { try { localStorage.setItem(GPU_KEY, box.checked ? '1' : '0'); } catch { /* not remembered */ } };
+  const reloads = $('setting-gpu-reloads');
+  reloads.checked = gpuReloadSetting();
+  reloads.onchange = () => { try { localStorage.setItem(GPU_RELOAD_KEY, reloads.checked ? '1' : '0'); } catch { /* not remembered */ } };
   const adapter = await findAdapter();
   box.disabled = !adapter;
+  reloads.disabled = !adapter;
   // The saved choice is kept for a browser that gains WebGPU, but without a GPU the switch reads off.
   if (!adapter) box.checked = false;
   $('setting-gpu-status').textContent = adapter
@@ -2313,7 +2320,7 @@ const postJson = (signal) => (path, data) => fetch(path, {
 /** The GPU pre-filter for one request: the model from the server, then the GPU's shortlist (or the server's error). */
 async function gpuShortlist(body, signal, showProgress) {
   $('find-phase').textContent = 'Preparing the GPU model…';
-  const model = await postJson(signal)('/api/bruteforce/gpu-model', body);
+  const model = await postJson(signal)('/api/bruteforce/gpu-model', { ...body, ...(gpuReloadSetting() ? { reloadTiming: true } : {}) });
   if (model.error) return { error: model };
   const started = performance.now();
   const found = await gpuSearch(model, { signal, onProgress: showProgress });
@@ -2623,6 +2630,7 @@ const TIPS = {
   'filter-sort': 'Sort the library by name, or by how much each mod adds to this build.',
   'find-run': 'Run the search with the settings above.',
   'setting-gpu': 'Run the brute force on this device\'s GPU through WebGPU. Off: the server\'s CPU threads do it.',
+  'setting-gpu-reloads': 'On-reload buffs (Spring-Loaded Chamber, Deadly Efficiency, Arcane Awakening...) only start after the first reload. Off: the GPU\'s quick model counts them from the first shot and can rank those builds too high; the exact scoring of the shortlist times them either way.',
   'ability-run': 'Price one cast of the ability against the target.',
   'compare-run': 'Compare build A (the Build tab) with B.',
   'copy-mods': 'Copy the mod names (with :R ranks) to paste into the B: mods field on the Compare tab.',

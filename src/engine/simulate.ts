@@ -44,6 +44,9 @@
  * and hits start at 0 and drop all at once when their timer runs out; on-kill stacks only decay,
  * one per timer. The build is resolved again whenever the stacks move (in 1/40ths of the cap).
  *
+ * On-reload buffs (#127) are off until a reload ends, then on for their seconds; the build is
+ * resolved again when one switches. The time since the last reload carries over to the next kill.
+ *
  * This is the single target's time to kill. What Electricity (Tesla Chain, 3 m), Gas (cloud, 3-6 m)
  * and Blast (AoE on death, 5 m) deal to other enemies is returned as `spreadDamage`, not applied.
  */
@@ -124,14 +127,22 @@ export interface SimulationOptions {
   estimate?: number | null;
   /** Time step in seconds, instead of the one sized from `estimate`. */
   step?: number;
-  /** Arcanes whose stacks move during the fight, and the build at given stacks of them. */
-  buildUp?: { sources: BuildUpSource[]; resolveAt: (stacks: Record<string, number>) => ResolvedBuild };
+  /**
+   * Arcanes whose stacks move during the fight, and the build at given stacks of them and at a
+   * time since the last reload (Build.reloadedAgo, for on-reload buffs).
+   */
+  buildUp?: { sources: BuildUpSource[]; resolveAt: (stacks: Record<string, number>, reloadedAgo?: number) => ResolvedBuild };
   /** The trigger as the last kill left it (SimulationResult.trigger): the next target is shot at once, mid-magazine or mid-reload. */
   trigger?: TriggerState;
 }
 
 /** Pulls left in the magazine and seconds still to wait (spool-up, reload) before the next one. */
-export interface TriggerState { ammoLeft: number; waitLeft: number }
+export interface TriggerState {
+  ammoLeft: number;
+  waitLeft: number;
+  /** Seconds since the last reload ended (Infinity: none yet), for on-reload buffs. */
+  reloadedAgo?: number;
+}
 
 export interface SimulationSample {
   t: number;
@@ -391,6 +402,9 @@ class KillSimulation {
   // ---- the trigger: pulls left in the magazine and seconds left without fire
   ammoLeft: number;
   waitLeft = 0;
+  /** When the last reload ended (-Infinity: none yet), and the on-reload buffs' seconds (initial.reloadBuffSeconds). */
+  reloadedAt = -Infinity;
+  readonly reloadSeconds: number[];
 
   // ---- Heat chain: when it began, everything it accumulated, and the strip left when it ended
   heatChainStart: number | null = null;
@@ -480,7 +494,10 @@ class KillSimulation {
     this.upWindows = this.buildUp.map((source) => new Window(Math.round(source.seconds / dt)));
     this.upGained = new Float64Array(this.buildUp.length);
     this.upStacks = this.buildUp.map((source) => (source.trigger === 'kill' ? source.stacks : 0));
-    if (this.buildUp.length) this.rebuild();
+    // Without a resolver the build keeps the long-fight share of its reload buffs.
+    this.reloadSeconds = options.buildUp ? initial.reloadBuffSeconds : [];
+    if (options.trigger?.reloadedAgo !== undefined) this.reloadedAt = -options.trigger.reloadedAgo;
+    if (this.buildUp.length || this.reloadSeconds.length) this.rebuild();
 
     // The trigger: a magazine at the fire rate, then spool-up (traits.ts: shots it costs at the
     // start of each magazine, counted as time without fire) and the reload. Pulls left in the
@@ -548,17 +565,19 @@ class KillSimulation {
     this.magazine = ammoCost > 1e-9 ? Math.max(1, build.magazineSize) / ammoCost : Infinity;
   }
 
-  /** The build at the build-up arcanes' current stacks (cached per 1/40th of each cap). */
+  /** The build at the build-up arcanes' current stacks (cached per 1/40th of each cap) and the reload buffs that are up. */
   rebuild(): void {
     const steps = this.upStacks.map((stacks, i) => Math.round((stacks / this.buildUp[i].stacks) * 40));
-    const key = steps.join(',');
+    const reloadedAgo = this.t - this.reloadedAt;
+    const key = `${steps.join(',')}|${this.reloadSeconds.map((seconds) => (reloadedAgo < seconds ? 1 : 0)).join('')}`;
     if (key === this.buildKey) return;
     this.buildKey = key;
     let next = this.builds.get(key);
     if (!next) {
       const resolveAt = this.options.buildUp?.resolveAt;
       if (!resolveAt) throw new Error('build-up arcanes without a resolver');
-      next = resolveAt(Object.fromEntries(this.buildUp.map((source, i) => [source.name, (steps[i] / 40) * source.stacks])));
+      next = resolveAt(Object.fromEntries(this.buildUp.map((source, i) => [source.name, (steps[i] / 40) * source.stacks])),
+        this.reloadSeconds.length ? reloadedAgo : undefined);
       this.builds.set(key, next);
     }
     this.build = next;
@@ -574,7 +593,12 @@ class KillSimulation {
         const wait = Math.min(this.waitLeft, left);
         this.waitLeft -= wait;
         left -= wait;
-        if (this.waitLeft <= 1e-12) { this.waitLeft = 0; this.ammoLeft = this.magazine; }
+        if (this.waitLeft <= 1e-12) {
+          this.waitLeft = 0;
+          this.ammoLeft = this.magazine;
+          // Every wait is a reload (spool-up included); the next step's build sees it end.
+          this.reloadedAt = this.t + span - left;
+        }
         continue;
       }
       const rate = Math.max(0.01, this.build.fireRate);
@@ -966,7 +990,6 @@ class KillSimulation {
       this.upGained[i] = this.upWindows[i].total > 1e-9 ? this.upGained[i] + triggers : 0;
       this.upStacks[i] = (1 - Math.exp(-this.upWindows[i].total)) * Math.min(source.stacks, Math.max(1, this.upGained[i]));
     });
-    this.rebuild();
   }
 
   /** Status timers into the next step. */
@@ -982,6 +1005,14 @@ class KillSimulation {
     this.heatSeedWindow.put(next, this.heatWeight * this.heatSeed);
     this.advanceHeatChain();
     if (this.buildUp.length) this.advanceBuildUp(pulls, pCrit, next);
+  }
+
+  /** The next step's build: build-up stacks and reload buffs as they are at its start. */
+  rebuildForNext(): void {
+    if (!this.buildUp.length && !this.reloadSeconds.length) return;
+    this.t += this.dt;
+    this.rebuild();
+    this.t -= this.dt;
   }
 
   run(): SimulationResult {
@@ -1000,6 +1031,7 @@ class KillSimulation {
       }
       if (this.killedAt !== null) break;
       this.advance(pulls, state.pCrit);
+      this.rebuildForNext();
       this.t += this.dt;
       this.step++;
     }
@@ -1017,7 +1049,7 @@ class KillSimulation {
       + (killedAt === null ? 0 : this.blastBurst + this.blastFresh.total * this.blastMod * 10);
     return {
       timeToKill: killedAt, shots: this.shots, damageBySource, atEnd: this.end, timeline: this.timeline, step: this.dt, arcaneStacks,
-      trigger: { ammoLeft: this.ammoLeft, waitLeft: this.waitLeft }, spreadDamage,
+      trigger: { ammoLeft: this.ammoLeft, waitLeft: this.waitLeft, reloadedAgo: this.t + this.dt - this.reloadedAt }, spreadDamage,
     };
   }
 }

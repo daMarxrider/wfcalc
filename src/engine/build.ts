@@ -33,7 +33,7 @@ import { byExactName, findWarframe, modFitter, normalizeName } from '../data.ts'
 import { abilityStrengthFromMods, buffById, buffEffects } from './buffs.ts';
 import { shardEffects, type ShardSpec } from './shards.ts';
 import { rivenEffects, type RivenSpec } from './riven.ts';
-import { arcaneEffectsAt, arcaneScopeMiss, energyDepletedUptime, enervateCritChance, enervateHitsPerShot, isDualPistols, reloadConditionUptime, RESIDUAL_ARCANE_ELEMENT, type ResidualElement } from './arcanes.ts';
+import { arcaneEffectsAt, arcaneScopeMiss, energyDepletedUptime, enervateCritChance, enervateHitsPerShot, isDualPistols, reloadBuffSeconds, reloadConditionUptime, reloadUptimeIn, RESIDUAL_ARCANE_ELEMENT, type ResidualElement } from './arcanes.ts';
 import { ammoCost, incarnonAmmoEffects, modAmmoEffects, weaponAmmoEffects, type AmmoBuff } from './ammo.ts';
 import { COMBO, NEXT_SHOT, necrophagicVigor, shellReload, spoolSeconds, weaponTraitEffects } from './traits.ts';
 import { arcaneProcRates, procRates, sustainedPulls } from './dot.ts';
@@ -160,6 +160,17 @@ export interface Build {
   zoom?: number;
   /** Sniper rifles: the Shot Combo Counter (hits in a row while scoped). */
   sniperCombo?: number;
+  /**
+   * On-reload buffs at one moment of a fight (#127, the simulation): seconds since the last reload
+   * ended, Infinity before the first. Each buff is on or off. Wins over `reloadFight`.
+   */
+  reloadedAgo?: number;
+  /**
+   * On-reload buffs averaged over the first `seconds` of a fight that starts on a full magazine
+   * (#127, the steady estimate): the first reload ends at `first`, the next ones every `cycle`
+   * seconds. Neither set: the long-fight share (reloadConditionUptime).
+   */
+  reloadFight?: { seconds: number; first: number; cycle: number };
 }
 
 export interface ResolvedDamage {
@@ -204,6 +215,8 @@ export interface ResolvedBuild {
   headshotFactor: number;
   /** Seconds a magazine loses to spool-up (traits.ts), 0 for weapons without one. */
   spoolSeconds: number;
+  /** Durations of the on-reload buffs counted in this build (Infinity: until the next reload); empty when none (#127). */
+  reloadBuffSeconds: number[];
   /** Seconds into its magazine cycle the trigger is when the fight starts (a later kill of a run; 0: a fresh magazine). */
   startPhase?: number;
   /** Unmodded split of a shell-by-shell reload (traits.ts), null for magazine reloads. */
@@ -688,6 +701,8 @@ interface Resolving {
   directShare: number;
   /** Equipped pieces per set. */
   setPieces: Map<string, number>;
+  /** Durations of the on-reload buffs counted so far (reloadGate). */
+  reloadBuffs: Set<number>;
 }
 
 /** The attack fired: the named mode, the glaive's throw with "throwing", or the exalted default. */
@@ -796,6 +811,7 @@ function startResolving(snapshot: Snapshot, build: Build, weapon: WeaponData): {
     comboMultiplier: comboMultiplierOf(weapon, build),
     directShare: 1,
     setPieces: new Map(),
+    reloadBuffs: new Set(),
   };
   useIncarnonProfile(r);
   const elementBonus = weaponElementBonus(weapon, build.elementBonus);
@@ -1156,11 +1172,22 @@ function setValue(r: Resolving, set: string): number {
 
 const RELOAD_CONDITION = /\bonReload(Empty)?\b/;
 
-/** On-reload effects: up for the share of the fight after a reload. Plated Round counts the shots inside its own window, so it only needs the never-reloads gate. */
-function reloadGate(stats: WeaponStats, effect: Effect): number {
+/**
+ * On-reload effects: up for the share of the fight after a reload, or at the fight moment the build
+ * names (Build.reloadedAgo, Build.reloadFight; #127). Plated Round counts the shots inside its own
+ * window (platedRoundOf), so its gate is only whether a reload has happened.
+ */
+function reloadGate(r: Resolving, effect: Effect, counted: number): number {
   if (!RELOAD_CONDITION.test(effect.condition ?? '')) return 1;
-  if (effect.target === 'platedRound') return Math.sign(reloadConditionUptime(stats, ''));
-  return reloadConditionUptime(stats, effect.raw);
+  const plated = effect.target === 'platedRound';
+  const seconds = plated ? Infinity : reloadBuffSeconds(effect.raw);
+  const steady = reloadConditionUptime(r.stats, seconds);
+  if (steady === 0 || counted === 0) return 0;
+  r.reloadBuffs.add(seconds);
+  const { reloadedAgo, reloadFight } = r.build;
+  if (reloadedAgo !== undefined) return reloadedAgo < seconds ? 1 : 0;
+  if (reloadFight) return reloadUptimeIn(reloadFight.seconds, reloadFight.first, reloadFight.cycle, seconds);
+  return plated ? 1 : steady;
 }
 
 /** Stacks of an effect counted now, times the share of the fight its condition is up. */
@@ -1169,7 +1196,7 @@ function effectStacks(r: Resolving, source: Source, effect: Effect): number {
   const counted = conditionStacks(effect, r.conditions, { mode: build.stackMode ?? 'custom', override: build.sourceStacks?.[source.name], hit: hitZoneOf(build) });
   // Eternal Onslaught: switched on, it is up for the share of the amp's energy cycle spent depleted.
   return counted * (effect.condition === 'on_energy_depleted' ? energyDepletedUptime(stats) : 1)
-    * reloadGate(stats, effect)
+    * reloadGate(r, effect, counted)
     // Primed Chamber: only the first shot of each magazine gets it, so a shot averages 1/magazine of the bonus.
     // shortcut: unmodded magazine, magazine mods over-credit it slightly; read the modded one if a sniper build ever cares.
     * (effect.condition === 'firstShot' ? 1 / Math.max(1, stats.magazineSize) : 1);
@@ -1187,7 +1214,7 @@ function noteConditional(r: Resolving, conditional: Map<string, ConditionalSourc
 /** Why an effect counts for nothing now (no stacks, or the other Incarnon form), if it does not count. */
 function inactiveReason(r: Resolving, source: Source, effect: Effect, stacks: number): string | null {
   if (stacks === 0) {
-    const neverReloads = RELOAD_CONDITION.test(effect.condition ?? '') && reloadConditionUptime(r.stats, '') === 0;
+    const neverReloads = RELOAD_CONDITION.test(effect.condition ?? '') && reloadConditionUptime(r.stats, Infinity) === 0;
     return `${source.name}: ${effect.raw}${neverReloads ? ' (this weapon never reloads in a fight)' : ''}`;
   }
   // Incarnon perks scoped to one form (wiki: "for Incarnon Form", "does not apply to the Incarnon form").
@@ -1935,6 +1962,7 @@ function resolveOnce(snapshot: Snapshot, build: Build): ResolvedBuild {
     rivenLines,
     traitLines: traitLinesOf(r, { innateProcs, weaponTraits, motovoreLine, spool: shot.spool, exalted }),
     spoolSeconds: shot.spool,
+    reloadBuffSeconds: [...r.reloadBuffs],
     shellReload: modded.shells,
     incarnonLines: r.incarnonLines,
     comboMultiplier: r.comboMultiplier,

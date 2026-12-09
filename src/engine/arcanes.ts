@@ -42,20 +42,38 @@ export function energyDepletedUptime(stats: { energyPool?: number; magazineSize?
 /** A weapon whose magazine outlasts any fight (Arquebex: 1,000,000 rounds) never reloads, so reload triggers never fire. */
 const NEVER_RELOADS_AFTER = 3600;
 
+/** A reload buff's seconds ("... for 9s"); Infinity when the text gives none (up until the next reload). */
+export function reloadBuffSeconds(raw: string): number {
+  return Number(/for (\d+(?:\.\d+)?)\s*s\b/i.exec(raw)?.[1] ?? Infinity);
+}
+
 /**
  * Share of a firing cycle a reload-triggered buff is up ("On Reload From Empty: +220% Damage for
- * 16.5s", "On Reload: ... for 9s"): the buff starts when the reload finishes and runs `seconds`,
+ * 16.5s", "On Reload: ... for 9s", reloadBuffSeconds): the buff starts when the reload finishes and runs `seconds`,
  * the next empty magazine refreshes it. A buff text without a duration lasts until the next reload.
  * 0 for a weapon that never reloads in a fight, whatever the stack mode says: it cannot happen.
- * shortcut: the first magazine (the weapon starts full, so no buff yet) and mods that change the
- * magazine, fire rate or reload speed are ignored, like energyDepletedUptime.
+ * This is the long-fight share; a fight starts on a full magazine with no buff (reloadUptimeIn).
+ * shortcut: mods that change the magazine, fire rate or reload speed are ignored, like energyDepletedUptime.
  */
-export function reloadConditionUptime(stats: { magazineSize?: number; fireRate?: number; reloadTime?: number }, raw: string): number {
+export function reloadConditionUptime(stats: { magazineSize?: number; fireRate?: number; reloadTime?: number }, seconds: number): number {
   const fire = (stats.magazineSize ?? 0) / Math.max(0.01, stats.fireRate ?? 0);
   if (!Number.isFinite(fire) || fire > NEVER_RELOADS_AFTER || !isPositive(stats.magazineSize ?? NaN)) return 0;
   const cycle = fire + Math.max(0, stats.reloadTime ?? 0);
-  const seconds = Number(/for (\d+(?:\.\d+)?)\s*s\b/i.exec(raw)?.[1] ?? Infinity);
   return Math.min(1, seconds / cycle);
+}
+
+/**
+ * Share of the first `fight` seconds a reload buff lasting `seconds` is up, the fight starting on a
+ * full magazine (#127): the first reload ends at `first` (that magazine fires without the buff),
+ * each later one `cycle` seconds after the last, so nothing is up before `first`. Tends to
+ * min(seconds, cycle) / cycle in a long fight. The GPU pre-filter mirrors it (gpu-search.js reloadShare).
+ */
+export function reloadUptimeIn(fight: number, first: number, cycle: number, seconds: number): number {
+  if (!(fight > 0) || !(first > 0) || !Number.isFinite(first) || fight < first) return 0;
+  const up = Math.min(seconds, cycle);
+  const reloads = 1 + (cycle > 0 && Number.isFinite(cycle) ? Math.floor((fight - first) / cycle) : 0);
+  const lastEnd = first + (reloads - 1) * cycle;
+  return ((reloads - 1) * up + Math.min(fight - lastEnd, up)) / fight;
 }
 
 /** Warframe arcanes that buff one weapon class only. Absent: every weapon. */

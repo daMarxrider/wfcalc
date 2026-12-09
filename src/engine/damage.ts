@@ -221,10 +221,11 @@ export function hitEnemy(snapshot: Snapshot, build: ResolvedBuild, scaled: Scale
 /**
  * The steady estimate with build-up arcanes (arcaneBuildUp) at the stacks they reach halfway
  * through the kill, not the counted ones (#143: Primary Blight counted at 40 stacks made builds
- * that keep Toxin apart look 3x faster than the simulation that picks the winner). Scored at the
- * counted stacks for the kill time, then once more at those stacks; the GPU pre-filter mirrors it
- * (src/web/gpu-search.js scoreAmmo).
- * shortcut: one round from the counted stacks' kill time, so a slow build-up is priced a bit high.
+ * that keep Toxin apart look 3x faster than the simulation that picks the winner), and on-reload
+ * buffs averaged over the run's seconds from a full magazine, so a kill inside the first magazine
+ * gets none (#127). Scored at the counted state for the kill time, then once more at that state;
+ * the GPU pre-filter mirrors it (src/web/gpu-search.js scoreAmmo).
+ * shortcut: one round from the counted state's kill time, so a slow build-up is priced a bit high.
  */
 function builtUpHit(snapshot: Snapshot, build: ResolvedBuild, scaled: ScaledEnemy, options: HitOptions): EnemyHit {
   const first = ammoHit(snapshot, build, scaled, options);
@@ -233,10 +234,31 @@ function builtUpHit(snapshot: Snapshot, build: ResolvedBuild, scaled: ScaledEnem
   const sources = arcaneBuildUp(snapshot, input, build);
   const half = first.timeToKill / 2;
   const stacks = sources.map((source) => buildUpStacksAt(source, triggersPerPull(build, source), (seconds) => pullsBy(build, seconds), half));
-  if (sources.every((source, i) => stacks[i] >= source.stacks)) return first;
-  const sourceStacks = { ...(input.sourceStacks ?? {}), ...Object.fromEntries(sources.map((source, i) => [source.name, stacks[i]])) };
-  return ammoHit(snapshot, resolveBuild(snapshot, { ...input, sourceStacks }), scaled, options);
+  const builtUp = sources.some((source, i) => stacks[i] < source.stacks);
+  const reloads = build.reloadBuffSeconds.length > 0;
+  if (!builtUp && !reloads) return first;
+  const kills = Math.min(MAX_KILLS, Math.max(1, Math.floor(options.kills ?? 1)));
+  const next: Build = { ...input };
+  if (builtUp) next.sourceStacks = { ...(input.sourceStacks ?? {}), ...Object.fromEntries(sources.map((source, i) => [source.name, stacks[i]])) };
+  if (!reloads) return ammoHit(snapshot, resolveBuild(snapshot, next), scaled, options);
+  // The first magazine fires with every reload buff off: its cycle from that build (one more resolve).
+  const firstReload = magazineCycle(resolveBuild(snapshot, { ...next, reloadedAgo: Infinity }));
+  // The buffs' share depends on the kill time they change, so iterate to the fixed point; halving
+  // the step keeps a kill near the first reload from jumping back and forth across it.
+  let seconds = first.timeToKill * kills;
+  let hit = first;
+  for (let round = 0; round < RELOAD_ROUNDS; round++) {
+    hit = ammoHit(snapshot, resolveBuild(snapshot, { ...next, reloadFight: { seconds, first: firstReload, cycle: magazineCycle(build) } }), scaled, options);
+    if (hit.timeToKill === null) return hit;
+    const target = hit.timeToKill * kills;
+    if (Math.abs(target / seconds - 1) < 0.005) break;
+    seconds = round === 0 ? target : (seconds + target) / 2;
+  }
+  return hit;
 }
+
+/** Most extra resolves builtUpHit spends on reload buffs; in practice 1-3. */
+const RELOAD_ROUNDS = 6;
 
 /** A build-up source's triggers per trigger pull (simulate.ts triggersOf): one per hit however many pellets proc. */
 function triggersPerPull(build: ResolvedBuild, source: BuildUpSource): number {
@@ -816,14 +838,14 @@ function layerRates(context: HitContext, shot: ShotDamage, dot: { health: number
 /** The kill: time and pulls, how many kills the run averaged over, and the simulation behind it. */
 interface Kill { timeToKill: number | null; shotsToKill: number; runKills: number; simulation: SimulationResult | null }
 
-/** Arcanes whose stacks move in the fight (arcaneBuildUp), with a resolve per stack state. */
+/** Arcanes whose stacks move in the fight (arcaneBuildUp) and on-reload buffs (#127), with a resolve per state. */
 function buildUpOf(context: HitContext, input: Build): SimulationOptions['buildUp'] {
   const { snapshot, build } = context;
   const sources = arcaneBuildUp(snapshot, input, build);
-  if (!sources.length) return undefined;
+  if (!sources.length && !build.reloadBuffSeconds.length) return undefined;
   // Ammo buffs (ammoHit) priced the ammo cost for this build: the re-resolved ones keep it.
-  const resolveAt = (stacks: Record<string, number>): ResolvedBuild => {
-    const next = resolveBuild(snapshot, { ...input, sourceStacks: { ...(input.sourceStacks ?? {}), ...stacks } });
+  const resolveAt = (stacks: Record<string, number>, reloadedAgo?: number): ResolvedBuild => {
+    const next = resolveBuild(snapshot, { ...input, sourceStacks: { ...(input.sourceStacks ?? {}), ...stacks }, ...(reloadedAgo === undefined ? {} : { reloadedAgo }) });
     return build.ammo.buffs.length ? { ...next, ammo: build.ammo } : next;
   };
   return { sources, resolveAt };
