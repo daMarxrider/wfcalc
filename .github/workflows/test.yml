@@ -1,3 +1,4 @@
+# pages.yml starts from this workflow by name (workflow_run): renaming it stops all deploys.
 name: tests
 
 on:
@@ -5,8 +6,9 @@ on:
   push:
     branches: [main]
   pull_request:
-  # The Pages workflow runs the same checks before it publishes.
-  workflow_call:
+  # Re-test one commit by hand without deploying: gh workflow run tests --ref <branch>
+  # The Pages workflow starts from a finished run on main (workflow_run, #151).
+  workflow_dispatch:
 
 permissions:
   contents: read
