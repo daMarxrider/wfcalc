@@ -75,6 +75,10 @@ jobs:
           key: art-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: art-
       - run: echo "ART_BEFORE=$(ls data/img data/cards 2>/dev/null | wc -l)" >> "$GITHUB_ENV"
+      # A fresh copy of the world state (Baro, Prime Resurgence) for when the site cannot read it live;
+      # if DE or the Public Export is down, the tool warns (::warning::) and the committed copy ships.
+      # The `||` covers a crash of the tool itself.
+      - run: node tools/fetch-worldstate.ts || echo "::warning::World state refresh failed; the committed copy ships"
       - run: node tools/build-pages.ts --art
       - id: art
         if: always()

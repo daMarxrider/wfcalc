@@ -1,6 +1,6 @@
 /**
- * The reference tabs' endpoints: DE's drop tables, Baro Ki'Teer's history and forecast, and the
- * Prime release history and forecast.
+ * The reference tabs' endpoints: DE's drop tables, Baro Ki'Teer's history and forecast, the
+ * Prime release history and forecast, and what Baro and Varzia offer right now (world state).
  *
  * The data files are read on first use, not at start-up: 1.2 MB of drop lines that only this
  * tab needs. See docs/api.md for the endpoints.
@@ -10,11 +10,13 @@ import { baroBacktest, baroForecast, baroHistory, nextVisitDate, type BaroBackte
 import { primeBacktest, primeForecast, primeHistory, primePace, standalonePrimes, type PrimeData } from './primes.ts';
 import { recipeOf, type RecipeData } from './recipes.ts';
 import { DROP_SECTIONS, dropsAt, dropsOf, effectiveChance, searchDrops, unpackDrop, type Drop, type DropData } from './droptables.ts';
+import { BARO_PERIOD, readDeWorldState, traderView, type WorldState, type WorldStateData } from './worldstate.ts';
 
 const DROPS_PATH = new URL('../../data/drops.json', import.meta.url).pathname;
 const BARO_PATH = new URL('../../data/baro.json', import.meta.url).pathname;
 const PRIMES_PATH = new URL('../../data/primes.json', import.meta.url).pathname;
 const RECIPES_PATH = new URL('../../data/recipes.json', import.meta.url).pathname;
+const WORLD_STATE_PATH = new URL('../../data/worldstate.json', import.meta.url).pathname;
 /** Lines sent for one item or source; "Endo" alone has several hundred. */
 const MAX_LINES = 300;
 
@@ -23,6 +25,7 @@ let baro: BaroData | null = null;
 let backtest: BaroBacktest | null = null;
 let primes: PrimeData | null = null;
 let recipes: RecipeData | null = null;
+let worldStateCopy: WorldStateData | null = null;
 
 function dropData(): DropData {
   drops ??= JSON.parse(readFileSync(DROPS_PATH, 'utf8')) as DropData;
@@ -124,7 +127,43 @@ function recipeReply(query: URLSearchParams): DropsReply {
   return { status: 200, body: { weapon, recipe: recipe ? { ...recipe, ingredients } : null } };
 }
 
-type Route = (query: URLSearchParams) => DropsReply;
+/** Reads the world state as it is now. The server reads DE's file; the Pages build sets WFCD's API (src/pages/api-worker.ts). */
+export type LiveWorldState = (names: Record<string, string>) => Promise<WorldState>;
+/** DE's file allows 25 seconds of caching; a minute is plenty for traders that stay days. */
+const LIVE_TTL = 60_000;
+let readLive: LiveWorldState = readDeWorldState;
+let live: { at: number; state: Promise<WorldState> } | null = null;
+
+export function setLiveWorldState(read: LiveWorldState): void {
+  readLive = read;
+  live = null;
+}
+
+/**
+ * Baro and Varzia now: read live (once a minute at most), else from data/worldstate.json with the
+ * reason the live read failed. Where each stands is worked out for this moment, also from an old copy.
+ */
+async function worldStateReply(): Promise<DropsReply> {
+  worldStateCopy ??= JSON.parse(readFileSync(WORLD_STATE_PATH, 'utf8')) as WorldStateData;
+  const now = Date.now();
+  if (!live || now - live.at > LIVE_TTL) live = { at: now, state: readLive(worldStateCopy.names) };
+  let state: WorldState = worldStateCopy;
+  let error: string | null = null;
+  try {
+    state = await live.state;
+  } catch (failure) {
+    error = failure instanceof Error ? failure.message : String(failure);
+  }
+  return {
+    status: 200,
+    body: {
+      source: state.source, fetchedAt: state.fetchedAt, live: error === null, error, now,
+      baro: state.baro && traderView(state.baro, now, BARO_PERIOD), resurgence: state.resurgence && traderView(state.resurgence, now),
+    },
+  };
+}
+
+type Route = (query: URLSearchParams) => DropsReply | Promise<DropsReply>;
 
 const ROUTES: Record<string, Route> = {
   '/api/drops': () => {
@@ -139,9 +178,10 @@ const ROUTES: Record<string, Route> = {
   '/api/baro/backtest': () => ({ status: 200, body: backtestOnce() }),
   '/api/primes': primesReply,
   '/api/recipe': recipeReply,
+  '/api/worldstate': worldStateReply,
 };
 
 /** Answers a Drops tab request; null when `url` is not one of its endpoints. */
-export function handleDropsApi(url: URL): DropsReply | null {
+export function handleDropsApi(url: URL): DropsReply | Promise<DropsReply> | null {
   return Object.hasOwn(ROUTES, url.pathname) ? ROUTES[url.pathname](url.searchParams) : null;
 }
