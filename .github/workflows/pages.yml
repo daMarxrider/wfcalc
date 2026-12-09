@@ -1,8 +1,12 @@
 name: GitHub Pages
 
-# Builds the static version (tools/build-pages.ts) and publishes it on every push to main, once the tests pass.
+# Builds the static version (tools/build-pages.ts) and publishes it once the `tests` workflow has
+# passed on a push to main. It starts from the finished test run instead of running the tests
+# again, so every push to main is tested exactly once and a cancelled deploy never cancels tests (#151).
 on:
-  push:
+  workflow_run:
+    workflows: [tests]
+    types: [completed]
     branches: [main]
   workflow_dispatch:
 
@@ -11,25 +15,41 @@ permissions:
   pages: write
   id-token: write
 
-concurrency:
-  group: pages
-  cancel-in-progress: true
+env:
+  # The tested commit; workflow_run would otherwise check out whatever main points at now.
+  SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
+  GH_TOKEN: ${{ github.token }}
 
 jobs:
-  # A red main must not go live.
-  test:
-    permissions:
-      contents: read
-    uses: ./.github/workflows/test.yml
+  # A red main must not go live, and a run that finishes late must not replace a newer deploy:
+  # only the commit main points at right now is built. `event == 'push'` keeps out a
+  # pull_request run from a branch that happens to be called main.
+  check:
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push')
+    runs-on: ubuntu-latest
+    outputs:
+      current: ${{ steps.main.outputs.current }}
+    steps:
+      - id: main
+        run: |
+          main=$(gh api "repos/${{ github.repository }}/commits/main" --jq .sha)
+          if [ "$main" = "$SHA" ]; then current=true; else current=false; echo "::notice::main moved on to $main, skipping $SHA"; fi
+          echo "current=$current" >> "$GITHUB_OUTPUT"
 
-  # Builds next to the tests; the upload needs its own job, deploy-pages in the same job listed
+  # The upload needs its own job, deploy-pages in the same job listed
   # 0 artifacts one second after a 265 MB upload (#123), and a re-run then found 2.
   build:
+    needs: check
+    if: needs.check.outputs.current == 'true'
     runs-on: ubuntu-latest
     permissions:
       contents: read
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.SHA }}
       - uses: actions/setup-node@v4
         with:
           node-version: 24
@@ -60,12 +80,24 @@ jobs:
         with:
           path: dist
 
+  # Only the deploy is in the pages group: a newer deploy may cancel an older one, but nothing
+  # here can cancel a test run any more.
   deploy:
-    needs: [test, build]
+    needs: build
     runs-on: ubuntu-latest
+    concurrency:
+      group: pages
+      cancel-in-progress: true
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
+      # Again right before going live: main may have moved on while this run was building.
+      - id: main
+        run: |
+          main=$(gh api "repos/${{ github.repository }}/commits/main" --jq .sha)
+          if [ "$main" = "$SHA" ]; then current=true; else current=false; echo "::notice::main moved on to $main, skipping $SHA"; fi
+          echo "current=$current" >> "$GITHUB_OUTPUT"
       - id: deployment
+        if: steps.main.outputs.current == 'true'
         uses: actions/deploy-pages@v4
