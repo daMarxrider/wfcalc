@@ -164,8 +164,8 @@ build link (the URL fragment) opens the same build for anyone.
   makes to another server, named in the privacy note in Settings. If it fails, the copy of the
   world state made when the site was built is shown, with its age.
 
-Every push to `main` publishes it through `.github/workflows/pages.yml` (repo Settings → Pages →
-Source: GitHub Actions). To build and preview it locally:
+Every push to `main` publishes it through `.github/workflows/pages.yml` once the `tests` workflow
+passes on that commit (repo Settings → Pages → Source: GitHub Actions). To build and preview it locally:
 
 ```sh
 npm run build:pages               # writes the static site to dist/ (gitignored)

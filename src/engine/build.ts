@@ -30,14 +30,14 @@ import {
   type WeaponStats,
 } from '../types.ts';
 import { byExactName, findWarframe, modFitter, normalizeName } from '../data.ts';
-import { abilityStrengthFromMods, buffById, buffEffects } from './buffs.ts';
+import { abilityStrengthFromMods, buffById, buffEffects, type BuffDefinition } from './buffs.ts';
 import { shardEffects, type ShardSpec } from './shards.ts';
 import { rivenEffects, type RivenSpec } from './riven.ts';
 import { arcaneEffectsAt, arcaneScopeMiss, energyDepletedUptime, enervateCritChance, enervateHitsPerShot, isDualPistols, reloadBuffSeconds, reloadConditionUptime, reloadUptimeIn, RESIDUAL_ARCANE_ELEMENT, type ResidualElement } from './arcanes.ts';
 import { ammoCost, incarnonAmmoEffects, modAmmoEffects, weaponAmmoEffects, type AmmoBuff } from './ammo.ts';
 import { COMBO, NEXT_SHOT, necrophagicVigor, shellReload, spoolSeconds, weaponTraitEffects } from './traits.ts';
 import { arcaneProcRates, procRates, sustainedPulls } from './dot.ts';
-import { hitProfile } from './hit.ts';
+import { critTierAverage, hitProfile } from './hit.ts';
 import { InputError } from '../errors.ts';
 import { overloadMultiplies } from './overload.ts';
 import { EXALTED, exaltedDefaultMode, exaltedSetup, type ChromaticElement } from './exalted.ts';
@@ -1118,15 +1118,12 @@ function addBuffSources(r: Resolving, abilityStrength: number): string[] {
       collected.warnings.push(`unknown buff: ${id}`);
       continue;
     }
-    // Helminth: a buff is only available if the frame has it natively or can subsume it.
-    const ability = lookup(r.snapshot.abilities, definition.ability);
-    const { frame } = build;
-    if (frame && ability && normalizeName(ability.frame) !== normalizeName(frame) && !ability.subsumable && !definition.augment) {
-      collected.warnings.push(`${definition.ability} belongs to ${ability.frame} and is not subsumable; ${frame} cannot use it`);
-    }
-    const effects = buffEffects(r.snapshot, definition, abilityStrength, { conditions: r.conditions, headshot: build.headshot });
+    warnNotSubsumable(r, definition);
+    const amp = r.weapon.category === 'amp';
+    const effects = buffEffects(r.snapshot, definition, abilityStrength, { conditions: r.conditions, headshot: build.headshot, amp });
     if (!effects.length) {
-      collected.warnings.push(`${definition.ability}: no numbers in the dataset, buff ignored`);
+      const why = definition.fixed?.value === 0 && !amp ? 'works on amps only' : 'no numbers in the dataset';
+      collected.warnings.push(`${definition.ability}: ${why}, buff ignored`);
       continue;
     }
     activeBuffs.push(definition.ability);
@@ -1134,6 +1131,15 @@ function addBuffSources(r: Resolving, abilityStrength: number): string[] {
     r.sources.push(plainSource(definition.ability, gated, 'buff'));
   }
   return activeBuffs;
+}
+
+/** Helminth: a buff is only available if the frame has it natively or can subsume it. */
+function warnNotSubsumable(r: Resolving, definition: BuffDefinition): void {
+  const ability = lookup(r.snapshot.abilities, definition.ability);
+  const { frame } = r.build;
+  if (frame && ability && normalizeName(ability.frame) !== normalizeName(frame) && !ability.subsumable && !definition.augment) {
+    r.collected.warnings.push(`${definition.ability} belongs to ${ability.frame} and is not subsumable; ${frame} cannot use it`);
+  }
 }
 
 /**
@@ -1195,7 +1201,8 @@ function effectStacks(r: Resolving, source: Source, effect: Effect): number {
   const { build, stats } = r;
   const counted = conditionStacks(effect, r.conditions, { mode: build.stackMode ?? 'custom', override: build.sourceStacks?.[source.name], hit: hitZoneOf(build) });
   // Eternal Onslaught: switched on, it is up for the share of the amp's energy cycle spent depleted.
-  return counted * (effect.condition === 'on_energy_depleted' ? energyDepletedUptime(stats) : 1)
+  // Ammo Efficiency stretches that cycle; collectEffects gathers it before this effect.
+  return counted * (effect.condition === 'on_energy_depleted' ? energyDepletedUptime(stats, ammoCost(r.collected.byTarget.get('ammoEfficiency') ?? 0, r.collected.ammoMultipliers)) : 1)
     * reloadGate(r, effect, counted)
     // Primed Chamber: only the first shot of each magazine gets it, so a shot averages 1/magazine of the bonus.
     // shortcut: unmodded magazine, magazine mods over-credit it slightly; read the modded one if a sniper build ever cares.
@@ -1350,11 +1357,12 @@ function routeEffect(r: Resolving, source: Source, effect: Effect, value: number
 function collectEffects(r: Resolving): { conditional: Map<string, ConditionalSource>; usesStatusTypes: boolean } {
   const conditional = new Map<string, ConditionalSource>();
   let usesStatusTypes = false;
-  for (const source of r.sources) {
-    if (source.partial) r.collected.unsupported.push(source.name);
-    for (const effect of source.effects) {
-      if (collectEffect(r, conditional, source, effect)) usesStatusTypes = true;
-    }
+  for (const source of r.sources) if (source.partial) r.collected.unsupported.push(source.name);
+  // Energy-depleted effects last: their uptime reads the Ammo Efficiency gathered from the rest.
+  const pairs = r.sources.flatMap((source) => source.effects.map((effect) => ({ source, effect })));
+  const late = ({ effect }: { effect: Effect }): number => Number(effect.condition === 'on_energy_depleted');
+  for (const { source, effect } of pairs.sort((a, b) => late(a) - late(b))) {
+    if (collectEffect(r, conditional, source, effect)) usesStatusTypes = true;
   }
   return { conditional, usesStatusTypes };
 }
@@ -1766,8 +1774,7 @@ function critMultiplierOf(r: Resolving, bonus: Bonus, critChance: number, dought
  * piece, so it adds `vigilante` tiers on the share of hits that crit, red crits included.
  */
 function averageCritOf(critChance: number, crit: number, vigilante: number, nonCritBonus: number): number {
-  if (critChance >= 1) return Math.max(0, 1 + (critChance + vigilante) * (crit - 1));
-  return (1 - critChance) * (1 + nonCritBonus) + critChance * Math.max(0, crit + vigilante * (crit - 1));
+  return critTierAverage(critChance, vigilante, crit - 1) + (1 - Math.min(1, critChance)) * nonCritBonus;
 }
 
 /**
@@ -1785,10 +1792,10 @@ function weakPointsOf(r: Resolving, bonus: Bonus): { hitZone: HitZone; weakPoint
 }
 
 /** Head crits double the critical multiplier (wiki: Critical Headshots), weak point crit chance included. */
-function shownCritOf(hit: { hitZone: HitZone; critChance: number; weakPointCritChance: number; crit: number; nonCritBonus: number; averageCritMultiplier: number }): number {
+function shownCritOf(hit: { hitZone: HitZone; critChance: number; weakPointCritChance: number; crit: number; vigilante: number; nonCritBonus: number; averageCritMultiplier: number }): number {
   if (hit.hitZone !== 'head') return hit.averageCritMultiplier;
   const chance = hit.critChance + hit.weakPointCritChance;
-  return Math.max(1 - Math.min(1, chance), 1 + chance * (2 * hit.crit - 1)) + (1 - Math.min(1, chance)) * hit.nonCritBonus;
+  return critTierAverage(chance, hit.vigilante, 2 * hit.crit - 1) + (1 - Math.min(1, chance)) * hit.nonCritBonus;
 }
 
 /**
@@ -1847,7 +1854,7 @@ function shotOf(r: Resolving, bonus: Bonus, modded: Modded): Shot {
   // Heavy attacks spend the combo counter for a damage multiplier (wiki: Melee Combo).
   const heavyMultiplier = r.build.heavyAttack && !r.spectralForm ? r.comboMultiplier : 1;
   const shotDamage = modded.projectileTotal * multishot * headshotMultiplier * heavyMultiplier;
-  const averageShotDamage = shotDamage * shownCritOf({ hitZone, critChance, weakPointCritChance, crit, nonCritBonus, averageCritMultiplier });
+  const averageShotDamage = shotDamage * shownCritOf({ hitZone, critChance, weakPointCritChance, crit, vigilante, nonCritBonus, averageCritMultiplier });
   // How many of the pellets crit: with 10 pellets at 35% you get ~3.5 crits, and the
   // chance of a shot with no crit at all is (1 - 0.35)^10 ≈ 1.3%.
   const critVariance = {

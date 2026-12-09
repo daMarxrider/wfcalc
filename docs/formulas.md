@@ -68,8 +68,9 @@ Rate, doubled on bows (wiki `Riven Mods`, the table of each weapon class). So af
   -118.8%. Under 1x a critical hit deals less than a plain one (wiki `Critical Hit`: the tier formula
   `1 + tier × (multiplier − 1)` states no minimum), and from 0 down it deals nothing (wiki `Riven
   Mods/Patch History`, Update 25.0.4: enemies "properly take 0 Damage from a negative Critical
-  Multiplier weapon"). Above 100% crit chance the engine averages the tiers before that floor rather
-  than flooring each tier. Not measured in game;
+  Multiplier weapon"). The floor applies to each tier on its own: at 150% crit chance and 0.4x, half
+  the hits are tier 1 (0.4x) and half tier 2 (1 + 2 × −0.6 = −0.2, so 0x), 0.2x on average. Not
+  measured in game;
 - fire rate stops at 0.05 shots a second (wiki `Fire Rate`: "cannot drop below 0.05 rounds per second");
 - multishot stops at 1 (wiki `Multishot`: "When affected by a Multishot curse, Multishot can no
   longer go below 1"). The same sentence names beam weapons among those a curse still affects; the
@@ -417,9 +418,18 @@ their event spacing (a weak-point kill per kill time, a hit per pellet): refresh
 with the kill time. Sources: riven stat, Velox (40% with Protea), Magnus/Akmagnus Prime, Athodai
 (Prime), Dual Toxocyst, Knell (Prime), Perigale (Prime), Brain Storm, Skull Shots, Zazvat-Kar,
 Arcane Pistoleer, Akimbo Slip Shot, Primary Crux, Primary Compression, the Braton/Boltor/Bronco/
-Dera/Felarx/Laetum/Lex/Lato/Vasto Incarnon evolutions. AX-52 (hip-fire). Not modelled:
-amp and Warframe ammo (Eternal Logistics, Zid-An Haras, Vikla-Safor), Void Fuel (Focus), the
-relic Reactant buff.
+Dera/Felarx/Laetum/Lex/Lato/Vasto Incarnon evolutions. AX-52 (hip-fire). Picked buffs (max rank):
+Void Fuel (Focus, +40%, `void-fuel`), Zid-An Haras (`zid-an-haras`: +48% on Warframe weapons after
+Tauron Strike, +18% on amps), and, amps only, Vikla-Safor (`vikla-safor`: +30%, plus +30% Fire Rate)
+and Astral Bond (`astral-bond`: +30%). Tektolyst Artifacts and companions have no slot in a build, so
+they are buffs. Amps: their energy is the magazine, so Ammo Efficiency stretches the pool the same
+way, under the same 75% cap (wiki: Update 44.1.3); Eternal Logistics adds +12.5%/rank after a Void
+Sling (the `onVoidSling` condition). Eternal Onslaught counts for its share of shots (crit is per
+shot): fire = magazine / cost / fire rate seconds, the last 25 / pool of them at or below 25 energy;
+the buff holds through the delay and the refill back over 25 and ends 8 s later, so
+max(0, 8 − refill × (1 − 25 / pool)) seconds carry into the next magazine. Share =
+min(1, 25 / pool + carry / fire); 0 at cost 0 (the pool never drains). Not modelled: the relic
+Reactant buff (a mission pickup with no duration on the wiki).
 
 **Fight simulation** (default in calc, search, brute force, batch and the API; `--no-sim` turns
 it off): `src/engine/simulate.ts` walks the fight in steps of 10 ms or finer on expected values. Shots follow
