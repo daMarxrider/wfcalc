@@ -1,22 +1,27 @@
 /**
  * What git must never pick up (#90): agent worktrees under .claude/ are full copies of the repo, so
- * a wide `git add` would commit them and tsc and grep would read them twice.
+ * a wide `git add` would commit them and tsc and grep would read them twice. Asks git itself, so any
+ * spelling of the rule and any negation (nested .gitignore files included) is judged the way git does.
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
 
-/** The patterns of the repo's .gitignore, one per line, without comments and blank lines. */
-const ignorePatterns = (): string[] =>
-  readFileSync(new URL('../.gitignore', import.meta.url), 'utf8')
-    .split('\n')
-    .map((line) => line.trim())
-    .filter((line) => line !== '' && !line.startsWith('#'));
+const root = new URL('..', import.meta.url);
 
-void test('.gitignore ignores the whole .claude/ folder, agent worktrees included', () => {
-  assert.ok(ignorePatterns().includes('.claude/'));
-});
+/** True when git would ignore `path` (exit 0 of `git check-ignore`); exit 1 means not ignored. */
+const ignored = (path: string): boolean => {
+  try {
+    execFileSync('git', ['check-ignore', '-q', '--no-index', path], { cwd: root });
+    return true;
+  } catch (error) {
+    if ((error as { status?: number }).status === 1) return false;
+    throw error;
+  }
+};
 
-void test('.gitignore does not take anything under .claude/ back in', () => {
-  assert.deepEqual(ignorePatterns().filter((pattern) => pattern.startsWith('!.claude')), []);
+void test('git ignores agent worktrees and anything else under .claude/', () => {
+  for (const path of ['.claude/worktrees/agent-x/src/server.ts', '.claude/settings.local.json']) {
+    assert.ok(ignored(path), path);
+  }
 });
