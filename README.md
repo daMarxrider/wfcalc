@@ -232,6 +232,7 @@ current state, the working method and what is left to do.
 | `--incarnon form` | Transformed profile with no evolution perks |
 | `--eximus` / `--overguard N` | Add level-scaled Eximus Overguard, or an explicit amount |
 | `--targets N` | Group report: abilities hit N enemies at full damage; Torid chains; an AoE weapon adds the radial share for the extras |
+| `--density N` | Room clear: enemies per m² in a 10 m x 10 m room (0.5 = 50 enemies); `--objective group` ranks by its clear time |
 | `--ability-distance N` | Distance from the cast point for abilities with falloff (Discharge) |
 | `--attenuation archon\|eidolon` | Boss damage caps; Eidolons are automatic |
 | `--mdpt N --mdps N` | Custom caps per hit / per second |
