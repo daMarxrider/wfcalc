@@ -123,8 +123,6 @@ export interface WeaponStats {
   reloadDelay?: number;
   /** An amp's energy pool, for the share of the cycle spent below the energy-depleted threshold (energyDepletedUptime). */
   energyPool?: number;
-  /** Melee only: heavy attack wind-up in seconds. */
-  heavyAttackSpeed?: number;
 }
 
 export interface WeaponMode {
@@ -203,6 +201,13 @@ export interface WeaponData {
   modes: WeaponMode[];
   /** Riven mod capacity: most weapons have 1 slot. */
   hasRivenSlot: boolean;
+  /**
+   * Melee: the heavy attack's total base damage (wiki HeavyAttack; zaws: the class multiple of the
+   * total). It deals the normal attack's damage split. Absent when the wiki gives none or 0 (glaives).
+   */
+  heavyAttack?: number;
+  /** Melee: seconds a heavy attack winds up before it strikes (wiki WindUp). */
+  windUp?: number;
   /** Shotgun sidearm (wiki tag SECONDARYSHOTGUN): its pellets count as one hit for on-hit effects. */
   shotgunSidearm?: boolean;
   /** The wiki's CompatibilityTags (AOE, SINGLESHOT, ASSAULT_AMMO...); absent when the wiki has no entry. */
