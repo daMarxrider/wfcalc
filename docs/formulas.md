@@ -417,14 +417,18 @@ their event spacing (a weak-point kill per kill time, a hit per pellet): refresh
 with the kill time. Sources: riven stat, Velox (40% with Protea), Magnus/Akmagnus Prime, Athodai
 (Prime), Dual Toxocyst, Knell (Prime), Perigale (Prime), Brain Storm, Skull Shots, Zazvat-Kar,
 Arcane Pistoleer, Akimbo Slip Shot, Primary Crux, Primary Compression, the Braton/Boltor/Bronco/
-Dera/Felarx/Laetum/Lex/Lato/Vasto Incarnon evolutions. AX-52 (hip-fire). Void Fuel (Focus, +40%,
-the `void-fuel` buff). Amps: their energy is the magazine, so Ammo Efficiency stretches the pool the
-same way, under the same 75% cap (wiki: Update 44.1.3): Eternal Logistics (+12.5%/rank after a Void
-Sling, the `onVoidSling` condition) and Void Fuel. It also stretches the firing part of the energy
-cycle that Eternal Onslaught's uptime reads (last 25 energy + delay + refill to 25 + 8 s, over fire +
-recharge). Not modelled: Zid-An Haras and Vikla-Safor (Tektolyst Artifact arcane and mod: a build
-has no artifact slot, and Zid-An Haras is not in the data), Astral Bond (companion mod: companions
-are not modelled), the relic Reactant buff (a mission pickup with no duration on the wiki).
+Dera/Felarx/Laetum/Lex/Lato/Vasto Incarnon evolutions. AX-52 (hip-fire). Picked buffs (max rank):
+Void Fuel (Focus, +40%, `void-fuel`), Zid-An Haras (`zid-an-haras`: +48% on Warframe weapons after
+Tauron Strike, +18% on amps), and, amps only, Vikla-Safor (`vikla-safor`: +30%, plus +30% Fire Rate)
+and Astral Bond (`astral-bond`: +30%). Tektolyst Artifacts and companions have no slot in a build, so
+they are buffs. Amps: their energy is the magazine, so Ammo Efficiency stretches the pool the same
+way, under the same 75% cap (wiki: Update 44.1.3); Eternal Logistics adds +12.5%/rank after a Void
+Sling (the `onVoidSling` condition). Eternal Onslaught counts for its share of shots (crit is per
+shot): fire = magazine / cost / fire rate seconds, the last 25 / pool of them at or below 25 energy;
+the buff holds through the delay and the refill back over 25 and ends 8 s later, so
+max(0, 8 − refill × (1 − 25 / pool)) seconds carry into the next magazine. Share =
+min(1, 25 / pool + carry / fire); 0 at cost 0 (the pool never drains). Not modelled: the relic
+Reactant buff (a mission pickup with no duration on the wiki).
 
 **Fight simulation** (default in calc, search, brute force, batch and the API; `--no-sim` turns
 it off): `src/engine/simulate.ts` walks the fight in steps of 10 ms or finer on expected values. Shots follow

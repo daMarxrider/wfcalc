@@ -20,12 +20,15 @@ const ENERGY_DEPLETED_AT = 25;
 const ENERGY_DEPLETED_SECONDS = 8;
 
 /**
- * Share of an amp's firing cycle with Eternal Onslaught up (wiki: crit chance for 8 s after energy
- * drops to 25, kept up while it stays below). Nonstop fire: the pool is at 25 after (pool - 25) / cost
- * shots; from there the buff runs through the rest of the magazine, the recharge delay and the refill
- * to 25, plus 8 s, and the next magazine refreshes it. 1 for a weapon without an energy pool.
+ * Share of an amp's shots that get Eternal Onslaught (wiki: crit chance for 8 s after energy drops to
+ * 25, kept up while it stays below). Nonstop fire drains the pool over `fire` seconds; the last
+ * 25 / pool of them are below 25. The buff then holds through the recharge delay and the refill back
+ * over 25, and runs out 8 s after that: whatever of those 8 s the rest of the refill does not use
+ * carries into the next magazine. Only shots count (crit is per shot), so the share is
+ * (fire below 25 + carry) / fire, at most 1. 1 for a weapon without an energy pool.
  * `ammoCost` is the energy per shot as a share of the base (Ammo Efficiency: Eternal Logistics, Void
- * Fuel): the pool drains that much slower, so the firing part of the cycle stretches by 1 / ammoCost.
+ * Fuel): the pool drains that much slower, so `fire` stretches by 1 / ammoCost; at 0 (infinite ammo)
+ * the pool never drains and the buff never starts.
  * shortcut: the first magazine (full energy, no buff yet) and fire rate / regeneration arcanes are ignored.
  */
 export function energyDepletedUptime(stats: { energyPool?: number; magazineSize?: number; fireRate?: number; reloadTime?: number; reloadDelay?: number }, ammoCost = 1): number {
@@ -33,12 +36,15 @@ export function energyDepletedUptime(stats: { energyPool?: number; magazineSize?
   const magazine = stats.magazineSize ?? NaN;
   const fireRate = stats.fireRate ?? NaN;
   if (pool <= ENERGY_DEPLETED_AT || !isPositive(magazine) || !isPositive(fireRate)) return 1;
-  const fire = magazine / Math.max(0.01, ammoCost) / fireRate;
-  const reload = stats.reloadTime ?? 0;
-  const delay = stats.reloadDelay ?? 0;
-  const refill = Math.max(0, reload - delay);
-  const below = fire * (ENERGY_DEPLETED_AT / pool) + delay + refill * (ENERGY_DEPLETED_AT / pool);
-  return Math.min(1, (below + ENERGY_DEPLETED_SECONDS) / (fire + reload));
+  const refill = Math.max(0, (stats.reloadTime ?? 0) - (stats.reloadDelay ?? 0));
+  return depletedShotShare(magazine / ammoCost / fireRate, refill * (1 - ENERGY_DEPLETED_AT / pool), ENERGY_DEPLETED_AT / pool);
+}
+
+/** energyDepletedUptime's share: `fire` seconds of shots, `below` of them under the threshold, `refillAbove` seconds of refill past it. */
+function depletedShotShare(fire: number, refillAbove: number, below: number): number {
+  if (!Number.isFinite(fire)) return 0;
+  const carry = Math.max(0, ENERGY_DEPLETED_SECONDS - refillAbove);
+  return Math.min(1, below + carry / fire);
 }
 
 /** A weapon whose magazine outlasts any fight (Arquebex: 1,000,000 rounds) never reloads, so reload triggers never fire. */

@@ -30,7 +30,7 @@ import {
   type WeaponStats,
 } from '../types.ts';
 import { byExactName, findWarframe, modFitter, normalizeName } from '../data.ts';
-import { abilityStrengthFromMods, buffById, buffEffects } from './buffs.ts';
+import { abilityStrengthFromMods, buffById, buffEffects, type BuffDefinition } from './buffs.ts';
 import { shardEffects, type ShardSpec } from './shards.ts';
 import { rivenEffects, type RivenSpec } from './riven.ts';
 import { arcaneEffectsAt, arcaneScopeMiss, energyDepletedUptime, enervateCritChance, enervateHitsPerShot, isDualPistols, reloadBuffSeconds, reloadConditionUptime, reloadUptimeIn, RESIDUAL_ARCANE_ELEMENT, type ResidualElement } from './arcanes.ts';
@@ -1118,15 +1118,12 @@ function addBuffSources(r: Resolving, abilityStrength: number): string[] {
       collected.warnings.push(`unknown buff: ${id}`);
       continue;
     }
-    // Helminth: a buff is only available if the frame has it natively or can subsume it.
-    const ability = lookup(r.snapshot.abilities, definition.ability);
-    const { frame } = build;
-    if (frame && ability && normalizeName(ability.frame) !== normalizeName(frame) && !ability.subsumable && !definition.augment) {
-      collected.warnings.push(`${definition.ability} belongs to ${ability.frame} and is not subsumable; ${frame} cannot use it`);
-    }
-    const effects = buffEffects(r.snapshot, definition, abilityStrength, { conditions: r.conditions, headshot: build.headshot });
+    warnNotSubsumable(r, definition);
+    const amp = r.weapon.category === 'amp';
+    const effects = buffEffects(r.snapshot, definition, abilityStrength, { conditions: r.conditions, headshot: build.headshot, amp });
     if (!effects.length) {
-      collected.warnings.push(`${definition.ability}: no numbers in the dataset, buff ignored`);
+      const why = definition.fixed?.value === 0 && !amp ? 'works on amps only' : 'no numbers in the dataset';
+      collected.warnings.push(`${definition.ability}: ${why}, buff ignored`);
       continue;
     }
     activeBuffs.push(definition.ability);
@@ -1134,6 +1131,15 @@ function addBuffSources(r: Resolving, abilityStrength: number): string[] {
     r.sources.push(plainSource(definition.ability, gated, 'buff'));
   }
   return activeBuffs;
+}
+
+/** Helminth: a buff is only available if the frame has it natively or can subsume it. */
+function warnNotSubsumable(r: Resolving, definition: BuffDefinition): void {
+  const ability = lookup(r.snapshot.abilities, definition.ability);
+  const { frame } = r.build;
+  if (frame && ability && normalizeName(ability.frame) !== normalizeName(frame) && !ability.subsumable && !definition.augment) {
+    r.collected.warnings.push(`${definition.ability} belongs to ${ability.frame} and is not subsumable; ${frame} cannot use it`);
+  }
 }
 
 /**

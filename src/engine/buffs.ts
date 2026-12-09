@@ -21,6 +21,8 @@ import { lookup } from '../lookup.ts';
 export interface BuffContext {
   conditions?: Record<string, number | boolean | undefined>;
   headshot?: boolean;
+  /** The weapon is an amp (buffs with an `amp` value). */
+  amp?: boolean;
 }
 
 export type BuffKind =
@@ -65,7 +67,14 @@ export interface BuffDefinition {
    * A buff the ability data does not carry: its value (not scaled by Ability Strength) and
    * whose ability it is, for the picker.
    */
-  fixed?: { value: number; frame: string };
+  fixed?: {
+    value: number;
+    frame: string;
+    /** The value on amps when it differs; a buff with `value` 0 works on amps only. */
+    amp?: number;
+    /** Fire rate it adds on amps (Vikla-Safor). */
+    ampFireRate?: number;
+  };
 }
 
 /** Reads the first segment whose label contains all the given words. */
@@ -106,6 +115,9 @@ const byIndex =
  * | Phoenix Talons | physical damage worth 30% of the whole base, after physical mods | Focus/Madurai |
  * | Void Strike | +1000% weapon damage at full energy, additive with the base damage bonuses | Focus/Madurai |
  * | Void Fuel | +40% Ammo Efficiency while Void Strike is active, adds to the other sources | Focus/Madurai |
+ * | Zid-An Haras | +48% Ammo Efficiency to Warframe weapons for 30 s after Tauron Strike; +18% to amps, always | Zid-An_Haras |
+ * | Vikla-Safor | +30% Amp Ammo Efficiency and +30% Amp Fire Rate | Vikla-Safor |
+ * | Astral Bond | +30% Amp Efficiency for 5 s after the companion deals Void damage | Astral_Bond |
  * | Lethal Levitation | +50% weapon damage per Lifted enemy, 4 stacks (+200%) | Focus/Naramon |
  */
 export const BUFFS: BuffDefinition[] = [
@@ -131,6 +143,10 @@ export const BUFFS: BuffDefinition[] = [
   { id: 'energized-munitions', ability: 'Energized Munitions', kind: 'ammoEfficiency', fixed: { value: 0.75, frame: 'Helminth' }, note: 'recast every 3-5 s' },
   { id: 'void-strike', ability: 'Void Strike', kind: 'damage', fixed: { value: 10, frame: 'Madurai Focus' }, note: 'max rank, full energy, 8 s every 40 s' },
   { id: 'void-fuel', ability: 'Void Fuel', kind: 'ammoEfficiencyAdd', fixed: { value: 0.4, frame: 'Madurai Focus' }, note: 'max rank, only while Void Strike is active' },
+  // Tektolyst Artifact arcane and mod, companion mod: no slot for them in a build, so the player picks them here (max rank).
+  { id: 'zid-an-haras', ability: 'Zid-An Haras', kind: 'ammoEfficiencyAdd', fixed: { value: 0.48, amp: 0.18, frame: 'Tektolyst Artifact' }, note: 'max rank; Warframe weapons only for 30 s after Tauron Strike, amps always' },
+  { id: 'vikla-safor', ability: 'Vikla-Safor', kind: 'ammoEfficiencyAdd', fixed: { value: 0, amp: 0.3, ampFireRate: 0.3, frame: 'Tektolyst Artifact' }, note: 'max rank, amps only' },
+  { id: 'astral-bond', ability: 'Astral Bond', kind: 'ammoEfficiencyAdd', fixed: { value: 0, amp: 0.3, frame: 'Companion' }, note: 'max rank, amps only, 5 s after the companion deals Void damage' },
   { id: 'lethal-levitation', ability: 'Lethal Levitation', kind: 'damage', fixed: { value: 2, frame: 'Naramon Focus' }, note: 'max rank, 4 stacks of 50%, 60 s' },
 ];
 
@@ -188,9 +204,17 @@ export function buffEffects(
   context: BuffContext = {},
 ): Effect[] {
   const fixed = definition.fixed ? lookup(FIXED_BUFFS, definition.kind) : undefined;
-  if (fixed && definition.fixed) return [fixed(definition.ability, definition.fixed.value)];
+  if (fixed && definition.fixed) return fixedBuff(definition.ability, fixed, definition.fixed, Boolean(context.amp));
   const ability = lookup(snapshot.abilities, definition.ability);
   return ability ? scaledBuff(ability, definition, strength, context) : [];
+}
+
+/** A fixed-value buff: its amp value on amps, nothing off them for an amp-only one (value 0). */
+function fixedBuff(ability: string, make: (ability: string, value: number) => Effect, fixed: NonNullable<BuffDefinition['fixed']>, amp: boolean): Effect[] {
+  const value = amp ? (fixed.amp ?? fixed.value) : fixed.value;
+  if (!value) return [];
+  const fireRate = amp && fixed.ampFireRate ? [{ target: 'fireRate', op: 'add' as const, value: fixed.ampFireRate, raw: `${ability}: +${String(fixed.ampFireRate * 100)}% Fire Rate` }] : [];
+  return [make(ability, value), ...fireRate];
 }
 
 /** A buff whose number comes from the ability data, scaled by Ability Strength. */
