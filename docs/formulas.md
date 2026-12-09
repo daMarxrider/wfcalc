@@ -417,9 +417,14 @@ their event spacing (a weak-point kill per kill time, a hit per pellet): refresh
 with the kill time. Sources: riven stat, Velox (40% with Protea), Magnus/Akmagnus Prime, Athodai
 (Prime), Dual Toxocyst, Knell (Prime), Perigale (Prime), Brain Storm, Skull Shots, Zazvat-Kar,
 Arcane Pistoleer, Akimbo Slip Shot, Primary Crux, Primary Compression, the Braton/Boltor/Bronco/
-Dera/Felarx/Laetum/Lex/Lato/Vasto Incarnon evolutions. AX-52 (hip-fire). Not modelled:
-amp and Warframe ammo (Eternal Logistics, Zid-An Haras, Vikla-Safor), Void Fuel (Focus), the
-relic Reactant buff.
+Dera/Felarx/Laetum/Lex/Lato/Vasto Incarnon evolutions. AX-52 (hip-fire). Void Fuel (Focus, +40%,
+the `void-fuel` buff). Amps: their energy is the magazine, so Ammo Efficiency stretches the pool the
+same way, under the same 75% cap (wiki: Update 44.1.3): Eternal Logistics (+12.5%/rank after a Void
+Sling, the `onVoidSling` condition) and Void Fuel. It also stretches the firing part of the energy
+cycle that Eternal Onslaught's uptime reads (last 25 energy + delay + refill to 25 + 8 s, over fire +
+recharge). Not modelled: Zid-An Haras and Vikla-Safor (Tektolyst Artifact arcane and mod: a build
+has no artifact slot, and Zid-An Haras is not in the data), Astral Bond (companion mod: companions
+are not modelled), the relic Reactant buff (a mission pickup with no duration on the wiki).
 
 **Fight simulation** (default in calc, search, brute force, batch and the API; `--no-sim` turns
 it off): `src/engine/simulate.ts` walks the fight in steps of 10 ms or finer on expected values. Shots follow

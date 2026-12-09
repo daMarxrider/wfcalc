@@ -1195,7 +1195,8 @@ function effectStacks(r: Resolving, source: Source, effect: Effect): number {
   const { build, stats } = r;
   const counted = conditionStacks(effect, r.conditions, { mode: build.stackMode ?? 'custom', override: build.sourceStacks?.[source.name], hit: hitZoneOf(build) });
   // Eternal Onslaught: switched on, it is up for the share of the amp's energy cycle spent depleted.
-  return counted * (effect.condition === 'on_energy_depleted' ? energyDepletedUptime(stats) : 1)
+  // Ammo Efficiency stretches that cycle; collectEffects gathers it before this effect.
+  return counted * (effect.condition === 'on_energy_depleted' ? energyDepletedUptime(stats, ammoCost(r.collected.byTarget.get('ammoEfficiency') ?? 0, r.collected.ammoMultipliers)) : 1)
     * reloadGate(r, effect, counted)
     // Primed Chamber: only the first shot of each magazine gets it, so a shot averages 1/magazine of the bonus.
     // shortcut: unmodded magazine, magazine mods over-credit it slightly; read the modded one if a sniper build ever cares.
@@ -1350,11 +1351,12 @@ function routeEffect(r: Resolving, source: Source, effect: Effect, value: number
 function collectEffects(r: Resolving): { conditional: Map<string, ConditionalSource>; usesStatusTypes: boolean } {
   const conditional = new Map<string, ConditionalSource>();
   let usesStatusTypes = false;
-  for (const source of r.sources) {
-    if (source.partial) r.collected.unsupported.push(source.name);
-    for (const effect of source.effects) {
-      if (collectEffect(r, conditional, source, effect)) usesStatusTypes = true;
-    }
+  for (const source of r.sources) if (source.partial) r.collected.unsupported.push(source.name);
+  // Energy-depleted effects last: their uptime reads the Ammo Efficiency gathered from the rest.
+  const pairs = r.sources.flatMap((source) => source.effects.map((effect) => ({ source, effect })));
+  const late = ({ effect }: { effect: Effect }): number => Number(effect.condition === 'on_energy_depleted');
+  for (const { source, effect } of pairs.sort((a, b) => late(a) - late(b))) {
+    if (collectEffect(r, conditional, source, effect)) usesStatusTypes = true;
   }
   return { conditional, usesStatusTypes };
 }

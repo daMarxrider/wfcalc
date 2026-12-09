@@ -24,14 +24,16 @@ const ENERGY_DEPLETED_SECONDS = 8;
  * drops to 25, kept up while it stays below). Nonstop fire: the pool is at 25 after (pool - 25) / cost
  * shots; from there the buff runs through the rest of the magazine, the recharge delay and the refill
  * to 25, plus 8 s, and the next magazine refreshes it. 1 for a weapon without an energy pool.
+ * `ammoCost` is the energy per shot as a share of the base (Ammo Efficiency: Eternal Logistics, Void
+ * Fuel): the pool drains that much slower, so the firing part of the cycle stretches by 1 / ammoCost.
  * shortcut: the first magazine (full energy, no buff yet) and fire rate / regeneration arcanes are ignored.
  */
-export function energyDepletedUptime(stats: { energyPool?: number; magazineSize?: number; fireRate?: number; reloadTime?: number; reloadDelay?: number }): number {
+export function energyDepletedUptime(stats: { energyPool?: number; magazineSize?: number; fireRate?: number; reloadTime?: number; reloadDelay?: number }, ammoCost = 1): number {
   const pool = stats.energyPool ?? 0;
   const magazine = stats.magazineSize ?? NaN;
   const fireRate = stats.fireRate ?? NaN;
   if (pool <= ENERGY_DEPLETED_AT || !isPositive(magazine) || !isPositive(fireRate)) return 1;
-  const fire = magazine / fireRate;
+  const fire = magazine / Math.max(0.01, ammoCost) / fireRate;
   const reload = stats.reloadTime ?? 0;
   const delay = stats.reloadDelay ?? 0;
   const refill = Math.max(0, reload - delay);

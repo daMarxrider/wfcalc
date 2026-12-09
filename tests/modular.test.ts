@@ -114,6 +114,30 @@ void test('Eternal Onslaught is up for the share of the amp\'s energy cycle spen
   close(on.critChance / plain.critChance, 1 + 1.8 * uptime, 1e-6);
 });
 
+void test('Eternal Logistics: amp Ammo Efficiency after a Void Sling, under the 75% cap with Void Fuel (#14)', () => {
+  const name = 'Raplak Prism / Propa Scaffold / Certus Brace';
+  // Wiki table: 12.5% per rank, 75% at rank 5; off until the player says they Void Sling.
+  close(resolve(name, { arcanes: ['Eternal Logistics'] }).ammo.cost, 1);
+  close(resolve(name, { arcanes: [{ name: 'Eternal Logistics', rank: 2 }], conditions: { onVoidSling: 1 } }).ammo.efficiency, 0.375);
+  const on = resolve(name, { arcanes: ['Eternal Logistics'], conditions: { onVoidSling: 1 } });
+  close(on.ammo.cost, 0.25);
+  // 10 shots of 10 energy become 40 at 2/s: 20 s of fire, then the 2 s delay and the 100 / 30 s refill.
+  close(on.sustainedDps / on.burstDps, 20 / (20 + 2 + 100 / 30));
+  // Void Fuel's +40% adds on top: 115%, capped at 75%.
+  const fuel = resolve(name, { arcanes: ['Eternal Logistics'], conditions: { onVoidSling: 1 }, buffs: ['void-fuel'] });
+  close(fuel.ammo.efficiency, 1.15);
+  close(fuel.ammo.cost, 0.25);
+});
+
+void test('Eternal Onslaught with Eternal Logistics: a slower drain spends less of the cycle depleted (#14)', () => {
+  const name = 'Raplak Prism / Propa Scaffold / Certus Brace';
+  const plain = resolve(name);
+  const both = resolve(name, { arcanes: ['Eternal Onslaught', 'Eternal Logistics'], conditions: { on_energy_depleted: true, onVoidSling: 1 } });
+  // 40 shots at 2/s = 20 s of fire; below 25 energy for its last quarter (5 s), the 2 s delay and a
+  // quarter of the 3.33 s refill, plus 8 s: 15.83 s of a 25.33 s cycle = 62.5% (100% without Logistics).
+  close(both.critChance / plain.critChance, 1 + 1.8 * 0.625);
+});
+
 void test('amp arcane auto-pick finds Virtuos Forge with Magus Melt, which does nothing alone (#25)', () => {
   const amp = 'Raplak Prism / Propa Scaffold / Certus Brace';
   const picked = search(snapshot, { weapon: amp, enemy: 'Bombard', level: 150, objective: 'dps', chooseArcane: true, base: { stackMode: 'max' } }).builds[0].arcanes.map((arcane) => arcane.name);
