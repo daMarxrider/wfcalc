@@ -154,6 +154,8 @@ const emptyState = () => ({
   comboHits: 0,
   heavyAttack: false,
   aoeDistance: null,
+  /** Enemies per m² of the room the calc clears (null: no room). */
+  density: 0.5,
   elementBonus: null,
   enemy: 'Bombard',
   level: 100,
@@ -286,6 +288,7 @@ async function runPartSearch() {
       parts,
       objective: $('find-objective').value,
     kills: findKills(),
+    density: findDensity(),
       enemy: $('find-enemy').value.trim() || 'Bombard',
       level: findLevel(),
       steelPath: $('find-sp').checked,
@@ -1695,6 +1698,9 @@ function renderResults(result) {
     rows.push(['Shots', fmt(target.shotsToKill, 1)]);
     rows.push(['TTK', target.timeToKill === null ? '—' : `${fmt(target.timeToKill, 2)}s`]);
     rows.push(['Kills/min', target.timeToKill === null ? '—' : fmt(target.killsPerMinute, 1)]);
+    if (target.room && target.groupTimeToKill !== null) {
+      rows.push(['Room clear', `${fmt(target.groupTimeToKill, 1)}s · ${target.room.enemies} enemies · ${fmt(target.roomKillsPerMinute, 1)}/min`]);
+    }
   }
   $('stats').innerHTML = rows
     .map(([label, value]) =>
@@ -2054,6 +2060,7 @@ async function runFind() {
     weapon,
     objective: $('find-objective').value,
     kills: findKills(),
+    density: findDensity(),
     enemy: $('find-enemy').value.trim() || 'Bombard',
     level: findLevel(),
     steelPath: $('find-sp').checked,
@@ -2101,6 +2108,8 @@ function formChosen() {
 
 /** Kills in the run the time to kill is averaged over (the Kills field; 1 = a single kill). */
 const findKills = () => Math.min(100, Math.max(1, Math.floor(Number($('find-kills')?.value) || 10)));
+/** Enemies per m² of the room clear objective (the Room density field). */
+const findDensity = () => Math.min(2, Math.max(0.01, Number($('find-density')?.value) || 0.5));
 const findLevel = () => effectiveLevel(Number($('find-level').value) || 150, $('find-sp').checked, $('find-sp-offset').checked);
 
 async function runBruteForce(weapon) {
@@ -2116,6 +2125,7 @@ async function runBruteForce(weapon) {
     weapon,
     objective: $('find-objective').value,
     kills: findKills(),
+    density: findDensity(),
     enemy: $('find-enemy').value.trim() || 'Bombard',
     level: findLevel(),
     steelPath: $('find-sp').checked,
@@ -2427,6 +2437,7 @@ function renderFind(result) {
             <b>${index + 1}. ${build.weapon ? `${escapeHtml(build.weapon)} · ` : ''}${buildHeadline(build)}</b>
             <span class="meta">
               ${build.timeToKill === null ? '' : `<span class="chip">${fmt(build.killsPerMinute, 1)} kills/min</span>`}
+              ${build.groupTimeToKill ? `<span class="chip">room clear ${fmt(build.groupTimeToKill, 1)}s</span>` : ''}
               <span class="chip">${fmt(build.totalDps, 0)} dps</span>
               <span class="chip">${fmt(build.sustainedDps, 0)} direct</span>
               <span class="chip">crit ${pct(build.critChance)} ×${fmt(build.critMultiplier, 1)}</span>
@@ -2671,12 +2682,14 @@ const TIPS = {
   'combo-input': 'Melee combo counter hits.',
   'heavy': 'Count a heavy attack (spends the combo for its multiplier).',
   'aoe-input': 'Distance from the blast centre, for explosion falloff.',
+  'density-input': 'Enemies per m² in a 10 m x 10 m room (0.5 = 50 enemies): the result adds the time to clear it, blast radius and falloff, chains and Electricity/Gas/Blast spread counted. 0: no room.',
+  'find-density': 'Enemies per m² in the 10 m x 10 m room the "fastest room clear" objective clears (0.5 = 50 enemies, at most 2).',
   'element-select': 'Kuva/Tenet/Coda bonus element, switchable in game with an Elemental Vice. Not picked: 60% Heat.',
   'element-input': 'Bonus element share of base damage: 25-60% in game.',
   'save-build': 'Save this build in the browser (Saved tab).',
   share: 'Copy a link that opens exactly this build.',
   'find-weapon': 'Weapon to search; empty uses the Build tab\'s.',
-  'find-objective': 'Fastest kill of this target, highest damage per second against it, or most kills per minute when they come one after another (reloads between kills count).',
+  'find-objective': 'Fastest kill of this target, highest damage per second against it, most kills per minute when they come one after another (reloads between kills count), or the fastest clear of a room of enemies (Room density).',
   'find-enemy': 'Target to optimise against.',
   'find-all-rounder': 'One build for several enemies: each enemy\'s time to kill is compared with the best build on that enemy, and the build with the best average wins. Each enemy gets its own search first, so it takes longer.',
   'find-enemies': 'The enemies of the all-rounder, all at the level below. Filled with one common heavy per faction.',
@@ -2827,6 +2840,8 @@ function syncInputs() {
   $('heavy').checked = Boolean(state.heavyAttack);
   $('aoe-input').value = String(state.aoeDistance ?? 0);
   $('aoe-value').textContent = state.aoeDistance ? `${state.aoeDistance} m` : 'centre';
+  $('density-input').value = String(state.density ?? 0);
+  $('density-value').textContent = state.density ? `${state.density}/m²` : 'off';
   $('catalyst').checked = Boolean(state.catalyst);
   $('cp-input').value = String(state.corrosiveProjections ?? 0);
   $('strip-input').value = String(state.armorStripPercent ?? 0);
@@ -3119,6 +3134,12 @@ function bindEvents() {
     const value = Number(event.target.value);
     state.aoeDistance = value === 0 ? null : value;
     $('aoe-value').textContent = value === 0 ? 'centre' : `${value} m`;
+    recalc();
+  });
+  $('density-input').addEventListener('input', (event) => {
+    const value = Number(event.target.value);
+    state.density = value === 0 ? null : value;
+    $('density-value').textContent = value === 0 ? 'off' : `${value}/m²`;
     recalc();
   });
   const pickElement = () => {
