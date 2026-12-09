@@ -989,6 +989,22 @@ function blastPendingOf(build: ResolvedBuild, dot: DotEntry[], timeToKill: numbe
 }
 
 /**
+ * Residual Malodor/Viremia (build.ts residualZone): a kitgun kill leaves a zone at the kill spot
+ * with 20% chance, dealing its damage per second to the enemies standing in it. In the group
+ * objective the others stand together, so each kill gives each of them the zone's damage while the
+ * next one dies: 20% x dps x min(zone seconds, kill time), through the enemy's health modifier,
+ * armour and Viral. Single target: the next enemy is not in the zone, so nothing.
+ * shortcut: a zone still up after the next kill is not counted (conservative), nor the two-zone cap
+ * (rarely reached at 20%), nor Malodor's Cold combining with the weapon's elements.
+ */
+function residualZoneDamage(context: HitContext, timeToKill: number): number {
+  const zone = context.build.residualZone;
+  if (!zone) return 0;
+  const perHealth = (1 + healthModifier(context.snapshot, zone.type, context.healthClass)) * (1 - context.dr) * context.viral;
+  return 0.2 * zone.dps * Math.min(zone.seconds, timeToKill) * perHealth;
+}
+
+/**
  * Electricity chain, Gas cloud and Blast burst: each kill leaves the others with a share c of
  * their health gone, so enemy j needs only (1 - j c) of a full kill. The simulation counts the
  * spread it saw; the steady estimate takes the Electricity and Gas dps over the kill plus the
@@ -1002,15 +1018,17 @@ function groupClear(context: HitContext, group: Group, kill: Kill & { timeToKill
   const { targets, totalDps } = rates;
   // Exodia Force (zaw arcane): half of the status events hit every enemy within 6m for its share of the weapon's damage.
   const exodiaDps = 0.5 * build.exodiaForceShare * Math.min(1, build.statusChance) * rates.directHealthDps;
-  const steadySpread = exodiaDps * timeToKill + rates.beam * rates.dot.filter((entry) => entry.type === 'electricity' || entry.type === 'gas').reduce((sum, entry) => sum + entry.dps, 0) * timeToKill + blastPendingOf(build, rates.dot, timeToKill);
+  const zone = residualZoneDamage(context, timeToKill);
+  const steadySpread = zone + exodiaDps * timeToKill + rates.beam * rates.dot.filter((entry) => entry.type === 'electricity' || entry.type === 'gas').reduce((sum, entry) => sum + entry.dps, 0) * timeToKill + blastPendingOf(build, rates.dot, timeToKill);
   const spreadSeconds = simulation?.timeToKill ?? timeToKill;
-  const spread = simulation?.timeToKill ? simulation.spreadDamage + exodiaDps * spreadSeconds : steadySpread;
+  const spread = simulation?.timeToKill ? simulation.spreadDamage + zone + exodiaDps * spreadSeconds : steadySpread;
   const carried = Math.min(1, spread / scaled.health);
   let work = 0;
   for (let enemy = 0; enemy < targets; enemy++) work += Math.max(0, 1 - enemy * carried);
   const groupTimeToKill = timeToKill * work;
   if (!isPositive(spread)) return { group, groupTimeToKill };
   const dps = (group.dps ?? totalDps) + (targets - 1) * spread / spreadSeconds;
+  if (zone > 0) context.warnings.push(`Residual zone (20% of kills): ${zone.toFixed(1)} expected damage per kill on each neighbour`);
   context.warnings.push(`Spread: Electricity/Gas/Blast take ${(carried * 100).toFixed(0)}% of each neighbour's health per kill; ${String(targets)} enemies cleared in ${groupTimeToKill.toFixed(1)} s`);
   return { group: { factor: dps / totalDps, dps }, groupTimeToKill };
 }

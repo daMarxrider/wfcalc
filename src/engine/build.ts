@@ -277,6 +277,8 @@ export interface ResolvedBuild {
   irradiateShare: number;
   /** Exodia Force's share of the weapon's damage a status event deals to enemies within 6m (50% chance), 0 when none. */
   exodiaForceShare: number;
+  /** Residual Malodor/Viremia: the zone a kitgun kill leaves (20% chance), its damage type, damage per second and seconds; null when none. */
+  residualZone: { type: DamageType; dps: number; seconds: number } | null;
   /**
    * Ammo (engine/ammo.ts): the always-on Ammo Efficiency (summed, uncapped), the multiplicative
    * sources (Energized Munitions), the timed buffs, and the ammo per shot from the always-on part.
@@ -1172,6 +1174,13 @@ function setValue(r: Resolving, set: string): number {
 
 const RELOAD_CONDITION = /\bonReload(Empty)?\b/;
 
+/** reloadConditionUptime, 0 with Pax Charge: a battery never reloads, so reload-triggered mods and arcanes never fire (wiki). */
+const reloadUptime = (r: Resolving, seconds: number): number => (hasBattery(r) ? 0 : reloadConditionUptime(r.stats, seconds));
+
+/** Pax Charge on a kitgun. Read off the build, not the bonus pools: reload effects are gated before the arcanes are collected. */
+const hasBattery = (r: Resolving): boolean => Boolean(r.weapon.modular?.kind.startsWith('kitgun'))
+  && (r.build.arcanes ?? []).some((entry) => (typeof entry === 'string' ? entry : entry.name) === 'Pax Charge');
+
 /**
  * On-reload effects: up for the share of the fight after a reload, or at the fight moment the build
  * names (Build.reloadedAgo, Build.reloadFight; #127). Plated Round counts the shots inside its own
@@ -1181,7 +1190,7 @@ function reloadGate(r: Resolving, effect: Effect, counted: number): number {
   if (!RELOAD_CONDITION.test(effect.condition ?? '')) return 1;
   const plated = effect.target === 'platedRound';
   const seconds = plated ? Infinity : reloadBuffSeconds(effect.raw);
-  const steady = reloadConditionUptime(r.stats, seconds);
+  const steady = reloadUptime(r, seconds);
   if (steady === 0 || counted === 0) return 0;
   r.reloadBuffs.add(seconds);
   const { reloadedAgo, reloadFight } = r.build;
@@ -1214,7 +1223,7 @@ function noteConditional(r: Resolving, conditional: Map<string, ConditionalSourc
 /** Why an effect counts for nothing now (no stacks, or the other Incarnon form), if it does not count. */
 function inactiveReason(r: Resolving, source: Source, effect: Effect, stacks: number): string | null {
   if (stacks === 0) {
-    const neverReloads = RELOAD_CONDITION.test(effect.condition ?? '') && reloadConditionUptime(r.stats, Infinity) === 0;
+    const neverReloads = RELOAD_CONDITION.test(effect.condition ?? '') && reloadUptime(r, Infinity) === 0;
     return `${source.name}: ${effect.raw}${neverReloads ? ' (this weapon never reloads in a fight)' : ''}`;
   }
   // Incarnon perks scoped to one form (wiki: "for Incarnon Form", "does not apply to the Incarnon form").
@@ -1469,7 +1478,13 @@ function firingOf(r: Resolving, bonus: Bonus): Firing {
     : Math.max(1, Math.round((stats.magazineSize) * (1 + bonus('magazine'))));
   // The Incarnon forms fire from their own charges, not the shell tube.
   const shells = r.incarnonFormActive ? null : shellReload(r.weapon.name, stats.reloadTime, stats.magazineSize);
-  return { fireRate, magazineSize, shells, reloadTime: reloadTimeOf(stats, shells, magazineSize, bonus) };
+  return { fireRate, magazineSize, shells, reloadTime: reloadTimeOf(stats, shells, magazineSize, bonus) + batteryRefill(r, magazineSize) };
+}
+
+/** Pax Charge (arcanes.ts): after the recharge delay the battery refills at the chamber's own rate, which mods do not change. */
+function batteryRefill(r: Resolving, magazineSize: number): number {
+  const rate = r.stats.rechargeRate ?? 0;
+  return hasBattery(r) && rate > 0 ? magazineSize / rate : 0;
 }
 
 /**
@@ -1881,6 +1896,13 @@ function traitLinesOf(r: Resolving, parts: { innateProcs: DamageType[]; weaponTr
  * P(no other forced proc).
  * shortcut: body-shot crit chance; head hits crit more often, so a crit-gated overlap is slightly larger there.
  */
+/** Residual Malodor/Viremia's zone (arcanes.ts): the equipped Residual arcane's element, its damage per second and seconds. */
+function residualZoneOf(build: Build, bonus: Bonus): ResolvedBuild['residualZone'] {
+  const dps = bonus('residualZone');
+  const type = (build.arcanes ?? []).map((entry) => RESIDUAL_ARCANE_ELEMENT[typeof entry === 'string' ? entry : entry.name]).find(Boolean);
+  return dps > 0 && type ? { type, dps, seconds: bonus('residualZoneSeconds') } : null;
+}
+
 function impactProcsOf(r: Resolving, bonus: Bonus, fireRate: number, critChance: number): Partial<Record<DamageType, number>> {
   const uncovered = (type: DamageType): number => r.collected.forcedProcs.filter((proc) => proc.type === type)
     .reduce((none, proc) => none * (1 - Math.min(1, proc.chance * (proc.requiresCrit ? Math.min(1, Math.max(0, critChance)) : 1))), 1);
@@ -1991,6 +2013,7 @@ function resolveOnce(snapshot: Snapshot, build: Build): ResolvedBuild {
     impactProcs: impactProcsOf(r, bonus, fireRate, shot.critChance),
     irradiateShare: bonus('irradiate'),
     exodiaForceShare: bonus('exodiaForce'),
+    residualZone: residualZoneOf(build, bonus),
     ammo: shot.ammo,
     timedBuff: collected.timed ?? undefined,
     critTierBonus: shot.vigilante,
