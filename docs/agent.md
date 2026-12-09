@@ -75,6 +75,7 @@ Flags:
 | `--eximus` | Target is an Eximus: add its level-scaled Overguard (base 12) |
 | `--overguard N` | Explicit Overguard amount instead of the Eximus formula |
 | `--targets N` | Group report: ability targets, Torid chain links, or AoE weapon targets (radial share) |
+| `--density N` | Room clear: enemies per m² in a 10 m x 10 m room (default 0.5 with `--objective group`); reports `groupTimeToKill` and `roomKillsPerMinute` |
 | `--ability-distance N` | Distance from the cast point (Discharge's falloff) |
 | `--attenuation archon\|eidolon` | Boss damage caps; Eidolons apply theirs automatically |
 | `--mdpt N --mdps N` | Explicit caps per hit and per second (Archons use 460k/935k) |
@@ -196,7 +197,9 @@ State these when they matter instead of guessing:
   sustained fire including reloads. `--targets N` reports a group: abilities hit N enemies at full
   damage inside the radius; Torid's Incarnon chains to up to five at 75% per link; an AoE weapon
   gives the primary target the whole profile and the extras only the radial share at the same
-  distance. All assume the same target profile. Discharge's distance falloff is modelled with
+  distance. All assume the same target profile. `--density N` (and `--objective group`) clears a
+  10 m x 10 m room of N enemies per m² instead: blast radius and falloff, chains and Electricity/Gas/Blast
+  spread count (docs/formulas.md, Room clear). Discharge's distance falloff is modelled with
   `--ability-distance N` (linear to 50% at 20 m); other abilities have no documented falloff.
 - **Ability statuses are modelled only where the wiki states them**: Inferno's and Fireball's
   guaranteed Heat, Thermal Sunder's Heat mode, Miasma's Viral (one stack, doubling health

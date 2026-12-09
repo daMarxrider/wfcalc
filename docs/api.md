@@ -119,7 +119,9 @@ Finds the best eight-slot build for a target. Same options as the CLI's `wfcalc 
 }
 ```
 
-- `objective`: `ttk` (default) minimises time to kill; `dps` maximises damage on the target; `kpm` maximises kills per minute against a stream of these targets, the next one shot as soon as the last dies (reloads between kills count). `group` minimises the time to clear 5 enemies in range of each other, with Electricity, Gas and Blast spreading to the others.
+- `objective`: `ttk` (default) minimises time to kill; `dps` maximises damage on the target; `kpm` maximises kills per minute against a stream of these targets, the next one shot as soon as the last dies (reloads between kills count). `group` minimises the time to clear a 10 m x 10 m room of these enemies (`density`, default 0.5 per m² = 50 enemies): radial hits with their falloff and modded blast radius, chains, and Electricity, Gas, Blast and Exodia Force spreading to the neighbours (docs/formulas.md, Room clear).
+- `density` (enemies per m², above 0 and at most 2; default 0.5): the room the `group` objective clears. `/api/calc` reports the room when it is given: `room` (`enemies`, `density`, `work` in kills), `groupTimeToKill` (seconds) and `roomKillsPerMinute`. 0 or less is refused (400).
+- Changed in #119: `group` used to mean five enemies standing together, each kill's Electricity/Gas/Blast spread hitting all of them. A request or share link that asks for `group` without `density` now ranks by the default room, 50 enemies over 100 m², so its scores and winners differ from before. `targets` alone no longer sets `groupTimeToKill` (it stays `null`); it only drives the multi-target report (`multiTargetDps`, `multiTargetFactor`). Ask for the room with `density`.
 - `kills` (default 10, at most 100): the time to kill is the mean over a run of this many identical targets shot one after the other. The magazine and the reload carry over from one kill to the next, statuses start fresh on each. One kill alone jumps by a whole reload whenever it lands at a magazine's end (the reload cliff); over a run that is a tenth of it. `1` gives the single kill. Applies to `/api/calc`, `/api/search`, `/api/bruteforce`, `/api/part-search` and `/api/riven-picker`; `timeToKill`, `shotsToKill` and `killsPerMinute` are then per kill over the run.
 - `mustInclude` / `exclude` are mod names; a comma-separated string is also accepted.
 - `maxForma: null` means "as many as needed" (that is the default when omitted).
@@ -273,8 +275,9 @@ The finish request may be up to 24 MB (every other route: 1 MB).
 - `conditions.covenantDamage` feeds Harrow's Covenant (damage prevented).
 - `eximus` adds the level-scaled Eximus Overguard; `overguard` sets an explicit amount instead.
 - `targets` reports a group: abilities hit N enemies at full damage; Torid's Incarnon chains to
-  N targets in total (75% per link); an AoE weapon gives the extras only the radial share. A
-  weapon with neither warns.
+  N targets in total (75% per link); an AoE weapon gives the extras only the radial share;
+  Electricity/Gas/Blast/Exodia Force spread adds to `multiTargetDps`. A weapon with none of these
+  warns. The room clear time (`groupTimeToKill`) needs `density`, not `targets`.
 - `attenuation` applies boss caps (`"archon"`, `"eidolon"`, `"none"`) or a custom object
   `{ "id": "custom", "mdpi": 460000, "mdps": 935000, "flatDr": 0.2, "statusDr": 0.5 }`.
   `mdpt`/`mdps`/`flatDr`/`statusDr` at the top level are shorthand for a custom profile
@@ -309,7 +312,7 @@ Response (abridged):
   "arcanes": [{ "name": "Primary Merciless", "rank": 5 }],
   "elements": [{ "type": "blast", "share": 0.935 }],
   "overguard": 0, "overguardDps": 0, "attenuation": null,
-  "multiTargetDps": null, "multiTargetFactor": 1, "groupTimeToKill": null,
+  "multiTargetDps": null, "multiTargetFactor": 1, "room": null, "groupTimeToKill": null, "roomKillsPerMinute": 0,
   "capacityUsed": 59, "capacity": 60, "formaNeeded": 3, "fits": true, "arcanes": [],
   "target": {
     "name": "Bombard", "level": 150, "health": 118480.2, "armor": 2700,

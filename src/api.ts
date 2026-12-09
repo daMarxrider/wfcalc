@@ -157,6 +157,7 @@ function bruteForceRequestFrom(body: JsonBody): BruteForceRequest | NotFound {
     allCombinations: body.allCombinations === true,
     simulate: body.simulate !== false,
     kills: numberOr(body.kills, undefined),
+    density: numberOr(body.density ?? undefined, undefined),
     limit: clamp(body.limit, 1, 1000) ?? 5,
     chooseArcane: body.chooseArcane === true,
     base,
@@ -181,6 +182,7 @@ function rivenRequestFrom(body: JsonBody): RivenPickerRequest | NotFound {
     base: { ...build, incarnon, mods: [] },
     ...pick(enemyFrom(body), ['enemy', 'level', 'steelPath', 'eximus']),
     objective: objectiveOf(body.objective),
+    density: numberOr(body.density ?? undefined, undefined),
     limit: body.limit !== undefined ? Math.max(1, Math.min(1000, Number(body.limit))) : 200,
     stats: isList(body.stats) ? body.stats.map(String).slice(0, 3) : undefined,
     malus: typeof body.malus === 'string' && body.malus ? body.malus : undefined,
@@ -206,6 +208,7 @@ function targetOf(body: JsonBody, build: Build, resolved: Resolved) {
   const hit = hitEnemy(snapshot, resolved, scaled, {
     attenuation,
     targets: numberOr(body.targets, undefined),
+    density: numberOr(body.density ?? undefined, undefined),
     simulate: body.simulate !== false,
     input: build,
     kills: numberOr(body.kills, DEFAULT_KILLS),
@@ -353,6 +356,7 @@ function searchOptions(body: JsonBody, base: Build): Omit<SearchRequest, 'weapon
     chooseArcane: Boolean(body.chooseArcane) || body.arcane === 'auto',
     simulate: body.simulate !== false,
     kills: numberOr(body.kills, undefined),
+    density: numberOr(body.density ?? undefined, undefined),
     // Choosing perks keeps the player's form switch.
     base: chooseIncarnon ? { ...base, incarnon: (base.incarnon ?? []).filter((choice) => choice.toLowerCase() === 'form') } : base,
   };

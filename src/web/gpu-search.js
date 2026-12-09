@@ -29,6 +29,8 @@ export const CHANNELS = [
   'vigilante', 'gladiator', 'baseDamageFlat',
   // Internal Bleeding / Hemorrhage (Slash) and Magnetic Welt: raw chance per Impact proc (build.ts impactProcs).
   'impactProc:slash', 'impactProc:magnetic',
+  // Blast radius bonus (Firestorm): the room clear's work comes from it (ROOM).
+  'blastRadius',
   // Wind Up Speed (Killing Blow): shortens a heavy attack's wind-up, P.windUp (build.ts heavyRateOf).
   'heavyAttackSpeed',
 ];
@@ -65,6 +67,31 @@ export const RELOAD_FIELDS = 4;
 export const RELOAD_FOREVER = 1e30;
 /** Passes scoreAmmo runs with an active reload buff: damage.ts builtUpHit's rounds, cut at three. */
 const RELOAD_PASSES = 4;
+/**
+ * Room clear (#119, room.ts): the clear's work in kills per blast radius bonus (ROOM.size rows from
+ * ROOM.from in ROOM.step steps) and spread (ROOM.spread columns), filled by gpu-model.ts from the
+ * engine; the score is divided by it, interpolated bilinearly. `room` 0: no room (the
+ * single-target objectives).
+ * The spread column: each kill's ROOM_SPREAD and Exodia Force shares of health, times the
+ * neighbours in each radius (`roomNear`), as one share at ROOM.reach (Exodia Force's 6 m, the
+ * widest); column c holds the share (c / (ROOM.spread - 1))², dense where shares are small.
+ * shortcut: the radii collapse into one and a burst counts like the DoT (room.ts byTime); the
+ * Residual zone is left out (the exact pass counts it).
+ */
+/**
+ * The DoT statuses whose damage spreads to the neighbours (damage.ts SPREADS), one entry each: the
+ * type, the radius at one stack and its growth per further stack (stacks held over `life` s, at most
+ * ROOM.stacks), and `burst`: the stacks pending at death go off at `multiplier` x instead of ticking
+ * over the kill, those of the last `delay` s, or all of the kill's from 10 stacks (Blast). JS and WGSL
+ * are generated from it; gpu-model.ts fills each entry's neighbours per stack count.
+ */
+export const ROOM_SPREAD = [
+  { type: T.electricity, radius: 3, growth: 0 },
+  { type: T.gas, radius: 3, growth: 0.3, life: 6 },
+  { type: T.blast, radius: 5, growth: 0, burst: { delay: 1.5, multiplier: 10 } },
+];
+const ROOM_STACKS = 10;
+export const ROOM = { from: -1, step: 1 / 32, size: 97, spread: 17, reach: 6, stacks: ROOM_STACKS, near: ROOM_SPREAD.length * ROOM_STACKS + 1 };
 /** Additive Ammo Efficiency cap (ammo.ts AMMO_EFFICIENCY_CAP). */
 const AMMO_CAP = 0.75;
 
@@ -86,7 +113,8 @@ export const P = (() => {
   field('ammoEfficiency'); field('ammoScale'); field('plainAmmoScale'); field('killBuffs');
   field('ammoBuffs', AMMO_SLOTS * AMMO_FIELDS); field('beamStart'); field('encumber'); field('debilitate'); field('boss'); field('continuity'); field('vitality');
   field('quantize'); field('spoolSum'); field('shieldTakes', 16); field('kills'); field('buildUp', UP_SLOTS * UP_FIELDS); field('upPrune');
-  field('reload', RELOAD_SLOTS * RELOAD_FIELDS);
+  field('reload', RELOAD_SLOTS * RELOAD_FIELDS); field('room'); field('roomWork', ROOM.size * ROOM.spread);
+  field('roomNear', ROOM.near); field('exodia');
   layout.size = at;
   return layout;
 })();
@@ -258,7 +286,65 @@ function sums(model, combo) {
   return { A, B };
 }
 
-/** Proxy score (higher is better: 1 / seconds to kill) of one combination of candidate indices. 0 = infeasible. */
+/** The room clear's work in kills at this blast radius bonus and spread share (ROOM), 1 without a room. */
+export function roomWork(params, bonus, spread = 0) {
+  if (params[P.room] <= 0) return 1;
+  const x = Math.min(ROOM.size - 1, Math.max(0, (bonus - ROOM.from) / ROOM.step));
+  const y = Math.min(1, Math.sqrt(Math.max(0, spread))) * (ROOM.spread - 1);
+  const i = Math.floor(x);
+  const k = Math.min(Math.floor(y), ROOM.spread - 2);
+  const at = (row, column) => params[P.roomWork + Math.min(row, ROOM.size - 1) * ROOM.spread + column];
+  const lo = at(i, k) + (at(i + 1, k) - at(i, k)) * (x - i);
+  const hi = at(i, k + 1) + (at(i + 1, k + 1) - at(i, k + 1)) * (x - i);
+  return lo + (hi - lo) * (y - k);
+}
+
+/** Records a DoT type's health dps and procs for the room's spread (ROOM_SPREAD, roomSpread). */
+function noteSpread(spread, t, dps, procs) {
+  ROOM_SPREAD.forEach((entry, i) => {
+    if (entry.type !== t) return;
+    spread.dps[i] = dps;
+    spread.procs[i] = procs;
+  });
+}
+
+/** Enemies within ROOM_SPREAD entry i's radius at `stacks`, linear between stack counts (roomNear). */
+function roomNear(params, i, stacks) {
+  const at = Math.min(ROOM_STACKS - 1, Math.max(0, stacks - 1));
+  const s = Math.min(ROOM_STACKS - 2, Math.floor(at));
+  const base = P.roomNear + i * ROOM_STACKS;
+  return params[base + s] + (params[base + s + 1] - params[base + s]) * (at - s);
+}
+
+/** One ROOM_SPREAD entry's health damage per neighbour per kill, and the stacks its radius grows with. */
+function spreadEntry(entry, dps, procs, killTime, duration) {
+  const stacks = entry.growth > 0 ? Math.min(ROOM_STACKS, procs * entry.life * duration) : 1;
+  const { burst } = entry;
+  if (!burst) return { damage: dps * killTime, stacks };
+  const pending = procs * burst.delay * duration < 10 ? burst.delay * duration : killTime;
+  return { damage: burst.multiplier * dps * pending, stacks };
+}
+
+/**
+ * The spread one kill takes off the room, as the share of a kill each enemy within ROOM.reach loses
+ * (ROOM): each ROOM_SPREAD entry's settled DoT health dps over the kill (a burst: its pending
+ * stacks) and Exodia Force (damage.ts SPREADS), each times its neighbours.
+ */
+function roomSpread(params, spread, killTime, duration) {
+  const health = params[P.health];
+  if (params[P.room] <= 0 || health <= 0) return 0;
+  const reach = params[P.roomNear + ROOM.near - 1];
+  if (!(reach > 0)) return 0;
+  const share = (damage) => Math.min(1, damage / health);
+  let reached = share(params[P.exodia] * spread.direct * killTime) * reach;
+  ROOM_SPREAD.forEach((entry, i) => {
+    const { damage, stacks } = spreadEntry(entry, spread.dps[i], spread.procs[i], killTime, duration);
+    reached += share(damage) * roomNear(params, i, stacks);
+  });
+  return reached / reach;
+}
+
+/** Proxy score (higher is better: 1 / seconds to kill, or to clear the room) of one combination of candidate indices. 0 = infeasible. */
 export function proxyScore(model, combo) {
   const params = model.params;
   // Incompatible pairs and the drain lower bound (every mod in a matching slot).
@@ -280,7 +366,11 @@ export function proxyScore(model, combo) {
   }
   const reloads = reloadMask(params, combo);
   let best = 0;
-  for (const order of permutations(mask)) best = Math.max(best, scoreOrder(params, A, B, order, reloads));
+  for (const order of permutations(mask)) {
+    const room = { spread: 0 };
+    const score = scoreOrder(params, A, B, order, reloads, room);
+    best = Math.max(best, score / roomWork(params, A[CH.blastRadius], room.spread));
+  }
   return best;
 }
 
@@ -341,11 +431,12 @@ function offFireRate(params, out, reloads) {
  * A timed trait buff (Athodai's Overdrive, damage.ts hitEnemy): the kill speed with it and without
  * it, blended by its uptime, seconds / (seconds + kill time at the plain rate).
  */
-function scoreOrder(params, A, B, order, reloads = 0) {
-  const on = scoreAmmo(params, A, B, order, false, reloads);
+function scoreOrder(params, A, B, order, reloads, room) {
+  const on = scoreAmmo(params, A, B, order, false, reloads, room);
   const seconds = params[P.timedSeconds];
   if (!(seconds > 0) || !(on > 0)) return on;
-  const plain = scoreAmmo(params, A, B, order, true, reloads);
+  // shortcut: the room's spread is the plain state's (the last scored, as kSpread in the shader).
+  const plain = scoreAmmo(params, A, B, order, true, reloads, room);
   const uptime = plain > 0 ? seconds / (seconds + 1 / plain) : 0;
   return uptime * on + (1 - uptime) * plain;
 }
@@ -359,7 +450,7 @@ function scoreOrder(params, A, B, order, reloads = 0) {
  * long-fight share to their share of the fight each pass saw, the first reload at the fire rate
  * without them (damage.ts builtUpHit: the same rounds, damped from the third).
  */
-function scoreAmmo(params, A, B, order, plain, reloads = 0) {
+function scoreAmmo(params, A, B, order, plain, reloads, room) {
   const ups = upCount(params);
   const passes = reloads && params[P.steady] > 0 && !plain ? RELOAD_PASSES : 2;
   const kills = Math.max(1, Math.floor(params[P.kills]) || 1);
@@ -375,6 +466,7 @@ function scoreAmmo(params, A, B, order, plain, reloads = 0) {
     const a = withReloads(params, withUps(params, A, 0, fractions), 0, reloads, shares);
     const b = withReloads(params, withUps(params, B, NC, fractions), NC, reloads, shares);
     score = scoreState(params, a, b, order, plain, spacing, out);
+    room.spread = out.spread;
     if (!(score > 0) || k === passes - 1) break;
     if (k === 0) {
       if (passes === 2 && !(params[P.killBuffs] > 0 || ups > 0)) break;
@@ -593,6 +685,7 @@ function scoreState(params, A, B, order, plain, killSpacing, out = {}) {
 
   // 1 / seconds to kill with the target's state `at` seconds in, the trigger at `firing` x the
   // sustained pull rate (damage.ts hitOnce in steady mode: withSteadyCrit, steadyStatusDebuffs).
+  let lastSpread = null;
   const layerDps = (at, firing, beam) => {
     const stacks = (rate, life, cap) => (steady ? Math.min(cap, rate * within(at, life)) : 0);
     const rateAt = (t, chance, pCrit) => multishot * pulls * (chance * (damage[t] / total) + forcedOf(t, pCrit));
@@ -654,6 +747,7 @@ function scoreState(params, A, B, order, plain, killSpacing, out = {}) {
     const perShot = averageCrit * multishot * faction;
 
     // Status DoT (dot.ts computeDot), only the ticks that land by `at`.
+    const spread = { dps: ROOM_SPREAD.map(() => 0), procs: ROOM_SPREAD.map(() => 0), direct: 0 };
     let dotDps = 0;
     let dotShield = 0;
     for (const [t, coefficient, fixedTicks, delay, length] of DOT) {
@@ -687,6 +781,7 @@ function scoreState(params, A, B, order, plain, killSpacing, out = {}) {
       const plusOne = merged ? (1 - Math.exp(-active)) * scale : 0;
       const attacker = (weighted * raw * ticks * kept + plusOne) * toShield * landed;
       dotDps += attacker * toHealth * beam;
+      noteSpread(spread, t, attacker * toHealth * beam, procs);
       // Slash ticks are True damage (dot.ts TICK_DAMAGE_TYPE).
       if (params[P.shield] > 0 && !(t === T.toxin && params[P.toxinBypass] > 0)) dotShield += attacker * beam * magnetic * params[P.shieldTakes + (t === T.slash ? T.true : t)];
     }
@@ -694,6 +789,8 @@ function scoreState(params, A, B, order, plain, killSpacing, out = {}) {
     // Sequential kill: Overguard, then shields (Toxin chewing health meanwhile), then health.
     const fired = perShot * pulls * firing * beam;
     const healthDps = health * fired + dotDps;
+    // The spread for the room (roomSpread reads the settled fight's, the first call).
+    lastSpread = { ...spread, direct: health * fired * Math.min(1, status) };
     const shieldDps = shield * fired + dotShield;
     const overguardDps = overguard * guardCrit * multishot * faction * pulls * firing * beam;
     return [overguardDps, shieldDps, healthDps, bypass * fired];
@@ -705,6 +802,7 @@ function scoreState(params, A, B, order, plain, killSpacing, out = {}) {
   const full = layerDps(Infinity, 1, beamShare(Infinity));
   const killTime = spendLayers([...pools], Infinity, full);
   if (!(killTime > 0)) return 0;
+  out.spread = roomSpread(params, lastSpread, killTime, duration);
   if (!steady) return 1 / killTime;
   // Kills per minute (damage.ts killRate): pulls per second over the pulls the kill took, so a
   // kill inside the first magazine does not get the reloads' credit 1 / seconds would give it.
@@ -1232,7 +1330,9 @@ fn scoreState(order: array<u32, 4>, len: u32, plain: bool, killSpacing: f32) -> 
   let full = layerDps(0.0, 1.0, true, beamShare(0.0, 0.0, true));
   kPools = start;
   let killTime = spendLayers(1e30, full);
+  kSpread = 0.0;
   if (!(killTime > 0.0)) { return 0.0; }
+  kSpread = roomSpread(killTime);
   if (!kSteady) { return 1.0 / killTime; }
   var settled = 8.0 * kDuration + 1.5;
   // A refreshing Heat chain keeps growing: with Heat, step to the kill (JS heatChain).
@@ -1384,6 +1484,12 @@ var<private> kKill: f32;
 // Active reload slots (bit j) and each one's share of the fight in the current pass (scoreAmmo).
 var<private> kReloads: u32;
 var<private> kShare: array<f32, ${RELOAD_SLOTS}>;
+// The settled fight's spread for the room (JS lastSpread): each ROOM_SPREAD entry's health dps and
+// procs, the direct health dps times the status chance (Exodia Force); then the share (roomSpread).
+var<private> kSpreadDps: array<f32, ${ROOM_SPREAD.length}>;
+var<private> kSpreadProcs: array<f32, ${ROOM_SPREAD.length}>;
+var<private> kDirect: f32;
+var<private> kSpread: f32;
 
 // Pulls fired in the first s seconds: a magazine at the fire rate, then the reload (damage.ts pullsBy).
 fn firedBy(s: f32) -> f32 {
@@ -1536,6 +1642,7 @@ fn layerDps(at: f32, firing: f32, inf: bool, beam: f32) -> vec4<f32> {
 
   var dotDps = 0.0;
   var dotShield = 0.0;
+  if (inf) { for (var i = 0u; i < ${ROOM_SPREAD.length}u; i++) { kSpreadDps[i] = 0.0; kSpreadProcs[i] = 0.0; } }
   var dotTypes = array<u32, 6>(${DOT.map(([t]) => `${t}u`).join(', ')});
   var dotC = array<f32, 6>(${DOT.map(([, c]) => c.toFixed(2)).join(', ')});
   var dotTicks = array<f32, 6>(${DOT.map(([, , n]) => n.toFixed(1)).join(', ')});
@@ -1583,6 +1690,7 @@ fn layerDps(at: f32, firing: f32, inf: bool, beam: f32) -> vec4<f32> {
     if (merged) { mergedOne = (1.0 - exp(-stacked)) * scale; }
     let landed = (weighted * rawTick * ticks * kept + mergedOne) * kZoneMul * (1.0 + hm) * landedShare;
     dotDps += landed * (1.0 - tdr) * viral * beam;
+    ${ROOM_SPREAD.map((entry, i) => `if (inf && t == ${entry.type}u) { kSpreadDps[${i}u] = landed * (1.0 - tdr) * viral * beam; kSpreadProcs[${i}u] = procs; }`).join('\n    ')}
     var tickType = t;
     if (t == ${T.slash}u) { tickType = ${T.true}u; }
     if (params[${P.shield}u] > 0.0 && !(t == ${T.toxin}u && params[${P.toxinBypass}u] > 0.0)) { dotShield += landed * beam * magnetic * params[${P.shieldTakes}u + tickType]; }
@@ -1590,6 +1698,7 @@ fn layerDps(at: f32, firing: f32, inf: bool, beam: f32) -> vec4<f32> {
 
   let fired = perShot * kPulls * firing * beam;
   let healthDps = health * fired + dotDps;
+  if (inf) { kDirect = health * fired * min(1.0, kStatus); }
   let shieldDps = shield * fired + dotShield;
   let overguardDps = overguard * guardCrit * kMultishot * kFaction * kPulls * firing * beam;
   return vec4<f32>(overguardDps, shieldDps, healthDps, bypass * fired);
@@ -1618,6 +1727,46 @@ fn spendLayers(seconds: f32, r: vec4<f32>) -> f32 {
   return used;
 }
 
+// The room clear's work in kills at this blast radius bonus and spread share (JS roomWork), 1 without a room.
+fn roomWork(bonus: f32, spread: f32) -> f32 {
+  if (params[${P.room}u] <= 0.0) { return 1.0; }
+  let x = clamp((bonus - (${ROOM.from}.0)) / ${ROOM.step}, 0.0, ${ROOM.size - 1}.0);
+  let y = min(1.0, sqrt(max(0.0, spread))) * ${ROOM.spread - 1}.0;
+  let i = u32(floor(x));
+  let j = min(i + 1u, ${ROOM.size - 1}u);
+  let k = min(u32(floor(y)), ${ROOM.spread - 2}u);
+  let at = ${P.roomWork}u;
+  let lo = mix(params[at + i * ${ROOM.spread}u + k], params[at + j * ${ROOM.spread}u + k], x - f32(i));
+  let hi = mix(params[at + i * ${ROOM.spread}u + k + 1u], params[at + j * ${ROOM.spread}u + k + 1u], x - f32(i));
+  return mix(lo, hi, y - f32(k));
+}
+
+// Enemies within ROOM_SPREAD entry i's radius at this many stacks (JS roomNear).
+fn roomNear(i: u32, stacks: f32) -> f32 {
+  let at = clamp(stacks - 1.0, 0.0, ${ROOM_STACKS - 1}.0);
+  let s = min(${ROOM_STACKS - 2}u, u32(floor(at)));
+  let base = ${P.roomNear}u + i * ${ROOM_STACKS}u;
+  return mix(params[base + s], params[base + s + 1u], at - f32(s));
+}
+
+// The share of a kill one kill's spread takes off each enemy within ROOM.reach (JS roomSpread),
+// one block per ROOM_SPREAD entry (JS spreadEntry).
+fn roomSpread(killTime: f32) -> f32 {
+  let health = params[${P.health}u];
+  let reach = params[${P.roomNear + ROOM.near - 1}u];
+  if (!(params[${P.room}u] > 0.0) || !(health > 0.0) || !(reach > 0.0)) { return 0.0; }
+  let d = kDuration;
+  var reached = min(1.0, params[${P.exodia}u] * kDirect * killTime / health) * reach;
+  ${ROOM_SPREAD.map((entry, i) => `{
+    var stacks = 1.0;
+    ${entry.growth > 0 ? `stacks = min(${ROOM_STACKS}.0, kSpreadProcs[${i}u] * ${entry.life.toFixed(1)} * d);` : ''}
+    var seconds = killTime;
+    ${entry.burst ? `seconds = ${entry.burst.multiplier.toFixed(1)} * select(killTime, ${entry.burst.delay.toFixed(2)} * d, kSpreadProcs[${i}u] * ${entry.burst.delay.toFixed(2)} * d < 10.0);` : ''}
+    reached += min(1.0, kSpreadDps[${i}u] * seconds / health) * roomNear(${i}u, stacks);
+  }`).join('\n  ')}
+  return reached / reach;
+}
+
 // The best score over every order of the distinct elements in mask (at most 4! = 24).
 fn bestScore(mask: u32) -> f32 {
   var count = 0u;
@@ -1625,7 +1774,7 @@ fn bestScore(mask: u32) -> f32 {
   var best = 0.0;
   if (count == 0u) {
     kBest = best;
-    best = scoreOrder(array<u32, 4>(0u, 0u, 0u, 0u), 0u);
+    best = scoreOrder(array<u32, 4>(0u, 0u, 0u, 0u), 0u) / roomWork(A[${CH.blastRadius}u], kSpread);
   } else {
     var items: array<u32, 4>;
     var n = 0u;
@@ -1634,7 +1783,8 @@ fn bestScore(mask: u32) -> f32 {
       var order: array<u32, 4>;
       for (var j = 0u; j < count; j++) { order[j] = items[PERMS[(PERM_START[count] + p) * 4u + j]]; }
       kBest = best;
-      best = max(best, scoreOrder(order, count));
+      // Each order's score over the room's work at its own spread (JS proxyScore).
+      best = max(best, scoreOrder(order, count) / roomWork(A[${CH.blastRadius}u], kSpread));
     }
   }
   return best;

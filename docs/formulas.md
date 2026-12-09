@@ -265,10 +265,11 @@ Notes:
   50/25. Reload-triggered mods and arcanes (Pressurized Magazine, Arcane Awakening) never fire.
   The GPU pre-filter mirrors the refill (`rechargePerRound`).
 - **Residual Malodor / Viremia** (DE: 20% chance on kitgun kill, 40 Cold / Toxin damage per
-  second for 3/6/9/12 s): the zone sits at the kill spot, so it counts only in the group
-  objective, where the other enemies stand together. Each kill adds to every neighbour
+  second for 3/6/9/12 s, 9 m damage radius on the wiki): the zone sits at the kill spot, so it
+  counts only in the room clear. Each kill adds to every enemy within 9 m of it
   `0.2 × 40 × min(zone seconds, kill time) × health modifier × (1 − armour DR) × Viral`
-  through the group clear (section 14). Shortcut: a zone still up after the next kill and the
+  (section 14, Room clear: a burst at death, not scaled by the health the target had left). The
+  GPU pre-filter leaves it out (at most 96 damage per kill per neighbour); the exact pass counts it. Shortcut: a zone still up after the next kill and the
   two-zone cap are left out (conservative), and Malodor's Cold does not combine with the
   weapon's elements here. Residual Boils (80 Heat per hive explosion) and Residual Shock
   (200 Electricity per zap) deal no zone damage in the engine: no source says how often they hit.
@@ -529,16 +530,72 @@ the GPU proxy takes the pulls the first kill needed, N times over, through the m
 | Blast | 30% of the hit's base damage, 1.5 s after the proc | — |
 | Slash, Toxin, Electricity, Gas | one tick per second; Slash/Toxin from 1 s, Electricity/Gas at once; Gas at most 10 stacks | 6 s |
 
-**Spread to a group** (`targets` > 1, simulation on; wiki: Electricity, Gas, Blast Damage): every
-Electricity tick (3 m) and Gas tick (3-6 m) also hits each neighbour, and Blast stacks still pending
-at the kill detonate at 300% instead of 30% (5 m). `SimulationResult.spreadDamage` is that health
-damage per neighbour. Each kill leaves the others with a share c = spread / health gone, so enemy j
-needs 1 - j c of a kill and `groupTimeToKill` = time to kill x sum of those. Neighbours are taken
-as identical and in range; the Blast burst at 10 stacks is not modelled. Without the simulation
-the steady estimate uses the Electricity and Gas dps over the kill plus 1.5 s of pending Blast.
-Objective `group` (search, brute force, Find tab, CLI/API `--objective group`) ranks by
-`groupTimeToKill` for 5 enemies (`GROUP_SIZE`); the GPU pre-filter still ranks by single-target
-time to kill, and the exact pass on its shortlist re-ranks by group time.
+**Spread to the neighbours** (wiki: Electricity, Gas, Blast Damage): every Electricity tick (3 m)
+and Gas tick (3 m, +0.3 m per stack past the first, so 5.7 m at the 10-stack cap; the wiki's "6
+meters in total" does not add up with its own steps) also hits each neighbour in range,
+and Blast stacks still pending at the kill detonate at 300% instead of 30% (5 m, no falloff, not
+widened by Firestorm). Exodia Force (zaw arcane) adds half of its status events' share of the
+weapon's damage to every enemy within 6 m. `SimulationResult.spreadDamage` is that health damage per
+neighbour (its Electricity and Gas parts are in `damageBySource`, the rest is Blast). Without the
+simulation the steady estimate uses the Electricity and Gas dps over the kill plus 1.5 s of pending
+Blast. The shares (damage / health) feed the room clear below; `targets` > 1 adds the spread to
+`multiTargetDps`.
+
+**Room clear** (`density`, #119, `src/engine/room.ts`): a 10 m x 10 m room (100 m²) holds
+round(100 x density) enemies, density 0.5 per m² by default (50 enemies, at most 2 per m²; 0 or less
+is refused). They stand on an even grid: round(sqrt(n)) rows, the enemies dealt to the rows as
+evenly as they go (the first rows take one more), each row's enemies at the centres of equal
+cells. All enemies are the target (one profile). The clear goes target by target, in a fixed order
+(most radial damage around it first, ties by position), skipping the dead. With h the share of
+health an enemy has left (1 at the start), aiming at enemy i costs h_i kills of time and then:
+
+- every other enemy j within the blast radius loses h_i x radial(d_ij), where radial(d) is the
+  radial attack's share of the whole hit at the centre (radial damage / arsenal total; a gun whose
+  explosion is a mode of its own right after the direct hit, Acceltra or Opticor: explosion /
+  (impact + explosion); a chosen AoE mode: all of it; the Incarnon form: 1 - its direct share)
+  times the falloff factor of section 10. The radial attack is the one fired, as for
+  `aoeDistance`: a glaive's swing has none, nor has a melee swing its slam;
+- a chain (Torid's Incarnon) takes h_i x 0.75^k off the k-th nearest live enemy, up to its links;
+- when i dies, every enemy within each spread radius loses that spread's share: Electricity, Gas
+  and Exodia Force tick while i dies, so h_i x their share; Blast's pending stacks burst at death
+  and a Residual Malodor/Viremia zone (9 m, section on arcanes) ticks while the next one dies, so
+  their full share however worn down i was.
+
+`room.work` is the sum of the h_i spent, in kills; `groupTimeToKill` = work x time to kill and
+`roomKillsPerMinute` = 60 x n / `groupTimeToKill`. The blast radius is the radial attack's falloff
+end times the modded radius (1 + Firestorm-type bonuses, plus flat metres over the attack's radius:
+Volatile Quick Return's +3 m takes a glaive throw's 4.8 m explosion to 7.8 m; Primary Compression
+shrinks it to 20% while aiming), and the falloff's start and end scale with it (wiki: Firestorm
+"lessens the damage falloff"). Radius 0 hits one enemy (work = n), a radius covering the room at
+full damage clears it with the first kill (work 1); two enemies 5 m apart under a 0-7 m, 70%
+falloff take 0.5 of the radial share. Five enemies on one spot with a Blast burst of share c give
+#9's old group sum, 1 + (1 - c) + (1 - 2c) + ...; a DoT share of 0.05 with all 50 in range leaves
+each survivor 0.95 of its health per kill, 1 + 0.95 + 0.95² + ... = 18.46 kills (a full share each
+would say 10.5). The room is priced once per evaluation, at the first kill's settled fight (a run's
+later kills only change the time to kill); at 2 per m² (200 enemies) it walks 200² pairs per
+target, about 1 ms, a quarter to half of one evaluation, which is why the density stops there.
+Objective `group` (search, brute force, part search, riven picker, Find tab, CLI `--objective group
+--density`, API `objective: "group"`, `density`) ranks by `groupTimeToKill`; it replaced the fixed
+group of 5 enemies in range (`GROUP_SIZE`). The single-target objectives are unchanged.
+shortcuts: only aimed kills spread, and enemies the radial hit kills spread nothing; Secondary Irradiate, punch-through,
+self-damage and line of sight are left out; the time to kill is the settled fight's, the same for
+every target (statuses on a worn-down target are not carried over).
+
+The GPU pre-filter (`src/web/gpu-search.js`) divides each slot order's score by the room's work,
+read from a table over the blast radius bonus (-1 to +2 in 1/32 steps) and a spread share (17
+columns, share = (c / 16)², dense where shares are small), bilinear in between, that `gpu-model.ts`
+fills from the engine's clear with the fixed build's radial hit and chain plus a 6 m DoT spread of
+that share. The spread share comes from the proxy's settled fight: the Electricity and Gas DoT
+health dps times the kill time, 10 x the Blast dps over 1.5 s (or the kill, from 10 stacks) and
+Exodia Force, each over the health, times the neighbours within its radius (3 m, the Gas radius,
+5 m, 6 m; `roomNear`), divided by the neighbours within 6 m. shortcut: the radii collapse into one
+and the Blast burst counts like the DoT. A spread-blind table ranked Electricity winners (High
+Voltage + Stormbringer) far down: Soma Prime vs Corpus Tech, the exact winner at proxy rank 98 of
+6,435 (pool 12). With the spread, measured over every combination (Steel Path level 150, density
+0.5, steady estimate) the exact winner's proxy rank is 1 of 6,435 (Soma Prime vs Corpus Tech), 1 of
+7,227 (Ignis Wraith vs Heavy Gunner) and 1 of 24,310 (Kuva Zarr vs Heavy Gunner, simulation on: 35,
+0.14%); pool 20 (125,970 combinations, keep 1%): 1, 43 and 1, and the 1% shortlist's best is the CPU
+brute force's in all three.
 
 A tick is seeded when it procs (crit, location, faction, status damage of that hit) and lands
 through the target's state at that moment. Heat on expected values: a chain is alive with
@@ -603,7 +660,8 @@ Deadhead's headshot multiplier) are unconditional.
 
 While aiming the radius drops to 20%: `bonus = (0.5 + 0.1 × rank) × 0.8 × radius × effectiveness`,
 radius after radius mods. Per-attack radius, effectiveness and whether the bonus multiplies or
-adds to Serration come from the wiki's table (`npm run compression`). Kuva Bramma: +664%, or
+adds to Serration come from the wiki's table (`npm run compression`); an Incarnon form uses its own
+rows (Braton's "Incarnon Form + AoE") and gets nothing without one (Torid's form, wiki). Kuva Bramma: +664%, or
 +956.16% with Primed Firestorm, as the table lists.
 
 ## 18. Archon Shards (`Archon_Shard`)
@@ -695,7 +753,8 @@ Three layers, in `npm run validate` and `tests/`:
   the wiki's worked examples do; treating it as a flat +1 would drift ~1%.
 - Multishot and crit are treated as expectations, not per-pellet rolls.
 - Fire rate is the trigger rate; charge weapons use the dataset's charge-inclusive rate.
-- Area-of-effect falloff and punch-through multi-hits are not modelled.
+- Punch-through multi-hits are not modelled; AoE falloff counts at `aoeDistance` and in the room
+  clear (section 14, Room clear).
 
 ## 21. Weapon traits (`src/engine/traits.ts`, each weapon's wiki page)
 

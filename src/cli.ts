@@ -451,6 +451,7 @@ function report(snapshot: Snapshot, args: Args, mods: BuildMod[], label: string)
   const hit = hitEnemy(snapshot, resolved, scaled, {
     attenuation: attenuationFromArgs(args),
     targets: flag(args, 'targets') ? Number(flag(args, 'targets')) : undefined,
+    density: runFlags(args).density,
     simulate: !args.flags.has('no-sim'),
     input: build,
     kills: flag(args, 'kills') ? Number(flag(args, 'kills')) : DEFAULT_KILLS,
@@ -513,6 +514,9 @@ function report(snapshot: Snapshot, args: Args, mods: BuildMod[], label: string)
           attenuation: hit.attenuation,
           multiTargetDps: hit.multiTargetDps,
           multiTargetFactor: hit.multiTargetFactor,
+          room: hit.room,
+          groupTimeToKill: hit.groupTimeToKill,
+          roomKillsPerMinute: hit.roomKillsPerMinute,
           dot: hit.dot,
           totalDps: hit.totalDps,
           arcanes: (build.arcanes ?? []).map((entry) => (typeof entry === 'string' ? { name: entry } : { name: entry.name, rank: entry.rank })),
@@ -589,9 +593,8 @@ function report(snapshot: Snapshot, args: Args, mods: BuildMod[], label: string)
   if (hit.multiTargetDps !== null) {
     console.log(`  multi-target  ${num(hit.multiTargetFactor, 2)}x across the chain -> ${num(hit.multiTargetDps)} dps`);
   }
-  if (hit.groupTimeToKill !== null) {
-    console.log(`  group clear   ${num(hit.groupTimeToKill, 2)} s for ${String(hit.multiTargetTargets)} enemies (${num(hit.groupTimeToKill / hit.multiTargetTargets, 2)} s each, spread counted)`);
-  }
+  const room = roomLine(hit);
+  if (room) console.log(room);
   if (hit.attenuation) {
     console.log(`  attenuation  ${hit.attenuation.id}  caps ${num(hit.attenuation.mdpi)}/hit · ${num(hit.attenuation.mdps)}/s`
       + (hit.attenuation.flatDr ? ` · ${(hit.attenuation.flatDr * 100).toFixed(0)}% DR` : ''));
@@ -675,6 +678,20 @@ class CliError extends Error {
   }
 }
 
+/** The room clear line of the calc report, or null without a room. */
+function roomLine(hit: ReturnType<typeof hitEnemy>): string | null {
+  if (!hit.room || hit.groupTimeToKill === null) return null;
+  return `  room clear   ${num(hit.groupTimeToKill, 2)} s for ${String(hit.room.enemies)} enemies at ${String(hit.room.density)}/m² (${num(hit.roomKillsPerMinute, 0)} kills/min; AoE, chains and spread counted)`;
+}
+
+const optionalNumber = (value: unknown): number | undefined => (value === undefined ? undefined : Number(value));
+
+/** The run of kills and the room's density, when given. */
+function runFlags(args: Args): { kills?: number; density?: number } {
+  const value = (name: string): number | undefined => (flag(args, name) ? Number(flag(args, name)) : undefined);
+  return { kills: value('kills'), density: value('density') };
+}
+
 /** The search flags (everything but the weapon); `parts` takes the same. */
 function searchOptionsFromArgs(snapshot: Snapshot, args: Args): Omit<SearchRequest, 'weapon'> {
   const base = buildFromArgs(snapshot, args, []);
@@ -694,7 +711,7 @@ function searchOptionsFromArgs(snapshot: Snapshot, args: Args): Omit<SearchReque
     chooseIncarnon: commaList('incarnon').includes('auto'),
     chooseArcane: commaList('arcane').some((name) => name.toLowerCase() === 'auto'),
     simulate: !args.flags.has('no-sim'),
-    kills: flag(args, 'kills') ? Number(flag(args, 'kills')) : undefined,
+    ...runFlags(args),
     ...targetScale(args),
     attenuation: attenuationFromArgs(args),
     base: commaList('incarnon').includes('auto') ? { ...base, incarnon: undefined } : base,
@@ -979,6 +996,7 @@ async function main(): Promise<void> {
         workers: numeric('workers'),
         simulate: !args.flags.has('no-sim'),
         kills: numeric('kills'),
+        density: numeric('density'),
         ...targetScale(args),
         attenuation: attenuationFromArgs(args),
         base: { ...base, mods: [] },
@@ -1216,6 +1234,7 @@ async function main(): Promise<void> {
             input: build,
             kills: record.kills !== undefined ? Number(record.kills) : DEFAULT_KILLS,
             targets: record.targets !== undefined ? Number(record.targets) : undefined,
+            density: optionalNumber(record.density),
             attenuation: record.attenuation ?? (record.mdpt !== undefined || record.mdps !== undefined
               ? {
                   id: 'custom',
@@ -1242,6 +1261,7 @@ async function main(): Promise<void> {
               multiTargetDps: hit.multiTargetDps === null ? null : round(hit.multiTargetDps, 1),
               multiTargetFactor: round(hit.multiTargetFactor, 3),
               groupTimeToKill: hit.groupTimeToKill === null ? null : round(hit.groupTimeToKill, 2),
+              roomKillsPerMinute: round(hit.roomKillsPerMinute, 1),
               capacityUsed: fit.capacityUsed, capacity: fit.capacity,
               formaNeeded: fit.formaNeeded, fits: fit.fits && resolved.modsThatDoNotFit.length === 0,
               modsThatDoNotFit: resolved.modsThatDoNotFit,
@@ -1300,6 +1320,7 @@ Options: --mod NAME[:R<rank>]  --arcane NAME[:R<rank>] (search: auto)  --buff ro
          --chromatic cold            (Chromatic Blade element on Exalted Blade; default heat)
          --stacks surgeShot=1400     (Secondary Surge: Energy on the next shot)
          --aoe-distance 4            (AoE falloff distance in metres)
+         --density 0.5               (room clear: enemies per m² in a 10 m x 10 m room)
          --capacity 30|60            (Orokin Catalyst: 60, default)
          --enemy NAME  --level N  --faction NAME  --mode "Name"
          --eximus                     target is an Eximus (raised base health/shields + Overguard)
@@ -1336,7 +1357,8 @@ Ability options:
 
 Search options:
          --kills N                (kills the time to kill is averaged over, one target after another: default 10, 1 = a single kill)
-         --objective ttk|dps|kpm|group  (default ttk: kill the target fastest; kpm: most kills per minute, one target after another; group: fastest clear of 5 enemies in range, Electricity/Gas/Blast spreading)
+         --objective ttk|dps|kpm|group  (default ttk: kill the target fastest; kpm: most kills per minute, one target after another; group: fastest clear of a 10 m x 10 m room, see --density)
+         --density N           enemies per m² in the group objective's room (default 0.5 = 50 enemies, at most 2)
          --capacity 30|60      (default 60, i.e. with an Orokin Catalyst)
          --forma N             maximum Forma the search may spend
          --must "A,B"          mods that must be in the build

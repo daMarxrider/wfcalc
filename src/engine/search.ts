@@ -13,7 +13,8 @@
 import type { Build, ResolvedBuild } from './build.ts';
 import { arcaneGroupOf, arcaneSlotsOf, COMPRESSION_NOT_AIMING, needsAiming, resolveBuild } from './build.ts';
 import { arcaneEffectsAt, RESIDUAL_ARCANE_ELEMENT } from './arcanes.ts';
-import { DEFAULT_KILLS, GROUP_SIZE, hitEnemy, type EnemyHit, type HitOptions } from './damage.ts';
+import { DEFAULT_KILLS, hitEnemy, type EnemyHit, type HitOptions } from './damage.ts';
+import { DEFAULT_DENSITY, objectiveDensity, roomObjective } from './room.ts';
 import { scaleEnemy, type ScaledEnemy } from './enemy.ts';
 import { automaticAttenuation, resolveAttenuation, type AttenuationProfile, type ResolvedAttenuation } from './attenuation.ts';
 import type { ModData, Snapshot, WeaponData } from '../types.ts';
@@ -75,6 +76,8 @@ export interface SearchRequest {
   objective?: 'ttk' | 'dps' | 'kpm' | 'group';
   /** Kills in the run the time to kill is averaged over (default 10, see HitOptions.kills). */
   kills?: number;
+  /** Enemies per m² of the `group` objective's room (default 0.5, room.ts). */
+  density?: number;
   enemy?: string;
   level?: number;
   /** Mod capacity: 30, or 60 with an Orokin Catalyst. */
@@ -132,7 +135,7 @@ export interface SearchBuild {
   shotsToKill: number | null;
   /** Kills per minute against a stream of these targets (EnemyHit.killsPerMinute). */
   killsPerMinute: number;
-  /** Seconds to clear GROUP_SIZE enemies in range (only for the group objective). */
+  /** Seconds to clear the room at the request's density (only for the group objective). */
   groupTimeToKill: number | null;
   critChance: number;
   critMultiplier: number;
@@ -328,6 +331,8 @@ interface SearchSetup {
   /** Says that faction mods were left out (factionModsAssumption), or nothing. */
   factionNote: string[];
   objective: Objective;
+  /** Enemies per m² of the `group` objective's room. */
+  density: number;
   level: number;
   capacity: number;
   maxForma: number | null;
@@ -349,9 +354,12 @@ interface SearchSetup {
 }
 
 /** The request's numbers with their defaults. */
-function searchDefaults(request: SearchRequest): Pick<SearchSetup, 'objective' | 'level' | 'capacity' | 'maxForma' | 'limit' | 'budget' | 'mustInclude'> {
+function searchDefaults(request: SearchRequest): Pick<SearchSetup, 'objective' | 'density' | 'level' | 'capacity' | 'maxForma' | 'limit' | 'budget' | 'mustInclude'> {
+  // Refused here: a build that throws only scores as invalid.
+  const density = objectiveDensity(request.objective, request.density) ?? DEFAULT_DENSITY;
   return {
     objective: request.objective ?? 'ttk',
+    density,
     level: request.level ?? 150,
     capacity: request.capacity ?? 60,
     maxForma: request.maxForma ?? null,
@@ -487,7 +495,7 @@ class ModSearch {
   }
 
   hitOptions(): HitOptions {
-    return { attenuation: this.request.attenuation, kills: this.request.kills ?? DEFAULT_KILLS, targets: this.setup.objective === 'group' ? GROUP_SIZE : undefined };
+    return { attenuation: this.request.attenuation, kills: this.request.kills ?? DEFAULT_KILLS, density: this.setup.objective === 'group' ? this.setup.density : undefined };
   }
 
   evaluateOrder(names: string[], quick = false): number {
@@ -789,7 +797,7 @@ function objectiveAssumption(setup: SearchSetup): string {
   return {
     ttk: `Objective: kill ${enemy.name} at level ${String(level)} in the fewest shots`,
     dps: `Objective: highest damage per second against ${enemy.name} at level ${String(level)}, status damage included`,
-    group: `Objective: fastest clear of ${String(GROUP_SIZE)} ${enemy.name} at level ${String(level)} in range of each other (Electricity, Gas and Blast spread to the others)`,
+    group: roomObjective(enemy.name, level, setup.density),
     kpm: `Objective: most kills per minute of ${enemy.name} at level ${String(level)}, one after the other (reloads between kills count)`,
   }[setup.objective];
 }

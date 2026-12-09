@@ -9,7 +9,8 @@ import type { BuildMod } from './build.ts';
 import { quantizeCritBase, resolveBuild, resolveCounted } from './build.ts';
 import { arcaneBuildUp, reloadConditionUptime, type BuildUpSource } from './arcanes.ts';
 import { exilusCost, gpuPlan, modElement, twinRequirements, type BruteForcePlan, type BruteForceRequest } from './bruteforce.ts';
-import { MAX_KILLS } from './damage.ts';
+import { MAX_KILLS, roomAreaHit } from './damage.ts';
+import { clearWork, roomEnemies, roomPositions } from './room.ts';
 import { effectiveArmor, shieldTakes } from './dot.ts';
 import { scaleEnemy, type ScaledEnemy } from './enemy.ts';
 import { hitProfile, weakPointBase } from './hit.ts';
@@ -17,7 +18,7 @@ import { rivenAsMod, type RivenSpec } from './riven.ts';
 import { beamStart } from './simulate.ts';
 import { spoolSeconds } from './traits.ts';
 import { BASE_ELEMENTS, DAMAGE_TYPES, type EnemyData, type Snapshot, type WeaponData } from '../types.ts';
-import { AMMO_FIELDS, AMMO_SLOTS, CH, CHANNELS, P, RELOAD_FIELDS, RELOAD_FOREVER, RELOAD_SLOTS, STRIDE, UP, UP_FIELDS, UP_SLOTS, binomial } from '../web/gpu-search.js';
+import { AMMO_FIELDS, AMMO_SLOTS, CH, CHANNELS, P, RELOAD_FIELDS, RELOAD_FOREVER, RELOAD_SLOTS, ROOM, ROOM_SPREAD, STRIDE, UP, UP_FIELDS, UP_SLOTS, binomial } from '../web/gpu-search.js';
 import { lookup } from '../lookup.ts';
 
 export interface GpuModel {
@@ -49,7 +50,7 @@ export function gpuModel(snapshot: Snapshot, request: BruteForceRequest, keep = 
 
 /** What a model needs from a plan: the target, the fixed loadout and the capacity. */
 export type ModelPlan = Pick<BruteForcePlan, 'weapon' | 'enemy' | 'fixed' | 'exilus' | 'base' | 'level' | 'eximus'
-  | 'overguard' | 'steelPath' | 'simulate' | 'objective' | 'kills' | 'requireStatus' | 'capacity' | 'maxForma' | 'freeSlots'>;
+  | 'overguard' | 'steelPath' | 'simulate' | 'objective' | 'kills' | 'density' | 'requireStatus' | 'capacity' | 'maxForma' | 'freeSlots'>;
 
 /** One vector of the model: a mod, or a riven stat (as a one-stat riven with the given value). */
 export interface ModelItem {
@@ -63,7 +64,7 @@ export interface ModelItem {
 /** Bonus totals copied channel for channel. */
 const SUMMED_CHANNELS = ['baseDamage', 'overloadAdd', 'directDamage', 'critChance', 'critChanceFlat', 'critDamage', 'critDamageFlat',
   'statusChance', 'statusChanceFlat', 'multishot', 'fireRate', 'fireRateLock', 'reloadSpeed', 'magazine', 'statusDamage',
-  'statusDuration', 'weakPointDamage', 'headshotMultiplier', 'bodyshotMultiplier', 'weakPointCritChance', 'baseDamageFlat', 'heavyAttackSpeed'];
+  'statusDuration', 'weakPointDamage', 'headshotMultiplier', 'bodyshotMultiplier', 'weakPointCritChance', 'baseDamageFlat', 'blastRadius', 'heavyAttackSpeed'];
 
 type Resolved = ReturnType<typeof resolveBuild>;
 
@@ -310,6 +311,42 @@ function capacityParams({ snapshot, plan, weapon, params }: ParamSource): void {
   params[P.kills] = Math.min(MAX_KILLS, Math.max(1, Math.floor(plan.kills)));
 }
 
+/** Enemies within `radius` of each enemy in the room, on average. */
+function neighbours(positions: [number, number][], radius: number): number {
+  let count = 0;
+  for (const [x, y] of positions) for (const [u, v] of positions) if (Math.hypot(x - u, y - v) <= radius) count++;
+  return (count - positions.length) / positions.length;
+}
+
+/**
+ * The room clear (#119): its work in kills per blast radius bonus and spread share (gpu-search.js
+ * ROOM), from the fixed build's radial hit and chain plus a spread at 6 m; the neighbours within
+ * each spread radius; Exodia Force's share.
+ */
+function roomParams({ plan, zero, params }: ParamSource): void {
+  if (plan.objective !== 'group') return;
+  params[P.room] = 1;
+  const positions = roomPositions(roomEnemies(plan.density));
+  // Each ROOM_SPREAD entry's neighbours per stack count, then those within ROOM.reach.
+  ROOM_SPREAD.forEach((entry, i) => {
+    for (let k = 0; k < ROOM.stacks; k++) params[P.roomNear + i * ROOM.stacks + k] = neighbours(positions, entry.radius + entry.growth * k);
+  });
+  params[P.roomNear + ROOM.near - 1] = neighbours(positions, ROOM.reach);
+  params[P.exodia] = 0.5 * zero.exodiaForceShare;
+  // Without a radial hit every row is the same.
+  const rows = roomAreaHit(zero, 1).aoe ? ROOM.size : 1;
+  for (let i = 0; i < ROOM.size; i++) {
+    const bonus = ROOM.from + i * ROOM.step;
+    const area = roomAreaHit(zero, Math.max(0, 1 + bonus) * zero.compressionRadius);
+    for (let c = 0; c < ROOM.spread; c++) {
+      const share = (c / (ROOM.spread - 1)) ** 2;
+      params[P.roomWork + i * ROOM.spread + c] = i < rows
+        ? clearWork({ ...area, spread: [{ radius: ROOM.reach, share, byTime: true }] }, positions)
+        : params[P.roomWork + c];
+    }
+  }
+}
+
 /** A build-up arcane's slot fields (gpu-search.js UP_FIELDS): kind, status type, chance, seconds, stacks. */
 function upFields(up: BuildUpSource): number[] {
   const { trigger } = up;
@@ -356,6 +393,15 @@ function reloadSlots({ items, baseMods, zero, resolve, secondsOf }: {
 }
 
 /** The flat arrays for a set of items over a plan's fixed loadout (see src/web/gpu-search.js). */
+/**
+ * Pruning the second pass needs a slot that only adds; a kill buff's spacing or a timed trait's
+ * blend can raise it, and with the room each order's score is divided by its own work after it.
+ */
+function canPruneUps(plan: ModelPlan, ups: BuildUpSource[], upVectors: number[][], params: number[]): boolean {
+  return plan.objective !== 'group' && ups.length > 0 && upVectors.flat().every((value) => value >= 0)
+    && !(params[P.killBuffs] > 0) && !(params[P.timedSeconds] > 0);
+}
+
 export function vectorModel(snapshot: Snapshot, plan: ModelPlan, items: ModelItem[], selection: { keep: number; requires: number[]; reloadTiming?: boolean }): GpuModel {
   const weapon = snapshot.weapons[plan.weapon];
   const enemy = snapshot.enemies[plan.enemy];
@@ -402,11 +448,10 @@ export function vectorModel(snapshot: Snapshot, plan: ModelPlan, items: ModelIte
   });
   const scaled = scaleEnemy(snapshot, enemy, plan.level, { eximus: plan.eximus, overguard: plan.overguard, steelPath: plan.steelPath });
   const source: ParamSource = { snapshot, plan, weapon, enemy, zero, scaled, params: new Array<number>(P.size).fill(0) };
-  for (const fill of [damageParams, weaponParams, ammoParams, extraParams, targetParams, statusParams, capacityParams]) fill(source);
+  for (const fill of [damageParams, weaponParams, ammoParams, extraParams, targetParams, statusParams, capacityParams, roomParams]) fill(source);
   ups.forEach((up, i) => { source.params.splice(P.buildUp + i * UP_FIELDS, UP_FIELDS, ...upFields(up)); });
   reloads.forEach((slot, j) => { source.params.splice(P.reload + j * RELOAD_FIELDS, RELOAD_FIELDS, 1, slot.item, slot.seconds, slot.share); });
-  // Pruning the second pass needs a slot that only adds; a kill buff's spacing or a timed trait's blend can raise it.
-  source.params[P.upPrune] = ups.length && upVectors.flat().every((value) => value >= 0) && !(source.params[P.killBuffs] > 0) && !(source.params[P.timedSeconds] > 0) ? 1 : 0;
+  source.params[P.upPrune] = canPruneUps(plan, ups, upVectors, source.params) ? 1 : 0;
 
   const slots = Math.min(plan.freeSlots, items.length);
   return {

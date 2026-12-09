@@ -13,6 +13,7 @@ import { armorDamageReduction, eximusBaseHealth, overguardForLevel, scaleEnemy }
 import { elementalOrders } from '../src/engine/bruteforce.ts';
 import { hitProfile, weakPointBase } from '../src/engine/hit.ts';
 import { hitEnemy } from '../src/engine/damage.ts';
+import { clearWork, roomPositions } from '../src/engine/room.ts';
 import { objectiveScore } from '../src/engine/search.ts';
 import { simulateKill } from '../src/engine/simulate.ts';
 import { parseModEffects } from '../src/mods/parse.ts';
@@ -1713,35 +1714,57 @@ void test('build lookups take the exact or normalised name, never a partial one'
   assert.equal(byExactName(items, ''), undefined);
 });
 
-void test('Electricity ticks spread to the other enemies of a group and shorten the clear time (#9)', () => {
+void test('Electricity ticks spread to the room and shorten its clear time (#9, #119)', () => {
   const snap = snapshot([weapon({ electricity: 100, statusChance: 0.5, fireRate: 5 })], [], [dummy]);
   const scaled = scaleEnemy(snap, dummy, 1);
   const alone = hitEnemy(snap, build(snap, []), scaled, { simulate: true });
-  const group = hitEnemy(snap, build(snap, []), scaled, { simulate: true, targets: 3 });
+  const room = hitEnemy(snap, build(snap, []), scaled, { simulate: true, density: 0.5 });
   assert.equal(alone.groupTimeToKill, null);
-  assert.ok(defined(group.simulation).spreadDamage > 0);
-  // Neighbours lose health while the first dies: faster than three separate kills.
-  assert.ok(defined(group.groupTimeToKill) < 3 * defined(group.timeToKill));
-  assert.ok(defined(group.multiTargetDps) > group.totalDps);
+  assert.equal(alone.room, null);
+  const { electricity } = defined(room.simulation).damageBySource;
+  assert.ok(electricity > 0);
+  // Neighbours within 3 m lose the Electricity the kill dealt, as a share of their health, scaled by
+  // the health the target had left: the room's work is that clear's.
+  const share = Math.min(1, electricity / scaled.health);
+  const work = clearWork({ aoe: null, chain: null, spread: [{ radius: 3, share, byTime: true }] }, roomPositions(50));
+  assert.ok(work < 50);
+  close(defined(room.room).work, work, 1e-9);
+  close(defined(room.groupTimeToKill), work * defined(room.timeToKill), 1e-9);
+  close(room.roomKillsPerMinute, (60 * 50) / defined(room.groupTimeToKill));
+  // The multi-target report counts the spread too.
+  const three = hitEnemy(snap, build(snap, []), scaled, { simulate: true, targets: 3 });
+  assert.ok(defined(three.multiTargetDps) > three.totalDps);
+  assert.equal(three.groupTimeToKill, null);
 });
 
-void test('the steady estimate spreads Electricity too, and the group objective ranks by the clear time (#9)', () => {
+void test('the steady estimate spreads Electricity too, and the group objective ranks by the room clear time (#9, #119)', () => {
   const snap = snapshot([weapon({ electricity: 100, statusChance: 0.5, fireRate: 5 })], [], [dummy]);
   const scaled = scaleEnemy(snap, dummy, 1);
-  const group = hitEnemy(snap, build(snap, []), scaled, { targets: 3 });
-  assert.ok(defined(group.groupTimeToKill) < 3 * defined(group.timeToKill));
+  const room = hitEnemy(snap, build(snap, []), scaled, { density: 0.5 });
+  // The steady estimate: the Electricity DoT dps over the kill.
+  const dps = room.dot.filter((entry) => entry.type === 'electricity').reduce((sum, entry) => sum + entry.dps, 0);
+  const share = Math.min(1, (dps * defined(room.timeToKill)) / scaled.health);
+  assert.ok(share > 0);
+  close(defined(room.room).work, clearWork({ aoe: null, chain: null, spread: [{ radius: 3, share, byTime: true }] }, roomPositions(50)), 1e-9);
+  // No AoE, no status: fifty kills, one after the other.
   const plain = snapshot([weapon({ impact: 100, statusChance: 0, fireRate: 5 })], [], [dummy]);
-  const flat = hitEnemy(plain, build(plain, []), scaleEnemy(plain, dummy, 1), { targets: 3 });
-  close(defined(flat.groupTimeToKill), 3 * defined(flat.timeToKill), 1e-9);
-  assert.equal(objectiveScore({ ...group, killsPerMinute: 0 }, 'group'), -defined(group.groupTimeToKill));
+  const flat = hitEnemy(plain, build(plain, []), scaleEnemy(plain, dummy, 1), { density: 0.5 });
+  close(defined(flat.groupTimeToKill), 50 * defined(flat.timeToKill), 1e-9);
+  assert.equal(objectiveScore({ ...room, killsPerMinute: 0 }, 'group'), -defined(room.groupTimeToKill));
 });
 
 void test('10 Blast stacks burst at 300% on the neighbours, in the simulation and the steady estimate (#84)', () => {
   const snap = snapshot([weapon({ blast: 100, statusChance: 1, fireRate: 20 })], [], [dummy]);
   const scaled = scaleEnemy(snap, dummy, 1);
-  const sim = hitEnemy(snap, build(snap, []), scaled, { simulate: true, targets: 3 });
+  const sim = hitEnemy(snap, build(snap, []), scaled, { simulate: true, density: 0.5 });
   // Almost every stack leaves in a burst: about ten times what the holder takes from them.
   assert.ok(defined(sim.simulation).spreadDamage > 5 * defined(sim.simulation).damageBySource.blast);
-  const steady = hitEnemy(snap, build(snap, []), scaled, { targets: 3 });
-  assert.ok(defined(steady.groupTimeToKill) < 3 * defined(steady.timeToKill));
+  const steady = hitEnemy(snap, build(snap, []), scaled, { density: 0.5 });
+  // 20 procs/s keep 30 stacks up in the 1.5 s delay: every 10 burst, 10 x the stacks' damage over the
+  // kill, on every neighbour within 5 m, the same whatever health the target had left.
+  const blast = defined(steady.dot.find((entry) => entry.type === 'blast'));
+  const share = Math.min(1, (10 * blast.dps * defined(steady.timeToKill)) / scaled.health);
+  const work = clearWork({ aoe: null, chain: null, spread: [{ radius: 5, share, byTime: false }] }, roomPositions(50));
+  assert.ok(work < 50);
+  close(defined(steady.room).work, work, 1e-9);
 });
