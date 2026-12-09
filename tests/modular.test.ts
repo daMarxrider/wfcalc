@@ -6,6 +6,8 @@ import { partSearch } from '../src/engine/part-search.ts';
 import { handleApi } from '../src/api.ts';
 import { search } from '../src/engine/search.ts';
 import { hitProfile } from '../src/engine/hit.ts';
+import { hitEnemy } from '../src/engine/damage.ts';
+import { scaleEnemy } from '../src/engine/enemy.ts';
 import { energyDepletedUptime } from '../src/engine/arcanes.ts';
 import { defined } from './builders.ts';
 
@@ -250,9 +252,11 @@ void test('arcane auto fills the weapon and the modular slot: a Residual arcane 
     base: { warframeArcanes: ['Theorem Demulcent'], conditions: { inResidualZone: 15 } },
   }).builds[0];
   assert.deepEqual(withTheorem.arcanes.map((arcane) => snapshot.arcanes[arcane.name].slot).sort(), ['kitgun', 'secondary']);
-  // Without Theorem a Residual arcane does no damage, so it is not picked.
+  // Without Theorem a Residual arcane does no single-target damage, so it is not picked. Pax Charge
+  // is: this chamber's battery (1.7 / 1.5 + 11 / 50 = 1.35 s) cycles faster than its 1.7 s reload.
   const plain = search(snapshot, { weapon: kitgun, objective: 'dps', enemy: 'Bombard', level: 100, limit: 1, chooseArcane: true }).builds[0];
-  assert.deepEqual(plain.arcanes.map((arcane) => snapshot.arcanes[arcane.name].slot), ['secondary']);
+  assert.deepEqual(plain.arcanes.map((arcane) => snapshot.arcanes[arcane.name].slot).sort(), ['kitgun', 'secondary']);
+  assert.ok(plain.arcanes.some((arcane) => arcane.name === 'Pax Charge'));
 
   const zaw = search(snapshot, { weapon: 'Balla / Kroostra / Vargeet Jai II', objective: 'group', enemy: 'Bombard', level: 100, limit: 1, chooseArcane: true }).builds[0];
   assert.ok(zaw.arcanes.some((arcane) => arcane.name === 'Exodia Force'));
@@ -264,7 +268,9 @@ void test('a Residual arcane on the weapon sets the Theorem Demulcent element', 
 });
 
 void test('radial attacks aimed at the head: slams and launcher explosions are body hits, the Incarnon form is not (#22)', () => {
-  const same = (weapon: string, mode?: string) => close(resolve(weapon, { mode, hit: 'head' }).averageShotDamage, resolve(weapon, { mode }).averageShotDamage);
+  const same = (weapon: string, mode?: string): void => {
+    close(resolve(weapon, { mode, hit: 'head' }).averageShotDamage, resolve(weapon, { mode }).averageShotDamage);
+  };
   same('Skana', 'Slam Attack');
   same('Ogris', 'Rocket Explosion');
   // The default profile that is the radial first attack, and that attack named, agree.
@@ -291,4 +297,39 @@ void test('a launcher head shot is a headshot on the direct hit only: Ogris 100 
   const hit = hitProfile(head, 'grineer');
   close(hit.location, 9 / 7);
   close(hit.averageCrit, (1 / 3) * (1 + 0.05 * (2 * cd - 1)) + (2 / 3) * (1 + 0.05 * (cd - 1)));
+});
+
+void test('Pax Charge: the kitgun becomes a battery, reload-triggered effects never fire (#26)', () => {
+  const kitgun = 'Catchmoon / Gibber / Bashrack'; // secondary Catchmoon: 11 rounds, 1.7 s reload, refills at 50/s
+  // Delay 1.7 / (1 + 50%) at rank 3, 1.7 / (1 + 12.5%) at rank 0, then 11 rounds / 50 per second.
+  close(resolve(kitgun, { arcanes: ['Pax Charge'] }).reloadTime, 1.7 / 1.5 + 11 / 50);
+  close(resolve(kitgun, { arcanes: [{ name: 'Pax Charge', rank: 0 }] }).reloadTime, 1.7 / 1.125 + 11 / 50);
+  close(resolve(kitgun).reloadTime, 1.7);
+  // Arcane Awakening (On Reload: +150% pistol damage) does nothing on a battery.
+  const awakening = { warframeArcanes: ['Arcane Awakening'], stackMode: 'max' as const };
+  close(resolve(kitgun, { arcanes: ['Pax Charge'], ...awakening }).averageShotDamage, resolve(kitgun, { arcanes: ['Pax Charge'] }).averageShotDamage);
+  assert.ok(resolve(kitgun, awakening).averageShotDamage > resolve(kitgun).averageShotDamage * 2);
+  // Arcane names match without case, as the arcane lookup does.
+  close(resolve(kitgun, { arcanes: ['pax charge'] }).reloadTime, 1.7 / 1.5 + 11 / 50);
+});
+
+void test('Pax Charge: the recharge delay never drops below 0.5 s (wiki Reload) (#26)', () => {
+  // Tombfinger secondary: 0.9 s reload, 9 rounds at 50/s. 0.9 / (1 + 50% + 48% Quickdraw) = 0.455 s -> 0.5 s.
+  close(resolve('Tombfinger / Gibber / Zip', { mods: ['Quickdraw'], arcanes: ['Pax Charge'] }).reloadTime, 0.5 + 9 / 50);
+});
+
+void test('Residual Malodor: 20% of kills leave a 40 Cold/s zone on the group (#26)', () => {
+  const kitgun = 'Catchmoon / Gibber / Bashrack';
+  const charger = scaleEnemy(snapshot, defined(snapshot.enemies.Charger), 30); // Infested, no armour: Cold at 1x
+  const zone = resolve(kitgun, { arcanes: ['Residual Malodor'] });
+  assert.deepEqual(zone.residualZone, { type: 'cold', dps: 40, seconds: 12 });
+  const plain = hitEnemy(snapshot, resolve(kitgun), charger, { targets: 5 });
+  const withZone = hitEnemy(snapshot, zone, charger, { targets: 5 });
+  const ttk = defined(plain.timeToKill);
+  close(defined(withZone.timeToKill), ttk); // a single target never stands in its own zone
+  // Each kill: 0.2 x 40 x min(12 s, kill time) on each neighbour; enemy j needs 1 - j x that share.
+  const carried = (0.2 * 40 * Math.min(12, ttk)) / charger.health;
+  close(defined(withZone.groupTimeToKill), ttk * (5 - (1 + 2 + 3 + 4) * carried), 1e-6);
+  assert.equal(resolve(kitgun, { arcanes: ['Residual Shock'] }).residualZone, null); // no damage rate known
+  assert.deepEqual(resolve(kitgun, { arcanes: ['residual malodor'] }).residualZone, zone.residualZone);
 });

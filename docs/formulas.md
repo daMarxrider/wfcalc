@@ -255,6 +255,27 @@ Notes:
 - Weapon arcanes are parsed from the same text format as mods and obey their stack
   conditions (`--stacks onKill=5`). Arcane slots are enforced (a Melee arcane on a rifle
   gives a warning, not a silent wrong answer).
+- **Pax Charge** (kitgun slot; DE: "Battery Recharge Delay is reduced by 12.5/25/37.5/50%",
+  wiki `Pax_Charge`): every kitgun becomes a battery weapon.
+  ```
+  cycle pause = reload time / (1 + Pax + Σ reload speed) + modded magazine / recharge rate
+  ```
+  The recharge rate is the chamber's and mods do not change it. Primary/secondary rounds per second:
+  Catchmoon 5/50, Gaze 50/50, Rattleguts 50/50, Sporelacer 5/25, Tombfinger 50/50, Vermisplicer
+  50/25. Reload-triggered mods and arcanes (Pressurized Magazine, Arcane Awakening) never fire.
+  The GPU pre-filter mirrors the refill (`rechargePerRound`).
+- **Residual Malodor / Viremia** (DE: 20% chance on kitgun kill, 40 Cold / Toxin damage per
+  second for 3/6/9/12 s): the zone sits at the kill spot, so it counts only in the group
+  objective, where the other enemies stand together. Each kill adds to every neighbour
+  `0.2 × 40 × min(zone seconds, kill time) × health modifier × (1 − armour DR) × Viral`
+  through the group clear (section 14). Shortcut: a zone still up after the next kill and the
+  two-zone cap are left out (conservative), and Malodor's Cold does not combine with the
+  weapon's elements here. Residual Boils (80 Heat per hive explosion) and Residual Shock
+  (200 Electricity per zap) deal no zone damage in the engine: no source says how often they hit.
+- Not modelled: Pax Seeker (seeking projectiles on headshot kill; the wiki's per-chamber formula
+  is a medium-confidence community note with integer multishot, doubled crit and no value for
+  Sporelacer or Vermisplicer), Exodia Triumph and Valor (combo count chance: the engine takes
+  the combo count as an input and has no build-up model).
 
 ## 6. Status damage over time (`Damage_over_Time`)
 
