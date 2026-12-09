@@ -51,6 +51,18 @@ export const AMMO_FIELDS = 6;
 export const UP_SLOTS = 3;
 export const UP_FIELDS = 5;
 export const UP = { status: 1, anyStatus: 2, crit: 3, hit: 4, kill: 5 };
+/**
+ * On-reload buffs (#127, build.ts reloadGate): slots of in use, the item it comes with (-1: the
+ * fixed part), the buff's seconds (RELOAD_FOREVER: until the next reload) and the long-fight share
+ * the vectors carry. Each slot's channels with the buff fully on minus off follow the build-up
+ * slots in `params` (2 x NC per slot). A slot is active when its item is in the combination.
+ * shortcut: RELOAD_SLOTS reload items per model (a pool rarely has more than three); the rest keep the long-fight share.
+ */
+export const RELOAD_SLOTS = 4;
+export const RELOAD_FIELDS = 4;
+export const RELOAD_FOREVER = 1e30;
+/** Passes scoreAmmo runs with an active reload buff: damage.ts builtUpHit's rounds, cut at three. */
+const RELOAD_PASSES = 4;
 /** Additive Ammo Efficiency cap (ammo.ts AMMO_EFFICIENCY_CAP). */
 const AMMO_CAP = 0.75;
 
@@ -72,6 +84,7 @@ export const P = (() => {
   field('ammoEfficiency'); field('ammoScale'); field('plainAmmoScale'); field('killBuffs');
   field('ammoBuffs', AMMO_SLOTS * AMMO_FIELDS); field('beamStart'); field('encumber'); field('debilitate'); field('boss'); field('continuity'); field('vitality');
   field('quantize'); field('spoolSum'); field('shieldTakes', 16); field('kills'); field('buildUp', UP_SLOTS * UP_FIELDS); field('upPrune');
+  field('reload', RELOAD_SLOTS * RELOAD_FIELDS);
   layout.size = at;
   return layout;
 })();
@@ -254,20 +267,68 @@ export function proxyScore(model, combo) {
     const element = model.vectors[i * STRIDE + 2 * NC + 1];
     if (element >= 0) mask |= 1 << element;
   }
+  const reloads = reloadMask(params, combo);
   let best = 0;
-  for (const order of permutations(mask)) best = Math.max(best, scoreOrder(params, A, B, order));
+  for (const order of permutations(mask)) best = Math.max(best, scoreOrder(params, A, B, order, reloads));
   return best;
+}
+
+/** Bit j set when reload slot j is in use and its item is in the combination (or is the fixed part). */
+export function reloadMask(params, items) {
+  let mask = 0;
+  for (let j = 0; j < RELOAD_SLOTS; j++) {
+    const at = P.reload + j * RELOAD_FIELDS;
+    if (params[at] > 0 && (params[at + 1] < 0 || items.includes(params[at + 1]))) mask |= 1 << j;
+  }
+  return mask;
+}
+
+/** Where reload slot j's A half starts in `params` (its B half follows). */
+const reloadVector = (j) => P.size + 2 * NC * (1 + UP_SLOTS + j);
+
+/**
+ * Share of the first `fight` seconds a reload buff of `seconds` is up when the first reload ends at
+ * `first` and the next ones every `cycle` (arcanes.ts reloadUptimeIn).
+ */
+function reloadShare(fight, first, cycle, seconds) {
+  if (!(fight > 0) || !(first > 0) || !Number.isFinite(first) || fight < first) return 0;
+  const up = Math.min(seconds, cycle);
+  const reloads = 1 + (cycle > 0 && Number.isFinite(cycle) ? Math.floor((fight - first) / cycle) : 0);
+  const lastEnd = first + (reloads - 1) * cycle;
+  return ((reloads - 1) * up + Math.min(fight - lastEnd, up)) / fight;
+}
+
+/** A half (offset 0: A, NC: B) with each active reload slot moved from its long-fight share to `shares`. */
+function withReloads(params, half, offset, reloads, shares) {
+  if (!shares) return half;
+  const out = [...half];
+  for (let j = 0; j < RELOAD_SLOTS; j++) {
+    if (!(reloads & (1 << j))) continue;
+    const f = shares[j] - params[P.reload + j * RELOAD_FIELDS + 3];
+    for (let c = 0; c < NC; c++) out[c] += f * params[reloadVector(j) + offset + c];
+  }
+  return out;
+}
+
+/** The fire rate with every active reload buff off, from the long-fight state `out` (damage.ts: the first magazine). */
+function offFireRate(params, out, reloads) {
+  if (out.fireRateLocked) return out.fireRate;
+  let share = 0;
+  for (let j = 0; j < RELOAD_SLOTS; j++) {
+    if (reloads & (1 << j)) share += params[P.reload + j * RELOAD_FIELDS + 3] * params[reloadVector(j) + CH.fireRate];
+  }
+  return Math.max(0.05, out.fireRate - params[P.fireRate] * share);
 }
 
 /**
  * A timed trait buff (Athodai's Overdrive, damage.ts hitEnemy): the kill speed with it and without
  * it, blended by its uptime, seconds / (seconds + kill time at the plain rate).
  */
-function scoreOrder(params, A, B, order) {
-  const on = scoreAmmo(params, A, B, order, false);
+function scoreOrder(params, A, B, order, reloads = 0) {
+  const on = scoreAmmo(params, A, B, order, false, reloads);
   const seconds = params[P.timedSeconds];
   if (!(seconds > 0) || !(on > 0)) return on;
-  const plain = scoreAmmo(params, A, B, order, true);
+  const plain = scoreAmmo(params, A, B, order, true, reloads);
   const uptime = plain > 0 ? seconds / (seconds + 1 / plain) : 0;
   return uptime * on + (1 - uptime) * plain;
 }
@@ -277,19 +338,37 @@ function scoreOrder(params, A, B, order) {
  * then again with that spacing (damage.ts ammoHit repeats this until it settles).
  * shortcut: one round, and 1 / score as the spacing (exact: shots to kill at the sustained rate).
  * Build-up arcanes the same way (damage.ts builtUpHit): first at the stacks counted, then at the
- * stacks halfway through that kill (upFraction).
+ * stacks halfway through that kill (upFraction). Active reload buffs (#127) move from their
+ * long-fight share to their share of the fight each pass saw, the first reload at the fire rate
+ * without them (damage.ts builtUpHit: the same rounds, damped from the third).
  */
-function scoreAmmo(params, A, B, order, plain) {
+function scoreAmmo(params, A, B, order, plain, reloads = 0) {
   const ups = upCount(params);
+  const passes = reloads && params[P.steady] > 0 && !plain ? RELOAD_PASSES : 2;
+  const kills = Math.max(1, Math.floor(params[P.kills]) || 1);
   let fractions = new Array(ups).fill(1);
+  let shares = null;
   let spacing = 0;
   let score = 0;
-  for (let k = 0; k < 2; k++) {
+  let seconds = 0;
+  let firstReload = 0;
+  let cycle = 0;
+  for (let k = 0; k < passes; k++) {
     const out = {};
-    score = scoreState(params, withUps(params, A, 0, fractions), withUps(params, B, NC, fractions), order, plain, spacing, out);
-    if (!(score > 0) || k === 1 || !(params[P.killBuffs] > 0 || ups > 0)) break;
-    if (params[P.killBuffs] > 0) spacing = 1 / score;
-    fractions = fractions.map((_, i) => upFraction(params, i, plain, out));
+    const a = withReloads(params, withUps(params, A, 0, fractions), 0, reloads, shares);
+    const b = withReloads(params, withUps(params, B, NC, fractions), NC, reloads, shares);
+    score = scoreState(params, a, b, order, plain, spacing, out);
+    if (!(score > 0) || k === passes - 1) break;
+    if (k === 0) {
+      if (passes === 2 && !(params[P.killBuffs] > 0 || ups > 0)) break;
+      if (params[P.killBuffs] > 0) spacing = 1 / score;
+      fractions = fractions.map((_, i) => upFraction(params, i, plain, out));
+      cycle = out.cycle;
+      firstReload = out.magazine / offFireRate(params, out, reloads) + out.pause;
+    }
+    if (!reloads || !(out.kill > 0)) continue;
+    seconds = k <= 1 ? kills * out.kill : (seconds + kills * out.kill) / 2;
+    shares = Array.from({ length: RELOAD_SLOTS }, (_, j) => reloadShare(seconds, firstReload, cycle, params[P.reload + j * RELOAD_FIELDS + 2]));
   }
   return score;
 }
@@ -445,6 +524,8 @@ function scoreState(params, A, B, order, plain, killSpacing, out = {}) {
   const fireTime = magazine / Math.max(0.01, fireRate);
   const cycle = fireTime + pause;
   const pulls = magazine / cycle;
+  // For the reload buffs' passes (scoreAmmo).
+  Object.assign(out, { cycle, magazine, pause, fireRate, fireRateLocked: S[CH.fireRateLock] > 0 });
   const duration = 1 + Math.max(-0.9, S[CH.statusDuration]);
   const forcedOf = (t, pCrit) => S[CH['forcedCrit:impact'] + t] * pCrit + S[CH['forced:impact'] + t];
   // build.ts gates the overlap on the body-shot crit chance.
@@ -817,7 +898,8 @@ fn scoreOrder(order: array<u32, 4>, len: u32) -> f32 {
 }
 
 // Kill-triggered ammo buffs: scored without them, then with that kill spacing; build-up arcanes at
-// the stacks counted, then halfway through that kill (JS scoreAmmo).
+// the stacks counted, then halfway through that kill; active reload buffs moved to their share of
+// each pass's fight (JS scoreAmmo).
 // One call site in a loop: the compiler inlines scoreState at each call (SwiftShader took 19x longer with two).
 fn scoreAmmo(order: array<u32, 4>, len: u32, plain: bool) -> f32 {
   kUps = 0u;
@@ -825,21 +907,80 @@ fn scoreAmmo(order: array<u32, 4>, len: u32, plain: bool) -> f32 {
     kUpFrac[i] = 1.0;
     if (params[${P.buildUp}u + i * ${UP_FIELDS}u] > 0.0) { kUps = i + 1u; }
   }
+  var passes = 2u;
+  if (kReloads != 0u && params[${P.steady}u] > 0.0 && !plain) { passes = ${RELOAD_PASSES}u; }
+  let kills = max(1.0, floor(params[${P.kills}u]));
   var score = 0.0;
   var spacing = 0.0;
-  for (var k = 0u; k < 2u; k++) {
-    if (k == 1u) { applyUps(1.0); }
+  var seconds = 0.0;
+  var firstReload = 0.0;
+  var cycle = 0.0;
+  var moved = false;
+  for (var k = 0u; k < passes; k++) {
+    if (k >= 1u) { applyUps(1.0); }
+    if (moved) { applyReloads(1.0); }
     score = scoreState(order, len, plain, spacing);
-    if (k == 1u) { applyUps(-1.0); }
-    if (!(score > 0.0) || k == 1u || !(params[${P.killBuffs}u] > 0.0 || kUps > 0u)) { break; }
-    // With only bonuses in the slots, fewer stacks never score higher: an order that cannot beat the
-    // shortlist's threshold or this combination's best order skips the second pass (upPrune). The JS
-    // proxy always runs it, so a skipped order only differs below that bound.
-    if (params[${P.upPrune}u] > 0.0 && score <= max(kBound, kBest)) { break; }
-    if (params[${P.killBuffs}u] > 0.0) { spacing = 1.0 / score; }
-    for (var i = 0u; i < kUps; i++) { kUpFrac[i] = upFraction(i, plain); }
+    if (k >= 1u) { applyUps(-1.0); }
+    if (moved) { applyReloads(-1.0); }
+    if (!(score > 0.0) || k + 1u >= passes) { break; }
+    if (k == 0u) {
+      if (passes == 2u && !(params[${P.killBuffs}u] > 0.0 || kUps > 0u)) { break; }
+      // With only bonuses in the slots, fewer stacks never score higher: an order that cannot beat the
+      // shortlist's threshold or this combination's best order skips the second pass (upPrune). The JS
+      // proxy always runs it, so a skipped order only differs below that bound. A reload buff's share
+      // can end above its long-fight one (a faster magazine), so not with one.
+      if (params[${P.upPrune}u] > 0.0 && kReloads == 0u && score <= max(kBound, kBest)) { break; }
+      if (params[${P.killBuffs}u] > 0.0) { spacing = 1.0 / score; }
+      for (var i = 0u; i < kUps; i++) { kUpFrac[i] = upFraction(i, plain); }
+      cycle = kCycle;
+      firstReload = kMagazine / offFireRate() + (kCycle - kFireTime);
+    }
+    if (kReloads == 0u || !(kKill > 0.0)) { continue; }
+    if (k <= 1u) { seconds = kills * kKill; } else { seconds = (seconds + kills * kKill) / 2.0; }
+    for (var j = 0u; j < ${RELOAD_SLOTS}u; j++) {
+      kShare[j] = reloadShare(seconds, firstReload, cycle, params[${P.reload}u + j * ${RELOAD_FIELDS}u + 2u]);
+    }
+    moved = true;
   }
   return score;
+}
+
+// Moves the active reload slots from their long-fight share to kShare (sign 1), or back (sign -1).
+fn applyReloads(sign: f32) {
+  for (var j = 0u; j < ${RELOAD_SLOTS}u; j++) {
+    if (((kReloads >> j) & 1u) == 0u) { continue; }
+    let at = ${P.size + 2 * NC * (1 + UP_SLOTS)}u + 2u * NC * j;
+    let f = sign * (kShare[j] - params[${P.reload}u + j * ${RELOAD_FIELDS}u + 3u]);
+    for (var c = 0u; c < NC; c++) { A[c] += f * params[at + c]; B[c] += f * params[at + NC + c]; }
+  }
+}
+
+// The fire rate with every active reload buff off, from the long-fight pass (JS offFireRate).
+fn offFireRate() -> f32 {
+  if (S[${CH.fireRateLock}u] > 0.0) { return kFireRate; }
+  var share = 0.0;
+  for (var j = 0u; j < ${RELOAD_SLOTS}u; j++) {
+    if (((kReloads >> j) & 1u) == 0u) { continue; }
+    share += params[${P.reload}u + j * ${RELOAD_FIELDS}u + 3u] * params[${P.size + 2 * NC * (1 + UP_SLOTS)}u + 2u * NC * j + ${CH.fireRate}u];
+  }
+  return max(0.05, kFireRate - params[${P.fireRate}u] * share);
+}
+
+// Share of the first fight seconds a reload buff is up (JS reloadShare, arcanes.ts reloadUptimeIn).
+fn reloadShare(fight: f32, first: f32, cycle: f32, seconds: f32) -> f32 {
+  if (!(fight > 0.0) || !(first > 0.0) || first > 1e29 || fight < first) { return 0.0; }
+  let up = min(seconds, cycle);
+  var reloads = 1.0;
+  if (cycle > 0.0 && cycle < 1e29) { reloads += floor((fight - first) / cycle); }
+  let lastEnd = first + (reloads - 1.0) * cycle;
+  return ((reloads - 1.0) * up + min(fight - lastEnd, up)) / fight;
+}
+
+// Reload slot j's item: -1 the fixed part, -2 an unused slot (JS reloadMask).
+fn reloadSlotOn(j: u32) -> i32 {
+  let at = ${P.reload}u + j * ${RELOAD_FIELDS}u;
+  if (!(params[at] > 0.0)) { return -2; }
+  return i32(params[at + 1u]);
 }
 
 // Moves the build-up slots in A and B from the counted stacks (the base) to kUpFrac of them (sign 1), or back (sign -1).
@@ -1183,6 +1324,9 @@ var<private> kUpFrac: array<f32, ${UP_SLOTS}>;
 var<private> kBound: f32;
 var<private> kBest: f32;
 var<private> kKill: f32;
+// Active reload slots (bit j) and each one's share of the fight in the current pass (scoreAmmo).
+var<private> kReloads: u32;
+var<private> kShare: array<f32, ${RELOAD_SLOTS}>;
 
 // Pulls fired in the first s seconds: a magazine at the fire rate, then the reload (damage.ts pullsBy).
 fn firedBy(s: f32) -> f32 {
@@ -1493,6 +1637,12 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>, @builtin(num_workgroups) 
     let element = vectors[at + 2u * NC + 1u];
     if (element >= 0.0) { mask |= 1u << u32(element); }
   }
+  kReloads = 0u;
+  for (var j = 0u; j < ${RELOAD_SLOTS}u; j++) {
+    let item = reloadSlotOn(j);
+    if (item == -1) { kReloads |= 1u << j; }
+    for (var i = 0u; i < K; i++) { if (item >= 0 && combo[i] == u32(item)) { kReloads |= 1u << j; } }
+  }
   kBound = batch.threshold;
   let best = bestScore(mask);
   if (best > batch.threshold) {
@@ -1523,6 +1673,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>, @builtin(num_workgroups) 
   let replaced = job % rivenBatch.slots;
   for (var c2 = 0u; c2 < NC; c2++) { A[c2] = params[${P.size}u + c2]; B[c2] = params[${P.size}u + NC + c2]; }
   var mask = u32(params[${P.fixedElementMask}u]);
+  kReloads = 0u;
   for (var k = 0u; k < rivenBatch.slots + 4u; k++) {
     var m = k;
     if (k == replaced) { continue; }
@@ -1531,7 +1682,9 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>, @builtin(num_workgroups) 
     for (var c2 = 0u; c2 < NC; c2++) { A[c2] += vectors[at + c2]; B[c2] += vectors[at + NC + c2]; }
     let element = vectors[at + 2u * NC + 1u];
     if (element >= 0.0) { mask |= 1u << u32(element); }
+    for (var j = 0u; j < ${RELOAD_SLOTS}u; j++) { if (reloadSlotOn(j) == i32(m)) { kReloads |= 1u << j; } }
   }
+  for (var j = 0u; j < ${RELOAD_SLOTS}u; j++) { if (reloadSlotOn(j) == -1) { kReloads |= 1u << j; } }
   kBound = -1.0;
   scores[idx] = bestScore(mask);
 }
