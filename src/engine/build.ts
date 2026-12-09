@@ -277,6 +277,10 @@ export interface ResolvedBuild {
   irradiateShare: number;
   /** Exodia Force's share of the weapon's damage a status event deals to enemies within 6m (50% chance), 0 when none. */
   exodiaForceShare: number;
+  /** The modded blast radius over the weapon's (Firestorm, Primary Compression while aiming): scales the AoE radius and falloff in the room clear. */
+  blastRadiusMultiplier: number;
+  /** Primary Compression's share of the radius while aiming (0.2), 1 without it: the GPU pre-filter scales the rest per combination. */
+  compressionRadius: number;
   /**
    * Ammo (engine/ammo.ts): the always-on Ammo Efficiency (summed, uncapped), the multiplicative
    * sources (Energized Munitions), the timed buffs, and the ammo per shot from the always-on part.
@@ -1416,8 +1420,8 @@ function compressionEntry(r: Resolving): NonNullable<Snapshot['compression']>[st
  * (Firestorm), read through the wiki's per-attack table; on most weapons the bonus multiplies
  * with Serration-type bonuses, on a few it adds to them.
  */
-function compressionOf(r: Resolving, rank: number | null, bonus: Bonus): { multiplier: number; add: number } {
-  const none = { multiplier: 1, add: 0 };
+function compressionOf(r: Resolving, rank: number | null, bonus: Bonus): { multiplier: number; add: number; radius: number } {
+  const none = { multiplier: 1, add: 0, radius: 1 };
   if (rank === null) return none;
   const aiming: Effect = { target: 'baseDamage', op: 'add', value: 0, condition: 'aiming', raw: 'Primary Compression: on aim' };
   const active = conditionStacks(aiming, r.conditions, {
@@ -1439,7 +1443,7 @@ function compressionOf(r: Resolving, rank: number | null, bonus: Bonus): { multi
   const value = (0.5 + 0.1 * rank) * 0.8 * radius * entry.effectiveness;
   // +3% Ammo Efficiency per metre lost, +0.5% per rank, whatever the damage bonus does (wiki).
   r.collected.byTarget.set('ammoEfficiency', bonus('ammoEfficiency') + (0.03 + 0.005 * rank) * 0.8 * radius);
-  return entry.stacking === 'adds' ? { multiplier: 1, add: value } : { multiplier: 1 + value, add: 0 };
+  return entry.stacking === 'adds' ? { multiplier: 1, add: value, radius: 0.2 } : { multiplier: 1 + value, add: 0, radius: 0.2 };
 }
 
 interface Firing { fireRate: number; magazineSize: number; reloadTime: number; shells: ReturnType<typeof shellReload> }
@@ -1653,6 +1657,9 @@ interface Modded extends Firing, DamageScale {
   flatBase: number;
   finalFactor: number;
   sniperComboMultiplier: number;
+  /** The modded blast radius over the weapon's (Firestorm; Primary Compression shrinks it to 20% while aiming). */
+  blastRadiusMultiplier: number;
+  compressionRadius: number;
 }
 
 function moddedDamage(r: Resolving, bonus: Bonus, { compressionRank, shards, sniper }: { compressionRank: number | null; shards: ReturnType<typeof shardEffects>; sniper: SniperData | undefined }): Modded {
@@ -1682,7 +1689,8 @@ function moddedDamage(r: Resolving, bonus: Bonus, { compressionRank, shards, sni
   if (flatBase > 0) spreadFlatBase(damage, flatBase * damageBonus);
   applyElementMultipliers(damage, r.collected.elementMultipliers);
   const projectileTotal = Object.values(damage).reduce((sum, value) => sum + value, 0);
-  return { ...firing, baseTotal, damageBonus, damage, projectileTotal, flatBase, finalFactor, sniperComboMultiplier };
+  const blastRadiusMultiplier = Math.max(0, 1 + bonus('blastRadius')) * compression.radius;
+  return { ...firing, baseTotal, damageBonus, damage, projectileTotal, flatBase, finalFactor, sniperComboMultiplier, blastRadiusMultiplier, compressionRadius: compression.radius };
 }
 
 /**
@@ -1991,6 +1999,8 @@ function resolveOnce(snapshot: Snapshot, build: Build): ResolvedBuild {
     impactProcs: impactProcsOf(r, bonus, fireRate, shot.critChance),
     irradiateShare: bonus('irradiate'),
     exodiaForceShare: bonus('exodiaForce'),
+    blastRadiusMultiplier: modded.blastRadiusMultiplier,
+    compressionRadius: modded.compressionRadius,
     ammo: shot.ammo,
     timedBuff: collected.timed ?? undefined,
     critTierBonus: shot.vigilante,

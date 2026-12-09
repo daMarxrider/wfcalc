@@ -29,6 +29,8 @@ export const CHANNELS = [
   'vigilante', 'gladiator', 'baseDamageFlat',
   // Internal Bleeding / Hemorrhage (Slash) and Magnetic Welt: raw chance per Impact proc (build.ts impactProcs).
   'impactProc:slash', 'impactProc:magnetic',
+  // Blast radius bonus (Firestorm): the room clear's work comes from it (ROOM).
+  'blastRadius',
 ];
 export const CH = Object.fromEntries(CHANNELS.map((name, index) => [name, index]));
 const NC = CHANNELS.length;
@@ -63,6 +65,12 @@ export const RELOAD_FIELDS = 4;
 export const RELOAD_FOREVER = 1e30;
 /** Passes scoreAmmo runs with an active reload buff: damage.ts builtUpHit's rounds, cut at three. */
 const RELOAD_PASSES = 4;
+/**
+ * Room clear (#119, room.ts): the clear's work in kills, the spread left out, per blast radius
+ * bonus from ROOM.from in ROOM.step steps (gpu-model.ts fills it from the engine); the score is
+ * divided by it, interpolated linearly. `room` 0: no room (the single-target objectives).
+ */
+export const ROOM = { from: -1, step: 1 / 32, size: 97 };
 /** Additive Ammo Efficiency cap (ammo.ts AMMO_EFFICIENCY_CAP). */
 const AMMO_CAP = 0.75;
 
@@ -84,7 +92,7 @@ export const P = (() => {
   field('ammoEfficiency'); field('ammoScale'); field('plainAmmoScale'); field('killBuffs');
   field('ammoBuffs', AMMO_SLOTS * AMMO_FIELDS); field('beamStart'); field('encumber'); field('debilitate'); field('boss'); field('continuity'); field('vitality');
   field('quantize'); field('spoolSum'); field('shieldTakes', 16); field('kills'); field('buildUp', UP_SLOTS * UP_FIELDS); field('upPrune');
-  field('reload', RELOAD_SLOTS * RELOAD_FIELDS);
+  field('reload', RELOAD_SLOTS * RELOAD_FIELDS); field('room'); field('roomWork', ROOM.size);
   layout.size = at;
   return layout;
 })();
@@ -256,7 +264,16 @@ function sums(model, combo) {
   return { A, B };
 }
 
-/** Proxy score (higher is better: 1 / seconds to kill) of one combination of candidate indices. 0 = infeasible. */
+/** The room clear's work in kills at this blast radius bonus (ROOM), 1 without a room. */
+export function roomWork(params, bonus) {
+  if (params[P.room] <= 0) return 1;
+  const x = Math.min(ROOM.size - 1, Math.max(0, (bonus - ROOM.from) / ROOM.step));
+  const i = Math.floor(x);
+  const j = Math.min(i + 1, ROOM.size - 1);
+  return params[P.roomWork + i] + (params[P.roomWork + j] - params[P.roomWork + i]) * (x - i);
+}
+
+/** Proxy score (higher is better: 1 / seconds to kill, or to clear the room) of one combination of candidate indices. 0 = infeasible. */
 export function proxyScore(model, combo) {
   const params = model.params;
   // Incompatible pairs and the drain lower bound (every mod in a matching slot).
@@ -277,9 +294,10 @@ export function proxyScore(model, combo) {
     if (element >= 0) mask |= 1 << element;
   }
   const reloads = reloadMask(params, combo);
+  const work = roomWork(params, A[CH.blastRadius]);
   let best = 0;
   for (const order of permutations(mask)) best = Math.max(best, scoreOrder(params, A, B, order, reloads));
-  return best;
+  return best / work;
 }
 
 /** Bit j set when reload slot j is in use and its item is in the combination (or is the fixed part). */
@@ -1565,6 +1583,15 @@ fn spendLayers(seconds: f32, r: vec4<f32>) -> f32 {
   return used;
 }
 
+// The room clear's work in kills at this blast radius bonus (gpu-search.js roomWork), 1 without a room.
+fn roomWork(bonus: f32) -> f32 {
+  if (params[${P.room}u] <= 0.0) { return 1.0; }
+  let x = clamp((bonus - (${ROOM.from}.0)) / ${ROOM.step}, 0.0, ${ROOM.size - 1}.0);
+  let i = u32(floor(x));
+  let j = min(i + 1u, ${ROOM.size - 1}u);
+  return mix(params[${P.roomWork}u + i], params[${P.roomWork}u + j], x - f32(i));
+}
+
 // The best score over every order of the distinct elements in mask (at most 4! = 24).
 fn bestScore(mask: u32) -> f32 {
   var count = 0u;
@@ -1660,8 +1687,10 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>, @builtin(num_workgroups) 
     if (item == -1) { kReloads |= 1u << j; }
     for (var i = 0u; i < K; i++) { if (item >= 0 && combo[i] == u32(item)) { kReloads |= 1u << j; } }
   }
-  kBound = batch.threshold;
-  let best = bestScore(mask);
+  // The room's work divides the score: an order must beat the threshold times it (upPrune).
+  let work = roomWork(A[${CH.blastRadius}u]);
+  kBound = batch.threshold * work;
+  let best = bestScore(mask) / work;
   if (best > batch.threshold) {
     let slot = atomicAdd(&counter, 1u);
     if (slot < arrayLength(&hits)) { hits[slot] = Hit(best, batch.base + idx); }
@@ -1703,7 +1732,8 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>, @builtin(num_workgroups) 
   }
   for (var j = 0u; j < ${RELOAD_SLOTS}u; j++) { if (reloadSlotOn(j) == -1) { kReloads |= 1u << j; } }
   kBound = -1.0;
-  scores[idx] = bestScore(mask);
+  let work = roomWork(A[${CH.blastRadius}u]);
+  scores[idx] = bestScore(mask) / work;
 }
 `;
 }

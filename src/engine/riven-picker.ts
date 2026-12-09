@@ -20,6 +20,7 @@ import type { Build, BuildMod } from './build.ts';
 import { elementalOrders, modElement, makeScorer, scaleTarget, runOnPool } from './bruteforce.ts';
 import type { ScaledEnemy } from './enemy.ts';
 import { DEFAULT_KILLS } from './damage.ts';
+import { DEFAULT_DENSITY, objectiveDensity } from './room.ts';
 import { rivenClass, rivenEffects, RIVEN_ATTRIBUTES, type RivenSpec } from './riven.ts';
 import { searchableMods } from './search.ts';
 import { BASE_ELEMENTS, ELEMENT_COMBINATIONS, type BaseElement, type Snapshot } from '../types.ts';
@@ -44,6 +45,8 @@ export interface RivenPickerRequest {
   objective?: 'ttk' | 'dps' | 'kpm' | 'group';
   /** Kills in the run the time to kill is averaged over (default 10, see HitOptions.kills). */
   kills?: number;
+  /** Enemies per m² of the `group` objective's room (default 0.5, room.ts). */
+  density?: number;
   /** How many of the best riven groups to report (default 200). */
   limit?: number;
   /** Only rivens with all of these positive stats (ids), e.g. a riven the player owns. */
@@ -201,7 +204,7 @@ function placedScore(context: ShardContext, shardRiven: ShardRiven, kept: BuildM
   for (const order of elementalOrders([...kept, { name: RIVEN_SLOT }], elementOf, [])) {
     const slot = order.findIndex((mod) => mod.name === RIVEN_SLOT);
     const base = { ...(request.base ?? {}), riven: shardRiven.riven, rivenSlot: slot };
-    const scorer = makeScorer(snapshot, context.weapon.name, base, { scaled, objective, attenuation: null, mode: 'steady', kills: request.kills ?? DEFAULT_KILLS });
+    const scorer = makeScorer(snapshot, context.weapon.name, base, { scaled, objective, attenuation: null, mode: 'steady', kills: request.kills ?? DEFAULT_KILLS, density: request.density });
     top = Math.max(top, scorer([...order.filter((mod) => mod.name !== RIVEN_SLOT), ...fixed], null));
     context.evaluated++;
   }
@@ -346,15 +349,23 @@ async function scoreShards(snapshot: Snapshot, { request, rivens, workers }: { r
     { kind: 'riven', request, rivens: rivens.slice(shard * size, (shard + 1) * size) })));
 }
 
-/** The request checked against the snapshot, with its defaults filled in. */
-function pickerSetup(snapshot: Snapshot, request: RivenPickerRequest) {
+/** The weapon and the enemy the request names, or the error for the one not found. */
+function pickerTarget(snapshot: Snapshot, request: RivenPickerRequest) {
   const weapon = lookup(snapshot.weapons, request.weapon);
   if (!weapon) throw new InputError(`unknown weapon: ${request.weapon}`, 'unknown_weapon');
   const enemyName = request.enemy ?? 'Bombard';
   const enemy = lookup(snapshot.enemies, enemyName);
   if (!enemy) throw new InputError(`unknown enemy: ${enemyName}`, 'unknown_enemy');
+  return { weapon, enemy, enemyName };
+}
+
+/** The request checked against the snapshot, with its defaults filled in. */
+function pickerSetup(snapshot: Snapshot, request: RivenPickerRequest) {
+  const { weapon, enemy, enemyName } = pickerTarget(snapshot, request);
   const { mods, fixed } = splitMods(snapshot, request);
   const objective = request.objective ?? 'ttk';
+  // Refused here: a build that throws only scores as invalid.
+  objectiveDensity(objective, request.density);
   const level = request.level ?? 150;
   const base: Partial<Build> = { ...(request.base ?? {}), riven: undefined, mods: [] };
   const job = { ...request, mods, fixed, base, objective, enemy: enemyName };
@@ -386,7 +397,7 @@ export async function rivenPicker(snapshot: Snapshot, request: RivenPickerReques
   }));
 
   const scaled = scaleTarget(snapshot, { steelPath: request.steelPath, eximus: request.eximus }, enemy, level);
-  const baselineScore = makeScorer(snapshot, weapon.name, base, { scaled, objective, attenuation: null, mode: 'steady', kills })([...mods, ...fixed], null);
+  const baselineScore = makeScorer(snapshot, weapon.name, base, { scaled, objective, attenuation: null, mode: 'steady', kills, density: request.density })([...mods, ...fixed], null);
   const { gpu } = request;
   return {
     weapon: weapon.name,
@@ -459,7 +470,7 @@ export function rivenGpuModel(snapshot: Snapshot, request: RivenPickerRequest): 
     weapon: weapon.name, enemy: enemyName, fixed, exilus: null,
     base: { ...(request.base ?? {}), riven: undefined, mods: [] },
     level: request.level ?? 150, eximus: Boolean(request.eximus), overguard: undefined, steelPath: Boolean(request.steelPath),
-    simulate: true, objective: request.objective ?? 'ttk', kills: request.kills ?? DEFAULT_KILLS, requireStatus: [], capacity: 1e9, maxForma: null, freeSlots: 0,
+    simulate: true, objective: request.objective ?? 'ttk', kills: request.kills ?? DEFAULT_KILLS, density: request.density ?? DEFAULT_DENSITY, requireStatus: [], capacity: 1e9, maxForma: null, freeSlots: 0,
   };
   const model = vectorModel(snapshot, plan, items, { keep: 0, requires: items.map(() => -1) });
   const position = new Map(items.map((item, i) => [item.name, i]));

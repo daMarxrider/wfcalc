@@ -4,6 +4,10 @@ import { loadSnapshot } from '../src/data.ts';
 import { bruteForce, bruteForceFromCombinations, gpuPlan, scoreCombinations } from '../src/engine/bruteforce.ts';
 import { gpuModel } from '../src/engine/gpu-model.ts';
 import { P, cpuSearch, proxyScore } from '../src/web/gpu-search.js';
+import { resolveBuild } from '../src/engine/build.ts';
+import { roomAreaHit } from '../src/engine/damage.ts';
+import { clearWork, roomPositions } from '../src/engine/room.ts';
+import { byCodeUnit } from '../src/sort.ts';
 import { defined } from './builders.ts';
 
 const snapshot = loadSnapshot();
@@ -173,24 +177,26 @@ void test('GPU pre-filter matches the exact static score: quantization and spool
   }
 });
 
+const rank = (values: number[]): number[] => {
+  const order = values.map((value, i) => [value, i]).sort((a, b) => a[0] - b[0]);
+  const ranks = new Array<number>(values.length);
+  order.forEach(([, i], place) => { ranks[i] = place; });
+  return ranks;
+};
+/** Rank correlation of two score lists (1: the same order). */
+const spearman = (a: number[], b: number[]): number => {
+  const x = rank(a);
+  const y = rank(b);
+  const mid = (a.length - 1) / 2;
+  let sum = 0, vx = 0, vy = 0;
+  x.forEach((value, i) => { sum += (value - mid) * (y[i] - mid); vx += (value - mid) ** 2; vy += (y[i] - mid) ** 2; });
+  return sum / Math.sqrt(vx * vy);
+};
+
 // A run of kills (#74): the proxy fires N times the first kill's pulls through the magazine cycle.
 // Against the exact 10-kill ranking that orders the shortlist far better than one kill at a time.
 void test('GPU pre-filter orders builds by the run of kills like the exact ranking (Soma Prime vs Bombard)', () => {
   const request = { weapon: 'Soma Prime', enemy: 'Bombard', level: 150, pool: 16, limit: 1, workers: 1, simulate: true, kills: 10 };
-  const rank = (values: number[]): number[] => {
-    const order = values.map((value, i) => [value, i]).sort((a, b) => a[0] - b[0]);
-    const ranks = new Array<number>(values.length);
-    order.forEach(([, i], place) => { ranks[i] = place; });
-    return ranks;
-  };
-  const spearman = (a: number[], b: number[]): number => {
-    const x = rank(a);
-    const y = rank(b);
-    const mid = (a.length - 1) / 2;
-    let sum = 0, vx = 0, vy = 0;
-    x.forEach((value, i) => { sum += (value - mid) * (y[i] - mid); vx += (value - mid) ** 2; vy += (y[i] - mid) ** 2; });
-    return sum / Math.sqrt(vx * vy);
-  };
   const agreement = (proxyKills: number): number => {
     const model = gpuModel(snapshot, { ...request, kills: proxyKills }, 150);
     const plan = gpuPlan(snapshot, request);
@@ -267,4 +273,38 @@ void test('reload buffs: without reloadTiming the GPU model has no reload slots'
   const request = { weapon: 'Braton Prime', enemy: 'Heavy Gunner', level: 30, limit: 1, workers: 1, simulate: true, base: { stackMode: 'max' as const, conditions: { aiming: 1 } } };
   assert.equal(gpuModel(snapshot, request, 1).params[P.reload], 0);
   assert.equal(gpuModel(snapshot, request, 1, { reloadTiming: true }).params[P.reload], 1);
+});
+
+// #119: the pre-filter divides its score by the room's work at each combination's blast radius,
+// from a table gpu-model.ts fills with the engine's clear (spread left out).
+void test('room clear: the GPU proxy divides by the room\'s work at the blast radius the mods give', () => {
+  const request = { weapon: 'Kuva Zarr', enemy: 'Bombard', level: 100, pool: 14, limit: 1, workers: 1, simulate: false, objective: 'group' as const, density: 0.5 };
+  const workAt = (fixed: string[], multiplier: number) => {
+    const model = gpuModel(snapshot, { ...request, fixed }, 10);
+    const off = { ...model, params: model.params.map((value, i) => (i === P.room ? 0 : value)) };
+    const combo = cpuSearch(model, 1)[0].combo;
+    const engine = clearWork(roomAreaHit(resolveBuild(snapshot, { weapon: 'Kuva Zarr', mods: [] }), multiplier), roomPositions(50));
+    return { proxy: proxyScore(off, combo) / proxyScore(model, combo), engine };
+  };
+  const plain = workAt([], 1);
+  const wide = workAt(['Primed Firestorm'], 1.44);
+  // Linear between table steps of 1/32: within 2% of the engine's clear.
+  assert.ok(Math.abs(plain.proxy / plain.engine - 1) < 1e-6, `${String(plain.proxy)} vs ${String(plain.engine)}`);
+  assert.ok(Math.abs(wide.proxy / wide.engine - 1) < 0.02, `${String(wide.proxy)} vs ${String(wide.engine)}`);
+  assert.ok(wide.proxy < plain.proxy, 'a wider blast clears the room in fewer kills');
+});
+
+void test('room clear: the GPU shortlist orders Tonkor builds like the exact ranking and keeps the CPU winner', async () => {
+  const request = { weapon: 'Tonkor', enemy: 'Heavy Gunner', level: 150, steelPath: true, pool: 14, limit: 1, workers: 1, simulate: false, kills: 1, objective: 'group' as const, density: 0.5 };
+  const model = gpuModel(snapshot, request, 150);
+  const top = cpuSearch(model, 150);
+  const names = top.map(({ combo }: { combo: number[] }) => combo.map((i) => model.candidates[i]));
+  const exact = new Map(scoreCombinations(snapshot, gpuPlan(snapshot, request), names, 150).top.map((build) => [build.mods.map((mod) => mod.name).toSorted(byCodeUnit).join(), build.score]));
+  const pairs = top.map(({ score }: { score: number }, i: number): [number, number] => [score, defined(exact.get(names[i].toSorted(byCodeUnit).join()))]);
+  // Measured 0.94 (the single-target proxy on the same builds: 0.73).
+  const rho = spearman(pairs.map((pair) => pair[0]), pairs.map((pair) => pair[1]));
+  assert.ok(rho > 0.9, `Spearman ${String(rho)}`);
+  const cpu = await bruteForce(snapshot, request);
+  const filtered = await bruteForceFromCombinations(snapshot, request, names, { combinations: model.combinations, elapsedMs: 0 });
+  assert.deepEqual(filtered.builds[0].mods.map((mod) => mod.name).toSorted(byCodeUnit), cpu.builds[0].mods.map((mod) => mod.name).toSorted(byCodeUnit));
 });

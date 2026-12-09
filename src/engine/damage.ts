@@ -18,12 +18,11 @@ import { automaticAttenuation, resolveAttenuation, type AttenuationProfile, type
 import { hitProfile, type HitProfile } from './hit.ts';
 import { AMMO_EFFICIENCY_CAP, ammoBuffUptime, expectedAmmoCost } from './ammo.ts';
 import { BEAM_DECAY_DELAY, BEAM_DECAY_TIME, BEAM_RAMP_TIME, beamStart, simulateKill, type SimulationOptions, type SimulationResult } from './simulate.ts';
+import { clearWork, roomEnemies, roomPositions, type RoomHit } from './room.ts';
 import { lookup } from '../lookup.ts';
 import { exceeds, isPositive } from '../numbers.ts';
 
 /** Targets in the run the entry points (search, brute force, calc) score a kill time over unless asked otherwise. */
-/** Enemies in range of each other for the `group` objective. */
-export const GROUP_SIZE = 5;
 export const DEFAULT_KILLS = 10;
 /** The longest run: each kill costs a fight's worth of work. */
 export const MAX_KILLS = 100;
@@ -48,8 +47,10 @@ export interface HitOptions {
    * Eidolons get theirs automatically from the enemy name.
    */
   attenuation?: string | AttenuationProfile | null;
-  /** Total enemies hit by one shot when the weapon has a chain (Torid). */
+  /** Total enemies hit by one shot when the weapon has a chain (Torid): the multi-target dps report. */
   targets?: number;
+  /** Enemies per m² in the 100 m² room (room.ts): sets `groupTimeToKill`, the room clear time. */
+  density?: number;
   /**
    * Time to kill from a step simulation in which status effects (Viral, Corrosive, Heat,
    * Magnetic, Cold, Puncture, Tau and the DoTs) build up during the fight, instead of the steady
@@ -114,8 +115,12 @@ export interface EnemyHit {
   multiTargetFactor: number;
   /** Targets requested for the multi-target report (1 when single). */
   multiTargetTargets: number;
-  /** Seconds to clear `multiTargetTargets` enemies in range of each other, with Electricity/Gas/Blast spreading; null for one target. */
+  /** The room clear (room.ts) when `density` was given: enemies, density and the clear in units of one kill. */
+  room: { enemies: number; density: number; work: number } | null;
+  /** Seconds to clear the room (`density`): radial hits, chains and Electricity/Gas/Blast spread counted; null without a room. */
   groupTimeToKill: number | null;
+  /** Kills per minute while clearing the room (0 without a room or when it cannot kill). */
+  roomKillsPerMinute: number;
   /** Trigger pulls needed to remove shields, then health. */
   shotsToKill: number;
   /** Seconds to kill, accounting for reloads. */
@@ -204,6 +209,20 @@ const healthModifier = (snapshot: Snapshot, type: DamageType, healthType: string
  * shortcut: Overdrive's precedence over Arcane Pistoleer is not modelled; both count when equipped.
  */
 export function hitEnemy(snapshot: Snapshot, build: ResolvedBuild, scaled: ScaledEnemy, options: HitOptions = {}): EnemyHit {
+  return withRoomClear(timedHit(snapshot, build, scaled, options));
+}
+
+/** The room's clear time from the final kill time (the room's work was priced at the settled fight). */
+function withRoomClear(hit: EnemyHit): EnemyHit {
+  const { room, timeToKill } = hit;
+  if (!room || timeToKill === null) return hit;
+  const groupTimeToKill = room.work * timeToKill;
+  const roomKillsPerMinute = groupTimeToKill > 0 ? (60 * room.enemies) / groupTimeToKill : 0;
+  const line = `Room: ${String(room.enemies)} enemies (${String(room.density)}/m² in 100 m²) cleared in ${groupTimeToKill.toFixed(1)} s, the work of ${room.work.toFixed(2)} kills (${roomKillsPerMinute.toFixed(0)} kills/min)`;
+  return { ...hit, groupTimeToKill, roomKillsPerMinute, warnings: [...hit.warnings, line] };
+}
+
+function timedHit(snapshot: Snapshot, build: ResolvedBuild, scaled: ScaledEnemy, options: HitOptions): EnemyHit {
   const on = builtUpHit(snapshot, build, scaled, options);
   const timed = build.timedBuff;
   if (!timed?.off || on.timeToKill === null) return on;
@@ -922,19 +941,28 @@ function incarnonAreaShare(build: ResolvedBuild, extra: NonNullable<ResolvedBuil
 
 const DAMAGE_KEYS = ['impact', 'puncture', 'slash', 'heat', 'cold', 'electricity', 'toxin', 'blast', 'corrosive', 'gas', 'magnetic', 'radiation', 'viral', 'true', 'void', 'tau'] as const;
 
-/** The radial mode's damage relative to the direct hit, at the build's distance. */
-function radialShare(build: ResolvedBuild): number {
+type Falloff = NonNullable<ResolvedBuild['weapon']['modes'][number]['falloff']>;
+
+/** The radial mode's damage relative to the whole hit at the blast centre, and its falloff; null without one. */
+function radialCentre(build: ResolvedBuild): { centre: number; falloff: Falloff } | null {
   const radial = build.weapon.modes.find((mode) => mode.falloff);
-  if (!radial?.falloff) return 0;
+  if (!radial?.falloff) return null;
   const sum = (stats: Record<string, number>): number => DAMAGE_KEYS.reduce((total, key) => total + (lookup(stats, key) ?? 0), 0);
   const radialTotal = sum(radial.stats as unknown as Record<string, number>);
   const baseTotal = sum(build.weapon.stats as unknown as Record<string, number>);
+  return baseTotal > 0 ? { centre: radialTotal / baseTotal, falloff: radial.falloff } : null;
+}
+
+/** The radial mode's damage relative to the direct hit, at the build's distance. */
+function radialShare(build: ResolvedBuild): number {
+  const radial = radialCentre(build);
+  if (!radial) return 0;
   const distance = build.aoeDistance ?? 0;
   const { start, end, reduction } = radial.falloff;
   let falloff = 1 - reduction * ((distance - start) / (end - start));
   if (distance <= start) falloff = 1;
   else if (distance >= end) falloff = Math.max(0, 1 - reduction);
-  return baseTotal > 0 ? (radialTotal / baseTotal) * falloff : 0;
+  return radial.centre * falloff;
 }
 
 /**
@@ -988,49 +1016,116 @@ function blastPendingOf(build: ResolvedBuild, dot: DotEntry[], timeToKill: numbe
   return 10 * blastEntry.damagePerProc * blastEntry.procsPerSecond * timeToKill;
 }
 
+/** Exodia Force (zaw arcane): half of the status events hit every enemy within 6 m for its share of the weapon's damage. */
+const exodiaDpsOf = (build: ResolvedBuild, rates: FightRates): number => 0.5 * build.exodiaForceShare * Math.min(1, build.statusChance) * rates.directHealthDps;
+
+/** Radii of the spread (wiki): Electricity 3 m, Blast 5 m, Exodia Force 6 m; Gas grows (gasRadius). */
+const SPREAD_RADIUS = { electricity: 3, blast: 5, exodia: 6 } as const;
+
+/** Health damage one kill spreads to each neighbour in range, by source, and the kill's seconds. */
+interface Spread { electricity: number; gas: number; blast: number; exodia: number; seconds: number }
+
 /**
- * Electricity chain, Gas cloud and Blast burst: each kill leaves the others with a share c of
- * their health gone, so enemy j needs only (1 - j c) of a full kill. The simulation counts the
- * spread it saw; the steady estimate takes the Electricity and Gas dps over the kill plus the
- * Blast stacks pending at death (1.5 s of procs, 300% instead of 30%).
- * shortcut: kill time scales with the health left (status ramp-up ignored); a kill inside a
- * reload or a spread past one pool's health is not refined.
+ * Health damage each neighbour in range takes from one kill's Electricity ticks, Gas cloud, Blast
+ * burst and Exodia Force. The simulation counts what it saw (pending Blast at the kill included);
+ * the steady estimate takes the Electricity and Gas dps over the kill plus the Blast stacks
+ * pending at death (1.5 s of procs, 300% instead of 30%).
  */
-function groupClear(context: HitContext, group: Group, kill: Kill & { timeToKill: number }, rates: FightRates): { group: Group; groupTimeToKill: number } {
-  const { build, scaled } = context;
+function spreadOf(context: HitContext, kill: Kill & { timeToKill: number }, rates: FightRates): Spread {
+  const { build } = context;
   const { timeToKill, simulation } = kill;
-  const { targets, totalDps } = rates;
-  // Exodia Force (zaw arcane): half of the status events hit every enemy within 6m for its share of the weapon's damage.
-  const exodiaDps = 0.5 * build.exodiaForceShare * Math.min(1, build.statusChance) * rates.directHealthDps;
-  const steadySpread = exodiaDps * timeToKill + rates.beam * rates.dot.filter((entry) => entry.type === 'electricity' || entry.type === 'gas').reduce((sum, entry) => sum + entry.dps, 0) * timeToKill + blastPendingOf(build, rates.dot, timeToKill);
-  const spreadSeconds = simulation?.timeToKill ?? timeToKill;
-  const spread = simulation?.timeToKill ? simulation.spreadDamage + exodiaDps * spreadSeconds : steadySpread;
-  const carried = Math.min(1, spread / scaled.health);
-  let work = 0;
-  for (let enemy = 0; enemy < targets; enemy++) work += Math.max(0, 1 - enemy * carried);
-  const groupTimeToKill = timeToKill * work;
-  if (!isPositive(spread)) return { group, groupTimeToKill };
-  const dps = (group.dps ?? totalDps) + (targets - 1) * spread / spreadSeconds;
-  context.warnings.push(`Spread: Electricity/Gas/Blast take ${(carried * 100).toFixed(0)}% of each neighbour's health per kill; ${String(targets)} enemies cleared in ${groupTimeToKill.toFixed(1)} s`);
-  return { group: { factor: dps / totalDps, dps }, groupTimeToKill };
+  const exodiaDps = exodiaDpsOf(build, rates);
+  const dpsOf = (type: DamageType): number => rates.dot.filter((entry) => entry.type === type).reduce((sum, entry) => sum + entry.dps, 0);
+  if (simulation?.timeToKill) {
+    const electricity = lookup(simulation.damageBySource, 'electricity') ?? 0;
+    const gas = lookup(simulation.damageBySource, 'gas') ?? 0;
+    return { electricity, gas, blast: Math.max(0, simulation.spreadDamage - electricity - gas), exodia: exodiaDps * simulation.timeToKill, seconds: simulation.timeToKill };
+  }
+  return {
+    electricity: rates.beam * dpsOf('electricity') * timeToKill,
+    gas: rates.beam * dpsOf('gas') * timeToKill,
+    blast: blastPendingOf(build, rates.dot, timeToKill),
+    exodia: exodiaDps * timeToKill,
+    seconds: timeToKill,
+  };
+}
+
+/** The Gas cloud's radius at the stacks the build keeps up (wiki: 3 m, +0.3 m per stack, 6 m at 10). */
+function gasRadius(build: ResolvedBuild, dot: DotEntry[]): number {
+  const gas = dot.find((entry) => entry.type === 'gas');
+  const stacks = gas ? Math.min(10, gas.procsPerSecond * 6 * (1 + Math.max(-0.9, build.statusDurationBonus))) : 1;
+  return 3 + 0.3 * (Math.max(1, stacks) - 1);
+}
+
+/** The AoE in the room: the radial share at the centre, radius and falloff scaled by the blast radius multiplier. */
+function roomAoe(build: ResolvedBuild, scale: number): RoomHit['aoe'] {
+  const extra = build.incarnonFormActive ? build.weapon.incarnonFormExtra?.[0] : undefined;
+  if (build.incarnonFormActive && !extra) return null;
+  const area = extra ? { centre: 1 - (build.weapon.incarnonFormDirectShare ?? 1), falloff: extra.falloff } : radialCentre(build);
+  if (!area?.falloff || area.centre <= 0) return null;
+  const { start, end, reduction } = area.falloff;
+  return { centre: area.centre, radius: end * scale, falloff: { start: start * scale, end: end * scale, reduction } };
+}
+
+/** What one kill's spread takes off each neighbour in its radius, as shares of a kill. */
+function spreadShares(context: HitContext, kill: Kill, rates: FightRates): RoomHit['spread'] {
+  const { build, scaled } = context;
+  const { timeToKill } = kill;
+  if (timeToKill === null || !isPositive(scaled.health)) return [];
+  const spread = spreadOf(context, { ...kill, timeToKill }, rates);
+  const share = (damage: number): number => Math.min(1, damage / scaled.health);
+  return [
+    { radius: SPREAD_RADIUS.electricity, share: share(spread.electricity) },
+    { radius: gasRadius(build, rates.dot), share: share(spread.gas) },
+    { radius: SPREAD_RADIUS.blast, share: share(spread.blast) },
+    { radius: SPREAD_RADIUS.exodia, share: share(spread.exodia) },
+  ];
 }
 
 /**
- * Several targets: a chain or an AoE spreads the shot, Irradiate spreads a share of the hit, and
- * Electricity/Gas/Blast spread to the next enemy (the group clear time).
+ * The room clear (room.ts): what one aimed kill does to the rest of the room, priced in shares of
+ * one kill. The radial hit reaches as far as the falloff's end (the blast radius).
+ * Priced once, at the settled fight: null without a density and at each step of the steady estimate.
+ * shortcut: Secondary Irradiate is left out of the room (it needs 10 Radiation stacks per target).
  */
-function multiTarget(context: HitContext, kill: Kill, rates: FightRates): { group: Group; groupTimeToKill: number | null } {
+function roomOf(context: HitContext, kill: Kill, rates: FightRates): EnemyHit['room'] {
+  const { build, options: { density, at } } = context;
+  if (density === undefined || (at !== undefined && at !== Infinity)) return null;
+  const enemies = roomEnemies(density);
+  const hit: RoomHit = { ...roomAreaHit(build), spread: spreadShares(context, kill, rates) };
+  return { enemies, density, work: clearWork(hit, roomPositions(enemies)) };
+}
+
+/**
+ * What an aimed kill's shot does to the room, the spread left out: the radial hit at this blast
+ * radius multiplier and the chain. The GPU pre-filter tabulates it per radius (gpu-model.ts).
+ */
+export function roomAreaHit(build: ResolvedBuild, blastRadiusMultiplier = build.blastRadiusMultiplier): RoomHit {
+  const chain = build.incarnonFormActive ? build.weapon.incarnonFormChain : undefined;
+  return { aoe: roomAoe(build, blastRadiusMultiplier), chain: chain ? { links: chain.maxTargets, falloff: chain.falloff } : null, spread: [] };
+}
+
+/**
+ * Several targets in range (the multi-target dps report): a chain or an AoE spreads the shot,
+ * Irradiate spreads a share of the hit, and Electricity/Gas/Blast/Exodia Force reach the others.
+ */
+function multiTarget(context: HitContext, kill: Kill, rates: FightRates): Group {
   const { build, scaled } = context;
   const { targets, totalDps } = rates;
-  if (targets <= 1) return { group: { factor: 1, dps: null }, groupTimeToKill: null };
+  if (targets <= 1) return { factor: 1, dps: null };
   // The primary target is unchanged; the extra targets share the same profile here, which is an
   // approximation (health types, armour and distance differ in a real group).
   const chain = build.incarnonFormActive ? build.weapon.incarnonFormChain : undefined;
   let group = chain ? chainTargets(context, chain, targets, totalDps) : areaTargets(context, targets, totalDps);
   if (build.irradiateShare > 0 && totalDps > 0) group = irradiate(context, group, rates);
   const { timeToKill } = kill;
-  if (timeToKill === null || !isPositive(scaled.health)) return { group, groupTimeToKill: null };
-  return groupClear(context, group, { ...kill, timeToKill }, rates);
+  if (timeToKill === null || !isPositive(scaled.health)) return group;
+  const spread = spreadOf(context, { ...kill, timeToKill }, rates);
+  const perNeighbour = spread.electricity + spread.gas + spread.blast + spread.exodia;
+  if (!isPositive(perNeighbour)) return group;
+  const dps = (group.dps ?? totalDps) + (targets - 1) * perNeighbour / spread.seconds;
+  context.warnings.push(`Spread: Electricity/Gas/Blast take ${(Math.min(1, perNeighbour / scaled.health) * 100).toFixed(0)}% of each neighbour's health per kill`);
+  return { factor: dps / totalDps, dps };
 }
 
 function attenuationWarnings(context: HitContext, attenuation: ResolvedAttenuation | null): void {
@@ -1077,6 +1172,23 @@ function steadyBuilds(build: ResolvedBuild, scaled: ScaledEnemy, options: HitOpt
 }
 
 /** Pulls per second, and with the steady estimate the beam ramp and the share of them firing now. */
+function fireRates(build: ResolvedBuild, options: HitOptions): { beam: number; pullsPerSecond: number; firePulls: number } {
+  // A ramping beam's hits and the procs they seed are weaker early on (steady estimate only).
+  const beam = options.steadyStatus ? options.beam ?? beamShare(build, Infinity) : 1;
+  const pullsPerSecond = sustainedPulls(build);
+  // Mid-fight (steady estimate): the trigger fires faster inside a magazine, not at all reloading.
+  return { beam, pullsPerSecond, firePulls: pullsPerSecond * (options.firing ?? 1) * beam };
+}
+
+/** The multi-target report and the room (its clear time comes from the final kill time: hitEnemy, withRoomClear). */
+function severalTargets(context: HitContext, kill: Kill, rates: Omit<FightRates, 'targets'>): Pick<EnemyHit, 'multiTargetDps' | 'multiTargetFactor' | 'multiTargetTargets' | 'room' | 'groupTimeToKill' | 'roomKillsPerMinute'> {
+  const targets = Math.max(1, Math.floor(context.options.targets ?? 1));
+  const group = multiTarget(context, kill, { ...rates, targets });
+  return {
+    multiTargetDps: group.dps, multiTargetFactor: group.factor, multiTargetTargets: targets,
+    room: roomOf(context, kill, { ...rates, targets }), groupTimeToKill: null, roomKillsPerMinute: 0,
+  };
+}
 
 function hitOnce(snapshot: Snapshot, input: ResolvedBuild, scaled: ScaledEnemy, options: HitOptions): EnemyHit {
   if (options.steadyStatus && options.at === undefined) return fightLengthHit(snapshot, input, scaled, options);
@@ -1086,11 +1198,7 @@ function hitOnce(snapshot: Snapshot, input: ResolvedBuild, scaled: ScaledEnemy, 
   // Sequential kill, as rates rather than shots so status damage counts:
   // shields first (shield-capable direct damage + DoT), then health (direct + DoT).
   const dot = hitDot(context);
-  // A ramping beam's hits and the procs they seed are weaker early on (steady estimate only).
-  const beam = options.steadyStatus ? options.beam ?? beamShare(build, Infinity) : 1;
-  const pullsPerSecond = sustainedPulls(build);
-  // Mid-fight (steady estimate): the trigger fires faster inside a magazine, not at all reloading.
-  const firePulls = pullsPerSecond * (options.firing ?? 1) * beam;
+  const { beam, pullsPerSecond, firePulls } = fireRates(build, options);
   const attenuationProfile = options.attenuation === undefined ? automaticAttenuation(scaled.enemy) : options.attenuation;
   const attenuation = resolveAttenuation(attenuationProfile, scaled.health);
   // Shield-bypassing damage (Toxin) chews health while the shields are up.
@@ -1103,8 +1211,7 @@ function hitOnce(snapshot: Snapshot, input: ResolvedBuild, scaled: ScaledEnemy, 
   // health/totalDps == timeToKill relation still holds for a plain Bombard.
   const totalPool = scaled.overguard + scaled.shield + scaled.health;
   const totalDps = timeToKill !== null && timeToKill > 0 ? totalPool / timeToKill : layerDps.health + layerDps.overguard;
-  const targets = Math.max(1, Math.floor(options.targets ?? 1));
-  const { group, groupTimeToKill } = multiTarget(context, kill, { targets, totalDps, pullsPerSecond, directHealthDps: shot.health * firePulls, beam, dot });
+  const several = severalTargets(context, kill, { totalDps, pullsPerSecond, directHealthDps: shot.health * firePulls, beam, dot });
   attenuationWarnings(context, attenuation);
 
   return {
@@ -1122,10 +1229,7 @@ function hitOnce(snapshot: Snapshot, input: ResolvedBuild, scaled: ScaledEnemy, 
     overguardDps: layerDps.overguard,
     layerDps,
     attenuation,
-    multiTargetDps: group.dps,
-    multiTargetFactor: group.factor,
-    multiTargetTargets: targets,
-    groupTimeToKill,
+    ...several,
     shotsToKill,
     timeToKill,
     killsPerMinute: kill.runKills > 1 && timeToKill ? 60 / timeToKill : killRate(build, shotsToKill),
