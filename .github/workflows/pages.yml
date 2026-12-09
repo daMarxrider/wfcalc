@@ -18,24 +18,35 @@ permissions:
 env:
   # The tested commit; workflow_run would otherwise check out whatever main points at now.
   SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
-  GH_TOKEN: ${{ github.token }}
+  REPO: ${{ github.repository }}
 
 jobs:
   # A red main must not go live, and a run that finishes late must not replace a newer deploy:
   # only the commit main points at right now is built. `event == 'push'` keeps out a
-  # pull_request run from a branch that happens to be called main.
+  # pull_request run from a branch that happens to be called main. A manual run needs a green
+  # push run of `tests` for the same commit (#97). A failing `gh api` fails the job (bash -e).
   check:
     if: >-
       github.event_name == 'workflow_dispatch' ||
       (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push')
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
     outputs:
       current: ${{ steps.main.outputs.current }}
     steps:
       - id: main
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          main=$(gh api "repos/${{ github.repository }}/commits/main" --jq .sha)
-          if [ "$main" = "$SHA" ]; then current=true; else current=false; echo "::notice::main moved on to $main, skipping $SHA"; fi
+          main=$(gh api "repos/$REPO/git/ref/heads/main" --jq .object.sha)
+          current=true
+          if [ "$main" != "$SHA" ]; then current=false; echo "::notice::main moved on to $main, skipping $SHA"; fi
+          if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
+            green=$(gh api "repos/$REPO/actions/workflows/test.yml/runs?head_sha=$SHA&event=push&status=success" --jq .total_count)
+            if [ "$green" = 0 ]; then current=false; echo "::notice::no green push run of tests for $SHA"; fi
+          fi
           echo "current=$current" >> "$GITHUB_OUTPUT"
 
   # The upload needs its own job, deploy-pages in the same job listed
@@ -80,10 +91,30 @@ jobs:
         with:
           path: dist
 
+  # Again right before going live: main may have moved on while this run was building. Its own
+  # job, so a stale run never enters the pages group and cannot cancel a newer deploy.
+  gate:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      current: ${{ steps.main.outputs.current }}
+    steps:
+      - id: main
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          main=$(gh api "repos/$REPO/git/ref/heads/main" --jq .object.sha)
+          current=true
+          if [ "$main" != "$SHA" ]; then current=false; echo "::notice::main moved on to $main, skipping $SHA"; fi
+          echo "current=$current" >> "$GITHUB_OUTPUT"
+
   # Only the deploy is in the pages group: a newer deploy may cancel an older one, but nothing
   # here can cancel a test run any more.
   deploy:
-    needs: build
+    needs: gate
+    if: needs.gate.outputs.current == 'true'
     runs-on: ubuntu-latest
     concurrency:
       group: pages
@@ -92,12 +123,5 @@ jobs:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
-      # Again right before going live: main may have moved on while this run was building.
-      - id: main
-        run: |
-          main=$(gh api "repos/${{ github.repository }}/commits/main" --jq .sha)
-          if [ "$main" = "$SHA" ]; then current=true; else current=false; echo "::notice::main moved on to $main, skipping $SHA"; fi
-          echo "current=$current" >> "$GITHUB_OUTPUT"
       - id: deployment
-        if: steps.main.outputs.current == 'true'
         uses: actions/deploy-pages@v4

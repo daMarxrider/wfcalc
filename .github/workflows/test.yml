@@ -1,3 +1,4 @@
+# pages.yml starts from this workflow by name (workflow_run): renaming it stops all deploys.
 name: tests
 
 on:
