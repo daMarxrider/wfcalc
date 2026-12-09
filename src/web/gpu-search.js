@@ -82,7 +82,7 @@ export const P = (() => {
   field('fixedStatusTypes'); field('extraStatusTypes'); field('requireMask'); field('fixedElementMask');
   field('vigilante', 8); field('gladiator', 8); field('capacityHalf'); field('steady');
   field('timedSeconds'); field('timedFireRate'); field('kpm');
-  field('reloadFixed'); field('reloadPerShell'); field('shellMagazine'); field('cryogenic'); field('madurai');
+  field('reloadFixed'); field('reloadPerShell'); field('rechargePerRound'); field('shellMagazine'); field('cryogenic'); field('madurai');
   field('ammoEfficiency'); field('ammoScale'); field('plainAmmoScale'); field('killBuffs');
   field('ammoBuffs', AMMO_SLOTS * AMMO_FIELDS); field('beamStart'); field('encumber'); field('debilitate'); field('boss'); field('continuity'); field('vitality');
   field('quantize'); field('spoolSum'); field('shieldTakes', 16); field('kills'); field('buildUp', UP_SLOTS * UP_FIELDS); field('upPrune');
@@ -525,7 +525,9 @@ function scoreState(params, A, B, order, plain, killSpacing, out = {}) {
   const fireRate = heavyRate(params, S, swingRate);
   // Shell-by-shell reloads load the real capacity, not the Ammo Efficiency stretched magazine.
   const shells = Math.max(1, Math.round(params[P.shellMagazine] * (1 + S[CH.magazine])));
-  const reload = params[P.reloadFixed] + (params[P.reloadTime] + params[P.reloadPerShell] * shells) / (1 + S[CH.reloadSpeed]);
+  const timedReload = (params[P.reloadTime] + params[P.reloadPerShell] * shells) / (1 + S[CH.reloadSpeed]);
+  // Pax Charge battery (build.ts batteryCycle): delay at least 0.5 s, then the refill per round.
+  const reload = params[P.reloadFixed] + (params[P.rechargePerRound] > 0 ? Math.max(0.5, timedReload) + params[P.rechargePerRound] * shells : timedReload);
   // Ammo Efficiency stretches the magazine: shots per reload.
   // Spool-up (traits.ts) restarts with every magazine: a pause of its own, like the reload.
   const pause = reload + params[P.spoolSum] / Math.max(0.01, fireRate);
@@ -1149,7 +1151,9 @@ fn scoreState(order: array<u32, 4>, len: u32, plain: bool, killSpacing: f32) -> 
   // A heavy attack winds up first (JS fireRate).
   if (params[${P.windUp}u] > 0.0) { kFireRate = 1.0 / (params[${P.windUp}u] / max(0.01, 1.0 + S[${CH.heavyAttackSpeed}u]) + 1.0 / kFireRate); }
   let shells = max(1.0, round(params[${P.shellMagazine}u] * (1.0 + S[${CH.magazine}u])));
-  let reload = params[${P.reloadFixed}u] + (params[${P.reloadTime}u] + params[${P.reloadPerShell}u] * shells) / (1.0 + S[${CH.reloadSpeed}u]);
+  var reload = (params[${P.reloadTime}u] + params[${P.reloadPerShell}u] * shells) / (1.0 + S[${CH.reloadSpeed}u]);
+  if (params[${P.rechargePerRound}u] > 0.0) { reload = max(0.5, reload) + params[${P.rechargePerRound}u] * shells; }
+  reload += params[${P.reloadFixed}u];
   // Spool-up restarts with every magazine (JS pause).
   let pause = reload + params[${P.spoolSum}u] / max(0.01, kFireRate);
   let magazine = shells / max(1e-6, ammoCost(plain, shells, kFireRate, pause, kMultishot, killSpacing));

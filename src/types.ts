@@ -123,6 +123,8 @@ export interface WeaponStats {
   reloadDelay?: number;
   /** An amp's energy pool, for the share of the cycle spent below the energy-depleted threshold (energyDepletedUptime). */
   energyPool?: number;
+  /** Kitgun only: rounds per second a Pax Charge battery refills at (not changed by mods). */
+  rechargeRate?: number;
 }
 
 export interface WeaponMode {
