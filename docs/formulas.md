@@ -351,21 +351,40 @@ does not shorten the wind-up, only the time between heavy attacks (wiki: Wind Up
 pre-filter mirrors the rate (`P.windUp`, the `heavyAttackSpeed` channel).
 
 - A named mode (Heavy Slam Attack, a "First Heavy Attack" mode) and a glaive's charged throw take
-  the combo multiplier alone: their base damage is already that attack's.
+  the combo multiplier alone: their base damage is already that attack's. Killing Blow does not
+  touch a glaive's thrown hit, only the explosion (wiki: Killing Blow).
+- True Steel's family ("x2 for Heavy Attacks") and a melee riven's Critical Chance count twice on
+  a heavy attack (wiki: Melee, Interactions with Heavy Attacks): Ack & Brunt with True Steel goes
+  from 44% to 68%.
+- Incarnon flat base damage takes the combo multiplier but not the heavy attack multiplier (wiki:
+  Melee): Ack & Brunt with Templar's Wrath (+150) at 12x is (745 + 150) x 12 = 10,740.
 - A normal attack the wiki gives no HeavyAttack (glaives, Amanata, Arch-melee) keeps the normal
   attack x combo, with a warning.
+- Gunblades (Redeemer, Redeemer Prime, Sarpa, Stropha, Vastilok) and Corufell fire their gun on a
+  heavy attack (wiki: Gunblade, Corufell; Sarpa: 4x the 175 shot, 700). The snapshot's Ranged
+  Attack modes lack the pellet counts that needs, so they keep the normal attack x combo with a
+  warning; Corufell's projectile is its Charged Projectile mode.
+- Data checks (`tools/lib/heavy-attacks.ts`): Hespar, Pride and Wrath carry the bugged 18x arsenal
+  figure in the wiki module; wiki Hespar, Bugs, gives the real total, 1,680 = 6x, set in
+  data/weapon-overrides.json (Pride and Wrath by the same rule). Every other weapon whose multiple
+  differs by more than 2% from its class's most common one keeps the wiki value and warns: Argo &
+  Vel, Tenet Agendus (4x) and Tak & Lug (12x) against Sword and Shield 5x, Cadus 6.54x (Staff 5x),
+  Coda Caustacyst 5.47x (Scythe 6x), Hirudo, Coda Hirudo 6.5x and Korrudo 10.7x (Sparring 12x),
+  Edun 4x (Polearm 6x), Keratinos 7x (Claws 5x), Prisma Machete 3.92x (Machete 6x), Thalys 2.67x
+  (Heavy Scythe 6x), Wolf Sledge 4x (Hammer 6x). Exalted weapons have no class to compare.
+- The per-weapon data and the Melee page's class table disagree for some classes: every Dagger and
+  Dual Daggers has 2x in the wiki module and DE's export (page: 5x, two 250% hits), every Machete 6x
+  (page: 5x), Dual Swords, Tonfa and Warfan 4x (page: 5x). The engine uses the per-weapon data, and
+  the zaw defaults (Dagger 2x, Machete 6x) follow it, not the page.
 - Zaws: the class default from #24 (Dagger 2x, Rapier 4.5x, Sword, Nikana and Staff 5x, Machete,
   Scythe, Polearm, Hammer and Heavy Blade 6x the total; wind-up per class), `ZAW_HEAVY` in modular.ts.
 - shortcut: the swing after the wind-up takes one normal attack's time; there is no data on the
   heavy animation.
 - shortcut: every heavy attack lands at the build's combo. Heavy attacks spend the combo; Initial
   Combo, Heavy Attack Efficiency and rebuilding the combo between heavies are not modelled.
-- Not modelled: "x2 for Heavy Attacks" on True Steel and riven Critical Chance (wiki: Melee,
-  Interactions with Heavy Attacks); Incarnon flat base damage, which takes the combo but not the
-  heavy attack multiplier, gets neither here.
-- Sources disagree for some weapons: the wiki's HeavyAttack (used here) sums multi-hit heavies
-  (Desert Wind 3,750, Redeemer Prime 3,200) where DE's Public Export `heavyAttackDamage` gives one
-  hit (2,083, 1,060); a few others differ the other way (Sun & Moon, Thalys, Wolf Sledge).
+- The wiki module and DE's Public Export `heavyAttackDamage` also disagree on a few weapons; the
+  wiki is used (exalted: Desert Wind 3,750 vs 2,083, Shadow Claws 2,000 vs 960; Sun & Moon 1,140 vs
+  3,420; Thalys 800 vs 5,400; Wolf Sledge 1,036 vs 1,554).
 
 ## 8. Incarnon evolutions
 

@@ -819,7 +819,7 @@ function useHeavyAttack(r: Resolving, throwing: boolean): string | null {
   if (factor !== 1) r.stats = { ...r.stats, ...Object.fromEntries(DAMAGE_TYPES.map((type) => [type, (lookup(r.stats, type) ?? 0) * factor])) };
   if (!normalAttack) return null;
   r.windUp = weapon.windUp ?? 0;
-  return weapon.heavyAttack ? null : `${weapon.name} has no heavy attack data: the heavy attack is the normal attack x the combo multiplier`;
+  return weapon.heavyAttackNote ?? (weapon.heavyAttack ? null : `${weapon.name} has no heavy attack data: the heavy attack is the normal attack x the combo multiplier`);
 }
 
 function emptyCollected(): Collected {
@@ -1305,7 +1305,18 @@ function scaledEffectValue(r: Resolving, source: Source, effect: Effect, stacks:
   const bowFactor = effect.doublesForBows && /bow/i.test(r.weapon.type) ? 2 : 1;
   const setFactor = 1 + amplifyFor(r, source.set, source.name);
   const directOnly = effect.perStatusType || effect.overloadBucket ? r.directShare : 1;
-  return effect.value * rankFraction * stacks * comboFactor * bowFactor * setFactor * directOnly * motovoreFactor(r, source, effect);
+  return effect.value * rankFraction * stacks * comboFactor * bowFactor * setFactor * directOnly * motovoreFactor(r, source, effect) * heavyFactor(r, source, effect);
+}
+
+/**
+ * On a heavy attack (wiki: Melee, Interactions with Heavy Attacks): True Steel's family ("x2 for
+ * Heavy Attacks") and a melee riven's Critical Chance count twice. Incarnon flat base damage skips
+ * the heavy attack multiplier but takes the combo one (useHeavyAttack scaled the profile before it).
+ */
+function heavyFactor(r: Resolving, source: Source, effect: Effect): number {
+  if (!r.build.heavyAttack || r.spectralForm) return 1;
+  if (effect.target === 'critChance' && (/x2 for heavy attacks/i.test(effect.raw) || (source.kind === 'riven' && r.weapon.category === 'melee'))) return 2;
+  return effect.target === 'baseDamage' && effect.flat ? r.comboMultiplier : 1;
 }
 
 const addTo = (map: Map<string, number>, key: string, value: number): void => {
@@ -1321,9 +1332,10 @@ function routeAttackDamage(r: Resolving, source: Source, effect: Effect, value: 
     if (r.mode?.trigger === 'Thrown') addTo(collected.byTarget, 'baseDamage', value);
     else collected.inactive.push(`${source.name}: ${effect.raw} (throws only: tick "throwing")`);
   } else if (effect.target === 'heavyAttackDamage') {
-    // Killing Blow: "Damage bonus is additive to mods such as Pressure Point" (wiki), on heavy attacks.
-    if (r.build.heavyAttack) addTo(collected.byTarget, 'baseDamage', value);
-    else collected.inactive.push(`${source.name}: ${effect.raw} (heavy attacks only: tick "heavy")`);
+    // Killing Blow: "Damage bonus is additive to mods such as Pressure Point" (wiki), on heavy attacks;
+    // on a glaive only the explosion, it "will not affect the damage of the thrown weapon itself".
+    if (r.build.heavyAttack && r.mode?.trigger !== 'Thrown') addTo(collected.byTarget, 'baseDamage', value);
+    else collected.inactive.push(`${source.name}: ${effect.raw} (heavy attacks only, not a glaive's thrown hit)`);
   } else {
     return false;
   }

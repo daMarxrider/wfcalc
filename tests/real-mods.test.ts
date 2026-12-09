@@ -12,6 +12,8 @@ import assert from 'node:assert/strict';
 import { augmentFits, loadSnapshot, modsForWeapon } from '../src/data.ts';
 import { resolveBuild, type Build } from '../src/engine/build.ts';
 import { arcaneEffectsAt } from '../src/engine/arcanes.ts';
+import { hitEnemy } from '../src/engine/damage.ts';
+import { scaleEnemy } from '../src/engine/enemy.ts';
 import { parseModEffects } from '../src/mods/parse.ts';
 import type { Effect, ModData, Snapshot, WeaponData } from '../src/types.ts';
 import { close, defined } from './builders.ts';
@@ -341,6 +343,42 @@ void test('Ack & Brunt heavy attack: wiki HeavyAttack 745 (5x the 149 normal), x
   close(single.fireRate, 1 / (0.7 + 1 / 0.83333337));
   // 100 hits: 2 + floor(80 / 20) = 6x combo, so 745 x 6 = 4,470.
   close(at(100).damage.projectileTotal, 4470);
+});
+
+void test('a heavy attack changes the kill time, not just the shown damage (#175)', () => {
+  const gunner = scaleEnemy(snap, defined(snap.enemies['Heavy Gunner']), 100);
+  const ttk = (heavyAttack: boolean) => defined(hitEnemy(snap, resolve({ weapon: 'Ack & Brunt', mods: [], comboHits: 220, heavyAttack }), gunner).timeToKill);
+  // 12 x 745 per hit at 0.53/s against 149 at 0.83/s: far faster.
+  assert.ok(ttk(true) < ttk(false) / 10, `heavy ${String(ttk(true))} s vs normal ${String(ttk(false))} s`);
+});
+
+void test('True Steel and a melee riven\'s crit chance count twice on a heavy attack (wiki: Melee)', () => {
+  const crit = (heavyAttack: boolean, extra: Partial<Build> = {}) => resolve({ weapon: 'Ack & Brunt', mods: ['True Steel'], heavyAttack, ...extra }).critChance;
+  close(crit(false), 0.2 * (1 + 1.2));
+  close(crit(true), 0.2 * (1 + 2 * 1.2)); // 0.68
+  const riven = (heavyAttack: boolean) => resolve({ weapon: 'Ack & Brunt', mods: [], heavyAttack, riven: { stats: ['crit-chance', 'damage'] } }).critChance;
+  assert.ok(riven(false) > 0.3);
+  close(riven(true) - 0.2, 2 * (riven(false) - 0.2));
+});
+
+void test('Incarnon flat base damage takes the combo but not the heavy multiplier: (745 + 150) x 12', () => {
+  const heavy = resolve({ weapon: 'Ack & Brunt', mods: [], quantize: false, heavyAttack: true, comboHits: 220, incarnon: ["EVO2:Templar's Wrath"] });
+  close(heavy.damage.projectileTotal, (745 + 150) * 12);
+});
+
+void test('Killing Blow skips a glaive\'s thrown hit (wiki: Killing Blow)', () => {
+  const thrown = resolve({ weapon: 'Glaive Prime', mods: ['Killing Blow'], quantize: false, heavyAttack: true, conditions: { throwing: true } });
+  close(thrown.damage.projectileTotal, 360);
+  assert.ok(thrown.inactiveConditions.some((line) => line.includes('Killing Blow')), JSON.stringify(thrown.inactiveConditions));
+});
+
+void test('heavy attack data: Hespar\'s bugged 18x is corrected to 6x, odd multiples and gunblades warn', () => {
+  close(resolve({ weapon: 'Hespar', mods: [], quantize: false, heavyAttack: true }).damage.projectileTotal, 1680);
+  assert.ok(resolve({ weapon: 'Thalys', mods: [], heavyAttack: true }).warnings.some((line) => line.includes('usually has 6x')));
+  // A gunblade's heavy attack fires its gun: not modelled, so the normal attack x combo, with the reason.
+  const redeemer = resolve({ weapon: 'Redeemer Prime', mods: [], quantize: false, heavyAttack: true, comboHits: 220 });
+  close(redeemer.damage.projectileTotal, 212 * 12, 1e-3);
+  assert.ok(redeemer.warnings.some((line) => line.includes('fires a projectile')), JSON.stringify(redeemer.warnings));
 });
 
 void test('Glaive Prime throwing with 3 Power Throw stacks: 180 x (1 + 3 x 1.0) = 720', () => {

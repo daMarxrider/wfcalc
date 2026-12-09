@@ -17,6 +17,7 @@ import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from
 import { join } from 'node:path';
 import { parseLuaModule } from './parse-lua.ts';
 import { parseRivenStats } from './lib/riven-stats.ts';
+import { heavyAttacksFrom } from './lib/heavy-attacks.ts';
 import { cleanStatText, parseModEffects } from '../src/mods/parse.ts';
 import {
   DAMAGE_TYPES,
@@ -455,21 +456,6 @@ function readWeaponTags(): Map<string, string[]> {
   return tags;
 }
 
-/**
- * Each melee weapon's heavy attack total and wind-up (wiki HeavyAttack, WindUp; #175), lower-case
- * name keyed. A 0 or missing value is left out: glaives (heavy = the charged throw) and the wiki gaps.
- */
-function readHeavyAttacks(): Map<string, { heavyAttack: number; windUp?: number }> {
-  const module = readLua('module-weapons-melee.lua') as Record<string, { HeavyAttack?: unknown; WindUp?: unknown }>;
-  const out = new Map<string, { heavyAttack: number; windUp?: number }>();
-  for (const [name, entry] of Object.entries(module)) {
-    const heavyAttack = Number(entry.HeavyAttack);
-    const windUp = Number(entry.WindUp);
-    if (heavyAttack > 0) out.set(name.toLowerCase(), { heavyAttack, ...(windUp > 0 ? { windUp } : {}) });
-  }
-  return out;
-}
-
 /** Secondaries the wiki tags SECONDARYSHOTGUN (Detron, Bronco...): their pellets are one hit. */
 function readShotgunSidearms(): Set<string> {
   const module = readLua('module-weapons-secondary.lua') as Loose;
@@ -591,7 +577,8 @@ function buildWeapons(): Record<string, WeaponData> {
   const incarnonForms = readIncarnonForms();
   const shotgunSidearms = readShotgunSidearms();
   const weaponTags = readWeaponTags();
-  const heavyAttacks = readHeavyAttacks();
+  // Heavy attack totals, wind-ups and notes (#175), overrides applied.
+  const heavyAttacks = heavyAttacksFrom(readLua('module-weapons-melee.lua'), overrides);
   const wikiPrimaryTypes = readWikiPrimaryTypes();
   for (const [file, category] of CATEGORY_FILES) {
     for (const weapon of readJson(file)) {

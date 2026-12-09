@@ -210,6 +210,8 @@ export interface WeaponData {
   heavyAttack?: number;
   /** Melee: seconds a heavy attack winds up before it strikes (wiki WindUp). */
   windUp?: number;
+  /** Melee: why the heavy attack figure is doubtful or not modelled (tools/lib/heavy-attacks.ts), shown on a heavy attack. */
+  heavyAttackNote?: string;
   /** Shotgun sidearm (wiki tag SECONDARYSHOTGUN): its pellets count as one hit for on-hit effects. */
   shotgunSidearm?: boolean;
   /** The wiki's CompatibilityTags (AOE, SINGLESHOT, ASSAULT_AMMO...); absent when the wiki has no entry. */
