@@ -642,3 +642,37 @@ modes and conditions apply to them:
 Not modelled: utility (pinning, stagger, movement or projectile speed, ammo maximum), alt-fire
 charge mechanics, field and orb mechanics, reload mini-games, random buffs (Amanata), Vadarya
 Prime's lightning, block charges, the Kohm family's pellet and ammo spool.
+
+## 22. Modular weapons (`src/engine/modular.ts`, wiki `Module:Modular`)
+
+**Zaw slams: class-default shortcut.** No source has slam or heavy slam values for zaws: the
+wiki's `Module:Modular/data` has none, and DE's Public Export lists zaw strikes with zero damage.
+Ordinary melee weapons of one class share one template, though (DE's export and the wiki's weapon
+data agree for almost every weapon), and a zaw's class is its strike's type for the grip's hand
+type. So a zaw gets the template of its class, in the same shape the wiki gives ordinary melee:
+
+```
+Slam Attack        2 × total damage, Impact (Polearm: Blast), forced Impact proc (Hammer: none),
+                   falls linearly to 50% at the slam radius
+Heavy Slam Attack  3 × total damage, Blast, falls linearly to 70% at the heavy slam radius
+both               10% status chance, crit and attack speed of the normal attack
+```
+
+| Class | Slam / heavy slam radius |
+|---|---|
+| Dagger | 5 / 6 m |
+| Machete | 8 / 9 m |
+| Rapier, Nikana, Staff | 6 / 7 m |
+| Sword, Polearm | 7 / 8 m |
+| Scythe, Heavy Blade | 8 / 9 m |
+| Hammer | 9 / 10 m |
+
+As for ordinary melee, the direct slam hit (DE: 3x, heavy slam 3.5-5x) is not a mode: the wiki
+data the engine reads lists only the radial hit. Heavy attacks are not a mode either: for every
+melee weapon `--heavy` is the normal attack × the combo multiplier (section 7), without the class's
+heavy attack multiplier or wind-up. Upgrade when an in-game check of a zaw differs from its class.
+
+**Zaw slides** use the strike's `Multi[hand type].Slide` from `Module:Modular/data` (2.14x to 3x).
+These values date from January 2019 (the module's history), before the melee rework, and differ
+from today's ordinary-weapon class values (DE and wiki: 1x for Sword, Staff and Rapier, 2x for the
+other classes zaws use). Kept, since nothing zaw-specific confirms either; open question on #24.

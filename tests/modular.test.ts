@@ -24,6 +24,23 @@ void test('zaw: (strike + grip + link) x hand multiplier, split by the strike\'s
   assert.equal(zaw.category, 'melee');
 });
 
+void test('zaw: Slam and Heavy Slam radial hits from the melee class template (#24)', () => {
+  // Balla two-handed is a Staff: 230 total -> slam 2x Impact to 50% at 6 m, heavy slam 3x Blast to 70% at 7 m.
+  const staff = snapshot.weapons['Balla / Kroostra / Vargeet Jai II'];
+  const [slam, heavy] = ['Slam Attack', 'Heavy Slam Attack'].map((name) => defined(staff.modes.find((mode) => mode.name === name)));
+  close(slam.stats.impact, 460);
+  assert.deepEqual([slam.trigger, slam.falloff, slam.stats.statusChance, slam.stats.fireRate], ['AoE', { start: 0, end: 6, reduction: 0.5 }, 0.1, 1.1]);
+  close(heavy.stats.blast, 690);
+  assert.deepEqual(heavy.falloff, { start: 0, end: 7, reduction: 0.3 });
+  assert.deepEqual(resolve(staff.name, { mode: 'Slam Attack' }).forcedProcs.map((proc) => proc.type), ['impact']);
+  // Dehtat two-handed is a Polearm, whose slam is Blast: (224 + 28 + 28) x 1.09 = 305.2.
+  const polearm = defined(snapshot.weapons['Dehtat / Shtung / Ruhang II'].modes.find((mode) => mode.name === 'Slam Attack'));
+  close(polearm.stats.blast, 610.4);
+  assert.equal(polearm.falloff?.end, 7);
+  // Hammer slams knock down instead of forcing Impact.
+  assert.deepEqual(resolve('Rabvee / Kroostra / Vargeet Jai II', { mode: 'Slam Attack' }).forcedProcs, []);
+});
+
 void test('kitgun: damage and fire rate from the chamber per grip, crit/status/magazine from the loader', () => {
   const kitgun = snapshot.weapons['Catchmoon / Gibber / Bashrack'];
   close(kitgun.stats.heat, 119);
