@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { loadSnapshot } from '../src/data.ts';
 import { bruteForce, bruteForceFromCombinations, gpuPlan, scoreCombinations } from '../src/engine/bruteforce.ts';
 import { gpuModel } from '../src/engine/gpu-model.ts';
-import { P, cpuSearch, proxyScore } from '../src/web/gpu-search.js';
+import { P, cpuSearch, proxyScore, roomWork } from '../src/web/gpu-search.js';
 import { resolveBuild } from '../src/engine/build.ts';
 import { roomAreaHit } from '../src/engine/damage.ts';
 import { clearWork, roomPositions } from '../src/engine/room.ts';
@@ -275,24 +275,52 @@ void test('reload buffs: without reloadTiming the GPU model has no reload slots'
   assert.equal(gpuModel(snapshot, request, 1, { reloadTiming: true }).params[P.reload], 1);
 });
 
-// #119: the pre-filter divides its score by the room's work at each combination's blast radius,
-// from a table gpu-model.ts fills with the engine's clear (spread left out).
-void test('room clear: the GPU proxy divides by the room\'s work at the blast radius the mods give', () => {
+// #119: the pre-filter divides its score by the room's work at each combination's blast radius and
+// spread, from a table gpu-model.ts fills with the engine's clear.
+void test('room clear: the GPU table holds the engine\'s clear at the blast radius the mods give', () => {
   const request = { weapon: 'Kuva Zarr', enemy: 'Bombard', level: 100, pool: 14, limit: 1, workers: 1, simulate: false, objective: 'group' as const, density: 0.5 };
-  const workAt = (fixed: string[], multiplier: number) => {
-    const model = gpuModel(snapshot, { ...request, fixed }, 10);
-    const off = { ...model, params: model.params.map((value, i) => (i === P.room ? 0 : value)) };
-    const combo = cpuSearch(model, 1)[0].combo;
-    const engine = clearWork(roomAreaHit(resolveBuild(snapshot, { weapon: 'Kuva Zarr', mods: [] }), multiplier), roomPositions(50));
-    return { proxy: proxyScore(off, combo) / proxyScore(model, combo), engine };
-  };
-  const plain = workAt([], 1);
-  const wide = workAt(['Primed Firestorm'], 1.44);
-  // Linear between table steps of 1/32: within 2% of the engine's clear.
-  assert.ok(Math.abs(plain.proxy / plain.engine - 1) < 1e-6, `${String(plain.proxy)} vs ${String(plain.engine)}`);
-  assert.ok(Math.abs(wide.proxy / wide.engine - 1) < 0.02, `${String(wide.proxy)} vs ${String(wide.engine)}`);
-  assert.ok(wide.proxy < plain.proxy, 'a wider blast clears the room in fewer kills');
+  const { params } = gpuModel(snapshot, request, 10);
+  const zarr = resolveBuild(snapshot, { weapon: 'Kuva Zarr', mods: [] });
+  const engine = (multiplier: number) => clearWork(roomAreaHit(zarr, multiplier), roomPositions(50));
+  // On a table step, then Primed Firestorm's +44% (linear between steps of 1/32: within 2%).
+  assert.ok(Math.abs(roomWork(params, 0) / engine(1) - 1) < 1e-6, `${String(roomWork(params, 0))} vs ${String(engine(1))}`);
+  assert.ok(Math.abs(roomWork(params, 0.44) / engine(1.44) - 1) < 0.02, `${String(roomWork(params, 0.44))} vs ${String(engine(1.44))}`);
+  assert.ok(roomWork(params, 0.44) < roomWork(params, 0), 'a wider blast clears the room in fewer kills');
+  // A spread takes work off at any radius; the more it takes, the less work is left.
+  assert.ok(roomWork(params, 0, 0.05) < roomWork(params, 0));
+  assert.ok(roomWork(params, 0, 0.3) < roomWork(params, 0, 0.05));
+  // Exactly the engine's clear with a 6 m DoT spread of that share (a table column).
+  const spread = clearWork({ ...roomAreaHit(zarr, 1), spread: [{ radius: 6, share: 0.25, byTime: true }] }, roomPositions(50));
+  assert.ok(Math.abs(roomWork(params, 0, 0.25) / spread - 1) < 1e-6, `${String(roomWork(params, 0, 0.25))} vs ${String(spread)}`);
 });
+
+void test('room clear: Primary Compression\'s smaller blast is in the GPU table', () => {
+  const request = { weapon: 'Kuva Zarr', enemy: 'Bombard', level: 100, pool: 8, limit: 1, workers: 1, simulate: false, objective: 'group' as const, density: 0.5 };
+  const plain = gpuModel(snapshot, request, 1).params;
+  const compressed = gpuModel(snapshot, { ...request, base: { arcanes: ['Primary Compression'], conditions: { aiming: 1 } } }, 1).params;
+  const zarr = resolveBuild(snapshot, { weapon: 'Kuva Zarr', mods: [], arcanes: ['Primary Compression'], conditions: { aiming: 1 } });
+  assert.equal(zarr.compressionRadius, 0.2);
+  const engine = clearWork(roomAreaHit(zarr, 0.2), roomPositions(50));
+  assert.ok(Math.abs(roomWork(compressed, 0) / engine - 1) < 1e-6, `${String(roomWork(compressed, 0))} vs ${String(engine)}`);
+  assert.ok(roomWork(compressed, 0) > roomWork(plain, 0), 'the compressed blast needs more kills');
+});
+
+// The review of #119: a spread-blind proxy ranked Electricity builds (High Voltage, Stormbringer) low
+// and kept a 1% shortlist without the winner. Each case: the exact winner over every combination
+// must be inside the proxy's top 1%.
+const winnerCases: [string, string, number][] = [['Soma Prime', 'Corpus Tech', 12], ['Ignis Wraith', 'Heavy Gunner', 12], ['Kuva Zarr', 'Heavy Gunner', 10]];
+for (const [weapon, enemy, pool] of winnerCases) {
+  void test(`room clear: the GPU proxy's top 1% keeps the exact winner (${weapon} vs ${enemy})`, () => {
+    const request = { weapon, enemy, level: 150, steelPath: true, pool, limit: 1, workers: 1, simulate: false, kills: 1, objective: 'group' as const, density: 0.5 };
+    const model = gpuModel(snapshot, request, 1);
+    const every = cpuSearch(model, model.combinations);
+    const names = every.map(({ combo }: { combo: number[] }) => combo.map((i) => model.candidates[i]).toSorted(byCodeUnit).join());
+    const winner = scoreCombinations(snapshot, gpuPlan(snapshot, request), every.map(({ combo }: { combo: number[] }) => combo.map((i) => model.candidates[i])), 1).top[0];
+    const place = names.indexOf(winner.mods.map((mod) => mod.name).toSorted(byCodeUnit).join());
+    const keep = Math.floor(model.combinations / 100);
+    assert.ok(place >= 0 && place < keep, `exact winner at proxy rank ${String(place + 1)} of ${String(every.length)}, keep ${String(keep)}`);
+  });
+}
 
 void test('room clear: the GPU shortlist orders Tonkor builds like the exact ranking and keeps the CPU winner', async () => {
   const request = { weapon: 'Tonkor', enemy: 'Heavy Gunner', level: 150, steelPath: true, pool: 14, limit: 1, workers: 1, simulate: false, kills: 1, objective: 'group' as const, density: 0.5 };

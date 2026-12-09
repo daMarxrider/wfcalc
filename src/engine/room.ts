@@ -68,23 +68,36 @@ function radialAt(aoe: NonNullable<RoomHit['aoe']>, distance: number): number {
   return aoe.centre * Math.max(0, 1 - falloff.reduction * progress);
 }
 
-const distanceOf = (a: [number, number], b: [number, number]): number => Math.hypot(a[0] - b[0], a[1] - b[1]);
+const distanceCache = new WeakMap<[number, number][], Float64Array>();
+
+/** Every pair's distance, row by row (cached per position list). */
+function distancesOf(positions: [number, number][]): Float64Array {
+  const cached = distanceCache.get(positions);
+  if (cached) return cached;
+  const n = positions.length;
+  const distances = new Float64Array(n * n);
+  for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) distances[i * n + j] = Math.hypot(positions[i][0] - positions[j][0], positions[i][1] - positions[j][1]);
+  distanceCache.set(positions, distances);
+  return distances;
+}
 
 /** The clear as it goes: each enemy's share of health left. */
 class Clear {
   readonly positions: [number, number][];
   readonly hit: RoomHit;
   readonly health: number[];
+  readonly distances: Float64Array;
 
   constructor(positions: [number, number][], hit: RoomHit) {
     this.positions = positions;
     this.hit = hit;
     this.health = new Array<number>(positions.length).fill(1);
+    this.distances = distancesOf(positions);
   }
 
   alive(j: number): boolean { return this.health[j] > 1e-9; }
 
-  distance(i: number, j: number): number { return distanceOf(this.positions[i], this.positions[j]); }
+  distance(i: number, j: number): number { return this.distances[i * this.positions.length + j]; }
 
   /** The radial share target i's hit deals enemy j. */
   share(i: number, j: number): number { return this.hit.aoe && i !== j ? radialAt(this.hit.aoe, this.distance(i, j)) : 0; }

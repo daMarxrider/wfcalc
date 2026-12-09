@@ -302,17 +302,36 @@ function capacityParams({ snapshot, plan, weapon, params }: ParamSource): void {
   params[P.kills] = Math.min(MAX_KILLS, Math.max(1, Math.floor(plan.kills)));
 }
 
+/** Enemies within `radius` of each enemy in the room, on average. */
+function neighbours(positions: [number, number][], radius: number): number {
+  let count = 0;
+  for (const [x, y] of positions) for (const [u, v] of positions) if (Math.hypot(x - u, y - v) <= radius) count++;
+  return (count - positions.length) / positions.length;
+}
+
 /**
- * The room clear (#119): its work in kills per blast radius bonus (gpu-search.js ROOM), from the
- * fixed build's radial hit and chain. The spread is left out: the exact pass adds it.
+ * The room clear (#119): its work in kills per blast radius bonus and spread share (gpu-search.js
+ * ROOM), from the fixed build's radial hit and chain plus a spread at 6 m; the neighbours within
+ * each spread radius; Exodia Force's share.
  */
 function roomParams({ plan, zero, params }: ParamSource): void {
   if (plan.objective !== 'group') return;
   params[P.room] = 1;
   const positions = roomPositions(roomEnemies(plan.density));
+  const radii = [...Array.from({ length: ROOM.near - 1 }, (_, i) => 3 + 0.3 * i), 5];
+  radii.forEach((radius, i) => { params[P.roomNear + i] = neighbours(positions, radius); });
+  params[P.exodia] = 0.5 * zero.exodiaForceShare;
+  // Without a radial hit every row is the same.
+  const rows = roomAreaHit(zero, 1).aoe ? ROOM.size : 1;
   for (let i = 0; i < ROOM.size; i++) {
     const bonus = ROOM.from + i * ROOM.step;
-    params[P.roomWork + i] = clearWork(roomAreaHit(zero, Math.max(0, 1 + bonus) * zero.compressionRadius), positions);
+    const area = roomAreaHit(zero, Math.max(0, 1 + bonus) * zero.compressionRadius);
+    for (let c = 0; c < ROOM.spread; c++) {
+      const share = (c / (ROOM.spread - 1)) ** 2;
+      params[P.roomWork + i * ROOM.spread + c] = i < rows
+        ? clearWork({ ...area, spread: [{ radius: 6, share, byTime: true }] }, positions)
+        : params[P.roomWork + c];
+    }
   }
 }
 
@@ -362,6 +381,15 @@ function reloadSlots({ items, baseMods, zero, resolve, secondsOf }: {
 }
 
 /** The flat arrays for a set of items over a plan's fixed loadout (see src/web/gpu-search.js). */
+/**
+ * Pruning the second pass needs a slot that only adds; a kill buff's spacing or a timed trait's
+ * blend can raise it, and with the room each order's score is divided by its own work after it.
+ */
+function canPruneUps(plan: ModelPlan, ups: BuildUpSource[], upVectors: number[][], params: number[]): boolean {
+  return plan.objective !== 'group' && ups.length > 0 && upVectors.flat().every((value) => value >= 0)
+    && !(params[P.killBuffs] > 0) && !(params[P.timedSeconds] > 0);
+}
+
 export function vectorModel(snapshot: Snapshot, plan: ModelPlan, items: ModelItem[], selection: { keep: number; requires: number[]; reloadTiming?: boolean }): GpuModel {
   const weapon = snapshot.weapons[plan.weapon];
   const enemy = snapshot.enemies[plan.enemy];
@@ -411,8 +439,7 @@ export function vectorModel(snapshot: Snapshot, plan: ModelPlan, items: ModelIte
   for (const fill of [damageParams, weaponParams, ammoParams, extraParams, targetParams, statusParams, capacityParams, roomParams]) fill(source);
   ups.forEach((up, i) => { source.params.splice(P.buildUp + i * UP_FIELDS, UP_FIELDS, ...upFields(up)); });
   reloads.forEach((slot, j) => { source.params.splice(P.reload + j * RELOAD_FIELDS, RELOAD_FIELDS, 1, slot.item, slot.seconds, slot.share); });
-  // Pruning the second pass needs a slot that only adds; a kill buff's spacing or a timed trait's blend can raise it.
-  source.params[P.upPrune] = ups.length && upVectors.flat().every((value) => value >= 0) && !(source.params[P.killBuffs] > 0) && !(source.params[P.timedSeconds] > 0) ? 1 : 0;
+  source.params[P.upPrune] = canPruneUps(plan, ups, upVectors, source.params) ? 1 : 0;
 
   const slots = Math.min(plan.freeSlots, items.length);
   return {
