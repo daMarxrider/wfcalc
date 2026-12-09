@@ -12,6 +12,7 @@ const root = new URL('..', import.meta.url);
 /** True when git would ignore `path` (exit 0 of `git check-ignore`); exit 1 means not ignored. */
 const ignored = (path: string): boolean => {
   try {
+    // eslint-disable-next-line sonarjs/no-os-command-from-path -- a test asks the developer's own git
     execFileSync('git', ['check-ignore', '-q', '--no-index', path], { cwd: root });
     return true;
   } catch (error) {
