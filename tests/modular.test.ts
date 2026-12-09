@@ -7,6 +7,7 @@ import { handleApi } from '../src/api.ts';
 import { search } from '../src/engine/search.ts';
 import { hitEnemy } from '../src/engine/damage.ts';
 import { scaleEnemy } from '../src/engine/enemy.ts';
+import { energyDepletedUptime } from '../src/engine/arcanes.ts';
 import { defined } from './builders.ts';
 
 const snapshot = loadSnapshot();
@@ -23,6 +24,23 @@ void test('zaw: (strike + grip + link) x hand multiplier, split by the strike\'s
   close(zaw.stats.critChance, 0.25);
   close(zaw.stats.statusChance, 0.14);
   assert.equal(zaw.category, 'melee');
+});
+
+void test('zaw: Slam and Heavy Slam radial hits from the melee class template (#24)', () => {
+  // Balla two-handed is a Staff: 230 total -> slam 2x Impact to 50% at 6 m, heavy slam 3x Blast to 70% at 7 m.
+  const staff = snapshot.weapons['Balla / Kroostra / Vargeet Jai II'];
+  const [slam, heavy] = ['Slam Attack', 'Heavy Slam Attack'].map((name) => defined(staff.modes.find((mode) => mode.name === name)));
+  close(slam.stats.impact, 460);
+  assert.deepEqual([slam.trigger, slam.falloff, slam.stats.statusChance, slam.stats.fireRate], ['AoE', { start: 0, end: 6, reduction: 0.5 }, 0.1, 1.1]);
+  close(heavy.stats.blast, 690);
+  assert.deepEqual(heavy.falloff, { start: 0, end: 7, reduction: 0.3 });
+  assert.deepEqual(resolve(staff.name, { mode: 'Slam Attack' }).forcedProcs.map((proc) => proc.type), ['impact']);
+  // Dehtat two-handed is a Polearm, whose slam is Blast: (224 + 28 + 28) x 1.09 = 305.2.
+  const polearm = defined(snapshot.weapons['Dehtat / Shtung / Ruhang II'].modes.find((mode) => mode.name === 'Slam Attack'));
+  close(polearm.stats.blast, 610.4);
+  assert.equal(polearm.falloff?.end, 7);
+  // Hammer slams knock down instead of forcing Impact.
+  assert.deepEqual(resolve('Rabvee / Kroostra / Vargeet Jai II', { mode: 'Slam Attack' }).forcedProcs, []);
 });
 
 void test('kitgun: damage and fire rate from the chamber per grip, crit/status/magazine from the loader', () => {
@@ -102,18 +120,87 @@ void test('Virtuos Null raises the amp\'s energy regeneration only: the recharge
   assert.ok(arcane.reloadTime > 2 + (100 / 30) / 1.5);
 });
 
-void test('Eternal Onslaught is up for the share of the amp\'s energy cycle spent depleted (#23)', () => {
+/**
+ * Eternal Onslaught's share of shots, walked shot by shot over nonstop fire with Raplak/Propa/Certus
+ * numbers (100 energy, 10 per shot x cost, 2 shots/s, 2 s delay, 30/s refill): a shot is buffed when
+ * it starts at or below 25 energy, or less than 8 s after the refill climbed back over 25.
+ */
+function onslaughtShotShare(cost: number): number {
+  const perShot = 10 * cost;
+  const shots = Math.round(100 / perShot);
+  let start = 0;
+  let buffEnd = -Infinity;
+  let buffed = 0;
+  for (let cycle = 0; cycle < 4; cycle++) {
+    buffed = 0;
+    for (let k = 0; k < shots; k++) {
+      if (100 - k * perShot <= 25 + 1e-9 || start + k / 2 < buffEnd - 1e-9) buffed++;
+    }
+    const empty = start + shots / 2;
+    buffEnd = empty + 2 + 25 / 30 + 8;
+    start = empty + 2 + 100 / 30;
+  }
+  return buffed / shots;
+}
+
+void test('Eternal Onslaught counts for the share of the amp\'s shots fired while it is up (#23, #14)', () => {
   const name = 'Raplak Prism / Propa Scaffold / Certus Brace';
-  const stats = snapshot.weapons[name].stats;
   const plain = resolve(name);
   const on = resolve(name, { arcanes: ['Eternal Onslaught'], conditions: { on_energy_depleted: true } });
-  // 100 energy, 10 per shot: shots 8-10 start at or below 25; the buff then runs through the 2 s delay and the refill to 25, plus 8 s.
-  const fire = stats.magazineSize / stats.fireRate;
-  const below = fire * 0.25 + 2 + (100 / 30) * 0.25;
-  const uptime = Math.min(1, (below + 8) / (fire + 2 + 100 / 30));
-  assert.ok(uptime > 0.5 && uptime <= 1, `uptime ${String(uptime)}`);
+  // 10 shots in 5 s, the last quarter at or below 25; the buff outlasts the 2.5 s refill past 25 by
+  // 5.5 s, which covers the whole next magazine: every shot.
+  close(onslaughtShotShare(1), 1);
   // +180% crit chance at max rank, multiplicative on the base (wiki: 36% base reaches 100%).
-  close(on.critChance / plain.critChance, 1 + 1.8 * uptime, 1e-6);
+  close(on.critChance / plain.critChance, 2.8);
+  // Infinite ammo (cost 0): the pool never drains, so the buff never starts.
+  close(energyDepletedUptime(snapshot.weapons[name].stats, 0), 0);
+});
+
+void test('Eternal Onslaught with Ammo Efficiency: a slower drain leaves fewer shots buffed (#14)', () => {
+  const name = 'Raplak Prism / Propa Scaffold / Certus Brace';
+  const plain = resolve(name);
+  const factor = (build: Partial<Build>) => resolve(name, { ...build, arcanes: ['Eternal Onslaught', ...(build.arcanes ?? [])], conditions: { on_energy_depleted: true, onVoidSling: 1 } }).critChance / plain.critChance;
+  // Closed form = (fire below 25 + 5.5 s carried into the next magazine) / fire, checked shot by shot.
+  // Logistics (cost 0.25): 20 s of fire, (5 + 5.5) / 20 = 52.5%. At cost 0.5: (2.5 + 5.5) / 10 = 80%.
+  close(onslaughtShotShare(0.25), 0.525);
+  close(onslaughtShotShare(0.5), 0.8);
+  close(factor({ arcanes: ['Eternal Logistics'] }), 1 + 1.8 * 0.525);
+  close(factor({ arcanes: [{ name: 'Eternal Logistics', rank: 3 }] }), 1 + 1.8 * 0.8);
+  // Void Fuel alone, a buff collected after the arcanes: cost 0.6, 8.33 s of fire, 25% + 5.5 / 8.33 = 91%.
+  close(factor({ buffs: ['void-fuel'] }), 1 + 1.8 * (0.25 + 5.5 / (10 / 0.6 / 2)));
+});
+
+void test('Eternal Logistics: amp Ammo Efficiency after a Void Sling, under the 75% cap with Void Fuel (#14)', () => {
+  const name = 'Raplak Prism / Propa Scaffold / Certus Brace';
+  // Wiki table: 12.5% per rank, 75% at rank 5; off until the player says they Void Sling.
+  close(resolve(name, { arcanes: ['Eternal Logistics'] }).ammo.cost, 1);
+  close(resolve(name, { arcanes: [{ name: 'Eternal Logistics', rank: 2 }], conditions: { onVoidSling: 1 } }).ammo.efficiency, 0.375);
+  const on = resolve(name, { arcanes: ['Eternal Logistics'], conditions: { onVoidSling: 1 } });
+  close(on.ammo.cost, 0.25);
+  // 10 shots of 10 energy become 40 at 2/s: 20 s of fire, then the 2 s delay and the 100 / 30 s refill.
+  close(on.sustainedDps / on.burstDps, 20 / (20 + 2 + 100 / 30));
+  // Void Fuel's +40% adds on top: 115%, capped at 75%.
+  const fuel = resolve(name, { arcanes: ['Eternal Logistics'], conditions: { onVoidSling: 1 }, buffs: ['void-fuel'] });
+  close(fuel.ammo.efficiency, 1.15);
+  close(fuel.ammo.cost, 0.25);
+});
+
+void test('Zid-An Haras, Vikla-Safor and Astral Bond: picked buffs, amp-only where the wiki says so (#14)', () => {
+  const amp = 'Raplak Prism / Propa Scaffold / Certus Brace';
+  // Zid-An Haras at max rank: 18% on amps (always), 48% on Warframe weapons (after Tauron Strike).
+  close(resolve(amp, { buffs: ['zid-an-haras'] }).ammo.efficiency, 0.18);
+  close(resolve('Hek', { buffs: ['zid-an-haras'] }).ammo.efficiency, 0.48);
+  // Vikla-Safor: +30% Amp Ammo Efficiency and +30% Amp Fire Rate (2/s -> 2.6/s).
+  const vikla = resolve(amp, { buffs: ['vikla-safor'] });
+  close(vikla.ammo.efficiency, 0.3);
+  close(vikla.fireRate, 2.6);
+  const hek = resolve('Hek', { buffs: ['vikla-safor', 'astral-bond'] });
+  close(hek.ammo.efficiency, 0);
+  assert.ok(hek.warnings.includes('Vikla-Safor: works on amps only, buff ignored'), hek.warnings.join('; '));
+  // All four on an amp: 18 + 30 + 30 + 40 = 118%, capped at 75%.
+  const all = resolve(amp, { buffs: ['zid-an-haras', 'vikla-safor', 'astral-bond', 'void-fuel'] });
+  close(all.ammo.efficiency, 1.18);
+  close(all.ammo.cost, 0.25);
 });
 
 void test('amp arcane auto-pick finds Virtuos Forge with Magus Melt, which does nothing alone (#25)', () => {
