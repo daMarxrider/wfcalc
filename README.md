@@ -540,6 +540,38 @@ npm run shot -- --build haalvu      # with a realistic build loaded
 npm run shot -- --width 1280 --height 900 --out /tmp/desktop.png
 ```
 
+## Architecture
+
+```mermaid
+flowchart LR
+  subgraph Offline[Data pipeline, tools/]
+    W[Wiki Lua modules] & X[WFCD export] & E[DE Public Export] --> BD[build-data.ts]
+  end
+  BD --> S[(data/snapshot.json)]
+  S --> EN[src/engine/<br>build, damage, simulate, search]
+  EN --> API[src/api.ts<br>JSON API as a function]
+  API --> CLI[src/cli.ts]
+  API --> SRV[src/server.ts<br>local server + web UI]
+  API --> PG[src/pages/<br>Web Worker on GitHub Pages]
+  GPU[src/web/gpu-search.js<br>WebGPU pre-filter] -. best few thousand .-> EN
+```
+
+**Data is built, not fetched.** `tools/` downloads the upstream sources, parses the wiki's Lua data modules and normalises
+everything into one `data/snapshot.json`. The engine reads only the snapshot, so a calculation never touches the network
+and every result can be reproduced from a committed file.
+
+**One engine, three front ends.** `src/api.ts` is the whole JSON API as a plain `(method, url, body) -> reply` function.
+The CLI, the local Node server and the GitHub Pages build (where it runs in a Web Worker) all answer through it, so they
+cannot drift apart.
+
+**Two-stage search.** `search.ts` is a fast greedy fill with local search. `bruteforce.ts` enumerates every feasible mod
+combination instead, in parallel across CPU cores, pruned by capacity, Forma and incompatible mods. With a GPU, a reduced
+model written in WGSL (`src/web/gpu-search.js`, mirrored in JavaScript for tests and as the CPU fallback) scores every
+combination first and keeps the best few thousand, which the exact engine then scores.
+
+**No runtime dependencies.** Node.js runs the TypeScript sources directly through type stripping, and the web UI is
+vanilla JavaScript without a build step; only the Pages site is assembled by `tools/build-pages.ts`.
+
 ## Development
 
 ```sh
