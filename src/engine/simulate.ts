@@ -54,7 +54,7 @@ import { DAMAGE_TYPES, type DamageType, type Snapshot } from '../types.ts';
 import type { ResolvedBuild } from './build.ts';
 import { armorDamageReduction, type ScaledEnemy } from './enemy.ts';
 import { atLeastTen, COMBINED_DURATION, COMBINED_PARTS, dotTicks, effectiveArmor, ENCUMBER_TYPES, GAS_CAP, healthModifier, impactHitRatio, MERGED_TICKS, shieldTakes, TICK_COEFFICIENT, TICK_DAMAGE_TYPE, type DotContext } from './dot.ts';
-import { critAverages, hitProfile, type HitProfile } from './hit.ts';
+import { profileCrit, hitProfile, type HitProfile } from './hit.ts';
 import { lookup } from '../lookup.ts';
 import type { BuildUpSource } from './arcanes.ts';
 import { isPeacemaker, peacemakerDamageShare, peacemakerRateShare } from './exalted.ts';
@@ -667,9 +667,8 @@ class KillSimulation {
     const { armor, armorFactor } = this.armorNow(corrosive, strip);
     this.end = { viral, corrosive, heatStrip: strip, magnetic, cold: frozen ? COLD_FREEZE_STACKS : cold, puncture, armor };
     // Crit with Cold and Puncture, additive after mods; critical headshots double the multiplier.
-    const critChance = this.hit.critChance + punctureCritBonus(puncture);
     const critDamage = Math.max(0, this.build.critMultiplier + (frozen ? COLD_FROZEN_BONUS : coldCritBonus(cold)));
-    const { averageCrit, critOnCrit } = critAverages(this.build, critChance, critDamage, this.hit.critHeadshot);
+    const { averageCrit, critOnCrit, critChance } = profileCrit(this.build, this.hit, critDamage, punctureCritBonus(puncture));
     return {
       immune, frozen, viral, corrosive, tau, heatAlive, strip, armor, armorFactor,
       viralMultiplier: amplifier(viral), magneticMultiplier: amplifier(magnetic), averageCrit, critOnCrit, pCrit: Math.min(1, critChance),

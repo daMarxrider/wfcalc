@@ -140,6 +140,9 @@ const mirrored: [string, Record<string, unknown>][] = [
   ['riven with -Damage on a pistol', { weapon: 'Lex Prime', enemy: 'Heavy Gunner', base: { riven: { stats: ['multishot', 'crit-chance'], malus: 'damage', roll: 1.1 } } }],
   ['riven with -Critical Damage', { weapon: 'Soma Prime', enemy: 'Heavy Gunner', base: { riven: { stats: ['multishot', 'toxin'], malus: 'crit-damage', roll: 1.1 } } }],
   ['riven with -Multishot on a held beam', { weapon: 'Glaxion Vandal', enemy: 'Heavy Gunner', base: { riven: { stats: ['crit-chance', 'toxin'], malus: 'multishot', roll: 1.1 } } }],
+  // Radial damage gets no headshot bonus (#22): a launcher's head shot is a headshot on the direct share only.
+  ['launcher head shot, direct share only (Kuva Bramma)', { weapon: 'Kuva Bramma', enemy: 'Heavy Gunner', base: { hit: 'head' } }],
+  ['launcher head shot, direct share only (Ogris)', { weapon: 'Ogris', enemy: 'Bombard', base: { hit: 'head' } }],
   ['Madurai Phoenix Talons', { weapon: 'Hek', enemy: 'Corpus Tech', base: { buffs: ['phoenix-talons'] } }],
   ['Focus Void Strike + Void Fuel', { weapon: 'Hek', enemy: 'Corpus Tech', base: { buffs: ['void-strike', 'void-fuel'] } }],
   ['Infinite Ammo on hit (Chamber Cascade)', { weapon: 'Magnus Prime', enemy: 'Heavy Gunner', base: { stackMode: 'max' } }],
