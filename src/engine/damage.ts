@@ -1079,10 +1079,10 @@ function spreadShares(context: HitContext, kill: Kill, rates: FightRates): RoomH
   const spread = spreadOf(context, { ...kill, timeToKill }, rates);
   const share = (damage: number): number => Math.min(1, damage / scaled.health);
   return [
-    { radius: SPREAD_RADIUS.electricity, share: share(spread.electricity) },
-    { radius: gasRadius(build, rates.dot), share: share(spread.gas) },
-    { radius: SPREAD_RADIUS.blast, share: share(spread.blast) },
-    { radius: SPREAD_RADIUS.exodia, share: share(spread.exodia) },
+    { radius: SPREAD_RADIUS.electricity, share: share(spread.electricity), byTime: true },
+    { radius: gasRadius(build, rates.dot), share: share(spread.gas), byTime: true },
+    { radius: SPREAD_RADIUS.blast, share: share(spread.blast), byTime: false },
+    { radius: SPREAD_RADIUS.exodia, share: share(spread.exodia), byTime: true },
   ];
 }
 

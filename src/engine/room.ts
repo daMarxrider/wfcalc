@@ -51,8 +51,12 @@ export interface RoomHit {
   aoe: { centre: number; radius: number; falloff: Falloff | null } | null;
   /** A chain from the target to the nearest enemies, each link this share of the one before. */
   chain: { links: number; falloff: number } | null;
-  /** Shares of health a kill takes off every enemy within each radius (Electricity, Gas, Blast, Exodia Force). */
-  spread: { radius: number; share: number }[];
+  /**
+   * Shares of health a kill takes off every enemy within each radius (Electricity, Gas, Blast,
+   * Exodia Force). `byTime`: the share is a full kill's, scaled by the health the target had left
+   * (DoT ticks for as long as the kill takes); otherwise one burst at death (Blast).
+   */
+  spread: { radius: number; share: number; byTime: boolean }[];
 }
 
 /** The radial share at `distance` (wiki Damage Falloff: linear from start to end). */
@@ -107,8 +111,9 @@ class Clear {
     this.health[i] = 0;
     if (this.hit.aoe) this.others(i, (j) => spent * this.share(i, j));
     if (this.hit.chain) this.chain(i, spent, this.hit.chain);
-    for (const { radius, share } of this.hit.spread) {
-      if (share > 0) this.others(i, (j) => (this.distance(i, j) <= radius ? share : 0));
+    for (const { radius, share, byTime } of this.hit.spread) {
+      const take = byTime ? share * spent : share;
+      if (take > 0) this.others(i, (j) => (this.distance(i, j) <= radius ? take : 0));
     }
     return spent;
   }
@@ -117,8 +122,8 @@ class Clear {
 /**
  * Room clear in units of one kill. Targets go in a fixed order: the most radial damage around
  * them first (ties by position), each skipped once dead.
- * shortcut: only aimed kills spread, at one kill's share each (a target already worn down spreads as
- * much as a fresh one); enemies the radial hit kills spread nothing.
+ * shortcut: only aimed kills spread (a worn-down target's DoT spread shrinks with the health it had
+ * left, its Blast burst does not); enemies the radial hit kills spread nothing.
  */
 export function clearWork(hit: RoomHit, positions: [number, number][]): number {
   const clear = new Clear(positions, hit);

@@ -40,10 +40,19 @@ void test('falloff at a known distance: two enemies 5 m apart (density 0.02)', (
   close(clearWork({ aoe: null, chain: { links: 1, falloff: 0.75 }, spread: [] }, two), 1.25);
 });
 
-void test('the old group objective is the room\'s spread when all five stand in range of each other', () => {
+void test('a burst at death (Blast) takes its full share off the others, however worn down the target was', () => {
   // Each kill takes 30% off the others: 1 + 0.7 + 0.4 + 0.1 + 0 (#9's sum of max(0, 1 - j c)).
   const together: [number, number][] = Array.from({ length: 5 }, () => [5, 5]);
-  close(clearWork({ aoe: null, chain: null, spread: [{ radius: 3, share: 0.3 }] }, together), 2.2);
+  close(clearWork({ aoe: null, chain: null, spread: [{ radius: 3, share: 0.3, byTime: false }] }, together), 2.2);
+});
+
+void test('DoT spread scales with the health the target had left: 5% per kill over 50 enemies in range', () => {
+  const room = (byTime: boolean) => clearWork({ aoe: null, chain: null, spread: [{ radius: 20, share: 0.05, byTime }] }, fifty);
+  // A full 5% per kill: 1 + 0.95 + 0.9 + ... + 0.05, 20 kills, 10.5.
+  close(room(false), 10.5, 1e-6);
+  // 5% of what the target had left: each kill leaves the others 0.95 of theirs, sum of 0.95^k for k < 50.
+  close(room(true), (1 - 0.95 ** 50) / 0.05, 1e-6);
+  close(room(true), 18.46, 1e-3);
 });
 
 void test('density 0, below 0, not a number or above 2 is refused', () => {
