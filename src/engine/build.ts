@@ -469,6 +469,12 @@ export function radialModeOf(weapon: WeaponData, mode: WeaponMode | null): Weapo
   return mode.trigger === 'AoE' ? mode : null;
 }
 
+/** The Incarnon form's direct share of its hit: 1 unless it has a radial second hit. */
+const incarnonDirectShare = (weapon: WeaponData): number => (weapon.incarnonFormExtra?.length ? weapon.incarnonFormDirectShare ?? 1 : 1);
+
+/** The radial hit's falloff factor at `distance`; 1 without falloff data. */
+const falloffAt = (radial: WeaponMode | null, distance: number): number => (radial?.falloff ? falloffFactor(radial.falloff, distance) : 1);
+
 /** Damage multiplier at `distance` metres from the blast centre (wiki: Damage Falloff). */
 export function falloffFactor(falloff: { start: number; end: number; reduction: number }, distance: number): number {
   if (distance <= falloff.start) return 1;
@@ -846,13 +852,13 @@ const baseSum = (block: WeaponStats): number => DAMAGE_TYPES.reduce((sum, type) 
 function useRadial(r: Resolving, modeStats: WeaponStats): string | null {
   const { weapon, mode } = r;
   if (r.incarnonFormActive) {
-    r.directShare = weapon.incarnonFormExtra?.length ? weapon.incarnonFormDirectShare ?? 1 : 1;
+    r.directShare = incarnonDirectShare(weapon);
     return null;
   }
   const radial = radialModeOf(weapon, mode);
   const distance = r.build.aoeDistance;
   const atDistance = distance !== undefined && distance >= 0;
-  const radialFactor = radial?.falloff && atDistance ? falloffFactor(radial.falloff, distance) : 1;
+  const radialFactor = atDistance ? falloffAt(radial, distance) : 1;
   r.directShare = radial ? directShareOf(radial, radialFactor, modeStats) : 1;
   if (!atDistance) return null;
   if (!radial?.falloff) return `no AoE falloff data for ${weapon.name}`;
