@@ -30,7 +30,7 @@ const REQUESTS = [
   // Build-up arcane (#143): Primary Blight's stacks from the Toxin procs each order makes.
   { weapon: 'Hek', enemy: 'Corpus Tech', level: 150, pool: 14, simulate: true, kills: 1, limit: 1, base: { stackMode: 'max' as const, arcanes: ['Primary Blight'] } },
   // On-reload buff (#127): Spring-Loaded Chamber off until the first reload ends.
-  { weapon: 'Braton Prime', enemy: 'Heavy Gunner', level: 30, pool: 14, simulate: true, kills: 1, limit: 1, form: 'normal', fixed: ['Spring-Loaded Chamber'], base: { stackMode: 'max' as const, conditions: { aiming: 1 } } },
+  { weapon: 'Braton Prime', enemy: 'Heavy Gunner', level: 30, pool: 14, simulate: true, kills: 1, limit: 1, form: 'normal', reloadTiming: true, fixed: ['Spring-Loaded Chamber'], base: { stackMode: 'max' as const, conditions: { aiming: 1 } } },
 ];
 
 /** What the page sends back from a GPU search and its exact pass. */

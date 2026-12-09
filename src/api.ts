@@ -606,7 +606,7 @@ const ROUTES: Record<string, Route> = {
   '/api/bruteforce/gpu-model': withBruteForce((request, { body }) => {
     // The exact pass follows in a few seconds: load its threads while the GPU works.
     warmExactPool();
-    return reply(200, gpuModel(snapshot, request, body.keep !== undefined ? Math.max(1, Math.min(100_000, Number(body.keep))) : undefined));
+    return reply(200, gpuModel(snapshot, request, body.keep !== undefined ? Math.max(1, Math.min(100_000, Number(body.keep))) : undefined, { reloadTiming: body.reloadTiming === true }));
   }),
   '/api/bruteforce/gpu-finish': post(gpuFinishRoute),
   // The default all-rounder set (#139), for the Find tab's enemy list and its GPU path.

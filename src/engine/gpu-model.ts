@@ -37,9 +37,14 @@ export interface GpuModel {
 const NC = CHANNELS.length;
 const SETS = { vigilante: 'Vigilante Set', gladiator: 'Gladiator Set' } as const;
 
-export function gpuModel(snapshot: Snapshot, request: BruteForceRequest, keep = 20_000): GpuModel {
+/**
+ * `reloadTiming` turns on the reload buffs' timing in the pre-filter (#127: off until the first
+ * reload). Off, they keep their long-fight share there, as before: the timing costs up to 3x the
+ * GPU time on a pool with a reload mod. The exact pass times them either way.
+ */
+export function gpuModel(snapshot: Snapshot, request: BruteForceRequest, keep = 20_000, { reloadTiming = false } = {}): GpuModel {
   const plan = gpuPlan(snapshot, request);
-  return vectorModel(snapshot, plan, plan.candidates.map((name) => ({ name, mods: [{ name }] })), { keep, requires: twinRequirements(snapshot, plan) });
+  return vectorModel(snapshot, plan, plan.candidates.map((name) => ({ name, mods: [{ name }] })), { keep, requires: twinRequirements(snapshot, plan), reloadTiming });
 }
 
 /** What a model needs from a plan: the target, the fixed loadout and the capacity. */
@@ -342,7 +347,7 @@ function reloadSlots({ items, baseMods, zero, resolve, secondsOf }: {
 }
 
 /** The flat arrays for a set of items over a plan's fixed loadout (see src/web/gpu-search.js). */
-export function vectorModel(snapshot: Snapshot, plan: ModelPlan, items: ModelItem[], selection: { keep: number; requires: number[] }): GpuModel {
+export function vectorModel(snapshot: Snapshot, plan: ModelPlan, items: ModelItem[], selection: { keep: number; requires: number[]; reloadTiming?: boolean }): GpuModel {
   const weapon = snapshot.weapons[plan.weapon];
   const enemy = snapshot.enemies[plan.enemy];
   const baseMods: BuildMod[] = [...plan.fixed, ...(plan.exilus ? [plan.exilus] : [])];
@@ -381,7 +386,7 @@ export function vectorModel(snapshot: Snapshot, plan: ModelPlan, items: ModelIte
   const clash = clashMasks(snapshot, names);
 
   const zero = resolve(baseMods, Number(plan.base.conditions?.statusTypes ?? 1), undefined, atZero);
-  const reloads = reloadSlots({
+  const reloads = !selection.reloadTiming ? [] : reloadSlots({
     items, baseMods, zero,
     resolve: (mods, types, riven, reloadedAgo) => channelsOf(snapshot, resolve(mods, types, riven, atZero, reloadedAgo), mods, faction),
     secondsOf: (mods, riven) => resolve(mods, 1, riven, atZero).reloadBuffSeconds,
