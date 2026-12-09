@@ -963,6 +963,7 @@ function arcaneCandidates(snapshot: Snapshot, request: SearchRequest, { weapon, 
     && request.base?.residualElement === undefined;
   const givenNames = new Set(given.map((entry) => entry.name));
   const heavyAttack = Boolean(request.base?.heavyAttack);
+  // Malodor's and Viremia's zone damage is too small to pick them for (at most 96 per kill per neighbour).
   const useful = (arcane: ArcaneData): boolean => (arcane.name in RESIDUAL_ARCANE_ELEMENT
     ? theorem
     : arcaneEffectsAt(arcane, arcane.maxRank, { heavyAttack }).some((effect) => RELEVANT_ARCANE_TARGETS.has(String(effect.target))));

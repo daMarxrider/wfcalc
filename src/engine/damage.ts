@@ -1027,15 +1027,31 @@ function blastPendingOf(build: ResolvedBuild, dot: DotEntry[], timeToKill: numbe
 /** Exodia Force (zaw arcane): half of the status events hit every enemy within 6 m for its share of the weapon's damage. */
 const exodiaDpsOf = (build: ResolvedBuild, rates: FightRates): number => 0.5 * build.exodiaForceShare * Math.min(1, build.statusChance) * rates.directHealthDps;
 
-/** Radii of the spread (wiki): Electricity 3 m, Blast 5 m, Exodia Force 6 m; Gas grows (gasRadius). */
-const SPREAD_RADIUS = { electricity: 3, blast: 5, exodia: 6 } as const;
+/** Radii of the spread (wiki): Electricity 3 m, Blast 5 m, Exodia Force 6 m, Residual zone 9 m; Gas grows (gasRadius). */
+const SPREAD_RADIUS = { electricity: 3, blast: 5, exodia: 6, zone: 9 } as const;
 
 /** Health damage one kill spreads to each neighbour in range, by source, and the kill's seconds. */
-interface Spread { electricity: number; gas: number; blast: number; exodia: number; seconds: number }
+interface Spread { electricity: number; gas: number; blast: number; exodia: number; zone: number; seconds: number }
+
+/**
+ * Residual Malodor/Viremia (build.ts residualZone): a kitgun kill leaves a zone at the kill spot
+ * with 20% chance, dealing its damage per second to the enemies within 9 m of it (wiki). In the
+ * room each kill gives each of them the zone's damage while the next one dies: 20% x dps x
+ * min(zone seconds, kill time), through the enemy's health modifier, armour and Viral. Single
+ * target: the next enemy is not in the zone, so nothing.
+ * shortcut: a zone still up after the next kill is not counted (conservative), nor the two-zone cap
+ * (rarely reached at 20%), nor Malodor's Cold combining with the weapon's elements.
+ */
+function residualZoneDamage(context: HitContext, timeToKill: number): number {
+  const zone = context.build.residualZone;
+  if (!zone) return 0;
+  const perHealth = (1 + healthModifier(context.snapshot, zone.type, context.healthClass)) * (1 - context.dr) * context.viral;
+  return 0.2 * zone.dps * Math.min(zone.seconds, timeToKill) * perHealth;
+}
 
 /**
  * Health damage each neighbour in range takes from one kill's Electricity ticks, Gas cloud, Blast
- * burst and Exodia Force. The simulation counts what it saw (pending Blast at the kill included);
+ * burst, Exodia Force and Residual zone. The simulation counts what it saw (pending Blast at the kill included);
  * the steady estimate takes the Electricity and Gas dps over the kill plus the Blast stacks
  * pending at death (1.5 s of procs, 300% instead of 30%).
  */
@@ -1047,13 +1063,14 @@ function spreadOf(context: HitContext, kill: Kill & { timeToKill: number }, rate
   if (simulation?.timeToKill) {
     const electricity = lookup(simulation.damageBySource, 'electricity') ?? 0;
     const gas = lookup(simulation.damageBySource, 'gas') ?? 0;
-    return { electricity, gas, blast: Math.max(0, simulation.spreadDamage - electricity - gas), exodia: exodiaDps * simulation.timeToKill, seconds: simulation.timeToKill };
+    return { electricity, gas, blast: Math.max(0, simulation.spreadDamage - electricity - gas), exodia: exodiaDps * simulation.timeToKill, zone: residualZoneDamage(context, simulation.timeToKill), seconds: simulation.timeToKill };
   }
   return {
     electricity: rates.beam * dpsOf('electricity') * timeToKill,
     gas: rates.beam * dpsOf('gas') * timeToKill,
     blast: blastPendingOf(build, rates.dot, timeToKill),
     exodia: exodiaDps * timeToKill,
+    zone: residualZoneDamage(context, timeToKill),
     seconds: timeToKill,
   };
 }
@@ -1091,6 +1108,8 @@ function spreadShares(context: HitContext, kill: Kill, rates: FightRates): RoomH
     { radius: gasRadius(build, rates.dot), share: share(spread.gas), byTime: true },
     { radius: SPREAD_RADIUS.blast, share: share(spread.blast), byTime: false },
     { radius: SPREAD_RADIUS.exodia, share: share(spread.exodia), byTime: true },
+    // The zone ticks while the next target dies, whatever this one had left.
+    { radius: SPREAD_RADIUS.zone, share: share(spread.zone), byTime: false },
   ];
 }
 
@@ -1119,6 +1138,12 @@ export function roomAreaHit(build: ResolvedBuild, blastRadiusMultiplier = build.
   return { aoe: roomAoe(build, blastRadiusMultiplier), chain: chain ? { links: chain.maxTargets, falloff: chain.falloff } : null, spread: [] };
 }
 
+/** The multi-target report's spread lines: the Residual zone's damage and the share of health per kill. */
+function spreadWarnings(context: HitContext, spread: Spread, carried: number): void {
+  if (spread.zone > 0) context.warnings.push(`Residual zone (20% of kills): ${spread.zone.toFixed(1)} expected damage per kill on each neighbour`);
+  context.warnings.push(`Spread: Electricity/Gas/Blast take ${(carried * 100).toFixed(0)}% of each neighbour's health per kill`);
+}
+
 /**
  * Several targets in range (the multi-target dps report): a chain or an AoE spreads the shot,
  * Irradiate spreads a share of the hit, and Electricity/Gas/Blast/Exodia Force reach the others.
@@ -1135,10 +1160,10 @@ function multiTarget(context: HitContext, kill: Kill, rates: FightRates): Group 
   const { timeToKill } = kill;
   if (timeToKill === null || !isPositive(scaled.health)) return group;
   const spread = spreadOf(context, { ...kill, timeToKill }, rates);
-  const perNeighbour = spread.electricity + spread.gas + spread.blast + spread.exodia;
+  const perNeighbour = spread.electricity + spread.gas + spread.blast + spread.exodia + spread.zone;
   if (!isPositive(perNeighbour)) return group;
   const dps = (group.dps ?? totalDps) + (targets - 1) * perNeighbour / spread.seconds;
-  context.warnings.push(`Spread: Electricity/Gas/Blast take ${(Math.min(1, perNeighbour / scaled.health) * 100).toFixed(0)}% of each neighbour's health per kill`);
+  spreadWarnings(context, spread, Math.min(1, perNeighbour / scaled.health));
   return { factor: dps / totalDps, dps };
 }
 

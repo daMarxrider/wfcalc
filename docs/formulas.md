@@ -255,6 +255,28 @@ Notes:
 - Weapon arcanes are parsed from the same text format as mods and obey their stack
   conditions (`--stacks onKill=5`). Arcane slots are enforced (a Melee arcane on a rifle
   gives a warning, not a silent wrong answer).
+- **Pax Charge** (kitgun slot; DE: "Battery Recharge Delay is reduced by 12.5/25/37.5/50%",
+  wiki `Pax_Charge`): every kitgun becomes a battery weapon.
+  ```
+  cycle pause = reload time / (1 + Pax + Σ reload speed) + modded magazine / recharge rate
+  ```
+  The recharge rate is the chamber's and mods do not change it. Primary/secondary rounds per second:
+  Catchmoon 5/50, Gaze 50/50, Rattleguts 50/50, Sporelacer 5/25, Tombfinger 50/50, Vermisplicer
+  50/25. Reload-triggered mods and arcanes (Pressurized Magazine, Arcane Awakening) never fire.
+  The GPU pre-filter mirrors the refill (`rechargePerRound`).
+- **Residual Malodor / Viremia** (DE: 20% chance on kitgun kill, 40 Cold / Toxin damage per
+  second for 3/6/9/12 s, 9 m damage radius on the wiki): the zone sits at the kill spot, so it
+  counts only in the room clear. Each kill adds to every enemy within 9 m of it
+  `0.2 × 40 × min(zone seconds, kill time) × health modifier × (1 − armour DR) × Viral`
+  (section 14, Room clear: a burst at death, not scaled by the health the target had left). The
+  GPU pre-filter leaves it out (at most 96 damage per kill per neighbour); the exact pass counts it. Shortcut: a zone still up after the next kill and the
+  two-zone cap are left out (conservative), and Malodor's Cold does not combine with the
+  weapon's elements here. Residual Boils (80 Heat per hive explosion) and Residual Shock
+  (200 Electricity per zap) deal no zone damage in the engine: no source says how often they hit.
+- Not modelled: Pax Seeker (seeking projectiles on headshot kill; the wiki's per-chamber formula
+  is a medium-confidence community note with integer multishot, doubled crit and no value for
+  Sporelacer or Vermisplicer), Exodia Triumph and Valor (combo count chance: the engine takes
+  the combo count as an input and has no build-up model).
 
 ## 6. Status damage over time (`Damage_over_Time`)
 
@@ -483,7 +505,8 @@ health an enemy has left (1 at the start), aiming at enemy i costs h_i kills of 
   `aoeDistance`: a glaive's swing has none, nor has a melee swing its slam;
 - a chain (Torid's Incarnon) takes h_i x 0.75^k off the k-th nearest live enemy, up to its links;
 - when i dies, every enemy within each spread radius loses that spread's share: Electricity, Gas
-  and Exodia Force tick while i dies, so h_i x their share; Blast's pending stacks burst at death,
+  and Exodia Force tick while i dies, so h_i x their share; Blast's pending stacks burst at death
+  and a Residual Malodor/Viremia zone (9 m, section on arcanes) ticks while the next one dies, so
   their full share however worn down i was.
 
 `room.work` is the sum of the h_i spent, in kills; `groupTimeToKill` = work x time to kill and
