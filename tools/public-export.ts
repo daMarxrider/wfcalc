@@ -40,10 +40,13 @@ const INDEX_URL = 'https://origin.warframe.com/PublicExport/index_en.txt.lzma';
 const MANIFEST_URL = 'http://content.warframe.com/PublicExport/Manifest';
 const check = process.argv.includes('--check');
 
-/** `damagePerShot` is a fixed-order array of 20 damage types; these are the ones the engine models. */
+/**
+ * `damagePerShot` is a fixed-order array of damage types; these are the ones the engine models.
+ * Update 45 grew it from 20 to 23 entries (three slots before True, for Bind, Marrow and Rend).
+ */
 const EXPORT_DAMAGE_ORDER: (DamageType | null)[] = [
   'impact', 'puncture', 'slash', 'heat', 'cold', 'electricity', 'toxin', 'blast', 'radiation', 'gas',
-  'magnetic', 'viral', 'corrosive', 'void', 'tau', null, null, null, null, 'true',
+  'magnetic', 'viral', 'corrosive', 'void', 'tau', null, null, null, null, null, null, null, 'true',
 ];
 
 /** productCategory → snapshot category, to tell apart weapons that share a name. */

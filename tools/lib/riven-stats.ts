@@ -44,9 +44,12 @@ const LABELS: Record<string, string[]> = {
   Range: ['Range'],
 };
 
-/** The upper bound of a range cell ("151.86% — 185.61%", "x1.46 — x1.56", "8.2s — 10.02s"), or null for "—". */
+/**
+ * The upper bound of a range cell ("151.86% — 185.61%", "x1.46 — x1.56", "8.2s — 10.02s"), or null for "—".
+ * The dash is the entity `&#8212;` or, since the December 2026 page rewrite, a literal "—".
+ */
 function upper(cell: string): number | null {
-  const parts = cell.replace(/&#x2007;/g, '').split('&#8212;').map((part) => part.trim()).filter(Boolean);
+  const parts = cell.replace(/&#x2007;/g, '').split(/&#8212;|—/).map((part) => part.trim()).filter(Boolean);
   const text = parts[parts.length - 1];
   if (!text) return null;
   const number = Math.abs(Number(text.replace(/[^\d.-]/g, '')));

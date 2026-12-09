@@ -543,7 +543,7 @@ time to kill, and the exact pass on its shortlist re-ranks by group time.
 A tick is seeded when it procs (crit, location, faction, status damage of that hit) and lands
 through the target's state at that moment. Heat on expected values: a chain is alive with
 probability `1 − e^−W` (W = expected procs in the window). Continuous weapons ramp from 20% (Phage
-70%, Embolist 30%, Convectrix 60/80%) to full damage over 0.6 s and decay 0.8 s after stopping.
+70%, Embolist 30%, Convectrix 60/80%, Ignis 35%, Tenet Cycron 30%) to full damage over 0.6 s and decay 0.8 s after stopping.
 Fights longer than four times the steady-state estimate (two hours at most) keep that estimate.
 Searches rank every build with a fast estimate of the same fight and simulate the best few
 hundred for the final order. The estimate puts the target's state `t` seconds in from the pulls

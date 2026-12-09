@@ -102,7 +102,7 @@ const MAGNETIC_BREAK_SHARE = 0.03;
 export const BEAM_RAMP_TIME = 0.6;
 export const BEAM_DECAY_DELAY = 0.8;
 export const BEAM_DECAY_TIME = 2;
-const BEAM_START: Record<string, number> = { Phage: 0.7, Embolist: 0.3, Convectrix: 0.6, 'Convectrix Alt-Fire': 0.8 };
+const BEAM_START: Record<string, number> = { Phage: 0.7, Embolist: 0.3, Convectrix: 0.6, 'Convectrix Alt-Fire': 0.8, Ignis: 0.35, 'Tenet Cycron': 0.3 };
 export function beamStart(build: Pick<ResolvedBuild, 'weapon' | 'mode'>): number | null {
   if (build.weapon.trigger !== 'Held') return null;
   const base = build.weapon.name.replace(/ (Prime|Prisma|Wraith|Vandal)$/, '');
