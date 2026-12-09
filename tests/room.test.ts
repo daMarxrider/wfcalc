@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { clearWork, roomEnemies, roomPositions, type Falloff, type RoomHit } from '../src/engine/room.ts';
 import { resolveBuild } from '../src/engine/build.ts';
-import { hitEnemy } from '../src/engine/damage.ts';
+import { hitEnemy, roomAreaHit } from '../src/engine/damage.ts';
 import { scaleEnemy } from '../src/engine/enemy.ts';
 import { bruteForce } from '../src/engine/bruteforce.ts';
 import { loadSnapshot } from '../src/data.ts';
@@ -74,4 +74,12 @@ void test('Firestorm widens Kuva Zarr\'s blast in the room; Primary Compression 
 
 void test('the group objective refuses density 0 before it searches', async () => {
   await assert.rejects(bruteForce(snapshot, { weapon: 'Kuva Zarr', enemy: 'Bombard', objective: 'group', density: 0, pool: 4, workers: 1 }), /density must be above 0/);
+});
+
+void test('the blast is the attack fired: a glaive swing has none, its throw\'s explosion is all radial', () => {
+  const glaive = (mode?: string) => roomAreaHit(resolveBuild(snapshot, { weapon: 'Glaive Prime', mods: [], mode })).aoe;
+  assert.equal(glaive(), null);
+  const explosion = defined(glaive('Throw Bounce Explosion'));
+  assert.equal(explosion.centre, 1);
+  assert.equal(explosion.radius, 4.8);
 });

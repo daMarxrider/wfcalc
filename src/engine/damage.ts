@@ -10,7 +10,7 @@
  * protect more, a vulnerability makes it protect less) — see docs/formulas.md.
  */
 import { DAMAGE_TYPES, type DamageType, type Snapshot } from '../types.ts';
-import { resolveBuild, type Build, type ResolvedBuild } from './build.ts';
+import { radialModeOf, resolveBuild, type Build, type ResolvedBuild } from './build.ts';
 import { arcaneBuildUp, buildUpStacksAt, type BuildUpSource } from './arcanes.ts';
 import { armorDamageReduction, type ScaledEnemy } from './enemy.ts';
 import { arcaneProcRates, atLeastTen, computeDot, procRates, pullsBy, shieldTakes, sustainedPulls, effectiveArmor, TICK_DAMAGE_TYPE, viralMultiplier, type DotContext, type DotEntry } from './dot.ts';
@@ -943,13 +943,17 @@ const DAMAGE_KEYS = ['impact', 'puncture', 'slash', 'heat', 'cold', 'electricity
 
 type Falloff = NonNullable<ResolvedBuild['weapon']['modes'][number]['falloff']>;
 
-/** The radial mode's damage relative to the whole hit at the blast centre, and its falloff; null without one. */
+/**
+ * The radial hit's damage relative to the whole hit at the blast centre, and its falloff; null
+ * without one. The attack fired decides (build.ts radialModeOf): a glaive's melee swing has no
+ * blast, its throw's explosion is a mode of its own.
+ */
 function radialCentre(build: ResolvedBuild): { centre: number; falloff: Falloff } | null {
-  const radial = build.weapon.modes.find((mode) => mode.falloff);
+  const radial = radialModeOf(build.weapon, build.mode);
   if (!radial?.falloff) return null;
   const sum = (stats: Record<string, number>): number => DAMAGE_KEYS.reduce((total, key) => total + (lookup(stats, key) ?? 0), 0);
   const radialTotal = sum(radial.stats as unknown as Record<string, number>);
-  const baseTotal = sum(build.weapon.stats as unknown as Record<string, number>);
+  const baseTotal = sum((build.mode ?? build.weapon).stats as unknown as Record<string, number>);
   return baseTotal > 0 ? { centre: radialTotal / baseTotal, falloff: radial.falloff } : null;
 }
 

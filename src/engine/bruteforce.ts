@@ -582,7 +582,7 @@ function objectiveAssumption(objective: Objective, enemy: string, level: number,
   }[objective];
 }
 
-const OBJECTIVE_NAMES: Record<Objective, string> = { ttk: 'time to kill', dps: 'damage per second', kpm: 'kills per minute', group: 'group clear time' };
+const OBJECTIVE_NAMES: Record<Objective, string> = { ttk: 'time to kill', dps: 'damage per second', kpm: 'kills per minute', group: 'room clear time' };
 
 function setAssumption(objective: Objective, set: PlanSet): string {
   const equal = set.enemies.every((entry) => entry.weight === set.enemies[0].weight);

@@ -463,6 +463,12 @@ function summedRadial(weapon: WeaponData): WeaponMode | null {
     : null;
 }
 
+/** The radial hit of the attack fired: the AoE mode itself, or the one the arsenal block sums with the direct hit; null for none. */
+export function radialModeOf(weapon: WeaponData, mode: WeaponMode | null): WeaponMode | null {
+  if (!mode) return summedRadial(weapon);
+  return mode.trigger === 'AoE' ? mode : null;
+}
+
 /** Damage multiplier at `distance` metres from the blast centre (wiki: Damage Falloff). */
 export function falloffFactor(falloff: { start: number; end: number; reduction: number }, distance: number): number {
   if (distance <= falloff.start) return 1;
@@ -843,9 +849,7 @@ function useRadial(r: Resolving, modeStats: WeaponStats): string | null {
     r.directShare = weapon.incarnonFormExtra?.length ? weapon.incarnonFormDirectShare ?? 1 : 1;
     return null;
   }
-  let radial: WeaponMode | null = null;
-  if (!mode) radial = summedRadial(weapon);
-  else if (mode.trigger === 'AoE') radial = mode;
+  const radial = radialModeOf(weapon, mode);
   const distance = r.build.aoeDistance;
   const atDistance = distance !== undefined && distance >= 0;
   const radialFactor = radial?.falloff && atDistance ? falloffFactor(radial.falloff, distance) : 1;

@@ -466,8 +466,9 @@ cells. All enemies are the target (one profile). The clear goes target by target
 health an enemy has left (1 at the start), aiming at enemy i costs h_i kills of time and then:
 
 - every other enemy j within the blast radius loses h_i x radial(d_ij), where radial(d) is the
-  radial attack's share of the whole hit at the centre (radial damage / arsenal total; the Incarnon
-  form: 1 - its direct share) times the falloff factor of section 10;
+  radial attack's share of the whole hit at the centre (radial damage / arsenal total; a chosen AoE
+  mode: all of it; the Incarnon form: 1 - its direct share) times the falloff factor of section 10.
+  The radial attack is the one fired, as for `aoeDistance`: a glaive's swing has none;
 - a chain (Torid's Incarnon) takes h_i x 0.75^k off the k-th nearest live enemy, up to its links;
 - when i dies, every enemy within each spread radius loses that spread's share.
 
