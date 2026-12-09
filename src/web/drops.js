@@ -183,7 +183,7 @@ async function loadBaro() {
   const reply = await getJson('/api/baro');
   const records = new Map(reply.history.map((record) => [record.name, record]));
   baro = { items: reply.forecast.map((entry) => ({ ...entry, record: records.get(entry.name) })) };
-  byId('baro-next').textContent = `${day(reply.nextVisit)}, if he keeps to two weeks`;
+  byId('baro-next').textContent = `expected ${day(reply.nextVisit)} (usually every two weeks)`;
   byId('baro-visits').textContent = `${number(reply.visits)} since ${day(reply.firstVisit)}`;
   renderBaro();
   const test = await getJson('/api/baro/backtest');

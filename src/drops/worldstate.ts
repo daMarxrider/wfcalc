@@ -9,7 +9,9 @@
  * Public Export (tools/fetch-worldstate.ts); a name it lacks is spelled out from the internal path.
  *
  * `traderView` places a trader in time for a given moment, so a copy of the world state made
- * days ago still says whether Baro is here: his visits repeat every `BARO_PERIOD`.
+ * days ago can still estimate Baro's next visit: he usually comes every `BARO_PERIOD`, but not
+ * always (weekly during some events, three weeks around TennoCon), and he arrives at 9:00 Eastern
+ * time, so the UTC hour moves with US daylight saving. Such a view is marked `projected`.
  */
 
 export interface TraderItem {
@@ -43,7 +45,7 @@ export interface WorldStateData extends WorldState {
   names: Record<string, string>;
 }
 
-/** Baro comes every two weeks, Friday to Sunday, outside events. */
+/** Baro usually comes every two weeks, Friday to Sunday; data/baro.json has 302 such gaps, 14 of one week and 2 of three. */
 export const BARO_PERIOD = 14 * 86_400_000;
 
 /** The relays a trader stands in, by world-state node (WFCD's warframe-worldstate-data solNodes.json). */
@@ -67,7 +69,7 @@ export const itemName = (type: string, names: Record<string, string>): string =>
 
 interface DeDate { $date: { $numberLong: string } }
 interface DeItem { ItemType: string; PrimePrice?: number; RegularPrice?: number }
-interface DeTrader { Activation: DeDate; Expiry: DeDate; Node: string; Manifest?: DeItem[] }
+interface DeTrader { Activation: DeDate; Expiry: DeDate; Node: string; Character?: string; Manifest?: DeItem[] }
 /** The part of DE's file read here. */
 export interface DeWorldState { VoidTraders?: DeTrader[]; PrimeVaultTraders?: DeTrader[] }
 
@@ -81,9 +83,18 @@ function deTrader(raw: DeTrader | undefined, names: Record<string, string>): Tra
   };
 }
 
+/**
+ * Baro by name ("Baro'Ki Teel" in DE's file), not by place in the list: around TennoCon the list
+ * can hold a second visit. Of several, the one at a regular relay.
+ */
+function baroOf(traders: DeTrader[]): DeTrader | undefined {
+  const baros = traders.filter((trader) => /baro/i.test(trader.Character ?? ''));
+  return baros.find((trader) => Object.hasOwn(RELAYS, trader.Node)) ?? baros[0];
+}
+
 /** Baro and Varzia from DE's world state file. Varzia's permanent stock (`EvergreenManifest`) is left out: only the rotation changes. */
 export function fromDeWorldState(raw: DeWorldState, names: Record<string, string>, source: string, fetchedAt: string): WorldState {
-  return { source, fetchedAt, baro: deTrader(raw.VoidTraders?.[0], names), resurgence: deTrader(raw.PrimeVaultTraders?.[0], names) };
+  return { source, fetchedAt, baro: deTrader(baroOf(raw.VoidTraders ?? []), names), resurgence: deTrader(raw.PrimeVaultTraders?.[0], names) };
 }
 
 // ------------------------------------------------------------------ api.warframestat.us
@@ -113,10 +124,11 @@ export interface TraderView {
   until: number | null;
   activation: number;
   expiry: number;
-  location: string;
+  /** null when projected: each visit is at another relay. */
+  location: string | null;
   /** Stock; null when this copy of the world state does not list it. */
   items: TraderItem[] | null;
-  /** The dates are stepped on from an older visit in this copy, not read from the world state. */
+  /** An estimate: the dates are stepped on from an older visit in this copy, not read from the world state. */
   projected: boolean;
 }
 
@@ -133,7 +145,7 @@ export function traderView(trader: Trader, now: number, period?: number): Trader
     expiry += steps * period;
   }
   const items = projected ? null : trader.items;
-  const base = { activation, expiry, location: trader.location, items, projected };
+  const base = { activation, expiry, location: projected ? null : trader.location, items, projected };
   if (now < activation) return { ...base, state: 'coming', until: activation };
   if (now < expiry) return { ...base, state: 'here', until: expiry };
   return { ...base, state: 'gone', until: null };
@@ -145,9 +157,12 @@ export const WORLD_STATE_URL = 'https://api.warframe.com/cdn/worldState.php';
 export const WARFRAMESTAT_URL = 'https://api.warframestat.us/pc';
 const TIMEOUT = 10_000;
 
-/** A reply that names neither trader is a broken one, not an empty world. */
-function checked(state: WorldState): WorldState {
+/** A reply that names neither trader, or gives a date that is no date, is a broken one: the copy is shown instead. */
+export function checked(state: WorldState): WorldState {
   if (!state.baro && !state.resurgence) throw new Error(`${state.source}: neither Baro Ki'Teer nor Varzia in the reply`);
+  for (const trader of [state.baro, state.resurgence]) {
+    if (trader && !(Number.isFinite(trader.activation) && Number.isFinite(trader.expiry))) throw new Error(`${state.source}: a trader's dates could not be read`);
+  }
   return state;
 }
 

@@ -14,7 +14,7 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { decompressLzma } from './lib/lzma.ts';
 import { download, INDEX_URL, MANIFEST_URL } from './fetch-recipes.ts';
-import { exportPath, fromDeWorldState, WORLD_STATE_URL, type DeWorldState, type Trader, type WorldStateData } from '../src/drops/worldstate.ts';
+import { checked, exportPath, fromDeWorldState, WORLD_STATE_URL, type DeWorldState, type Trader, type WorldStateData } from '../src/drops/worldstate.ts';
 import type { BaroData } from '../src/drops/baro.ts';
 
 const ROOT = new URL('..', import.meta.url).pathname;
@@ -56,8 +56,8 @@ async function exportEntries(index: string[]): Promise<ExportEntry[]> {
   return files.flat();
 }
 
-if (import.meta.main) {
-  const reply = await fetch(WORLD_STATE_URL, { headers: { 'user-agent': 'wfcalc/0.1 (data update)' } });
+async function refresh(): Promise<void> {
+  const reply = await fetch(WORLD_STATE_URL, { headers: { 'user-agent': 'wfcalc/0.1 (data update)' }, signal: AbortSignal.timeout(30_000) });
   if (!reply.ok) throw new Error(`${WORLD_STATE_URL}: HTTP ${String(reply.status)}`);
   const raw = await reply.json() as DeWorldState;
   const baro = JSON.parse(readFileSync(join(ROOT, 'data/baro.json'), 'utf8')) as BaroData;
@@ -66,7 +66,7 @@ if (import.meta.main) {
   const count = Object.keys(names).length;
   // A broken download must not replace a good file with one that names nothing.
   if (count < MIN_NAMES) throw new Error(`Public Export gave ${String(count)} names; expected at least ${String(MIN_NAMES)}. Not written.`);
-  const data: WorldStateData = { ...fromDeWorldState(raw, names, WORLD_STATE_URL, new Date().toISOString()), names };
+  const data: WorldStateData = { ...checked(fromDeWorldState(raw, names, WORLD_STATE_URL, new Date().toISOString())), names };
   const describe = (trader: Trader | null): string => (trader
     ? [new Date(trader.activation).toISOString(), 'to', new Date(trader.expiry).toISOString(), trader.items ? `with ${String(trader.items.length)} items` : 'no stock listed'].join(' ')
     : 'absent');
@@ -74,5 +74,15 @@ if (import.meta.main) {
   if (!process.argv.includes('--check')) {
     writeFileSync(OUT, `${JSON.stringify(data)}\n`);
     console.log(`Wrote ${OUT}`);
+  }
+}
+
+if (import.meta.main) {
+  // The copy is only a fallback: a DE outage must not fail `npm run drops` after the rest succeeded.
+  try {
+    await refresh();
+  } catch (error) {
+    const warning = `World state not refreshed, data/worldstate.json kept: ${error instanceof Error ? error.message : String(error)}`;
+    console.warn(process.env.GITHUB_ACTIONS ? `::warning::${warning}` : warning);
   }
 }

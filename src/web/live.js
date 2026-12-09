@@ -8,6 +8,7 @@ const byId = (id) => document.getElementById(id);
 const fromTemplate = (id) => byId(id).content.firstElementChild.cloneNode(true);
 const number = (value) => value.toLocaleString('en-US');
 const when = (ms) => new Date(ms).toLocaleString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+const day = (ms) => new Date(ms).toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' });
 /** Asked again when shown after this long: Baro's stock appears in the world state when he arrives. */
 const STALE = 5 * 60_000;
 
@@ -28,19 +29,34 @@ const PANELS = {
     noStock: (view) => (view.state === 'here'
       ? 'His stock is not in this copy of the world state: it was read before he arrived.'
       : 'His stock shows here once he arrives.'),
-    projected: ' (expected: two weeks after the visit in this copy)',
   },
   resurgence: {
     prefix: 'resurgence-now',
     noStock: () => 'This copy of the world state lists no rotation.',
-    projected: '',
   },
 };
 
-function stateText(view, now, panel) {
-  if (view.state === 'coming') return `arrives ${when(view.activation)}, in ${span(view.until - now)}${view.projected ? panel.projected : ''}`;
+const ESTIMATE = '(usually every two weeks; an estimate, not in this copy)';
+
+/**
+ * The trader's state in words. A projected visit is an estimate: his gap is sometimes one or three
+ * weeks, and the hour moves with US daylight saving, so it gets a date and no countdown.
+ */
+export function stateText(view, now) {
+  if (view.projected) return view.state === 'here' ? `probably here until ${day(view.expiry)} ${ESTIMATE}` : `expected ${day(view.activation)} ${ESTIMATE}`;
+  if (view.state === 'coming') return `arrives ${when(view.activation)}, in ${span(view.until - now)}`;
   if (view.state === 'here') return `here until ${when(view.expiry)}, ${span(view.until - now)} left`;
   return `rotation ended ${when(view.expiry)}; the next one is not in this copy`;
+}
+
+/**
+ * Whether to ask for the world state again: a countdown has run out, or a trader is here whose
+ * stock the world state does not list yet (it appears a little after his arrival). The server
+ * and the Pages worker read it at most once a minute, whatever the rate of asking.
+ */
+export function needsReload(reply, now) {
+  return [reply.baro, reply.resurgence].some((view) => view
+    && ((view.until !== null && view.until <= now) || (view.state === 'here' && !view.items && !view.projected)));
 }
 
 function stockRow(item) {
@@ -78,17 +94,16 @@ function render(name) {
   const view = reply[name];
   const now = Date.now();
   const id = (part) => byId(`${panel.prefix}-${part}`);
-  id('state').textContent = view ? stateText(view, now, panel) : 'not in the world state';
-  id('where').textContent = view?.location ?? '–';
+  id('state').textContent = view ? stateText(view, now) : 'not in the world state';
+  // A projected visit has no relay: each visit is at another one.
+  id('where').textContent = view ? (view.location ?? 'not known yet') : '–';
   id('age').textContent = `${reply.live ? 'live' : 'copy'}, read ${ago(now - Date.parse(reply.fetchedAt))}`;
   id('meta').textContent = [renderStock(id, view, panel), metaText(now)].filter(Boolean).join(' ');
 }
 
-/** Redraws every card shown; asks again once a countdown has run out. */
+/** Redraws every card shown, or asks again (see needsReload). */
 function tick() {
-  const now = Date.now();
-  const due = ['baro', 'resurgence'].some((name) => reply[name]?.until && reply[name].until <= now);
-  if (due) void load();
+  if (needsReload(reply, Date.now())) void load();
   else for (const name of shown) render(name);
 }
 

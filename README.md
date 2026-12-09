@@ -282,7 +282,8 @@ of the time per visit, and after 10 to 16 visits away about 20%. The method is i
 
 `npm run drops` refreshes both (`data/drops.json`, `data/baro.json`), the Prime history, and the
 copy of the world state with its item names (`data/worldstate.json`, the fallback when the live
-read fails; a copy days old still says whether Baro is here, since his visits repeat every two weeks);
+read fails; from a copy days old the tab estimates his next visit, as he usually comes every two
+weeks; if DE cannot be reached, the old copy is kept with a warning);
 `npm run update` runs it last. Links open a lookup directly: `?tab=drops&item=Serration`,
 `?tab=drops&source=Axi%20A1%20Relic`, `?tab=drops&drops=baro&baro=Primed%20Continuity`.
 

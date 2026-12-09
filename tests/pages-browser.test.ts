@@ -84,7 +84,7 @@ void test('GitHub Pages build answers every API kind from the Web Worker like th
       out.drift = found.drift;
 
       out.riven = await json('/api/riven-picker', ${JSON.stringify(RIVEN)});
-      // GDPR: nothing the page loads may come from another host (artwork ships with the build).
+      // GDPR: nothing the page itself loads may come from another host. Workers' requests are not seen (the API worker asks api.warframestat.us for /api/worldstate, unused here).
       out.offsite = performance.getEntriesByType('resource').map((entry) => entry.name).filter((name) => new URL(name).origin !== location.origin);
       return out;
     })()`);

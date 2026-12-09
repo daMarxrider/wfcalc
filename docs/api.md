@@ -419,8 +419,12 @@ header. Read at most once a minute. If the read fails, the answer comes from `da
   `until` is when it changes (`null` once gone).
 - `items`: Baro's in ducats (`primePrice`) and credits (`regularPrice`), Varzia's rotation in
   Regal Aya and Aya. `null` while the world state lists none: Baro before he arrives.
-- `projected`: the copy is older than Baro's visit in it, so the dates are stepped on by two weeks
-  and his stock is unknown. A Prime Resurgence rotation that ended in the copy is `gone`.
+- `projected`: the copy is older than Baro's visit in it, so the dates are an estimate, stepped on
+  by his usual two weeks (sometimes it is one or three, and the UTC hour moves with US daylight
+  saving); his stock and relay (`location: null`) are unknown. A Prime Resurgence rotation that
+  ended in the copy is `gone`.
+- Baro is picked from DE's `VoidTraders` by name, so a second visit (TennoCon) cannot replace him.
+  A reply with an unreadable date is treated as a failed read.
 - Names come from DE's Public Export; one it lacks is spelled out from its internal path
   ("Sevagoth Hydroid Prime Dual Pack").
 

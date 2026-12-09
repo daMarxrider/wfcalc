@@ -64,8 +64,11 @@ export function recipesFromExport(recipes: ExportRecipe[], named: ExportEntry[],
   return out;
 }
 
+/** A stalled download fails instead of hanging the data update; the largest export file is a few MB. */
+const DOWNLOAD_TIMEOUT = 120_000;
+
 export async function download(url: string): Promise<Uint8Array> {
-  const reply = await fetch(url, { headers: { 'user-agent': 'wfcalc/0.1 (data update)' } });
+  const reply = await fetch(url, { headers: { 'user-agent': 'wfcalc/0.1 (data update)' }, signal: AbortSignal.timeout(DOWNLOAD_TIMEOUT) });
   if (!reply.ok) throw new Error(`${url}: HTTP ${String(reply.status)}`);
   return new Uint8Array(await reply.arrayBuffer());
 }

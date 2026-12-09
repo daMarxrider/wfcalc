@@ -10,11 +10,12 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import {
-  BARO_PERIOD, fromDeWorldState, fromWarframestat, spelledOut, traderView,
+  BARO_PERIOD, checked, fromDeWorldState, fromWarframestat, spelledOut, traderView,
   type DeWorldState, type Trader, type TraderView, type WfsTrader, type WorldState,
 } from '../src/drops/worldstate.ts';
 import { handleDropsApi, setLiveWorldState } from '../src/drops/api.ts';
 import { namesFor } from '../tools/fetch-worldstate.ts';
+import { needsReload, stateText } from '../src/web/live.js';
 
 const fixture = (name: string): unknown => JSON.parse(readFileSync(new URL(`fixtures/${name}`, import.meta.url), 'utf8'));
 const de = fixture('worldstate-de.json') as DeWorldState;
@@ -126,6 +127,49 @@ void test('after the visit an old copy steps on two weeks at a time, and cannot 
 void test('an ended Prime Resurgence rotation is gone: the next one cannot be worked out', () => {
   const view = traderView({ ...baro, location: "Maroo's Bazaar (Mars)" }, baro.expiry + HOUR);
   assert.deepEqual([view.state, view.until, view.items], ['gone', null, baro.items]);
+});
+
+void test('a projected visit has no relay: a copy from his Strata visit does not send you to Strata on 10 Dec', () => {
+  const view = traderView(baro, Date.parse('2026-12-10T12:00:00Z'), BARO_PERIOD);
+  assert.deepEqual([view.state, view.projected, view.location], ['coming', true, null]);
+  assert.equal(view.activation, Date.parse('2026-12-11T14:00:00Z'));
+});
+
+void test('a projected visit is worded as an estimate, with a date and no countdown', () => {
+  const now = Date.parse('2026-12-10T12:00:00Z');
+  const coming = stateText(traderView(baro, now, BARO_PERIOD), now);
+  assert.match(coming, /^expected .*11 Dec.*usually every two weeks.*estimate/);
+  assert.doesNotMatch(coming, / in \d/);
+  const here = stateText(traderView(baro, baro.activation + BARO_PERIOD + HOUR, BARO_PERIOD), now);
+  assert.match(here, /^probably here until .*usually every two weeks/);
+  assert.match(stateText(traderView(baro, baro.activation - HOUR, BARO_PERIOD), baro.activation - HOUR), /^arrives .*, in 1 h 0 min$/);
+});
+
+void test('the card asks again while Baro is here without a listed stock, or once a countdown runs out', () => {
+  const now = baro.activation + HOUR;
+  const here = traderView({ ...baro, items: null }, now, BARO_PERIOD);
+  assert.equal(needsReload({ baro: here, resurgence: null }, now), true, 'here, stock not published yet');
+  assert.equal(needsReload({ baro: traderView(baro, now, BARO_PERIOD), resurgence: null }, now), false, 'here with his stock');
+  const projected = traderView(baro, baro.activation + BARO_PERIOD + HOUR, BARO_PERIOD);
+  assert.equal(needsReload({ baro: projected, resurgence: null }, now), false, 'an estimate from an old copy cannot get a stock by asking');
+  const coming = traderView(baro, baro.activation - HOUR, BARO_PERIOD);
+  assert.equal(needsReload({ baro: coming, resurgence: null }, baro.activation - HOUR), false);
+  assert.equal(needsReload({ baro: coming, resurgence: null }, baro.activation), true, 'the countdown ran out');
+});
+
+void test('a reply with a date that is no date is refused, so the copy is shown instead of "Invalid Date"', () => {
+  const vault = { ...wfs.vaultTrader, expiry: 'next Thursday' };
+  assert.throws(() => checked(fromWarframestat({ baro: wfs.voidTrader, vault }, NAMES, 'test', 'now')), /dates could not be read/);
+  assert.doesNotThrow(() => checked(fromWarframestat({ baro: wfs.voidTrader, vault: wfs.vaultTrader }, NAMES, 'test', 'now')));
+});
+
+void test("Baro is picked by name: another trader or a second visit listed first does not replace him", () => {
+  const [regular] = de.VoidTraders ?? [];
+  const tennoCon = { ...regular, Node: 'TennoConHUB2', Manifest: undefined };
+  const other = { ...regular, Character: 'Someone Else', Node: 'MercuryHUB' };
+  assert.equal(fromDeWorldState({ VoidTraders: [tennoCon, regular] }, NAMES, 'test', 'now').baro?.location, 'Strata Relay (Earth)');
+  assert.equal(fromDeWorldState({ VoidTraders: [other, regular] }, NAMES, 'test', 'now').baro?.location, 'Strata Relay (Earth)');
+  assert.equal(fromDeWorldState({ VoidTraders: [other] }, NAMES, 'test', 'now').baro, null);
 });
 
 // ------------------------------------------------------------------ /api/worldstate
