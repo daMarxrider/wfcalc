@@ -46,7 +46,8 @@ const PRIMARY_KITGUN_TYPE: Record<string, string> = { Catchmoon: 'Shotgun', Spor
 /**
  * Tombfinger primary explosions per grip (wiki Tombfinger, Notes): [quick, charged] Radiation.
  * Radius 1.7 m falling to 75% (quick), 6.2 m to 30% (charged); the explosion's headshot multiplier
- * is 1x (not modelled). The wiki table is quick-shot data; the charged column is its own note.
+ * is 1x, as for all radial damage (build.ts radialAsBody). The wiki table is quick-shot data; the
+ * charged column is its own note.
  */
 const TOMBFINGER_AOE: Record<string, [number, number]> = {
   Brash: [30, 412], Palmaris: [35, 417], Shrewd: [40, 422], Steadyslam: [79, 461], Tremor: [108, 490],

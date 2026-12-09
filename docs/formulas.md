@@ -487,6 +487,12 @@ body  multiplier = 1 + Σ bodyshot damage   (Meticulous Aim −45%)
 Verified against the wiki's worked example: `(3 + 1.5 × (3.5 + 0.75)) × (1 + 0.3 + 0.4) = 15.9375`.
 The multiplier and head crits carry into status ticks.
 
+Radial damage gets no headshot bonus and triggers no headshot conditions (Update 32, wiki
+`Area_of_Effect`). A radial attack chosen as the mode (any `AoE` mode: kitgun explosions, slams,
+launcher explosions) aimed at the head therefore counts as a body hit. Shortcut: when the arsenal
+figure sums a direct hit and its explosion (the default profile of Kuva Zarr or Gaze), the whole
+figure still takes the head multiplier; pick the explosion's own mode to see it without.
+
 ## 16. Conditional effects and stacks
 
 Each effect's cap is the "Stacks up to Nx" of its text; DE's Public Export (`ExportUpgrades`,

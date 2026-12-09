@@ -142,6 +142,19 @@ void test('kitgun explosions: Tombfinger quick/charged AoE modes with falloff, G
   assert.equal(snapshot.weapons['Sporelacer / Brash / Zip'].modes.length, 1);
 });
 
+void test('radial damage gets no headshot bonus (Update 32): a kitgun explosion aimed at the head is a body hit (#22)', () => {
+  const tomb = 'Tombfinger / Brash / Zip';
+  const head = resolve(tomb, { mode: 'Quick-shot Explosion', hit: 'head' });
+  const body = resolve(tomb, { mode: 'Quick-shot Explosion' });
+  assert.equal(head.hitZone, 'body');
+  close(head.averageShotDamage, body.averageShotDamage);
+  assert.ok(head.warnings.some((line) => line.includes('no headshot bonus')));
+  // The direct hit still gets the 3x head multiplier.
+  const direct = resolve(tomb, { hit: 'head' });
+  assert.equal(direct.hitZone, 'head');
+  close(direct.shotDamage, resolve(tomb).shotDamage * 3);
+});
+
 void test('arcane auto fills the weapon and the modular slot: a Residual arcane for Theorem Demulcent, Exodia Force for a group (#26)', () => {
   const kitgun = 'Catchmoon / Gibber / Bashrack';
   const withTheorem = search(snapshot, {

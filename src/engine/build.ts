@@ -795,13 +795,24 @@ function emptyCollected(): Collected {
   };
 }
 
+/**
+ * Update 32: "Radial damage no longer gains extra headshot damage or triggers headshot conditions".
+ * A radial attack aimed at the head lands as a body hit.
+ */
+function radialAsBody(build: Build, mode: WeaponMode | null): { build: Build; warning: string | null } {
+  if (mode?.trigger !== 'AoE' || hitZoneOf(build) !== 'head') return { build, warning: null };
+  return { build: { ...build, hit: 'body', headshot: false }, warning: `${mode.name} is radial damage: no headshot bonus (Update 32), counted as a body hit` };
+}
+
 /** The attack, the profile and its setup warnings: everything before the effect sources. */
 function startResolving(snapshot: Snapshot, build: Build, weapon: WeaponData): { r: Resolving; innateProcs: DamageType[]; elementBonus: ReturnType<typeof weaponElementBonus> } {
   const { throwing, throwMode, resolved } = attackOf(weapon, build);
   const { mode } = resolved;
   const incarnonFormActive = incarnonFormOn(weapon, build);
+  const radial = radialAsBody(build, mode);
   const r: Resolving = {
-    snapshot, build, weapon, mode, incarnonFormActive,
+    snapshot, weapon, mode, incarnonFormActive,
+    build: radial.build,
     conditions: build.conditions ?? {},
     stats: resolved.stats,
     spectralForm: Boolean(incarnonFormActive && weapon.incarnonFormSpectral),
@@ -821,7 +832,7 @@ function startResolving(snapshot: Snapshot, build: Build, weapon: WeaponData): {
   const innateProcs = innateProcsOf(snapshot, weapon, mode, incarnonFormActive);
   for (const type of innateProcs) r.collected.forcedProcs.push({ type, chance: 1, requiresCrit: false });
   const noThrow = throwing && !build.mode && !throwMode ? `${weapon.name} has no throw attack; "throwing" ignored` : null;
-  r.collected.warnings.push(...[aoeWarning, noThrow, bonusWarning].filter((warning) => warning !== null));
+  r.collected.warnings.push(...[aoeWarning, noThrow, bonusWarning, radial.warning].filter((warning) => warning !== null));
   return { r, innateProcs, elementBonus };
 }
 
