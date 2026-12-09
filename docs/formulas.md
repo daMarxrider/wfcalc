@@ -570,6 +570,25 @@ body  multiplier = 1 + Σ bodyshot damage   (Meticulous Aim −45%)
 Verified against the wiki's worked example: `(3 + 1.5 × (3.5 + 0.75)) × (1 + 0.3 + 0.4) = 15.9375`.
 The multiplier and head crits carry into status ticks.
 
+Radial damage gets no headshot bonus and triggers no headshot conditions (Update 32, wiki
+`Area_of_Effect`):
+
+- A radial attack aimed at the head is a body hit: an `AoE` mode (kitgun explosions, slams,
+  launcher explosions), or with no mode named the weapon's first attack when that is radial
+  (Talons, Glory, Stug, Balefire Charger).
+- A direct hit with its explosion in one profile (the default of Ogris, Kuva Bramma, Kuva Zarr,
+  Gaze...) is a headshot on its direct share `s` (share of base damage, the same one Condition
+  Overload uses) and a body hit on the rest:
+  ```
+  location   = s × head + (1 − s) × body
+  head share of the damage  w = s × head / location
+  crit       = w × average crit (head chance, doubled tiers) + (1 − w) × average crit (body)
+  ```
+  Ogris (100 Blast rocket + 600 Blast explosion) at the head: 100 × 3 + 600 = 900, not 2,100.
+- The Incarnon form keeps its zone: its AoE modes fire the whole form, direct hit included.
+
+The GPU pre-filter mirrors the split (`headShare`).
+
 ## 16. Conditional effects and stacks
 
 Each effect's cap is the "Stacks up to Nx" of its text; DE's Public Export (`ExportUpgrades`,

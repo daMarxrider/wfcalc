@@ -77,7 +77,7 @@ export const P = (() => {
   field('fireRate'); field('reloadTime'); field('comboFactor'); field('windUp');
   field('healthMod', 16); field('overguardMod', 16);
   field('armor'); field('armored'); field('health'); field('shield'); field('overguard'); field('toxinBypass');
-  field('head'); field('weakPointBase'); field('critHeadshot'); field('weakPointOverride');
+  field('head'); field('headShare'); field('weakPointBase'); field('critHeadshot'); field('weakPointOverride');
   field('viralFloor'); field('corrosiveFloor'); field('corrosiveCap'); field('toxinStatusBonus'); field('overguardMultiplier');
   field('fixedStatusTypes'); field('extraStatusTypes'); field('requireMask'); field('fixedElementMask');
   field('vigilante', 8); field('gladiator', 8); field('capacityHalf'); field('steady');
@@ -535,10 +535,16 @@ function scoreState(params, A, B, order, plain, killSpacing, out = {}) {
   const status = Math.max(0, params[P.statusChance] * (1 + S[CH.statusChance]) + S[CH.statusChanceFlat]);
   const tier = pieces(P.vigilante, S[CH.vigilante]);
   const head = params[P.head] > 0;
-  const location = head
-    ? ((params[P.weakPointOverride] || params[P.weakPointBase]) + 1.5 * S[CH.weakPointDamage]) * (1 + S[CH.headshotMultiplier])
-    : Math.max(0, 1 + S[CH.bodyshotMultiplier]);
-  const crit0 = Math.max(0, critBase + (head ? params[P.critChance] * S[CH.weakPointCritChance] : 0));
+  // Radial damage gets no headshot bonus (hit.ts hitProfile): the head share is the direct hit's,
+  // `headWeight` its share of the damage; the body share keeps plain crits.
+  const share = head ? params[P.headShare] : 0;
+  const bodyLocation = Math.max(0, 1 + S[CH.bodyshotMultiplier]);
+  const headLocation = ((params[P.weakPointOverride] || params[P.weakPointBase]) + 1.5 * S[CH.weakPointDamage]) * (1 + S[CH.headshotMultiplier]);
+  const location = share * headLocation + (1 - share) * bodyLocation;
+  const headWeight = location > 0 ? (share * headLocation) / location : share;
+  const headCrit0 = Math.max(0, critBase + params[P.critChance] * S[CH.weakPointCritChance]);
+  const bodyCrit0 = Math.max(0, critBase);
+  const crit0 = headWeight * headCrit0 + (1 - headWeight) * bodyCrit0;
   const faction = 1 + S[CH.faction];
 
   const fireTime = magazine / Math.max(0.01, fireRate);
@@ -604,14 +610,21 @@ function scoreState(params, A, B, order, plain, killSpacing, out = {}) {
     // Not below zero (build.ts): under 1x a crit deals less than a plain hit; each tier no less than nothing (critTierAverage).
     const critDamage = Math.max(0, critMods + coldBonus(cold, coldRate, duration, !boss));
     const chance = status * (1 + Math.min(1, 0.1 * tau));
-    const perTier = head && params[P.critHeadshot] > 0 ? 2 * critDamage - 1 : critDamage - 1;
-    const averageCrit = critTierAverage(crit, tier, perTier);
+    // Average crit and crit-on-crit of each share (hit.ts profileCrit), critical headshots on the head share.
+    const doubled = head && params[P.critHeadshot] > 0;
+    const averageOf = (c, cd, dbl) => critTierAverage(c, tier, dbl ? 2 * cd - 1 : cd - 1);
+    const onCritOf = (c, cd, dbl) => {
+      const p = Math.min(1, c);
+      if (p > 0) return (averageOf(c, cd, dbl) - (1 - p)) / p;
+      return dbl ? 2 * cd : cd;
+    };
+    const blend = (of, cd, add) => (headWeight > 0 ? headWeight * of(headCrit0 + add, cd, doubled) : 0) + (headWeight < 1 ? (1 - headWeight) * of(bodyCrit0 + add, cd, false) : 0);
+    const averageCrit = blend(averageOf, critDamage, 0.05 * puncture);
     // On Overguard only Cold lands: at most 4 stacks, no freeze, no Puncture (damage.ts withSteadyCrit).
     const guardCritDamage = Math.max(0, critMods + coldBonus(stacks(coldRate, 6 * duration, 4), coldRate, duration, false));
-    const guardPerTier = head && params[P.critHeadshot] > 0 ? 2 * guardCritDamage - 1 : guardCritDamage - 1;
-    const guardCrit = critTierAverage(crit0, tier, guardPerTier);
+    const guardCrit = blend(averageOf, guardCritDamage, 0);
     const pCrit = Math.min(1, crit);
-    const critOnCrit = pCrit > 0 ? (averageCrit - (1 - pCrit)) / pCrit : 1 + perTier;
+    const critOnCrit = blend(onCritOf, critDamage, 0.05 * puncture);
     // With the build-up's crit and status (damage.ts steadyStatusDebuffs, computeDot).
     const extra = arcaneExtra(params, (t) => rateAt(t, chance, pCrit), chance, multishot, pulls, duration, impact, damage[T.impact] / total);
     const rate = (t) => rateAt(t, chance, pCrit) + extra[t];
@@ -1168,11 +1181,20 @@ fn scoreState(order: array<u32, 4>, len: u32, plain: bool, killSpacing: f32) -> 
   kImpact = vec2<f32>(
     min(1.0, S[${CH['impactProc:slash']}u] * impactDouble) * (1.0 - min(1.0, S[${CH['forced:impact'] + T.slash}u])) * (1.0 - min(1.0, S[${CH['forcedCrit:impact'] + T.slash}u] * pBody)),
     min(1.0, S[${CH['impactProc:magnetic']}u] * impactDouble) * (1.0 - min(1.0, S[${CH['forced:impact'] + T.magnetic}u])) * (1.0 - min(1.0, S[${CH['forcedCrit:impact'] + T.magnetic}u] * pBody)));
+  // Radial damage gets no headshot bonus (JS head share): blend the head and body shares by damage.
+  kCritBody0 = kCrit0;
+  kCritHead0 = max(0.0, critBase + params[${P.critChance}u] * S[${CH.weakPointCritChance}u]);
+  kHeadWeight = 0.0;
   if (kHead) {
     var wp = params[${P.weakPointOverride}u];
     if (wp == 0.0) { wp = params[${P.weakPointBase}u]; }
-    kZoneMul = (wp + 1.5 * S[${CH.weakPointDamage}u]) * (1.0 + S[${CH.headshotMultiplier}u]);
-    kCrit0 = max(0.0, critBase + params[${P.critChance}u] * S[${CH.weakPointCritChance}u]);
+    let headLocation = (wp + 1.5 * S[${CH.weakPointDamage}u]) * (1.0 + S[${CH.headshotMultiplier}u]);
+    let share = params[${P.headShare}u];
+    let blended = share * headLocation + (1.0 - share) * kZoneMul;
+    kHeadWeight = share;
+    if (blended > 0.0) { kHeadWeight = share * headLocation / blended; }
+    kZoneMul = blended;
+    kCrit0 = kHeadWeight * kCritHead0 + (1.0 - kHeadWeight) * kCritBody0;
   }
   kFaction = 1.0 + S[${CH.faction}u];
   kTotal = total;
@@ -1327,6 +1349,9 @@ fn finish(seconds: f32) -> f32 {
 // What scoreOrder's kill rate needs that does not change during the fight.
 var<private> kTotal: f32;
 var<private> kCrit0: f32;
+var<private> kCritHead0: f32;
+var<private> kCritBody0: f32;
+var<private> kHeadWeight: f32;
 var<private> kCritMods: f32;
 var<private> kMultishot: f32;
 var<private> kFireRate: f32;
@@ -1458,14 +1483,27 @@ fn layerDps(at: f32, firing: f32, inf: bool, beam: f32) -> vec4<f32> {
   let critDamage = max(0.0, kCritMods + coldCrit(cold, coldRate, d, !boss));
   // On Overguard only Cold lands: at most 4 stacks, no freeze, no Puncture (JS layerDps).
   let guardCritDamage = max(0.0, kCritMods + coldCrit(stacksAt(coldRate, 6.0 * d, 4.0, at, inf), coldRate, d, false));
-  var guardPerTier = guardCritDamage - 1.0;
-  if (kHead && params[${P.critHeadshot}u] > 0.0) { guardPerTier = 2.0 * guardCritDamage - 1.0; }
-  let guardCrit = critTiers(kCrit0, kTier, guardPerTier);
-  var perTier = critDamage - 1.0;
-  if (kHead && params[${P.critHeadshot}u] > 0.0) { perTier = 2.0 * critDamage - 1.0; }
-  let averageCrit = critTiers(crit, kTier, perTier);
-  var critOnCrit = 1.0 + perTier;
-  if (pCrit > 0.0) { critOnCrit = (averageCrit - (1.0 - pCrit)) / pCrit; }
+  // Each share's average crit and crit-on-crit (JS blend), critical headshots on the head share only.
+  let doubled = kHead && params[${P.critHeadshot}u] > 0.0;
+  let w = kHeadWeight;
+  let add = 0.05 * puncture;
+  let cH = kCritHead0 + add;
+  let cB = kCritBody0 + add;
+  var headTier = critDamage - 1.0;
+  var guardHeadTier = guardCritDamage - 1.0;
+  if (doubled) { headTier = 2.0 * critDamage - 1.0; guardHeadTier = 2.0 * guardCritDamage - 1.0; }
+  let bodyTier = critDamage - 1.0;
+  let avgH = critTiers(cH, kTier, headTier);
+  let avgB = critTiers(cB, kTier, bodyTier);
+  let guardH = critTiers(kCritHead0, kTier, guardHeadTier);
+  let guardB = critTiers(kCritBody0, kTier, guardCritDamage - 1.0);
+  var onH = 1.0 + headTier;
+  if (min(1.0, cH) > 0.0) { onH = (avgH - (1.0 - min(1.0, cH))) / min(1.0, cH); }
+  var onB = 1.0 + bodyTier;
+  if (min(1.0, cB) > 0.0) { onB = (avgB - (1.0 - min(1.0, cB))) / min(1.0, cB); }
+  let guardCrit = w * guardH + (1.0 - w) * guardB;
+  let averageCrit = w * avgH + (1.0 - w) * avgB;
+  let critOnCrit = w * onH + (1.0 - w) * onB;
   let viral = viralMul(max(params[${P.viralFloor}u], stacksAt(rateAt(${T.viral}u, chance, pCrit) + extraProc[${T.viral}u], 6.0 * d, 10.0, at, inf)));
   // Magnetic amplifies damage to shields and Overguard (JS layerDps).
   let magnetic = viralMul(stacksAt(rateAt(${T.magnetic}u, chance, pCrit) + extraProc[${T.magnetic}u], 6.0 * d, 10.0, at, inf));

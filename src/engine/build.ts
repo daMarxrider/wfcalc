@@ -213,6 +213,8 @@ export interface ResolvedBuild {
   traitLines: string[];
   /** Multiplier on headshot damage from multiplicative sources (Cernos Prime), 1 when none. */
   headshotFactor: number;
+  /** Share of the damage a headshot multiplies: the direct hit's, the rest is radial and lands as a body hit (Update 32). */
+  headShare: number;
   /** Seconds a magazine loses to spool-up (traits.ts), 0 for weapons without one. */
   spoolSeconds: number;
   /** Durations of the on-reload buffs counted in this build (Infinity: until the next reload); empty when none (#127). */
@@ -829,13 +831,31 @@ function emptyCollected(): Collected {
   };
 }
 
+/**
+ * Update 32: "Radial damage no longer gains extra headshot damage or triggers headshot conditions".
+ * A radial attack aimed at the head lands as a body hit: the mode fired, or with none named the
+ * weapon's own first attack when that is radial (Talons, Glory: the arsenal block is the explosion).
+ * The Incarnon form keeps its zone: an Incarnon AoE mode fires the whole form, direct hit included.
+ * A direct hit with an explosion (a launcher's default) is split by headShareOf instead.
+ */
+function radialAsBody(build: Build, attack: { weapon: WeaponData; mode: WeaponMode | null; incarnonFormActive: boolean }): { build: Build; warning: string | null } {
+  const radial = attack.mode ?? lookup(attack.weapon.modes, 0);
+  if (attack.incarnonFormActive || radial?.trigger !== 'AoE' || hitZoneOf(build) !== 'head') return { build, warning: null };
+  return { build: { ...build, hit: 'body', headshot: false }, warning: `${radial.name} is radial damage: no headshot bonus (Update 32), counted as a body hit` };
+}
+
+/** Share of the damage a headshot multiplies: the direct hit's (radial damage lands as a body hit, Update 32); all of the Incarnon form. */
+const headShareOf = (r: Resolving): number => (r.incarnonFormActive ? 1 : r.directShare);
+
 /** The attack, the profile and its setup warnings: everything before the effect sources. */
 function startResolving(snapshot: Snapshot, build: Build, weapon: WeaponData): { r: Resolving; innateProcs: DamageType[]; elementBonus: ReturnType<typeof weaponElementBonus> } {
   const { throwing, throwMode, resolved } = attackOf(weapon, build);
   const { mode } = resolved;
   const incarnonFormActive = incarnonFormOn(weapon, build);
+  const radial = radialAsBody(build, { weapon, mode, incarnonFormActive });
   const r: Resolving = {
-    snapshot, build, weapon, mode, incarnonFormActive,
+    snapshot, weapon, mode, incarnonFormActive,
+    build: radial.build,
     conditions: build.conditions ?? {},
     stats: resolved.stats,
     spectralForm: Boolean(incarnonFormActive && weapon.incarnonFormSpectral),
@@ -857,7 +877,7 @@ function startResolving(snapshot: Snapshot, build: Build, weapon: WeaponData): {
   const innateProcs = innateProcsOf(snapshot, weapon, mode, incarnonFormActive);
   for (const type of innateProcs) r.collected.forcedProcs.push({ type, chance: 1, requiresCrit: false });
   const noThrow = throwing && !build.mode && !throwMode ? `${weapon.name} has no throw attack; "throwing" ignored` : null;
-  r.collected.warnings.push(...[aoeWarning, noThrow, bonusWarning, heavyWarning].filter((warning) => warning !== null));
+  r.collected.warnings.push(...[aoeWarning, noThrow, bonusWarning, radial.warning, heavyWarning].filter((warning) => warning !== null));
   return { r, innateProcs, elementBonus };
 }
 
@@ -1876,21 +1896,25 @@ function averageCritOf(critChance: number, crit: number, vigilante: number, nonC
  * Hit location (wiki: Enemy Body Parts). The arsenal figure assumes the usual 3x head; the
  * target's own faction multiplier is applied in hit.ts.
  */
-function weakPointsOf(r: Resolving, bonus: Bonus): { hitZone: HitZone; weakPointOverride: number; weakPointCritChance: number; headshotMultiplier: number } {
+function weakPointsOf(r: Resolving, bonus: Bonus): { hitZone: HitZone; weakPointOverride: number; weakPointCritChance: number; headshotMultiplier: number; headWeight: number } {
   const hitZone = hitZoneOf(r.build);
   const weakPointOverride = r.collected.byTarget.get('weakPointOverride') ?? 0;
   const weakPointCritChance = (r.stats.critChance) * bonus('weakPointCritChance');
-  const headshotMultiplier = hitZone === 'head'
-    ? ((weakPointOverride || 3) + 1.5 * bonus('weakPointDamage')) * (1 + bonus('headshotMultiplier'))
-    : Math.max(0, 1 + bonus('bodyshotMultiplier'));
-  return { hitZone, weakPointOverride, weakPointCritChance, headshotMultiplier };
+  const body = Math.max(0, 1 + bonus('bodyshotMultiplier'));
+  if (hitZone !== 'head') return { hitZone, weakPointOverride, weakPointCritChance, headshotMultiplier: body, headWeight: 0 };
+  // The radial share of the shot lands as a body hit (headShareOf).
+  const head = ((weakPointOverride || 3) + 1.5 * bonus('weakPointDamage')) * (1 + bonus('headshotMultiplier'));
+  const share = headShareOf(r);
+  const headshotMultiplier = share * head + (1 - share) * body;
+  return { hitZone, weakPointOverride, weakPointCritChance, headshotMultiplier, headWeight: headshotMultiplier > 0 ? (share * head) / headshotMultiplier : share };
 }
 
-/** Head crits double the critical multiplier (wiki: Critical Headshots), weak point crit chance included. */
-function shownCritOf(hit: { hitZone: HitZone; critChance: number; weakPointCritChance: number; crit: number; vigilante: number; nonCritBonus: number; averageCritMultiplier: number }): number {
+/** Head crits double the critical multiplier (wiki: Critical Headshots), weak point crit chance included; the body share keeps the plain average. */
+function shownCritOf(hit: { hitZone: HitZone; headWeight: number; critChance: number; weakPointCritChance: number; crit: number; vigilante: number; nonCritBonus: number; averageCritMultiplier: number }): number {
   if (hit.hitZone !== 'head') return hit.averageCritMultiplier;
   const chance = hit.critChance + hit.weakPointCritChance;
-  return critTierAverage(chance, hit.vigilante, 2 * hit.crit - 1) + (1 - Math.min(1, chance)) * hit.nonCritBonus;
+  const head = critTierAverage(chance, hit.vigilante, 2 * hit.crit - 1) + (1 - Math.min(1, chance)) * hit.nonCritBonus;
+  return hit.headWeight * head + (1 - hit.headWeight) * hit.averageCritMultiplier;
 }
 
 /**
@@ -1945,10 +1969,10 @@ function shotOf(r: Resolving, bonus: Bonus, modded: Modded): Shot {
   const crit = Math.max(0, critMultiplier);
   const nonCritBonus = bonus('nonCritDamage');
   const averageCritMultiplier = averageCritOf(critChance, crit, vigilante, nonCritBonus);
-  const { hitZone, weakPointOverride, weakPointCritChance, headshotMultiplier } = weakPointsOf(r, bonus);
+  const { hitZone, weakPointOverride, weakPointCritChance, headshotMultiplier, headWeight } = weakPointsOf(r, bonus);
   // A heavy attack's multipliers are in the profile already (useHeavyAttack).
   const shotDamage = modded.projectileTotal * multishot * headshotMultiplier;
-  const averageShotDamage = shotDamage * shownCritOf({ hitZone, critChance, weakPointCritChance, crit, vigilante, nonCritBonus, averageCritMultiplier });
+  const averageShotDamage = shotDamage * shownCritOf({ hitZone, headWeight, critChance, weakPointCritChance, crit, vigilante, nonCritBonus, averageCritMultiplier });
   // How many of the pellets crit: with 10 pellets at 35% you get ~3.5 crits, and the
   // chance of a shot with no crit at all is (1 - 0.35)^10 ≈ 1.3%.
   const critVariance = {
@@ -2081,6 +2105,7 @@ function resolveOnce(snapshot: Snapshot, build: Build): ResolvedBuild {
     weakPointDamageBonus: bonus('weakPointDamage'),
     headshotMultiplierBonus: bonus('headshotMultiplier'),
     headshotFactor: collected.byTarget.get('headshotMultiplierMult') ?? 1,
+    headShare: headShareOf(r),
     bodyshotMultiplierBonus: bonus('bodyshotMultiplier'),
     weakPointCritChance: shot.weakPointCritChance,
     weakPointOverride: shot.weakPointOverride,

@@ -5,6 +5,7 @@ import { resolveBuild, type Build } from '../src/engine/build.ts';
 import { partSearch } from '../src/engine/part-search.ts';
 import { handleApi } from '../src/api.ts';
 import { search } from '../src/engine/search.ts';
+import { hitProfile } from '../src/engine/hit.ts';
 import { hitEnemy } from '../src/engine/damage.ts';
 import { scaleEnemy } from '../src/engine/enemy.ts';
 import { energyDepletedUptime } from '../src/engine/arcanes.ts';
@@ -238,6 +239,19 @@ void test('kitgun explosions: Tombfinger quick/charged AoE modes with falloff, G
   assert.equal(snapshot.weapons['Sporelacer / Brash / Zip'].modes.length, 1);
 });
 
+void test('radial damage gets no headshot bonus (Update 32): a kitgun explosion aimed at the head is a body hit (#22)', () => {
+  const tomb = 'Tombfinger / Brash / Zip';
+  const head = resolve(tomb, { mode: 'Quick-shot Explosion', hit: 'head' });
+  const body = resolve(tomb, { mode: 'Quick-shot Explosion' });
+  assert.equal(head.hitZone, 'body');
+  close(head.averageShotDamage, body.averageShotDamage);
+  assert.ok(head.warnings.some((line) => line.includes('no headshot bonus')));
+  // The direct hit still gets the 3x head multiplier.
+  const direct = resolve(tomb, { hit: 'head' });
+  assert.equal(direct.hitZone, 'head');
+  close(direct.shotDamage, resolve(tomb).shotDamage * 3);
+});
+
 void test('arcane auto fills the weapon and the modular slot: a Residual arcane for Theorem Demulcent, Exodia Force for a group (#26)', () => {
   const kitgun = 'Catchmoon / Gibber / Bashrack';
   const withTheorem = search(snapshot, {
@@ -258,6 +272,38 @@ void test('arcane auto fills the weapon and the modular slot: a Residual arcane 
 void test('a Residual arcane on the weapon sets the Theorem Demulcent element', () => {
   const total = (arcane: string) => resolve('Catchmoon / Gibber / Bashrack', { mods: [{ name: 'Deep Freeze' }], arcanes: [arcane], warframeArcanes: ['Theorem Demulcent'], conditions: { inResidualZone: 15 } }).damage.perProjectile;
   assert.ok(total('Residual Boils').blast && total('Residual Shock').magnetic && total('Residual Viremia').viral);
+});
+
+void test('radial attacks aimed at the head: slams and launcher explosions are body hits, the Incarnon form is not (#22)', () => {
+  const same = (weapon: string, mode?: string): void => {
+    close(resolve(weapon, { mode, hit: 'head' }).averageShotDamage, resolve(weapon, { mode }).averageShotDamage);
+  };
+  same('Skana', 'Slam Attack');
+  same('Ogris', 'Rocket Explosion');
+  // The default profile that is the radial first attack, and that attack named, agree.
+  same('Talons');
+  same('Talons', 'Mid-Flight Detonation');
+  same('Glory');
+  same('Glory', 'Normal Attack');
+  // An Incarnon AoE mode fires the whole form, direct hit included: still a headshot.
+  close(resolve('Braton Prime', { mode: 'Incarnon Form AoE', hit: 'head' }).averageShotDamage, resolve('Braton Prime', { mode: 'Incarnon Form', hit: 'head' }).averageShotDamage);
+  assert.equal(resolve('Braton Prime', { mode: 'Incarnon Form AoE', hit: 'head' }).hitZone, 'head');
+});
+
+void test('a launcher head shot is a headshot on the direct hit only: Ogris 100 Blast rocket + 600 Blast explosion (#22)', () => {
+  const head = resolve('Ogris', { hit: 'head' });
+  const body = resolve('Ogris');
+  close(head.headShare, 100 / 700);
+  // 100 x 3 (head) + 600 x 1 (body) = 900, not 700 x 3.
+  close(head.shotDamage, 900);
+  close(body.shotDamage, 700);
+  // Crits: the head third of the damage (300 of 900) doubles its tiers, the rest does not.
+  const cd = head.critMultiplier;
+  close(head.averageShotDamage, 300 * (1 + 0.05 * (2 * cd - 1)) + 600 * (1 + 0.05 * (cd - 1)), 1e-3);
+  // The enemy-side profile splits the same way.
+  const hit = hitProfile(head, 'grineer');
+  close(hit.location, 9 / 7);
+  close(hit.averageCrit, (1 / 3) * (1 + 0.05 * (2 * cd - 1)) + (2 / 3) * (1 + 0.05 * (cd - 1)));
 });
 
 void test('Pax Charge: the kitgun becomes a battery, reload-triggered effects never fire (#26)', () => {
