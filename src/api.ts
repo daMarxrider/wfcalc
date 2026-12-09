@@ -626,7 +626,7 @@ function routeFor(pathname: string): Route | null {
 /** Answers one API request; null when `url` is not an API endpoint (or not for this method). */
 export async function handleApi(method: string, url: URL, body: unknown, io: ApiIo = {}): Promise<ApiReply | null> {
   try {
-    const drops = handleDropsApi(url);
+    const drops = await handleDropsApi(url);
     if (drops) return drops;
     const route = routeFor(url.pathname);
     return route ? await route({ method, url, body: asBody(body), io }) : null;
