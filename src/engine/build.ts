@@ -469,6 +469,29 @@ export function radialModeOf(weapon: WeaponData, mode: WeaponMode | null): Weapo
   return mode.trigger === 'AoE' ? mode : null;
 }
 
+/**
+ * A gun's default attack's radial hit when the arsenal lists it apart, right after the direct hit
+ * and not summed into the weapon's stats (Acceltra's rocket, Opticor's charged shot): null
+ * otherwise. A melee weapon's second mode is its slam (a glaive's its throw), not the swing's.
+ */
+export function pairedRadial(weapon: WeaponData, mode: WeaponMode | null): WeaponMode | null {
+  const { category, modes } = weapon;
+  const [direct, radial] = [modes.at(0), modes.at(1)];
+  if (category === 'melee' || category === 'archmelee') return null;
+  if (!direct || (mode && mode !== direct) || direct.trigger === 'AoE') return null;
+  return radial?.trigger === 'AoE' && radial.falloff ? radial : null;
+}
+
+/**
+ * Flat blast radius (Volatile Quick Return: "+3 Blast Radius", metres) as a share of the fired
+ * attack's radius, so it widens the blast like a percentage bonus does (#176).
+ */
+function flatBlastRadius(r: Resolving): void {
+  const flat = r.collected.byTarget.get('blastRadiusFlat') ?? 0;
+  const end = (radialModeOf(r.weapon, r.mode) ?? pairedRadial(r.weapon, r.mode))?.falloff?.end ?? 0;
+  if (flat !== 0 && end > 0) addTo(r.collected.byTarget, 'blastRadius', flat / end);
+}
+
 /** The Incarnon form's direct share of its hit: 1 unless it has a radial second hit. */
 const incarnonDirectShare = (weapon: WeaponData): number => (weapon.incarnonFormExtra?.length ? weapon.incarnonFormDirectShare ?? 1 : 1);
 
@@ -1316,6 +1339,9 @@ function routeOverload(r: Resolving, effect: Effect, value: number): boolean {
   return true;
 }
 
+/** Targets whose flat values (no %) have a pool of their own: base damage, blast radius in metres. */
+const FLAT_POOLS = new Set<string>(['baseDamage', 'blastRadius']);
+
 /**
  * An additive effect into its pool. A base element joins the elemental combination; "+60% Impact"
  * boosts that physical type alone, not the whole base; any other element (e.g. "+90% Radiation",
@@ -1328,8 +1354,8 @@ function routeAdd(collected: Collected, effect: Effect, value: number): void {
     if ((BASE_ELEMENTS as readonly string[]).includes(element)) collected.elementBonuses.push({ element: element as BaseElement, amount: value });
     else if ((PHYSICAL_TYPES as readonly string[]).includes(element)) addTo(collected.byTarget, element, value);
     else addTo(collected.byTarget, `element:${element}`, value);
-  } else if (effect.target === 'baseDamage' && effect.flat) {
-    addTo(collected.byTarget, 'baseDamageFlat', value);
+  } else if (effect.flat && FLAT_POOLS.has(effect.target)) {
+    addTo(collected.byTarget, `${effect.target}Flat`, value);
   } else if (effect.target === 'forcedProc' && element) {
     // Hunter Munitions wording: the proc only happens on critical hits.
     collected.forcedProcs.push({ type: element, chance: value, requiresCrit: /critical|crit/i.test(effect.raw) });
@@ -1378,6 +1404,7 @@ function collectEffects(r: Resolving): { conditional: Map<string, ConditionalSou
   for (const { source, effect } of pairs.sort((a, b) => late(a) - late(b))) {
     if (collectEffect(r, conditional, source, effect)) usesStatusTypes = true;
   }
+  flatBlastRadius(r);
   return { conditional, usesStatusTypes };
 }
 
@@ -1427,7 +1454,8 @@ function applyBaseAdds(r: Resolving): void {
 
 /** The explosion radius Primary Compression reads for the attack fired. */
 function compressionEntry(r: Resolving): NonNullable<Snapshot['compression']>[string][number] | undefined {
-  const entries = r.snapshot.compression?.[r.weapon.name] ?? [];
+  // The Incarnon form's attacks have rows of their own (Braton's); Torid's form has none (wiki).
+  const entries = (r.snapshot.compression?.[r.weapon.name] ?? []).filter((entry) => /incarnon/i.test(entry.attack) === r.incarnonFormActive);
   const wanted = normalizeName(r.mode?.name ?? '');
   return (wanted ? entries.find((candidate) => normalizeName(candidate.attack).includes(wanted)) : undefined) ?? entries[0];
 }

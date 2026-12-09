@@ -10,7 +10,7 @@
  * protect more, a vulnerability makes it protect less) — see docs/formulas.md.
  */
 import { DAMAGE_TYPES, type DamageType, type Snapshot } from '../types.ts';
-import { radialModeOf, resolveBuild, type Build, type ResolvedBuild } from './build.ts';
+import { pairedRadial, radialModeOf, resolveBuild, type Build, type ResolvedBuild } from './build.ts';
 import { arcaneBuildUp, buildUpStacksAt, type BuildUpSource } from './arcanes.ts';
 import { armorDamageReduction, type ScaledEnemy } from './enemy.ts';
 import { arcaneProcRates, atLeastTen, computeDot, procRates, pullsBy, shieldTakes, sustainedPulls, effectiveArmor, TICK_DAMAGE_TYPE, viralMultiplier, type DotContext, type DotEntry } from './dot.ts';
@@ -943,17 +943,21 @@ const DAMAGE_KEYS = ['impact', 'puncture', 'slash', 'heat', 'cold', 'electricity
 
 type Falloff = NonNullable<ResolvedBuild['weapon']['modes'][number]['falloff']>;
 
+const statsTotal = (stats: object): number => DAMAGE_KEYS.reduce((total, key) => total + (lookup(stats as Record<string, number>, key) ?? 0), 0);
+
 /**
  * The radial hit's damage relative to the whole hit at the blast centre, and its falloff; null
  * without one. The attack fired decides (build.ts radialModeOf): a glaive's melee swing has no
- * blast, its throw's explosion is a mode of its own.
+ * blast, its throw's explosion is a mode of its own. A radial hit listed apart (pairedRadial) is
+ * its share of direct + radial.
  */
 function radialCentre(build: ResolvedBuild): { centre: number; falloff: Falloff } | null {
-  const radial = radialModeOf(build.weapon, build.mode);
+  const summed = radialModeOf(build.weapon, build.mode);
+  const radial = summed ?? pairedRadial(build.weapon, build.mode);
   if (!radial?.falloff) return null;
-  const sum = (stats: Record<string, number>): number => DAMAGE_KEYS.reduce((total, key) => total + (lookup(stats, key) ?? 0), 0);
-  const radialTotal = sum(radial.stats as unknown as Record<string, number>);
-  const baseTotal = sum((build.mode ?? build.weapon).stats as unknown as Record<string, number>);
+  const radialTotal = statsTotal(radial.stats);
+  const fired = statsTotal(summed ? (build.mode ?? build.weapon).stats : build.weapon.modes[0].stats);
+  const baseTotal = summed ? fired : fired + radialTotal;
   return baseTotal > 0 ? { centre: radialTotal / baseTotal, falloff: radial.falloff } : null;
 }
 
@@ -1054,8 +1058,12 @@ function spreadOf(context: HitContext, kill: Kill & { timeToKill: number }, rate
   };
 }
 
-/** The Gas cloud's radius at the stacks the build keeps up (wiki: 3 m, +0.3 m per stack, 6 m at 10). */
-function gasRadius(build: ResolvedBuild, dot: DotEntry[]): number {
+/**
+ * The Gas cloud's radius at the stacks the build keeps up (wiki Gas Damage: 3 m, "subsequent procs
+ * increase the radius by 0.3 meters", 10 stacks at most): 5.7 m at 10 (the wiki's "6 meters in
+ * total" does not add up with its own steps).
+ */
+export function gasRadius(build: ResolvedBuild, dot: DotEntry[]): number {
   const gas = dot.find((entry) => entry.type === 'gas');
   const stacks = gas ? Math.min(10, gas.procsPerSecond * 6 * (1 + Math.max(-0.9, build.statusDurationBonus))) : 1;
   return 3 + 0.3 * (Math.max(1, stacks) - 1);
@@ -1089,12 +1097,14 @@ function spreadShares(context: HitContext, kill: Kill, rates: FightRates): RoomH
 /**
  * The room clear (room.ts): what one aimed kill does to the rest of the room, priced in shares of
  * one kill. The radial hit reaches as far as the falloff's end (the blast radius).
- * Priced once, at the settled fight: null without a density and at each step of the steady estimate.
+ * Priced once, at the settled fight: null without a density, at each step of the steady estimate
+ * and for a run's later kills (fightLengthHit).
  * shortcut: Secondary Irradiate is left out of the room (it needs 10 Radiation stacks per target).
  */
 function roomOf(context: HitContext, kill: Kill, rates: FightRates): EnemyHit['room'] {
   const { build, options: { density, at } } = context;
-  if (density === undefined || (at !== undefined && at !== Infinity)) return null;
+  // Once per evaluation: the settled fight of the first kill (a run's later kills start mid-cycle).
+  if (density === undefined || (at !== undefined && at !== Infinity) || build.startPhase !== undefined) return null;
   const enemies = roomEnemies(density);
   const hit: RoomHit = { ...roomAreaHit(build), spread: spreadShares(context, kill, rates) };
   return { enemies, density, work: clearWork(hit, roomPositions(enemies)) };

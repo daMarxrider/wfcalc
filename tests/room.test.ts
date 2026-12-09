@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { clearWork, roomEnemies, roomPositions, type Falloff, type RoomHit } from '../src/engine/room.ts';
 import { resolveBuild } from '../src/engine/build.ts';
-import { hitEnemy, roomAreaHit } from '../src/engine/damage.ts';
+import { gasRadius, hitEnemy, roomAreaHit } from '../src/engine/damage.ts';
 import { scaleEnemy } from '../src/engine/enemy.ts';
 import { bruteForce } from '../src/engine/bruteforce.ts';
 import { loadSnapshot } from '../src/data.ts';
@@ -55,6 +55,30 @@ void test('DoT spread scales with the health the target had left: 5% per kill ov
   close(room(true), 18.46, 1e-3);
 });
 
+void test('the radial hit and the spread add up on a neighbour', () => {
+  const two = roomPositions(roomEnemies(0.02));
+  // 0.45 from the blast at 5 m (as above) and 0.2 from a 6 m DoT spread: 0.35 of the second is left.
+  const hit: RoomHit = { aoe: { centre: 0.9, radius: 7, falloff: { start: 0, end: 7, reduction: 0.7 } }, chain: null, spread: [{ radius: 6, share: 0.2, byTime: true }] };
+  close(clearWork(hit, two), 1.35);
+});
+
+void test('targets go by radial value; a worn-down target blasts with what it had left', () => {
+  // Four in a row 3 m apart, a 3.5 m blast at half a kill: the inner two (two neighbours) go first.
+  const row: [number, number][] = [[1, 5], [4, 5], [7, 5], [10, 5]];
+  // B dies (1): A and C drop to 0.5. C dies (0.5): D loses 0.5 x 0.5, 0.75 left. A (0.5), D (0.75).
+  close(clearWork(aoe(0.5, 3.5), row), 1 + 0.5 + 0.5 + 0.75);
+});
+
+void test('the Gas cloud grows 0.3 m per stack the build keeps up, at most 10 stacks', () => {
+  const gas = (procsPerSecond: number, statusDurationBonus = 0) => gasRadius({ statusDurationBonus } as never, [{ type: 'gas', procsPerSecond } as never]);
+  // 0.5 procs/s x 6 s = 3 stacks: 3 + 0.3 x 2.
+  close(gas(0.5), 3.6);
+  // Twice the duration, twice the stacks: 6.
+  close(gas(0.5, 1), 4.5);
+  close(gas(10), 5.7);
+  close(gasRadius({ statusDurationBonus: 0 } as never, []), 3);
+});
+
 void test('density 0, below 0, not a number or above 2 is refused', () => {
   for (const density of [0, -0.5, Number.NaN, 2.5]) assert.throws(() => roomEnemies(density), InputError, String(density));
   assert.equal(roomEnemies(2), 200);
@@ -91,4 +115,30 @@ void test('the blast is the attack fired: a glaive swing has none, its throw\'s 
   const explosion = defined(glaive('Throw Bounce Explosion'));
   assert.equal(explosion.centre, 1);
   assert.equal(explosion.radius, 4.8);
+});
+
+void test('a gun whose explosion is a mode of its own: the radial share is explosion / (impact + explosion)', () => {
+  const area = (weapon: string) => defined(roomAreaHit(resolveBuild(snapshot, { weapon, mods: [] })).aoe);
+  // Acceltra: Rocket Impact 35, Rocket Explosion 44 (0-4 m, -50%).
+  close(area('Acceltra').centre, 44 / 79);
+  assert.equal(area('Acceltra').radius, 4);
+  // Opticor: Charged Shot 1000, Charged Shot AoE 400.
+  close(area('Opticor').centre, 400 / 1400);
+  const room = defined(hitEnemy(snapshot, resolveBuild(snapshot, { weapon: 'Acceltra', mods: [] }), bombard, { density: 0.5 }).room);
+  assert.ok(room.work < 50, `Acceltra's rocket clears part of the room: ${String(room.work)}`);
+  // A melee weapon's slam is not its swing's blast.
+  assert.equal(roomAreaHit(resolveBuild(snapshot, { weapon: 'Skana', mods: [] })).aoe, null);
+});
+
+void test('Volatile Quick Return adds 3 m to the throw\'s 4.8 m explosion (#176)', () => {
+  const explosion = (mods: string[]) => defined(roomAreaHit(resolveBuild(snapshot, { weapon: 'Glaive Prime', mode: 'Throw Bounce Explosion', mods: mods.map((name) => ({ name })) })).aoe);
+  close(explosion(['Volatile Quick Return']).radius, 7.8);
+  // The falloff stretches with the blast, as Firestorm's does.
+  close(defined(explosion(['Volatile Quick Return']).falloff).end, 7.8);
+  close(explosion([]).radius, 4.8);
+});
+
+void test('Primary Compression gives Torid\'s Incarnon form no damage bonus: the form has no explosion row (wiki)', () => {
+  const ttk = (arcanes: string[]) => hitEnemy(snapshot, resolveBuild(snapshot, { weapon: 'Torid', mods: [{ name: 'Serration' }], incarnon: ['form'], arcanes, conditions: { aiming: 1 } }), bombard).timeToKill;
+  assert.equal(ttk(['Primary Compression']), ttk([]));
 });
