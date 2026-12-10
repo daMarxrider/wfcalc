@@ -63,7 +63,8 @@ export interface ModelItem {
 /** Bonus totals copied channel for channel. */
 const SUMMED_CHANNELS = ['baseDamage', 'overloadAdd', 'directDamage', 'critChance', 'critChanceFlat', 'critDamage', 'critDamageFlat',
   'statusChance', 'statusChanceFlat', 'multishot', 'fireRate', 'fireRateLock', 'reloadSpeed', 'magazine', 'statusDamage',
-  'statusDuration', 'weakPointDamage', 'headshotMultiplier', 'bodyshotMultiplier', 'weakPointCritChance', 'baseDamageFlat', 'heavyAttackSpeed'];
+  'statusDuration', 'weakPointDamage', 'headshotMultiplier', 'bodyshotMultiplier', 'weakPointCritChance', 'baseDamageFlat', 'heavyAttackSpeed',
+  'physicalMod:impact', 'physicalMod:puncture', 'physicalMod:slash'];
 
 type Resolved = ReturnType<typeof resolveBuild>;
 
@@ -96,6 +97,7 @@ function channelsOf(snapshot: Snapshot, resolved: Resolved, mods: BuildMod[], fa
   out[CH['impactProc:slash']] = totals['impactProc:slash'] ?? 0;
   out[CH['impactProc:magnetic']] = totals['impactProc:magnetic'] ?? 0;
   out[CH.gladiator] = setCount(snapshot, mods, SETS.gladiator);
+  for (const lead of resolved.physicalLeads) out[CH[`${lead.kind === 'riven' ? 'tauLeadRiven' : 'tauLead'}:${lead.type}`]] += 1;
   return out;
 }
 
@@ -278,6 +280,8 @@ function targetParams({ enemy, zero, scaled, params }: ParamSource): void {
 function statusParams({ snapshot, plan, params }: ParamSource): void {
   params[P.fixedStatusTypes] = plan.base.conditions?.statusTypes !== undefined ? Number(plan.base.conditions.statusTypes) : -1;
   params[P.extraStatusTypes] = Math.max(0, plan.base.extraStatusTypes ?? 0);
+  // Where the riven sits decides when it leads the Tau pairing (gpu-search.js tauPairs); -1: after the mods.
+  params[P.tauRivenSlot] = plan.base.rivenSlot ?? -1;
   params[P.requireMask] = plan.requireStatus.reduce((mask, type) => mask | (1 << DAMAGE_TYPES.indexOf(type)), 0);
   params[P.fixedElementMask] = plan.fixed.reduce((mask, mod) => {
     const element = modElement(snapshot.mods[mod.name]);

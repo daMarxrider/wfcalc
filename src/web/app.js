@@ -27,6 +27,8 @@ const ELEMENT_COLORS = {
   cold: '#5bbcec', electricity: '#7f7fdc', toxin: '#9fc03a', blast: '#c6502a',
   corrosive: '#93c203', gas: '#7fb04a', magnetic: '#7f8fd0', radiation: '#c8b23c',
   viral: '#4aa88a', true: '#dcdcdc', void: '#b07fd0', tau: '#d0a05b',
+  // Update 45 Tau combinations: Tau's gold mixed toward Impact, Puncture and Slash.
+  bind: '#aea58a', marrow: '#c49a6a', rend: '#c87a55',
 };
 
 /** Warframe polarity colours, used to tint mod cards. */
