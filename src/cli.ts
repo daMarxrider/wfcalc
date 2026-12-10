@@ -38,7 +38,7 @@ import { abilityCast } from './engine/ability.ts';
 import { resolveStrip, type StripDebuff } from './engine/strip.ts';
 import { buildFromJson } from './request.ts';
 import { InputError } from './errors.ts';
-import { scaleEnemy } from './engine/enemy.ts';
+import { enemyWarnings, scaleEnemy } from './engine/enemy.ts';
 import { DEFAULT_KILLS, hitEnemy } from './engine/damage.ts';
 import { BUFFS, availableBuffs } from './engine/buffs.ts';
 import { RIVEN_ATTRIBUTES, type RivenSpec } from './engine/riven.ts';
@@ -457,6 +457,7 @@ function report(snapshot: Snapshot, args: Args, mods: BuildMod[], label: string)
     input: build,
     kills: flag(args, 'kills') ? Number(flag(args, 'kills')) : DEFAULT_KILLS,
   });
+  hit.warnings.push(...enemyWarnings(enemy));
   const allWarnings = [...resolved.warnings, ...hit.warnings];
   const capacityLimit = flag(args, 'capacity') ? Number(flag(args, 'capacity')) : 60;
   const fit = capacityOf(snapshot, resolved.weapon, build.mods, { capacity: capacityLimit, riven: build.riven });
@@ -1230,6 +1231,7 @@ async function main(): Promise<void> {
                 }
               : undefined),
           });
+          hit.warnings.push(...enemyWarnings(enemy));
           const fit = capacityOf(snapshot, resolved.weapon, build.mods, { capacity: record.capacity === undefined ? 60 : Number(record.capacity), riven: build.riven });
           if (jsonOut) {
             // Rounded on purpose: a batch line is for comparing, and full float noise costs
@@ -1365,7 +1367,8 @@ buffs, --strength, --incarnon and --arcane are fixed inputs, not searched):
          --enemies "A,B,C"     all-rounder: one build for several enemies (shared --level, --steel-path);
                                each enemy's time to kill is divided by the best any build reaches there
          --all-rounder         the default set: Heavy Gunner, Corpus Tech, Ancient Healer, Corrupted
-                               Bombard, Rogue Culverin, Techrot Obsolyte, Scaldra Eradicator
+                               Bombard, Rogue Culverin, Techrot Obsolyte, Scaldra Eradicator, and
+                               proxies for Fornax Drowners and Sump Dazannah (borrowed stats)
          --weights 1,1,1       one weight per enemy of the set (default: equal)
          --aggregate mean|max  minimise the weighted mean of the ratios (default) or the worst one`);
   }

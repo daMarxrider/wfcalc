@@ -22,6 +22,7 @@ import { parseLuaModule } from './parse-lua.ts';
 import { mergeRivenStats, parseRivenStats, rivenStatsFromExport } from './lib/riven-stats.ts';
 import { heavyAttacksFrom } from './lib/heavy-attacks.ts';
 import { PUBLIC_EXPORT_FILES, PUBLIC_EXPORT_INDEX, readExportList, rowsByName, type ExportRow } from './lib/public-export.ts';
+import { addAssumedModifiers, proxyEnemies } from './lib/new-factions.ts';
 import { weaponFromWiki } from './build-exalted.ts';
 import { attackFactsFrom, type AttackFacts } from './lib/attack-facts.ts';
 import { cleanStatText, parseModEffects } from '../src/mods/parse.ts';
@@ -97,6 +98,10 @@ function buildDamageTypes(): { modifiers: Record<string, Record<string, number>>
       }
     }
   }
+  // Update 45's sub-factions, until the wiki's table names them (#191).
+  const { assumed, dropped } = addAssumedModifiers(modifiers);
+  if (assumed.length) console.log(`assumed ±50 multipliers (the wiki names none yet): ${assumed.join(', ')}`);
+  if (dropped.length) console.log(`the wiki names ${dropped.join(', ')} now: assumed multipliers dropped`);
   // Modifiers not mentioned are 0; keep the table sparse and default to 0 at runtime.
   return { modifiers, healthTypes };
 }
@@ -862,6 +867,8 @@ function factionFromPath(uniqueName: string): string | null {
 function healthClassFor(name: string, faction: string | null): string {
   if (faction === 'grineer' && name.startsWith("Kuva ")) return 'Kuva Grineer';
   if (faction === 'corpus' && name.startsWith("Amalgam ")) return 'Corpus Amalgam';
+  // Update 45 (#191): the Drowner units, should WFCD list them as plain Sentients.
+  if (faction === 'sentient' && /^(Drowner|Fornax) /.test(name)) return 'Fornax Drowners';
   return HEALTH_CLASS[faction ?? ''] ?? 'Object';
 }
 
@@ -872,6 +879,10 @@ const BOSS_ALIASES: Record<string, string[]> = {
   'Hyena Pack': ['The Hyena Pack', 'Hyena Ln2', 'Hyena Ng', 'Hyena Pb', 'Hyena Th'],
   Raptors: ['The Raptor', 'Raptor Mt', 'Raptor Ns', 'Raptor Rv', 'Raptor Rx'],
   'Councilor Vay Hek': ['Vay Hek Terra Frame'],
+  // Update 45 (#191): the wiki names the pair both ways round.
+  'Hokra Brothers': ['Hokra-Ruuv', 'Hokra-Skoth', 'Hokra-Sten', 'Hokra-Vekk', 'Hokra-Zef'],
+  'Jeldrin & Zoff': ['Zoff & Jeldrin'],
+  'Zoff & Jeldrin': ['Jeldrin & Zoff'],
 };
 
 /** Enemy names that are bosses: the wiki's boss categories (subpages and "(Boss)" suffixes off) plus aliases. */
@@ -890,7 +901,22 @@ const WIKI_ENEMY_MODULES: [file: string, faction: string, healthClass: string][]
   ['module-enemies-themurmur.lua', 'murmur', 'The Murmur'],
   ['module-enemies-anarchs.lua', 'anarchs', 'Anarchs'],
   ['module-enemies-corpus.lua', 'corpus', 'Corpus'],
+  ['module-enemies-sentient.lua', 'sentient', 'Sentient'],
 ];
+/**
+ * Update 45's sub-factions (#191): a row whose `General.Faction` names one keeps the module's
+ * faction key (level curves, weak points and faction bonuses follow the parent) and takes the
+ * sub-faction as its health class, like Kuva Grineer.
+ */
+const SUB_FACTION_CLASSES = new Set(['Fornax Drowners', 'Sump Dazannah']);
+
+/** A module row's health class, or null to skip it: from the Sentient module only the Drowners (WFCD has the Sentients). */
+function rowHealthClass(row: Loose | undefined, faction: string, healthClass: string): string | null {
+  const rowFaction = String(row?.General?.Faction ?? '');
+  if (SUB_FACTION_CLASSES.has(rowFaction)) return rowFaction;
+  return faction === 'sentient' ? null : healthClass;
+}
+
 /** From the Corpus module only these: the other wiki-only Corpus rows are mission copies of WFCD enemies. */
 const WIKI_CORPUS_ENEMIES = new Set(['Treasurer']);
 
@@ -908,8 +934,10 @@ function wikiEnemies(known: Set<string>): EnemyData[] {
       const stats = row?.Stats ?? {};
       if (known.has(key.trim()) || known.has(String(row?.General?.Name ?? '')) || !(Number(stats.Health) > 0)) continue;
       if (faction === 'corpus' && !WIKI_CORPUS_ENEMIES.has(key.trim())) continue;
+      const rowClass = rowHealthClass(row, faction, healthClass);
+      if (!rowClass) continue;
       // The same unit in two factions (H-09 Apex: Scaldra and Techrot) keeps the second as "H-09 Apex (Techrot)".
-      const name = out.some((enemy) => enemy.name === key.trim()) ? `${key.trim()} (${healthClass})` : key.trim();
+      const name = out.some((enemy) => enemy.name === key.trim()) ? `${key.trim()} (${rowClass})` : key.trim();
       const amount = (value: unknown) => Math.max(0, Number(value ?? 0) || 0);
       const pools: HealthPool[] = [
         ...(amount(stats.Shield) > 0 ? [{ type: 'Shield', category: 'shield' as const, amount: amount(stats.Shield) }] : []),
@@ -917,7 +945,7 @@ function wikiEnemies(known: Set<string>): EnemyData[] {
         { type: 'Flesh', category: 'health', amount: amount(stats.Health) },
       ];
       out.push({
-        id: name, name, faction, healthClass, kind: String(row?.General?.Faction ?? '') || null,
+        id: name, name, faction, healthClass: rowClass, kind: String(row?.General?.Faction ?? '') || null,
         baseLevel: Math.max(1, Number(stats.BaseLevel) || 1),
         health: amount(stats.Health), shield: amount(stats.Shield), armor: amount(stats.Armor), pools,
         toxinBypassesShields: !/^(Treasurer|Hound)$/i.test(name),
@@ -965,9 +993,11 @@ function buildEnemies(healthTypes: Record<string, HealthPool['category']>): Reco
   const fromWiki = wikiEnemies(new Set(Object.keys(out)));
   // Treasurer (wiki): shields with 99% damage reduction that Toxin and True damage neither hurt nor bypass.
   for (const enemy of fromWiki) {
-    const boss = bosses.has(enemy.name.replace(/ \((Scaldra|Techrot|The Murmur|Anarchs|Corpus)\)$/, ''));
+    const boss = bosses.has(enemy.name.replace(/ \((Scaldra|Techrot|The Murmur|Anarchs|Corpus|Sentient|Fornax Drowners|Sump Dazannah)\)$/, ''));
     out[enemy.name] = { ...enemy, ...(boss ? { boss: true } : {}) };
   }
+  // Stand-ins for the all-rounder set until the sub-factions have units of their own (#191).
+  for (const proxy of proxyEnemies(out)) out[proxy.name] = proxy;
   if (out.Treasurer) Object.assign(out.Treasurer, { shieldDamageReduction: 0.99, shieldIgnores: ['toxin', 'true'] });
   console.log(`enemies from the wiki modules: ${String(fromWiki.length)}`);
   console.log(`enemies: ${String(Object.keys(out).length)} (${String(Object.values(out).filter((enemy) => enemy.boss).length)} bosses)`);
