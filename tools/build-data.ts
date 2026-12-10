@@ -25,6 +25,7 @@ import { PUBLIC_EXPORT_FILES, PUBLIC_EXPORT_INDEX, readExportList, rowsByName, t
 import { addAssumedModifiers, proxyEnemies } from './lib/new-factions.ts';
 import { weaponFromWiki } from './build-exalted.ts';
 import { attackFactsFrom, type AttackFacts } from './lib/attack-facts.ts';
+import { addWikiOnlyWarframes } from './lib/wiki-warframes.ts';
 import { cleanStatText, parseModEffects } from '../src/mods/parse.ts';
 import {
   DAMAGE_TYPES,
@@ -1091,6 +1092,11 @@ function buildWarframes(): Record<string, WarframeData> {
       sprintSpeed: Number(frame.sprintSpeed ?? 0),
       abilities: Array.isArray(frame.abilities) ? frame.abilities.map((a: Loose) => String(a.name ?? '')) : [],
     };
+  }
+  const wfcdInternals = new Set(readJson('wfcd-Warframes.json').map((frame: Loose) => String(frame.uniqueName)));
+  const module = readLua('module-warframes.lua') as Parameters<typeof addWikiOnlyWarframes>[1];
+  for (const name of addWikiOnlyWarframes(out, module, wfcdInternals)) {
+    console.log(`warframes: ${name} taken from the wiki module (not in WFCD)`);
   }
   console.log(`warframes: ${String(Object.keys(out).length)}`);
   return out;

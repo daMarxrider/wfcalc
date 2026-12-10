@@ -32,7 +32,7 @@ import {
   type WeaponStats,
 } from '../types.ts';
 import { byExactName, findWarframe, modFitter, normalizeName } from '../data.ts';
-import { abilityStrengthFromMods, buffById, buffEffects, type BuffDefinition } from './buffs.ts';
+import { abilityStrengthFromMods, buffById, buffEffects, ownAbilityWeapon, type BuffContext, type BuffDefinition } from './buffs.ts';
 import { shardEffects, type ShardSpec } from './shards.ts';
 import { rivenEffects, type RivenSpec } from './riven.ts';
 import { arcaneEffectsAt, arcaneScopeMiss, GATED_OFF, energyDepletedUptime, enervateCritChance, enervateHitsPerShot, isDualPistols, reloadBuffSeconds, reloadConditionUptime, reloadUptimeIn, RESIDUAL_ARCANE_ELEMENT, type ResidualElement } from './arcanes.ts';
@@ -534,7 +534,7 @@ export const ARCANE_SLOTS: Record<string, string[]> = {
 
 /** Arcane slots of a weapon: zaws and kitguns add a slot of their own (wiki: Arcane Enhancement). */
 export function arcaneSlotsOf(weapon: WeaponData): string[] {
-  // Exalted weapons take no arcanes (wiki: Exalted Weapon), except Regulators.
+  // Exalted weapons take no arcanes (wiki: Exalted Weapon), except those marked `arcanes` (Regulators, Corecracker).
   if (weapon.exalted && !lookup(EXALTED, weapon.exalted.family)?.arcanes) return [];
   // The Arquebex is an Archgun without Arcane Enhancement slots (wiki: Arquebex).
   if (weapon.name === 'Arquebex') return [];
@@ -1327,6 +1327,12 @@ function addWarframeArcanes(r: Resolving): void {
   }
 }
 
+/** Why a buff gave no effects on this weapon. */
+function whyNoBuff(definition: BuffDefinition, weapon: BuffContext & { amp: boolean }): string {
+  if (definition.exaltedOnly && !ownAbilityWeapon(definition, weapon)) return `buffs ${String(definition.fixed?.frame)}'s ability weapons only`;
+  return definition.fixed?.value === 0 && !weapon.amp ? 'works on amps only' : 'no numbers in the dataset';
+}
+
 /** Aura mods name a weapon class when their bonus is for that class only (Rifle Amp, Steel Charge). */
 const CLASS_SCOPED_AURA = /\b(?:rifle|pistol|shotgun|sniper|melee|companion)\b/i;
 
@@ -1366,10 +1372,13 @@ function addBuffSources(r: Resolving, abilityStrength: number): string[] {
     }
     warnNotSubsumable(r, definition);
     const amp = r.weapon.category === 'amp';
-    const effects = buffEffects(r.snapshot, definition, abilityStrength, { conditions: r.conditions, headshot: build.headshot, amp });
+    // The build's frame when it names one (an empty field from the UI counts as none), else the weapon's own.
+    const ownFrame = r.weapon.exalted ? lookup(EXALTED, r.weapon.exalted.family)?.frame : undefined;
+    const exaltedFrame = r.weapon.exalted ? [build.frame?.trim(), ownFrame].find(Boolean) : undefined;
+    const context = { conditions: r.conditions, headshot: build.headshot, amp, exaltedFrame };
+    const effects = buffEffects(r.snapshot, definition, abilityStrength, context);
     if (!effects.length) {
-      const why = definition.fixed?.value === 0 && !amp ? 'works on amps only' : 'no numbers in the dataset';
-      collected.warnings.push(`${definition.ability}: ${why}, buff ignored`);
+      collected.warnings.push(`${definition.ability}: ${whyNoBuff(definition, context)}, buff ignored`);
       continue;
     }
     activeBuffs.push(definition.ability);

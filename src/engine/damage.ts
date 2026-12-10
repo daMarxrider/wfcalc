@@ -18,6 +18,7 @@ import { automaticAttenuation, resolveAttenuation, type AttenuationProfile, type
 import { hitProfile, type HitProfile } from './hit.ts';
 import { AMMO_EFFICIENCY_CAP, ammoBuffUptime, expectedAmmoCost } from './ammo.ts';
 import { BEAM_DECAY_DELAY, BEAM_DECAY_TIME, BEAM_RAMP_TIME, beamStart, simulateKill, type SimulationOptions, type SimulationResult } from './simulate.ts';
+import { OVERSPHERE, spawnsOverspheres } from './exalted.ts';
 import { lookup } from '../lookup.ts';
 import { exceeds, isPositive } from '../numbers.ts';
 
@@ -1006,6 +1007,19 @@ function residualZoneDamage(context: HitContext, timeToKill: number): number {
 }
 
 /**
+ * Corecracker's overspheres (exalted.ts OVERSPHERE): each kill fires 3 beams of 7,500 Tau x Ability
+ * Strength at the enemies around it, through their Tau modifier, armour and Viral. Damage per kill on
+ * each neighbour, the beams shared evenly by the others; single target: no neighbour, nothing.
+ * shortcut: the guaranteed Tau procs, crits on beams and oversphere kills seeding nothing are left out.
+ */
+function oversphereDamage(context: HitContext, targets: number): number {
+  const { build } = context;
+  if (!spawnsOverspheres(build.weapon) || targets < 2) return 0;
+  const perHealth = (1 + healthModifier(context.snapshot, 'tau', context.healthClass)) * (1 - context.dr) * context.viral;
+  return (OVERSPHERE.tau * (build.abilityStrength / 100) * OVERSPHERE.beams / (targets - 1)) * perHealth;
+}
+
+/**
  * Electricity chain, Gas cloud and Blast burst: each kill leaves the others with a share c of
  * their health gone, so enemy j needs only (1 - j c) of a full kill. The simulation counts the
  * spread it saw; the steady estimate takes the Electricity and Gas dps over the kill plus the
@@ -1020,15 +1034,17 @@ function groupClear(context: HitContext, group: Group, kill: Kill & { timeToKill
   // Exodia Force (zaw arcane): half of the status events hit every enemy within 6m for its share of the weapon's damage.
   const exodiaDps = 0.5 * build.exodiaForceShare * Math.min(1, build.statusChance) * rates.directHealthDps;
   const zone = residualZoneDamage(context, timeToKill);
-  const steadySpread = zone + exodiaDps * timeToKill + rates.beam * rates.dot.filter((entry) => entry.type === 'electricity' || entry.type === 'gas').reduce((sum, entry) => sum + entry.dps, 0) * timeToKill + blastPendingOf(build, rates.dot, timeToKill);
+  const orbs = oversphereDamage(context, targets);
+  const steadySpread = orbs + zone + exodiaDps * timeToKill + rates.beam * rates.dot.filter((entry) => entry.type === 'electricity' || entry.type === 'gas').reduce((sum, entry) => sum + entry.dps, 0) * timeToKill + blastPendingOf(build, rates.dot, timeToKill);
   const spreadSeconds = simulation?.timeToKill ?? timeToKill;
-  const spread = simulation?.timeToKill ? simulation.spreadDamage + residualZoneDamage(context, spreadSeconds) + exodiaDps * spreadSeconds : steadySpread;
+  const spread = simulation?.timeToKill ? simulation.spreadDamage + orbs + residualZoneDamage(context, spreadSeconds) + exodiaDps * spreadSeconds : steadySpread;
   const carried = Math.min(1, spread / scaled.health);
   let work = 0;
   for (let enemy = 0; enemy < targets; enemy++) work += Math.max(0, 1 - enemy * carried);
   const groupTimeToKill = timeToKill * work;
   if (!isPositive(spread)) return { group, groupTimeToKill };
   const dps = (group.dps ?? totalDps) + (targets - 1) * spread / spreadSeconds;
+  if (orbs > 0) context.warnings.push(`Overspheres: ${orbs.toFixed(0)} Tau damage per kill on each neighbour (3 beams of ${(OVERSPHERE.tau * context.build.abilityStrength / 100).toFixed(0)} shared by ${String(targets - 1)})`);
   if (zone > 0) context.warnings.push(`Residual zone (20% of kills): ${zone.toFixed(1)} expected damage per kill on each neighbour`);
   context.warnings.push(`Spread: Electricity/Gas/Blast take ${(carried * 100).toFixed(0)}% of each neighbour's health per kill; ${String(targets)} enemies cleared in ${groupTimeToKill.toFixed(1)} s`);
   return { group: { factor: dps / totalDps, dps }, groupTimeToKill };

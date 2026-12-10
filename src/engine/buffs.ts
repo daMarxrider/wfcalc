@@ -23,6 +23,8 @@ export interface BuffContext {
   headshot?: boolean;
   /** The weapon is an amp (buffs with an `amp` value). */
   amp?: boolean;
+  /** Who wields this ability weapon (the build's frame, else the exalted weapon's own); absent for other weapons. */
+  exaltedFrame?: string;
 }
 
 export type BuffKind =
@@ -36,7 +38,8 @@ export type BuffKind =
   | 'flatCrit' // flat critical chance added after mods
   | 'ammoEfficiencyAdd' // adds to the ammo efficiency sources, capped with them (Void Fuel)
   | 'ammoEfficiency' // multiplies the ammo per shot (Energized Munitions)
-  | 'maduraiPhysical'; // Phoenix Talons: physical damage worth N% of the whole base damage
+  | 'maduraiPhysical' // Phoenix Talons: physical damage worth N% of the whole base damage
+  | 'multishot'; // adds to the multishot mods
 
 export interface BuffDefinition {
   /** Stable id used by the CLI/UI. */
@@ -74,7 +77,11 @@ export interface BuffDefinition {
     amp?: number;
     /** Fire rate it adds on amps (Vikla-Safor). */
     ampFireRate?: number;
+    /** `value` x Ability Strength up to this cap, for an ability the wiki has no numbers for yet (Blood Gambit). */
+    strengthCap?: number;
   };
+  /** Only the frame's own ability weapons take it ("Ability Attacks gain..."): an exalted weapon wielded by `fixed.frame`. */
+  exaltedOnly?: boolean;
 }
 
 /** Reads the first segment whose label contains all the given words. */
@@ -119,6 +126,7 @@ const byIndex =
  * | Vikla-Safor | +30% Amp Ammo Efficiency and +30% Amp Fire Rate | Vikla-Safor |
  * | Astral Bond | +30% Amp Efficiency for 5 s after the companion deals Void damage | Astral_Bond |
  * | Lethal Levitation | +50% weapon damage per Lifted enemy, 4 stacks (+200%) | Focus/Naramon |
+ * | Blood Gambit | +150% x Ability Strength Multishot on ability attacks (Corecracker), up to +400%, additive with multishot mods | Overframe (ninjase, build 1097210), wiki "?" (#202) |
  */
 export const BUFFS: BuffDefinition[] = [
   { id: 'roar', ability: 'Roar', kind: 'faction' },
@@ -148,6 +156,9 @@ export const BUFFS: BuffDefinition[] = [
   { id: 'vikla-safor', ability: 'Vikla-Safor', kind: 'ammoEfficiencyAdd', fixed: { value: 0, amp: 0.3, ampFireRate: 0.3, frame: 'Tektolyst Artifact' }, note: 'max rank, amps only' },
   { id: 'astral-bond', ability: 'Astral Bond', kind: 'ammoEfficiencyAdd', fixed: { value: 0, amp: 0.3, frame: 'Companion' }, note: 'max rank, amps only, 5 s after the companion deals Void damage' },
   { id: 'lethal-levitation', ability: 'Lethal Levitation', kind: 'damage', fixed: { value: 2, frame: 'Naramon Focus' }, note: 'max rank, 4 stacks of 50%, 60 s' },
+  // Assumed until the wiki has numbers (its infobox: Strength N/A): ninjase's Overframe guide, overframe.gg/build/1097210
+  // ("267% strength to hit the maximum cap of 400% multishot from 3"), and its sheet's 150% x Strength. In-game checks: #202.
+  { id: 'blood-gambit', ability: 'Blood Gambit', kind: 'multishot', fixed: { value: 1.5, frame: 'Brysko', strengthCap: 4 }, exaltedOnly: true, note: 'ability attacks only (Corecracker); numbers assumed' },
 ];
 
 export const buffById = (id: string): BuffDefinition | undefined =>
@@ -159,6 +170,7 @@ const FIXED_BUFFS: Partial<Record<BuffKind, (ability: string, value: number) => 
   ammoEfficiencyAdd: (ability, value) => ({ target: 'ammoEfficiency', op: 'add', value, raw: `${ability}: +${String(value * 100)}% Ammo Efficiency` }),
   damage: (ability, value) => ({ target: 'baseDamage', op: 'add', value, raw: `${ability}: +${String(value * 100)}% weapon damage` }),
   maduraiPhysical: (ability, value) => ({ target: 'maduraiPhysical', op: 'add', value, raw: `${ability}: +${String(value * 100)}% of base damage as physical` }),
+  multishot: (ability, value) => ({ target: 'multishot', op: 'add', value, raw: `${ability}: +${(value * 100).toFixed(0)}% Multishot` }),
 };
 
 /** Buffs scaled by Ability Strength, by kind: `value` is the scaled bonus or factor. */
@@ -203,15 +215,23 @@ export function buffEffects(
   strength = 100,
   context: BuffContext = {},
 ): Effect[] {
+  if (definition.exaltedOnly && !ownAbilityWeapon(definition, context)) return [];
   const fixed = definition.fixed ? lookup(FIXED_BUFFS, definition.kind) : undefined;
-  if (fixed && definition.fixed) return fixedBuff(definition.ability, fixed, definition.fixed, Boolean(context.amp));
+  if (fixed && definition.fixed) return fixedBuff(definition.ability, fixed, definition.fixed, { amp: Boolean(context.amp), strength });
   const ability = lookup(snapshot.abilities, definition.ability);
   return ability ? scaledBuff(ability, definition, strength, context) : [];
 }
 
+/** The weapon is an ability weapon of the buff's own frame (Blood Gambit: Brysko's Corecracker, not Mesa's Regulators). */
+export function ownAbilityWeapon(definition: BuffDefinition, context: BuffContext): boolean {
+  const frame = definition.fixed?.frame.toLowerCase();
+  return Boolean(frame && context.exaltedFrame?.toLowerCase().startsWith(frame));
+}
+
 /** A fixed-value buff: its amp value on amps, nothing off them for an amp-only one (value 0). */
-function fixedBuff(ability: string, make: (ability: string, value: number) => Effect, fixed: NonNullable<BuffDefinition['fixed']>, amp: boolean): Effect[] {
-  const value = amp ? (fixed.amp ?? fixed.value) : fixed.value;
+function fixedBuff(ability: string, make: (ability: string, value: number) => Effect, fixed: NonNullable<BuffDefinition['fixed']>, { amp, strength }: { amp: boolean; strength: number }): Effect[] {
+  const plain = amp ? (fixed.amp ?? fixed.value) : fixed.value;
+  const value = fixed.strengthCap === undefined ? plain : Math.min(fixed.strengthCap, plain * strength / 100);
   if (!value) return [];
   const fireRate = amp && fixed.ampFireRate ? [{ target: 'fireRate', op: 'add' as const, value: fixed.ampFireRate, raw: `${ability}: +${String(fixed.ampFireRate * 100)}% Fire Rate` }] : [];
   return [make(ability, value), ...fireRate];

@@ -17,7 +17,7 @@ import { lookup } from '../lookup.ts';
 type StrengthRule = 'linear' | { perStrength: number; offset: number };
 
 /** Weapon family (the wiki's `Family`) -> its ability, the frame that casts it, and its rule. */
-export const EXALTED: Record<string, { ability: string; frame: string; strength: StrengthRule; arcanes?: boolean }> = {
+export const EXALTED: Record<string, { ability: string; frame: string; strength: StrengthRule; arcanes?: boolean; note?: string }> = {
   'Artemis Bow': { ability: 'Artemis Bow', frame: 'Ivara', strength: 'linear' },
   Lizzie: { ability: 'Exalted Solo', frame: 'Temple', strength: { perStrength: 1.25, offset: -1 } },
   Neutralizer: { ability: 'Neutralize', frame: 'Cyte-09', strength: { perStrength: 1.25, offset: -1 } },
@@ -27,6 +27,14 @@ export const EXALTED: Record<string, { ability: string; frame: string; strength:
   Noctua: { ability: 'Noctua', frame: 'Dante', strength: 'linear' },
   // Regulators take secondary arcanes (wiki: Peacemaker), the other exalted weapons none.
   Regulators: { ability: 'Peacemaker', frame: 'Mesa', strength: { perStrength: 1.5, offset: 0 }, arcanes: true },
+  // Wiki (Corecracker): 1.25x x Ability Strength, "multiplicative with damage bonuses like Hornet Strike",
+  // already in the stored base. ninjase's Overframe guide (overframe.gg/build/1097210) calls it additive.
+  // Secondary arcanes: assumed from ninjase's Corecracker build (overframe.gg/build/1097312), which lists them.
+  // Both wait for the in-game checks in #202.
+  Corecracker: {
+    ability: 'Corecracker', frame: 'Brysko', strength: 'linear', arcanes: true,
+    note: 'Strength rule unverified: the wiki says multiplicative with damage mods, an Overframe guide says additive (#202)',
+  },
   'Desert Wind': { ability: 'Serene Storm', frame: 'Baruuk', strength: 'linear' },
   Diwata: { ability: 'Razorwing', frame: 'Titania', strength: 'linear' },
   'Exalted Blade': { ability: 'Exalted Blade', frame: 'Excalibur', strength: 'linear' },
@@ -82,6 +90,14 @@ export const peacemakerDamageShare = (shots: number): number =>
 /** Share of the full fire rate after `seconds` of firing (shortcut: linear climb, the wiki gives only the ends). */
 export const peacemakerRateShare = (seconds: number): number =>
   PEACEMAKER_RAMP.rateStart + (1 - PEACEMAKER_RAMP.rateStart) * Math.min(1, seconds / PEACEMAKER_RAMP.rateSeconds);
+
+/**
+ * Corecracker (wiki): every kill, status kills included, spawns an oversphere that fires 3 beams of
+ * 7,500 Tau x Ability Strength (weapon mods do nothing) with a guaranteed Tau proc at enemies within
+ * 30 m. Kills made by overspheres spawn none.
+ */
+export const OVERSPHERE = { tau: 7500, beams: 3 };
+export const spawnsOverspheres = (weapon: WeaponData): boolean => weapon.exalted?.family === 'Corecracker';
 
 export const CHROMATIC_ELEMENTS = ['heat', 'cold', 'electricity', 'toxin'] as const;
 export type ChromaticElement = (typeof CHROMATIC_ELEMENTS)[number];
@@ -216,6 +232,7 @@ function addRuleLines(setup: ExaltedSetup, weapon: WeaponData, rule: ExaltedRule
   }
   setup.lines.push(`Exalted: ${rule.frame}'s ${rule.ability}, max rank, ${options.strength.toFixed(0)}% Ability Strength`);
   if (weapon.exalted?.fixedRate) setup.lines.push('Ability cast: attack speed mods do nothing (wiki)');
+  if (rule.note) setup.lines.push(rule.note);
 }
 
 export function exaltedSetup(weapon: WeaponData, options: ExaltedOptions): ExaltedSetup | null {
