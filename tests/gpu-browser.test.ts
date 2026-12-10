@@ -33,6 +33,8 @@ const REQUESTS = [
   { weapon: 'Braton Prime', enemy: 'Heavy Gunner', level: 30, pool: 14, simulate: true, kills: 1, limit: 1, form: 'normal', reloadTiming: true, fixed: ['Spring-Loaded Chamber'], base: { stackMode: 'max' as const, conditions: { aiming: 1 } } },
   // Update 45 Tau on real data (#181): Sensate's Tau pairs with Rupture's Impact into Bind in the shader too.
   { weapon: 'Soma Prime', enemy: 'Bombard', level: 150, pool: 14, simulate: false, kills: 1, limit: 1, form: 'normal', fixed: ['Sensate Rounds', 'Rupture'] },
+  // Update 45 (#185): Piercing Caliber's 6th Puncture stack in the shader's build-up.
+  { weapon: 'Tiberon Prime', enemy: 'Heavy Gunner', level: 150, pool: 14, simulate: true, kills: 1, limit: 1, fixed: ['Piercing Caliber'] },
 ];
 
 /** What the page sends back from a GPU search and its exact pass. */

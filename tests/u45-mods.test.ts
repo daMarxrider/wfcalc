@@ -1,12 +1,15 @@
 /**
- * Update 45's new and reworked weapon mods (#185, #187) on made-up weapons, with the mod text
- * going through the real parser (builders.ts mod).
+ * Update 45's new and reworked weapon mods (#185, #187): the shipped cards, the mechanics on
+ * made-up weapons (mod text through the real parser, builders.ts mod), and the GPU proxy.
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { resolveBuild, type Build } from '../src/engine/build.ts';
+import { gpuPlan, scoreCombinations } from '../src/engine/bruteforce.ts';
 import { hitEnemy } from '../src/engine/damage.ts';
 import { scaleEnemy } from '../src/engine/enemy.ts';
+import { gpuModel } from '../src/engine/gpu-model.ts';
+import { CH, STRIDE, proxyScore } from '../src/web/gpu-search.js';
 import type { Effect, EnemyData, Snapshot } from '../src/types.ts';
 import { loadSnapshot } from '../src/data.ts';
 import { close, defined, mod, snapshot, weapon } from './builders.ts';
@@ -111,3 +114,27 @@ void test('Elemental Focus in the frame mods adds +12% Status Chance; Rifle Amp 
   close(amp.damage.projectileTotal, 100);
   assert.ok(amp.warnings.some((line) => line.includes('Rifle Amp')));
 });
+
+// The GPU proxy (src/web/gpu-search.js) against the exact ranking on real data, simulated. Without
+// the punctureStacks channel the Piercing Caliber builds come out 1-5% slow.
+const proxyCases: [string, string, string[][]][] = [
+  ['Tiberon Prime', 'Heavy Gunner', [['Piercing Caliber', 'Rifle Aptitude', 'Serration'], ['Piercing Caliber', 'Galvanized Aptitude', 'Split Chamber']]],
+  ['Hek', 'Heavy Gunner', [['Breach Loader', 'Shotgun Savvy', 'Primed Point Blank'], ['Caustic Ravage', 'Primed Point Blank', 'Hell\'s Chamber']]],
+  ['Soma Prime', 'Bombard', [['Caustic Trigger', 'Infected Clip', 'Stormbringer'], ['Caustic Trigger', 'Hellfire', 'Piercing Caliber']]],
+];
+for (const [weaponName, enemy, builds] of proxyCases) {
+  void test(`GPU pre-filter matches the exact score with Update 45 mods: ${weaponName}`, () => {
+    const shipped = loadSnapshot();
+    const request = { weapon: weaponName, enemy, level: 150, pool: 80, limit: 1, workers: 1, simulate: true, kills: 1 };
+    const model = gpuModel(shipped, request, 5);
+    for (const mods of builds) {
+      const combo = mods.map((entry) => model.candidates.indexOf(entry)).sort((a, b) => a - b);
+      assert.ok(combo.every((i) => i >= 0), `${mods.join(', ')} not all in the pool`);
+      const exact = defined(scoreCombinations(shipped, gpuPlan(shipped, request), [mods], 1).top[0]).score;
+      const ratio = proxyScore(model, combo) / exact;
+      assert.ok(Math.abs(ratio - 1) < 0.005, `${mods.join(', ')}: proxy/exact ${String(ratio)}`);
+      const stacks = combo.reduce((sum, i) => sum + model.vectors[i * STRIDE + CH.punctureStacks], 0);
+      assert.equal(stacks, mods.some((name) => /Piercing Caliber|Breach Loader/.test(name)) ? 1 : 0);
+    }
+  });
+}
