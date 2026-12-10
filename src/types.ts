@@ -100,6 +100,10 @@ export interface EnemyData {
   shieldDamageReduction?: number;
   /** Damage types that do nothing to the shields (and do not bypass them either). */
   shieldIgnores?: DamageType[];
+  /** A stand-in for a faction with no unit data yet (#191): the real enemy whose stats it borrows. */
+  proxyOf?: string;
+  /** Where the numbers come from, when they are not the game's own (a proxy's borrowed stats). */
+  note?: string;
 }
 
 /** Weapon stat block: unmodded values used as the engine's input. */
@@ -575,7 +579,7 @@ export interface IncarnonOption {
 export interface SetBonus {
   set: string;
   kind: 'amplify' | 'table';
-  /** amplify: pieces equipped -> mod name (or "*") -> percentage bonus. */
+  /** amplify: pieces equipped -> mod name, `target:<effect target>` or "*" -> percentage bonus. */
   amplify?: Record<string, Record<string, number>>;
   /** table: pieces equipped -> value (fraction). */
   table?: Record<string, number>;

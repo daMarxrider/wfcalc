@@ -16,8 +16,8 @@ import { hitProfile, weakPointBase } from './hit.ts';
 import { rivenAsMod, type RivenSpec } from './riven.ts';
 import { beamStart } from './simulate.ts';
 import { spoolSeconds } from './traits.ts';
-import { BASE_ELEMENTS, DAMAGE_TYPES, type EnemyData, type Snapshot, type WeaponData } from '../types.ts';
-import { AMMO_FIELDS, AMMO_SLOTS, CH, CHANNELS, P, RELOAD_FIELDS, RELOAD_FOREVER, RELOAD_SLOTS, STRIDE, UP, UP_FIELDS, UP_SLOTS, binomial } from '../web/gpu-search.js';
+import { BASE_ELEMENTS, DAMAGE_TYPES, type BaseElement, type EnemyData, type Snapshot, type WeaponData } from '../types.ts';
+import { AMMO_FIELDS, AMMO_SLOTS, CH, CHANNELS, P, RELOAD_FIELDS, RELOAD_FOREVER, RELOAD_SLOTS, SET_VECTOR, STRIDE, UP, UP_FIELDS, UP_SLOTS, binomial } from '../web/gpu-search.js';
 import { lookup } from '../lookup.ts';
 
 export interface GpuModel {
@@ -64,7 +64,7 @@ export interface ModelItem {
 const SUMMED_CHANNELS = ['baseDamage', 'overloadAdd', 'directDamage', 'critChance', 'critChanceFlat', 'critDamage', 'critDamageFlat',
   'statusChance', 'statusChanceFlat', 'multishot', 'fireRate', 'fireRateLock', 'reloadSpeed', 'magazine', 'statusDamage',
   'statusDuration', 'weakPointDamage', 'headshotMultiplier', 'bodyshotMultiplier', 'weakPointCritChance', 'baseDamageFlat', 'heavyAttackSpeed',
-  'physicalMod:impact', 'physicalMod:puncture', 'physicalMod:slash'];
+  'physicalMod:impact', 'physicalMod:puncture', 'physicalMod:slash', 'punctureStacks'];
 
 type Resolved = ReturnType<typeof resolveBuild>;
 
@@ -83,8 +83,11 @@ function setCount(snapshot: Snapshot, mods: BuildMod[], set: string): number {
   return mods.filter((mod) => lookup(snapshot.mods, mod.name)?.set === set).length;
 }
 
+/** Who the channels are read for: the target's faction and the model's amplify set, if any. */
+interface ChannelTarget { faction: string; amplifySet?: string }
+
 /** One build's channels (see CHANNELS in src/web/gpu-search.js). */
-function channelsOf(snapshot: Snapshot, resolved: Resolved, mods: BuildMod[], faction: string): number[] {
+function channelsOf(snapshot: Snapshot, resolved: Resolved, mods: BuildMod[], { faction, amplifySet }: ChannelTarget): number[] {
   const totals = resolved.bonusTotals;
   const out = new Array<number>(NC).fill(0);
   for (const name of SUMMED_CHANNELS) out[CH[name]] = totals[name] ?? 0;
@@ -97,6 +100,7 @@ function channelsOf(snapshot: Snapshot, resolved: Resolved, mods: BuildMod[], fa
   out[CH['impactProc:slash']] = totals['impactProc:slash'] ?? 0;
   out[CH['impactProc:magnetic']] = totals['impactProc:magnetic'] ?? 0;
   out[CH.gladiator] = setCount(snapshot, mods, SETS.gladiator);
+  if (amplifySet) out[CH.setAmplify] = setCount(snapshot, mods, amplifySet);
   for (const lead of resolved.physicalLeads) out[CH[`${lead.kind === 'riven' ? 'tauLeadRiven' : 'tauLead'}:${lead.type}`]] += 1;
   return out;
 }
@@ -243,6 +247,7 @@ function ammoParams({ zero, params }: ParamSource): void {
 function extraParams({ enemy, zero, params }: ParamSource): void {
   params[P.cryogenic] = zero.cryogenicStacks;
   params[P.encumber] = zero.encumberChance;
+  params[P.scourge] = zero.scourgeProcs;
   params[P.boss] = enemy.boss ? 1 : 0;
   params[P.debilitate] = zero.debilitateChance;
   params[P.continuity] = zero.archonContinuity ? 1 : 0;
@@ -277,7 +282,7 @@ function targetParams({ enemy, zero, scaled, params }: ParamSource): void {
 }
 
 /** Status-type counts, required types, the fixed mods' elements and the set bonus tables. */
-function statusParams({ snapshot, plan, params }: ParamSource): void {
+function statusParams({ snapshot, plan, zero, params }: ParamSource): void {
   params[P.fixedStatusTypes] = plan.base.conditions?.statusTypes !== undefined ? Number(plan.base.conditions.statusTypes) : -1;
   params[P.extraStatusTypes] = Math.max(0, plan.base.extraStatusTypes ?? 0);
   // Where the riven sits decides when it leads the Tau pairing (gpu-search.js tauPairs); -1: after the mods.
@@ -287,6 +292,13 @@ function statusParams({ snapshot, plan, params }: ParamSource): void {
     const element = modElement(snapshot.mods[mod.name]);
     return element ? mask | (1 << BASE_ELEMENTS.indexOf(element)) : mask;
   }, 0);
+  // Base elements of the fixed part's arcanes and buffs (Arcane Thermodynamic: Cold, then Heat), paired after
+  // every mod's in source order (build.ts combineElements): base-5 digits of element index + 1, first lowest.
+  // elementBonuses keeps first-appearance order (build.ts elementBonusTotals), the fixed mods' first.
+  params[P.tailElements] = (Object.entries(zero.elementBonuses) as [BaseElement, number][])
+    .map(([element, amount]) => (amount > 0 ? BASE_ELEMENTS.indexOf(element) : -1))
+    .filter((e) => e >= 0 && !(params[P.fixedElementMask] & (1 << e)))
+    .reduceRight((code, e) => code * 5 + e + 1, 0);
   for (const [key, set] of Object.entries(SETS)) {
     const table = lookup(snapshot.setBonuses, set)?.table ?? {};
     for (let count = 0; count < 8; count++) {
@@ -359,19 +371,56 @@ function reloadSlots({ items, baseMods, zero, resolve, secondsOf }: {
   return slots.filter((slot): slot is ReloadSlot => slot !== null).slice(0, RELOAD_SLOTS);
 }
 
+/** An amplify set (Kinbound, Sacrificial) and the pieces that complete it: fixed mods count, then candidates. */
+interface AmplifySet { name: string; threshold: number; members: BuildMod[] }
+
+/**
+ * The model's amplify set: the one whose pieces among the fixed mods and the candidates reach its
+ * first threshold. shortcut: one such set per model, and only its first threshold (both sets in the
+ * data have two pieces); a second set in the same pool is scored without its bonus by the proxy.
+ */
+function amplifySetOf(snapshot: Snapshot, fixed: BuildMod[], items: ModelItem[]): AmplifySet | null {
+  const candidates = items.filter((item) => item.mods?.length === 1 && !item.riven).map((item) => (item.mods ?? [])[0]);
+  for (const mod of [...fixed, ...candidates]) {
+    const name = lookup(snapshot.mods, mod.name)?.set;
+    const bonus = name ? lookup(snapshot.setBonuses, name) : undefined;
+    if (!name || bonus?.kind !== 'amplify') continue;
+    const threshold = Math.min(...Object.keys(bonus.amplify ?? {}).map(Number));
+    const fixedPieces = fixed.filter((entry) => lookup(snapshot.mods, entry.name)?.set === name).length;
+    const members = candidates.filter((entry) => lookup(snapshot.mods, entry.name)?.set === name).slice(0, threshold - fixedPieces);
+    if (Number.isFinite(threshold) && fixedPieces + members.length >= threshold) return { name, threshold, members };
+  }
+  return null;
+}
+
+/** What the complete set adds over its pieces one by one, as A and B halves (gpu-search.js SET_VECTOR). */
+function amplifyVector(set: AmplifySet, baseMods: BuildMod[], channels: (mods: BuildMod[], statusTypes: number) => number[]): number[] {
+  const halves = (mods: BuildMod[]): number[] => {
+    const a = channels(mods, 1);
+    return [...a, ...channels(mods, 2).map((value, c) => value - a[c])];
+  };
+  const base = halves(baseMods);
+  const whole = halves([...baseMods, ...set.members]);
+  const pieces = set.members.map((member) => halves([...baseMods, member]));
+  // whole - base - sum(piece - base): the interaction the set bonus brings, nothing else.
+  return whole.map((value, c) => pieces.reduce((rest, piece) => rest - (piece[c] - base[c]), value - base[c]));
+}
+
 /** The flat arrays for a set of items over a plan's fixed loadout (see src/web/gpu-search.js). */
 export function vectorModel(snapshot: Snapshot, plan: ModelPlan, items: ModelItem[], selection: { keep: number; requires: number[]; reloadTiming?: boolean }): GpuModel {
   const weapon = snapshot.weapons[plan.weapon];
   const enemy = snapshot.enemies[plan.enemy];
   const baseMods: BuildMod[] = [...plan.fixed, ...(plan.exilus ? [plan.exilus] : [])];
   const faction = (enemy.faction ?? '').toLowerCase();
+  const amplifySet = amplifySetOf(snapshot, baseMods, items);
+  const target: ChannelTarget = { faction, amplifySet: amplifySet?.name };
   const resolve = (mods: BuildMod[], statusTypes: number, riven?: RivenSpec, stacks: Record<string, number> = {}, reloadedAgo?: number): Resolved => resolveBuild(snapshot, {
     ...plan.base, weapon: weapon.name, mods, quantize: false, ...(riven ? { riven } : {}),
     conditions: { ...(plan.base.conditions ?? {}), statusTypes },
     sourceStacks: { ...(plan.base.sourceStacks ?? {}), ...stacks },
     ...(reloadedAgo === undefined ? {} : { reloadedAgo }),
   });
-  const channelsAt = (stacks: Record<string, number>) => (mods: BuildMod[], statusTypes: number, riven?: RivenSpec): number[] => channelsOf(snapshot, resolve(mods, statusTypes, riven, stacks), mods, faction);
+  const channelsAt = (stacks: Record<string, number>) => (mods: BuildMod[], statusTypes: number, riven?: RivenSpec): number[] => channelsOf(snapshot, resolve(mods, statusTypes, riven, stacks), mods, target);
   const zeros = (sources: BuildUpSource[]): Record<string, number> => Object.fromEntries(sources.map((up) => [up.name, 0]));
   /** A build-up arcane's A and B channels at its counted stacks over the base with `pinned` at 0. */
   const upVector = (up: BuildUpSource, pinned: Record<string, number>): number[] => {
@@ -401,27 +450,31 @@ export function vectorModel(snapshot: Snapshot, plan: ModelPlan, items: ModelIte
   const zero = resolve(baseMods, Number(plan.base.conditions?.statusTypes ?? 1), undefined, atZero);
   const reloads = !selection.reloadTiming ? [] : reloadSlots({
     items, baseMods, zero,
-    resolve: (mods, types, riven, reloadedAgo) => channelsOf(snapshot, resolve(mods, types, riven, atZero, reloadedAgo), mods, faction),
+    resolve: (mods, types, riven, reloadedAgo) => channelsOf(snapshot, resolve(mods, types, riven, atZero, reloadedAgo), mods, target),
     secondsOf: (mods, riven) => resolve(mods, 1, riven, atZero).reloadBuffSeconds,
   });
   const scaled = scaleEnemy(snapshot, enemy, plan.level, { eximus: plan.eximus, overguard: plan.overguard, steelPath: plan.steelPath });
   const source: ParamSource = { snapshot, plan, weapon, enemy, zero, scaled, params: new Array<number>(P.size).fill(0) };
   for (const fill of [damageParams, weaponParams, ammoParams, extraParams, targetParams, statusParams, capacityParams]) fill(source);
   ups.forEach((up, i) => { source.params.splice(P.buildUp + i * UP_FIELDS, UP_FIELDS, ...upFields(up)); });
+  source.params[P.setThreshold] = amplifySet?.threshold ?? 0;
   reloads.forEach((slot, j) => { source.params.splice(P.reload + j * RELOAD_FIELDS, RELOAD_FIELDS, 1, slot.item, slot.seconds, slot.share); });
   // Pruning the second pass needs a slot that only adds; a kill buff's spacing or a timed trait's blend can raise it.
   source.params[P.upPrune] = ups.length && upVectors.flat().every((value) => value >= 0) && !(source.params[P.killBuffs] > 0) && !(source.params[P.timedSeconds] > 0) ? 1 : 0;
 
   const slots = Math.min(plan.freeSlots, items.length);
+  const params = [...source.params, ...baseA.map((value, c) => upVectors.reduce((sum, up) => sum + up[c], value)),
+    ...baseB.map((value, c) => upVectors.reduce((sum, up) => sum + up[NC + c], value)), ...upVectors.flat(),
+    ...Array.from({ length: RELOAD_SLOTS }, (_, j) => reloads.at(j)?.vector ?? new Array<number>(2 * NC).fill(0)).flat(),
+    ...(amplifySet ? amplifyVector(amplifySet, baseMods, channels) : new Array<number>(2 * NC).fill(0))];
+  if (params.length !== SET_VECTOR + 2 * NC) throw new Error('gpu model: params layout mismatch');
   return {
     candidates: names,
     slots,
     keep: selection.keep,
     combinations: binomial(items.length, slots),
     // The base at the counted stacks: gpu-search.js scores those first, then moves to the share reached.
-    params: [...source.params, ...baseA.map((value, c) => upVectors.reduce((sum, up) => sum + up[c], value)),
-      ...baseB.map((value, c) => upVectors.reduce((sum, up) => sum + up[NC + c], value)), ...upVectors.flat(),
-      ...Array.from({ length: RELOAD_SLOTS }, (_, j) => reloads.at(j)?.vector ?? new Array<number>(2 * NC).fill(0)).flat()],
+    params,
     vectors,
     clash,
     requires: selection.requires,

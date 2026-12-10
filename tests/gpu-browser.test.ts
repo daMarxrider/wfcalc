@@ -33,6 +33,14 @@ const REQUESTS = [
   { weapon: 'Braton Prime', enemy: 'Heavy Gunner', level: 30, pool: 14, simulate: true, kills: 1, limit: 1, form: 'normal', reloadTiming: true, fixed: ['Spring-Loaded Chamber'], base: { stackMode: 'max' as const, conditions: { aiming: 1 } } },
   // Update 45 Tau on real data (#181): Sensate's Tau pairs with Rupture's Impact into Bind in the shader too.
   { weapon: 'Soma Prime', enemy: 'Bombard', level: 150, pool: 14, simulate: false, kills: 1, limit: 1, form: 'normal', fixed: ['Sensate Rounds', 'Rupture'] },
+  // Update 45 (#185): Piercing Caliber's 6th Puncture stack in the shader's build-up.
+  { weapon: 'Tiberon Prime', enemy: 'Heavy Gunner', level: 150, pool: 14, simulate: true, kills: 1, limit: 1, fixed: ['Piercing Caliber'] },
+  // The Kinbound Set's bonus once Kinbound Gunslinger joins the fixed Kinbound Hornet Strike (gpu-search.js SET_VECTOR).
+  { weapon: 'Lex Prime', enemy: 'Battalyst', level: 150, pool: 14, simulate: false, kills: 1, limit: 1, form: 'normal', fixed: ['Kinbound Hornet Strike'] },
+  // Arcane Thermodynamic (#186): its Cold then Heat pair after Infected Clip's Toxin (the shader's tail elements).
+  { weapon: 'Soma Prime', enemy: 'Heavy Gunner', level: 150, pool: 14, simulate: false, kills: 1, limit: 1, form: 'normal', fixed: ['Infected Clip'], base: { stackMode: 'max' as const, warframeArcanes: ['Arcane Thermodynamic'] } },
+  // Melee Scourge (#186): random procs per hit in the shader's arcaneExtra; 1 hit (1x), as the API reads 0 as unset (12x).
+  { weapon: 'Nikana Prime', enemy: 'Heavy Gunner', level: 150, pool: 14, simulate: true, kills: 1, limit: 1, base: { arcanes: ['Melee Scourge'], comboHits: 1 } },
 ];
 
 /** What the page sends back from a GPU search and its exact pass. */
@@ -51,7 +59,8 @@ function started(child: ChildProcess, ready: RegExp): Promise<void> {
   });
 }
 
-void test('GPU mode (WGSL in a browser + exact pass) finds the CPU brute force\'s winner', { skip: (!browserName && 'no Chromium-family browser installed'), timeout: 600_000 }, async () => {
+// 15 minutes: 14 requests since Update 45 (#185, #186, the Kinbound Set) pass 10 minutes on CI.
+void test('GPU mode (WGSL in a browser + exact pass) finds the CPU brute force\'s winner', { skip: (!browserName && 'no Chromium-family browser installed'), timeout: 900_000 }, async () => {
   const appPort = 20_000 + Math.floor(Math.random() * 20_000);
   const server = spawn(process.execPath, ['src/server.ts', '--port', String(appPort)], { stdio: ['ignore', 'pipe', 'inherit'] });
   let browser: Browser | undefined;

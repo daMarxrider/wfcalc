@@ -58,9 +58,9 @@ and in-game calibration. On top of it this fork adds:
 - **GitHub Pages version** (<https://damarxrider.github.io/wfcalc/>): the same UI with the API in
   a Web Worker instead of a server, published from `main` on every push (see
   [In the browser](#in-the-browser-no-install-github-pages)).
-- **DE Public Export**: `npm run public-export` downloads `ExportWeapons` from DE's official
-  endpoint (with a built-in LZMA decoder for the index) and checks or updates every weapon's stat
-  block against it.
+- **DE Public Export**: `node tools/fetch.ts --export` downloads DE's official export (with a
+  built-in LZMA decoder for the index), and `npm run public-export` checks or updates every
+  weapon's stat block against the saved copy.
 - Formula fixes found while checking wfcalc against the wiki (see `docs/formulas.md`): elemental
   combination order (innate elements last; a repeated element keeps its first slot), 1/32 damage
   quantization, Eximus base health/shield increase, Techrot and Anarch scaling curves, and
@@ -248,7 +248,7 @@ current state, the working method and what is left to do.
 | `--max-evals N` / `--pool N` | (bruteforce) Combination budget (default 2,000,000) / force a shortlist size |
 | `--all-combinations` | (bruteforce) No shortlist: every candidate mod, however long it takes. A mod whose Primed version is a candidate is never searched |
 | `--workers N` | (bruteforce) Threads, default every core |
-| `--enemies "A,B,C"` / `--all-rounder` | (bruteforce) One build for several enemies at once: each enemy's time to kill is divided by the best any build reaches there (a single-enemy brute force per enemy runs first), and the mean of those ratios is minimised. `--all-rounder` uses one common heavy per faction: Heavy Gunner, Corpus Tech, Ancient Healer, Corrupted Bombard, Rogue Culverin, Techrot Obsolyte, Scaldra Eradicator |
+| `--enemies "A,B,C"` / `--all-rounder` | (bruteforce) One build for several enemies at once: each enemy's time to kill is divided by the best any build reaches there (a single-enemy brute force per enemy runs first), and the mean of those ratios is minimised. `--all-rounder` uses one common heavy per faction: Heavy Gunner, Corpus Tech, Ancient Healer, Corrupted Bombard, Rogue Culverin, Techrot Obsolyte, Scaldra Eradicator, and stand-ins for Update 45's Fornax Drowners and Sump Dazannah (a Battalyst and an Anarch Libritor with the new factions' assumed weaknesses, until the wiki has their units) |
 | `--weights 1,2,1` / `--aggregate mean\|max` | (bruteforce) Weight per enemy of the set; `max` minimises the worst ratio instead of the mean |
 | `--faction-mods` | (search, bruteforce) Also search faction mods (Bane, Cleanse, Expel); off by default |
 | `--faction grineer` | Shorthand for a benchmark enemy of that faction |

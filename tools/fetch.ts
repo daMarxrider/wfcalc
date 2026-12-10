@@ -5,14 +5,16 @@
  *  - WFCD/warframe-items JSON (game export data: weapons, mods, enemies, arcanes)
  *  - WARFRAME Wiki raw wikitext/Lua modules (mechanics, modifier axes, damage matrix)
  *
- * Run: node tools/fetch.ts [--force]
- * Existing files are skipped unless --force, so a partial download can be resumed. The list of
+ * Run: node tools/fetch.ts [--force | --export]
+ * Existing files are skipped unless --force, so a partial download can be resumed. DE's Public
+ * Export is the exception: its index is checked every run and a new version is downloaded.
+ * --export does only that step. The list of
  * sources is in tools/sources.ts, which tools/sync.ts watches.
  */
-import { mkdir, writeFile, stat } from 'node:fs/promises';
+import { mkdir, readFile, writeFile, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { WFCD_ITEMS, WIKI_PAGE_SOURCES, WIKI_CATEGORY_SOURCES } from './sources.ts';
-import { PUBLIC_EXPORT_FILES, downloadExport, exportIndex } from './lib/public-export.ts';
+import { PUBLIC_EXPORT_FILES, PUBLIC_EXPORT_INDEX, exportIndex, indexEntry, saveExportFiles } from './lib/public-export.ts';
 
 const ROOT = new URL('..', import.meta.url).pathname;
 const RAW = join(ROOT, 'data/raw');
@@ -23,6 +25,7 @@ const WIKI = 'https://wiki.warframe.com/w';
 const WIKI_API = 'https://wiki.warframe.com/api.php';
 
 const force = process.argv.includes('--force');
+const exportOnly = process.argv.includes('--export');
 
 async function exists(path: string): Promise<boolean> {
   try {
@@ -91,35 +94,40 @@ async function categoryPage(category: string, cont: string | undefined): Promise
 }
 
 /**
- * DE's Public Export files build-data reads (mods and arcanes newer than WFCD). public-export.ts
- * downloads them again in the patch step; this copy is for the rebuild that runs before it.
+ * DE's Public Export files the rebuild reads: build-data (mods and arcanes newer than WFCD, riven
+ * values) and public-export.ts (weapon stats, stack caps). The index is small and names each
+ * file's version, so it is checked on every run: the files are downloaded again, all of them
+ * together with the index, as soon as one version changed or a copy is missing. The index is
+ * saved last (saveExportFiles), so a failed run is retried by the next one.
  */
 async function fetchPublicExport(): Promise<Promise<void>[]> {
-  const missing = [];
-  for (const name of PUBLIC_EXPORT_FILES) {
-    const out = join(RAW, `${name}_en.json`);
-    if (!force && (await exists(out))) console.log(`skip   ${out.slice(ROOT.length)}`);
-    else missing.push(name);
-  }
-  if (!missing.length) return [];
+  const paths = [...PUBLIC_EXPORT_FILES.map((name) => `${name}_en.json`), PUBLIC_EXPORT_INDEX].map((file) => join(RAW, file));
   let index: string;
   try {
     index = await exportIndex();
   } catch (error) {
     return [Promise.reject(error instanceof Error ? error : new Error(String(error)))];
   }
-  return missing.map(async (name) => {
-    const out = join(RAW, `${name}_en.json`);
-    const { text } = await downloadExport(index, name);
-    await writeFile(out, text);
-    console.log(`ok     ${out.slice(ROOT.length)}  ${(text.length / 1024).toFixed(0)}KB`);
-  });
+  const saved = (await exists(paths.at(-1) ?? '')) ? await readFile(join(RAW, PUBLIC_EXPORT_INDEX), 'utf8') : '';
+  const current = PUBLIC_EXPORT_FILES.every((name) => indexEntry(index, name) === indexEntry(saved, name));
+  if (!force && current && (await Promise.all(paths.map(exists))).every(Boolean)) {
+    for (const path of paths) console.log(`same   ${path.slice(ROOT.length)}`);
+    return [];
+  }
+  return [(async () => {
+    for (const [name, size] of await saveExportFiles(RAW, index)) console.log(`ok     data/raw/${name}_en.json  ${(size / 1024).toFixed(0)}KB`);
+  })()];
 }
 
 async function main(): Promise<void> {
   await mkdir(RAW, { recursive: true });
 
   const jobs: Promise<void>[] = [];
+  if (exportOnly) {
+    jobs.push(...(await fetchPublicExport()));
+    await report(jobs);
+    return;
+  }
   for (const item of WFCD_ITEMS) {
     jobs.push(
       fetchTo(`${WFCD}/${item}.json`, join(RAW, `wfcd-${item}.json`), (text) => {
@@ -141,12 +149,15 @@ async function main(): Promise<void> {
     jobs.push(fetchCategory(category, join(RAW, file)));
   }
   jobs.push(...(await fetchPublicExport()));
+  await report(jobs);
+}
 
+async function report(jobs: Promise<void>[]): Promise<void> {
   const results = await Promise.allSettled(jobs);
   const failed = results.filter((r) => r.status === 'rejected');
   for (const f of failed) console.error(`FAIL   ${(f.reason as Error).message}`);
   if (failed.length) {
-    console.error(`\n${String(failed.length)} source(s) failed. Re-run 'node tools/fetch.ts' to retry missing files.`);
+    console.error(`\n${String(failed.length)} source(s) failed. Re-run 'node tools/fetch.ts' to retry missing or outdated files.`);
     process.exitCode = 1;
   } else {
     console.log(`\nall ${String(jobs.length)} sources present in data/raw/`);

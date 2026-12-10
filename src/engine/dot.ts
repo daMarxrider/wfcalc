@@ -285,15 +285,21 @@ export const ENCUMBER_TYPES: DamageType[] = ['impact', 'puncture', 'slash', 'hea
  *   - Internal Bleeding / Hemorrhage / Magnetic Welt: a Slash (Magnetic) proc at `impactProcs` per hit
  *     that landed an Impact proc, one roll however many Impact procs the hit landed (`impactHitRatio`).
  */
-type ArcaneProcBuild = Pick<ResolvedBuild, 'statusChance' | 'multishot' | 'statusDurationBonus' | 'debilitateChance' | 'encumberChance' | 'cryogenicStacks' | 'archonContinuity' | 'archonVitality'> & Partial<Pick<ResolvedBuild, 'impactProcs' | 'damage' | 'forcedProcs' | 'critChance'>>;
+type ArcaneProcBuild = Pick<ResolvedBuild, 'statusChance' | 'multishot' | 'statusDurationBonus' | 'debilitateChance' | 'encumberChance' | 'scourgeProcs' | 'cryogenicStacks' | 'archonContinuity' | 'archonVitality'> & Partial<Pick<ResolvedBuild, 'impactProcs' | 'damage' | 'forcedProcs' | 'critChance'>>;
 type Rates = Partial<Record<DamageType, number>>;
 
-/** Secondary Encumber: at most one extra random status per trigger pull. */
+/**
+ * Secondary Encumber: at most one extra random status per trigger pull. Melee Scourge: `scourgeProcs`
+ * random statuses per melee hit (one hit a swing), whatever the status chance.
+ * shortcut: Scourge's statuses are spread evenly over Encumber's list, as if drawn with repeats.
+ */
 function addEncumber(extra: Rates, build: ArcaneProcBuild, pullsPerSecond: number): void {
   const encumber = build.encumberChance;
-  if (encumber <= 0 || build.statusChance <= 0) return;
-  const perPull = 1 - Math.pow(1 - Math.min(1, encumber) * Math.min(1, build.statusChance), Math.max(1, build.multishot));
-  for (const type of ENCUMBER_TYPES) extra[type] = (pullsPerSecond * perPull) / ENCUMBER_TYPES.length;
+  const perPull = encumber > 0 && build.statusChance > 0
+    ? 1 - Math.pow(1 - Math.min(1, encumber) * Math.min(1, build.statusChance), Math.max(1, build.multishot))
+    : 0;
+  const random = perPull + build.scourgeProcs;
+  if (random > 0) for (const type of ENCUMBER_TYPES) extra[type] = (pullsPerSecond * random) / ENCUMBER_TYPES.length;
 }
 
 /** Cryogenic's Cold per Puncture proc, and Archon Continuity's Corrosive and Vitality's second Heat. */

@@ -190,16 +190,25 @@ void test('equal-damage ties prefer the mod without an unmodelled accuracy penal
   assert.ok(names.includes('Serration'), `Serration should take its place: ${names.join(', ')}`);
 });
 
+/** The fastest (ttk) and the most kills a minute (kpm) Tigris Prime builds, the fight simulated one kill at a time. */
+function tigrisObjectives(exclude: string[]) {
+  const request = { weapon: 'Tigris Prime', enemy: 'Bombard', level: 150, simulate: true, kills: 1, exclude };
+  return { fastest: search(snapshot, { ...request, objective: 'ttk' }).builds[0], most: search(snapshot, { ...request, objective: 'kpm' }).builds[0] };
+}
+
 void test('kills per minute is its own objective: Tigris Prime trades a slower first kill for more kills', () => {
   // With the fight simulated, as the CLI and UI run it: the first kill fires a full magazine.
   // One kill at a time: over a run of kills the reload is shared and the two objectives agree.
-  // Caustic Ravage (Update 45) left out: with it the time-to-kill search settles on a 2.77s build
-  // while the kills-per-minute one finds a 2.75s build, so the trade this test is about disappears.
-  const request = { weapon: 'Tigris Prime', enemy: 'Bombard', level: 150, simulate: true, kills: 1, exclude: ['Caustic Ravage'] };
-  const fastest = search(snapshot, { ...request, objective: 'ttk' }).builds[0];
-  const most = search(snapshot, { ...request, objective: 'kpm' }).builds[0];
+  // Caustic Ravage (Update 45) left out: with it the time-to-kill search misses its optimum (#200).
+  const { fastest, most } = tigrisObjectives(['Caustic Ravage']);
   assert.ok(most.killsPerMinute > fastest.killsPerMinute, `${String(most.killsPerMinute)} <= ${String(fastest.killsPerMinute)}`);
   assert.ok(defined(most.timeToKill) >= defined(fastest.timeToKill));
+});
+
+// #200: with Caustic Ravage the ttk search returns 2.77s (1 Forma) while the kpm search finds 2.75s (2 Forma).
+void test('the time-to-kill search is never beaten on time to kill by the kills-per-minute one (Tigris Prime + Caustic Ravage)', { todo: '#200' }, () => {
+  const { fastest, most } = tigrisObjectives([]);
+  assert.ok(defined(most.timeToKill) >= defined(fastest.timeToKill), `kpm ${String(most.timeToKill)}s beats ttk ${String(fastest.timeToKill)}s`);
 });
 
 void test('quick search keeps the riven slot and pays its drain (#5)', () => {

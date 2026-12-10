@@ -815,7 +815,10 @@ function buildAssumptions(setup: SearchSetup): string[] {
 }
 
 /** The target and the buffs around the build. */
-function contextAssumptions(setup: SearchSetup, request: SearchRequest, strength: number | undefined): string[] {
+/** The Ability Strength the buffs used, and whether the frame mods gave it. */
+type UsedStrength = { abilityStrength: number; strengthFromFrame: boolean } | undefined;
+
+function contextAssumptions(setup: SearchSetup, request: SearchRequest, strength: UsedStrength): string[] {
   const { base, scaled, attenuation } = setup;
   const assumptions: string[] = [];
   if (request.steelPath) assumptions.push('Steel Path: target health and shields x2.5');
@@ -825,13 +828,13 @@ function contextAssumptions(setup: SearchSetup, request: SearchRequest, strength
   if (base.buffs?.length) assumptions.push(`Buffs: ${base.buffs.join(', ')}`);
   if (base.frame) assumptions.push(`Warframe: ${base.frame}`);
   // Ability Strength decides how much a Roar or Eclipse is worth, so it is stated, not implied.
-  if (base.buffs?.length && typeof strength === 'number') {
-    assumptions.push(`Ability Strength: ${strength.toFixed(0)}%${base.frameMods?.length ? ' (from the frame mods)' : ''}`);
+  if (base.buffs?.length && strength) {
+    assumptions.push(`Ability Strength: ${strength.abilityStrength.toFixed(0)}%${strength.strengthFromFrame ? ' (from the frame mods)' : ''}`);
   }
   return assumptions;
 }
 
-function searchAssumptions(setup: SearchSetup, request: SearchRequest, strength: number | undefined): string[] {
+function searchAssumptions(setup: SearchSetup, request: SearchRequest, strength: UsedStrength): string[] {
   const { capacity } = setup;
   return [
     `All mods at max rank, ${String(capacity)} capacity${capacity === 60 ? ' (Orokin Catalyst)' : ''}`,
@@ -878,7 +881,7 @@ function searchOnce(snapshot: Snapshot, request: SearchRequest): SearchResult {
   const current = search.bestMods(tiers);
   const builds = search.alternatives(current);
   // Looked up by the bare mod list, which is not how the cache is keyed (see keyOf).
-  const strength = search.scoreCache.get(current.join('|'))?.resolved.abilityStrength;
+  const strength = search.scoreCache.get(current.join('|'))?.resolved;
   return {
     weapon: setup.weapon.name,
     objective: setup.objective,
@@ -946,6 +949,7 @@ const RELEVANT_ARCANE_TARGETS = new Set([
   'element', 'directDamage', 'factionDamage', 'headshotMultiplier', 'reloadSpeed',
   'statusDamage', 'weakPointOverride', 'weakPointCritChance', 'damageMultiplier', 'doughty', 'duplicateChance',
   'elementMultiplier', 'platedRound', 'enervateResets', 'overguardDamage', 'procDamage', 'debilitate', 'encumber', 'cryogenic', 'exodiaForce',
+  'weakPointDamage', 'scourge',
 ]);
 
 /** The slot group of an arcane that fits the weapon. */
@@ -982,7 +986,7 @@ function arcaneCandidates(snapshot: Snapshot, request: SearchRequest, { weapon, 
   // Malodor's and Viremia's zone damage is too small to pick them for (at most 96 per kill per neighbour).
   const useful = (arcane: ArcaneData): boolean => (arcane.name in RESIDUAL_ARCANE_ELEMENT
     ? theorem
-    : arcaneEffectsAt(arcane, arcane.maxRank, { heavyAttack }).some((effect) => RELEVANT_ARCANE_TARGETS.has(String(effect.target))));
+    : arcaneEffectsAt(arcane, arcane.maxRank, { heavyAttack, pellets: weapon.stats.multishot }).some((effect) => RELEVANT_ARCANE_TARGETS.has(String(effect.target))));
   return Object.values(snapshot.arcanes).filter(
     (arcane) => arcane.slot && allowed.includes(arcane.slot) && !givenNames.has(arcane.name)
       && (free.get(arcaneGroupOf(weapon, arcane.slot).group) ?? 0) > 0 && useful(arcane),

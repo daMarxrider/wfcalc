@@ -282,7 +282,20 @@ Where WFCD lags the game, build-data takes from the Public Export copies fetch.t
 mods and arcanes neither WFCD nor the wiki module has are added (a wiki entry without an
 InternalName finds DE's card by name), and weapons the wiki weapon modules have but WFCD lacks are
 built from the module. The console says `taken from the Public Export` / `taken from the wiki
-module` for each; once WFCD catches up those lines disappear on their own.
+module` for each; once WFCD catches up those lines disappear on their own. The riven values are
+the exception: where DE's card lists a stat, DE's value always wins over the wiki's.
+
+fetch.ts is the only tool that downloads these three export files (check-warframes.ts and
+fetch-recipes.ts download other ones for their own checks). It saves them together with the
+index they came from (`data/raw/PublicExport-index_en.txt`, which names each file's version), and
+build-data and `public-export.ts` both read those copies, so one rebuild never mixes two export
+versions. The index is written last, after all three files, so a failed download is retried by
+the next run. A missing copy stops the rebuild before build-data writes anything, instead of
+reading as empty: without it the rebuild would drop every mod, arcane and riven value only DE
+has. Unlike the other raw files, fetch.ts
+checks the export index on every run and downloads all three again when a version changed, so
+`npm run update` always builds from the current export; `node tools/fetch.ts --export` runs just
+that step. `npm run rebuild` downloads nothing and uses the copies as they are.
 
 After a game update, `node tools/survey-weapon-traits.ts --force --new` re-reads every weapon page
 and lists only the weapons whose trait text is new or changed since the last review
