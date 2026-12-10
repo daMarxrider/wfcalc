@@ -259,6 +259,11 @@ tools that write what build-data does not build: `public-export.ts` (DE's weapon
 `tools/sync.ts` runs the same patch list after its rebuild. Running `build-data.ts` on its own
 leaves those sections out, so always follow it with `npm run patch`.
 
+`build-exalted.ts` also adds `data/curated-weapons.json`: weapons no source has yet (Update 45's
+Corecracker and Stena-Zix), typed in from the export, the wiki ability page and Overframe, with
+the sources in the weapon's `curated` field. An entry stops being used once the wiki module
+has an exalted weapon of that name or the rebuilt snapshot has it from another source; delete it then.
+
 The last step of `npm run rebuild` (and step 3 of sync) is `tools/guard-snapshot.ts`. build-data
 saves the snapshot it replaces as `data/snapshot.prev.json`; the guard prints every section whose
 entry count changed (top-level sections, riven stats per class, mods with parsed effects), runs
