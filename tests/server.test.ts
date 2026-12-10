@@ -156,8 +156,12 @@ void test('GET /api/riven-stats and /api/frame-mods list what the UI autocomplet
   await withServer(async (base) => {
     const stats = (await (await fetch(`${base}/api/riven-stats`)).json()) as any[];
     assert.ok(stats.some((stat) => stat.id === 'crit-chance' && stat.label === 'Critical Chance'));
-    const frameMods = (await (await fetch(`${base}/api/frame-mods`)).json()) as string[];
-    assert.ok(frameMods.includes('Intensify') && frameMods.includes('Blind Rage'), 'the frame-mods field suggests strength mods');
+    const frameMods = (await (await fetch(`${base}/api/frame-mods`)).json()) as { name: string; strength: boolean }[];
+    const names = frameMods.map((mod) => mod.name);
+    assert.ok(names.includes('Intensify') && names.includes('Blind Rage'), 'the frame-mods field suggests strength mods');
+    assert.ok(names.includes('Elemental Focus') && names.includes('Worthy Comradery'), 'and auras that buff the weapon');
+    assert.equal(frameMods.find((mod) => mod.name === 'Elemental Focus')?.strength, false);
+    assert.equal(frameMods.find((mod) => mod.name === 'Intensify')?.strength, true);
   });
 });
 

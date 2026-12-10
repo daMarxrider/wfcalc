@@ -248,7 +248,7 @@ current state, the working method and what is left to do.
 | `--max-evals N` / `--pool N` | (bruteforce) Combination budget (default 2,000,000) / force a shortlist size |
 | `--all-combinations` | (bruteforce) No shortlist: every candidate mod, however long it takes. A mod whose Primed version is a candidate is never searched |
 | `--workers N` | (bruteforce) Threads, default every core |
-| `--enemies "A,B,C"` / `--all-rounder` | (bruteforce) One build for several enemies at once: each enemy's time to kill is divided by the best any build reaches there (a single-enemy brute force per enemy runs first), and the mean of those ratios is minimised. `--all-rounder` uses one common heavy per faction: Heavy Gunner, Corpus Tech, Ancient Healer, Corrupted Bombard, Rogue Culverin, Techrot Obsolyte, Scaldra Eradicator |
+| `--enemies "A,B,C"` / `--all-rounder` | (bruteforce) One build for several enemies at once: each enemy's time to kill is divided by the best any build reaches there (a single-enemy brute force per enemy runs first), and the mean of those ratios is minimised. `--all-rounder` uses one common heavy per faction: Heavy Gunner, Corpus Tech, Ancient Healer, Corrupted Bombard, Rogue Culverin, Techrot Obsolyte, Scaldra Eradicator, and stand-ins for Update 45's Fornax Drowners and Sump Dazannah (a Battalyst and an Anarch Libritor with the new factions' assumed weaknesses, until the wiki has their units) |
 | `--weights 1,2,1` / `--aggregate mean\|max` | (bruteforce) Weight per enemy of the set; `max` minimises the worst ratio instead of the mean |
 | `--faction-mods` | (search, bruteforce) Also search faction mods (Bane, Cleanse, Expel); off by default |
 | `--faction grineer` | Shorthand for a benchmark enemy of that faction |
