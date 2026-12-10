@@ -4,7 +4,7 @@ import { loadSnapshot } from '../src/data.ts';
 import { bruteForce, bruteForceFromCombinations, gpuPlan, scoreCombinations } from '../src/engine/bruteforce.ts';
 import { gpuModel } from '../src/engine/gpu-model.ts';
 import { P, cpuSearch, proxyScore } from '../src/web/gpu-search.js';
-import { defined } from './builders.ts';
+import { defined, mod } from './builders.ts';
 
 const snapshot = loadSnapshot();
 
@@ -304,4 +304,22 @@ void test('reload buffs: without reloadTiming the GPU model has no reload slots'
   const request = { weapon: 'Braton Prime', enemy: 'Heavy Gunner', level: 30, limit: 1, workers: 1, simulate: true, base: { stackMode: 'max' as const, conditions: { aiming: 1 } } };
   assert.equal(gpuModel(snapshot, request, 1).params[P.reload], 0);
   assert.equal(gpuModel(snapshot, request, 1, { reloadTiming: true }).params[P.reload], 1);
+});
+
+// #181: a Sensate mod's Tau pairs with a physical mod into Bind / Marrow / Rend (build.ts pairTau).
+// The Sensate mods are not in the snapshot yet, so a synthetic one joins a copy of it.
+void test('GPU pre-filter matches the exact score with a Tau mod paired with physical mods', () => {
+  const withSensate = { ...snapshot, mods: { ...snapshot.mods, 'Sensate Rounds': mod('Sensate Rounds', 5, ['+90% Tau'], { category: 'Rifle' }) } };
+  for (const simulate of [false, true]) {
+    const request = { weapon: 'Soma Prime', enemy: 'Bombard', level: 150, pool: 60, limit: 1, workers: 1, simulate, kills: 1, fixed: ['Sensate Rounds'] };
+    const model = gpuModel(withSensate, request, 5);
+    // One physical mod; two (the pairing the score likes best); none (Tau stays Tau).
+    for (const mods of [['Serration', 'Piercing Hit'], ['Sawtooth Clip', 'Rupture', 'Split Chamber'], ['Serration', 'Hellfire']]) {
+      const combo = mods.map((name) => model.candidates.indexOf(name)).sort((a, b) => a - b);
+      assert.ok(combo.every((i) => i >= 0), `${mods.join(', ')} not in ${model.candidates.join(', ')}`);
+      const exact = defined(scoreCombinations(withSensate, gpuPlan(withSensate, request), [mods], 1).top[0]).score;
+      const ratio = proxyScore(model, combo) / exact;
+      assert.ok(Math.abs(ratio - 1) < (simulate ? 0.01 : 1e-3), `${mods.join(', ')}${simulate ? ', simulated' : ''}: proxy/exact ${String(ratio)}`);
+    }
+  }
 });
