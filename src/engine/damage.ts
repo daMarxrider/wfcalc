@@ -920,13 +920,11 @@ function incarnonAreaShare(build: ResolvedBuild, extra: NonNullable<ResolvedBuil
   return (1 - (build.weapon.incarnonFormDirectShare ?? 1)) * falloff;
 }
 
-const DAMAGE_KEYS = ['impact', 'puncture', 'slash', 'heat', 'cold', 'electricity', 'toxin', 'blast', 'corrosive', 'gas', 'magnetic', 'radiation', 'viral', 'true', 'void', 'tau'] as const;
-
 /** The radial mode's damage relative to the direct hit, at the build's distance. */
 function radialShare(build: ResolvedBuild): number {
   const radial = build.weapon.modes.find((mode) => mode.falloff);
   if (!radial?.falloff) return 0;
-  const sum = (stats: Record<string, number>): number => DAMAGE_KEYS.reduce((total, key) => total + (lookup(stats, key) ?? 0), 0);
+  const sum = (stats: Record<string, number>): number => DAMAGE_TYPES.reduce((total, key) => total + (lookup(stats, key) ?? 0), 0);
   const radialTotal = sum(radial.stats as unknown as Record<string, number>);
   const baseTotal = sum(build.weapon.stats as unknown as Record<string, number>);
   const distance = build.aoeDistance ?? 0;

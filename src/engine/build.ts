@@ -20,10 +20,12 @@ import {
   DAMAGE_TYPES,
   ELEMENT_COMBINATIONS,
   PHYSICAL_TYPES,
+  TAU_COMBINATIONS,
   type BaseElement,
   type DamageType,
   type Effect,
   type ModData,
+  type PhysicalType,
   type Snapshot,
   type WeaponData,
   type WeaponMode,
@@ -295,6 +297,8 @@ export interface ResolvedBuild {
   baseStats: WeaponStats;
   /** Every summed bonus by target ("baseDamage", "critChance", "element:viral"...), for the GPU search's mod vectors. */
   bonusTotals: Record<string, number>;
+  /** Mods and the riven that can pair with Tau, in slot order (Collected.physicalLeads): the GPU model's pairings. */
+  physicalLeads: PhysicalLead[];
   /** Chance a critical hit gains one more tier (Vigilante Set: 5% per piece), 0 when none. */
   critTierBonus: number;
   /** Extra damage on non-critical hits (Cull the Weak: +2.4), 0 when none. */
@@ -431,11 +435,19 @@ function rankScale(mod: ModData, rank: number | undefined): number {
   return Math.max(0, Math.min(1, (rank + 1) / (mod.maxRank + 1)));
 }
 
+/** A mod or the riven adding physical damage the attack has: the type a Tau mod would pair with if it came first. */
+export interface PhysicalLead { source: string; kind: 'mod' | 'riven'; type: PhysicalType }
+
 export type TimedBuff = NonNullable<Effect['timed']> & { name: string; off?: ResolvedBuild };
 
 interface Collected {
   byTarget: Map<string, number>;
   elementBonuses: { element: BaseElement; amount: number }[];
+  /**
+   * Each mod and the riven that adds physical damage, in slot order, with the first type it adds
+   * that the attack has as base damage: the first one is what a Tau mod pairs with (pairTau).
+   */
+  physicalLeads: PhysicalLead[];
   faction: Map<string, number>;
   elementMultipliers: Map<DamageType, number>;
   forcedProcs: { type: DamageType; chance: number; requiresCrit: boolean }[];
@@ -826,7 +838,7 @@ function useHeavyAttack(r: Resolving, throwing: boolean): string | null {
 
 function emptyCollected(): Collected {
   return {
-    byTarget: new Map(), elementBonuses: [], faction: new Map(), elementMultipliers: new Map(), forcedProcs: [], ammoBuffs: [],
+    byTarget: new Map(), elementBonuses: [], physicalLeads: [], faction: new Map(), elementMultipliers: new Map(), forcedProcs: [], ammoBuffs: [],
     ammoMultipliers: [], timed: null, conversions: [], baseAdds: [], inactive: [], unsupported: [], modsThatDoNotFit: [], warnings: [],
   };
 }
@@ -1444,6 +1456,25 @@ function routeEffect(r: Resolving, source: Source, effect: Effect, value: number
       break;
     default:
       routeAdd(collected, effect, value);
+      notePhysicalMod(r, source, effect, value);
+  }
+}
+
+/**
+ * A mod's (or the riven's) "+X% Impact/Puncture/Slash": kept apart as `physicalMod:<type>` too,
+ * because only that share combines with Tau (pairTau); arcanes, Incarnon perks and the weapon's
+ * base physical damage never do (patch notes 45.0).
+ * Assumption (#181, not measured): a riven's physical stat counts as a mod, like its elements do.
+ */
+function notePhysicalMod(r: Resolving, source: Source, effect: Effect, value: number): void {
+  const type = effect.element as PhysicalType | undefined;
+  if (effect.target !== 'element' || !type || !(PHYSICAL_TYPES as readonly string[]).includes(type) || value <= 0) return;
+  if (source.kind !== 'mod' && source.kind !== 'riven') return;
+  const { collected } = r;
+  addTo(collected.byTarget, `physicalMod:${type}`, value);
+  const kind = source.kind;
+  if ((lookup(r.stats, type) ?? 0) > 0 && !collected.physicalLeads.some((lead) => lead.source === source.name && lead.kind === kind)) {
+    collected.physicalLeads.push({ source: source.name, kind, type });
   }
 }
 
@@ -1640,6 +1671,35 @@ function addInnateCombined(damage: Damage, r: Resolving, bonus: Bonus, scale: Da
   }
 }
 
+/**
+ * Update 45 (patch notes 45.0, "Tau Damage Expansion"): a mod's Tau and a mod's Impact, Puncture
+ * or Slash combine into Bind, Marrow or Rend. Only the mod's share of the physical type moves (the
+ * weapon's base physical damage stays), and a weapon without that base type gets nothing from the
+ * mod, so nothing to pair. The Tau is all Tau the mods add; the weapon's own Tau stays Tau.
+ * Assumptions (#181, Simulacrum checks listed there), read from the element rules (combineElements):
+ * - Tau pairs once, with the physical type of the first such mod in slot order; later mods of that
+ *   type merge into it, other physical mods stay physical (like an element pairs with one other).
+ * - A mod with two physical types leads with its first that the weapon has (Rending Strike: Slash).
+ * - Tau never combines with elements: the notes name Impact, Puncture and Slash only.
+ * Faction modifiers of the combined types: none in the data, so neutral (wiki has them commented out).
+ * Returns the line for the build's trait list, or null when nothing combined.
+ */
+function pairTau(damage: Damage, r: Resolving, bonus: Bonus, scale: DamageScale): string | null {
+  const tau = scale.baseTotal * bonus('element:tau') * scale.damageBonus;
+  const physical = r.collected.physicalLeads.at(0)?.type;
+  if (!isPositive(tau) || !physical) return null;
+  // Only positive physical mods are noted, so a riven's negative stat on that type can leave less
+  // damage than their sum: no more than the type has moves (never below zero).
+  const moved = Math.min(Math.max(0, damage[physical] ?? 0), (lookup(r.stats, physical) ?? 0) * bonus(`physicalMod:${physical}`) * scale.damageBonus);
+  const combined = TAU_COMBINATIONS[physical];
+  damage[physical] = (damage[physical] ?? 0) - moved;
+  const ownTau = (damage.tau ?? 0) - tau;
+  if (ownTau > 0) damage.tau = ownTau;
+  else delete damage.tau;
+  damage[combined] = (damage[combined] ?? 0) + moved + tau;
+  return `Tau + ${physical[0].toUpperCase()}${physical.slice(1)} mod = ${combined[0].toUpperCase()}${combined.slice(1)} (its status adds nothing to kill speed)`;
+}
+
 interface ElementAmount { element: BaseElement; amount: number }
 
 /** The combined element two base elements make. */
@@ -1776,6 +1836,8 @@ interface Modded extends Firing, DamageScale {
   flatBase: number;
   finalFactor: number;
   sniperComboMultiplier: number;
+  /** What a Tau mod combined into (pairTau), for the trait lines. */
+  tauLine: string | null;
 }
 
 function moddedDamage(r: Resolving, bonus: Bonus, { compressionRank, shards, sniper }: { compressionRank: number | null; shards: ReturnType<typeof shardEffects>; sniper: SniperData | undefined }): Modded {
@@ -1795,6 +1857,7 @@ function moddedDamage(r: Resolving, bonus: Bonus, { compressionRank, shards, sni
   const scale = { baseTotal, damageBonus };
   const damage = physicalDamage(r, bonus, scale);
   addInnateCombined(damage, r, bonus, scale);
+  const tauLine = pairTau(damage, r, bonus, scale);
   combineElements(damage, r, scale, shards.electricity);
   quantizeDamage(damage, r, scale);
   const sniperComboMultiplier = sniperComboOf(r, sniper);
@@ -1805,7 +1868,7 @@ function moddedDamage(r: Resolving, bonus: Bonus, { compressionRank, shards, sni
   if (flatBase > 0) spreadFlatBase(damage, flatBase * damageBonus);
   applyElementMultipliers(damage, r.collected.elementMultipliers);
   const projectileTotal = Object.values(damage).reduce((sum, value) => sum + value, 0);
-  return { ...firing, baseTotal, damageBonus, damage, projectileTotal, flatBase, finalFactor, sniperComboMultiplier };
+  return { ...firing, baseTotal, damageBonus, damage, projectileTotal, flatBase, finalFactor, sniperComboMultiplier, tauLine };
 }
 
 /**
@@ -1989,15 +2052,16 @@ function shotOf(r: Resolving, bonus: Bonus, modded: Modded): Shot {
   };
 }
 
-/** The weapon's own lines: guaranteed procs, traits that apply, Motovore, spool-up, exalted. */
-function traitLinesOf(r: Resolving, parts: { innateProcs: DamageType[]; weaponTraits: Effect[]; motovoreLine: string | null; spool: number; exalted: ReturnType<typeof exaltedSetup> }): string[] {
-  const { innateProcs, weaponTraits, motovoreLine, spool, exalted } = parts;
+/** The weapon's own lines: guaranteed procs, traits that apply, Motovore, spool-up, exalted; and what a Tau mod combined into. */
+function traitLinesOf(r: Resolving, parts: { innateProcs: DamageType[]; weaponTraits: Effect[]; motovoreLine: string | null; spool: number; exalted: ReturnType<typeof exaltedSetup>; tauLine: string | null }): string[] {
+  const { innateProcs, weaponTraits, motovoreLine, spool, exalted, tauLine } = parts;
   return [
     ...(innateProcs.length ? [`Guaranteed ${innateProcs.join(' and ')} proc on every hit`] : []),
     ...weaponTraits.filter((effect) => !r.collected.inactive.includes(`${r.weapon.name}: ${effect.raw}`)).map((effect) => effect.raw),
     ...(motovoreLine ? ['Impact, Puncture and Slash mods x6', motovoreLine] : []),
     ...(spool > 0 ? [`Spool-up: ${spool.toFixed(2)}s lost per magazine`] : []),
     ...(exalted?.lines ?? []),
+    ...(tauLine ? [tauLine] : []),
   ];
 }
 
@@ -2093,7 +2157,7 @@ function resolveOnce(snapshot: Snapshot, build: Build): ResolvedBuild {
     factionBonus: Object.fromEntries(collected.faction),
     activeBuffs,
     rivenLines,
-    traitLines: traitLinesOf(r, { innateProcs, weaponTraits, motovoreLine, spool: shot.spool, exalted }),
+    traitLines: traitLinesOf(r, { innateProcs, weaponTraits, motovoreLine, spool: shot.spool, exalted, tauLine: modded.tauLine }),
     spoolSeconds: shot.spool,
     reloadBuffSeconds: [...r.reloadBuffs],
     shellReload: modded.shells,
@@ -2132,6 +2196,7 @@ function resolveOnce(snapshot: Snapshot, build: Build): ResolvedBuild {
     critTierBonus: shot.vigilante,
     nonCritBonus: shot.nonCritBonus,
     bonusTotals: Object.fromEntries(collected.byTarget),
+    physicalLeads: collected.physicalLeads,
     baseStats: r.stats,
     windUp: r.windUp,
     overguardDamageMultiplier: bonus('overguardDamage') || 1,
