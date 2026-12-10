@@ -212,7 +212,7 @@ function tombfingerModes(chamber: KitgunChamber, own: WeaponStats, gripName: str
 function gazeField(chamber: KitgunChamber, own: WeaponStats, gripName: string): { mode: WeaponMode; total: WeaponStats } {
   const field = { ...own };
   const total = { ...own };
-  for (const key of DAMAGE_KEYS) total[key] = own[key] * 2;
+  for (const key of DAMAGE_KEYS) total[key] = (own[key] ?? 0) * 2;
   const mode: WeaponMode = { name: 'Radial Field', stats: field, trigger: 'AoE', aoeRadius: GAZE_FIELD_RADIUS, aoeDamage: sum(chamberDamage(chamber, gripName)), falloff: { start: GAZE_FIELD_RADIUS, end: GAZE_FIELD_RADIUS + 0.001, reduction: 1 } };
   return { mode, total };
 }

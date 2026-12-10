@@ -4,7 +4,8 @@ import { loadSnapshot } from '../src/data.ts';
 import { bruteForce, bruteForceFromCombinations, gpuPlan, scoreCombinations } from '../src/engine/bruteforce.ts';
 import { gpuModel } from '../src/engine/gpu-model.ts';
 import { P, cpuSearch, proxyScore } from '../src/web/gpu-search.js';
-import { defined } from './builders.ts';
+import { defined, mod } from './builders.ts';
+import { byCodeUnit } from '../src/sort.ts';
 
 const snapshot = loadSnapshot();
 
@@ -148,6 +149,10 @@ const mirrored: [string, Record<string, unknown>][] = [
   // Radial damage gets no headshot bonus (#22): a launcher's head shot is a headshot on the direct share only.
   ['launcher head shot, direct share only (Kuva Bramma)', { weapon: 'Kuva Bramma', enemy: 'Heavy Gunner', base: { hit: 'head' } }],
   ['launcher head shot, direct share only (Ogris)', { weapon: 'Ogris', enemy: 'Bombard', base: { hit: 'head' } }],
+  // An alt-fire with its own explosion (#188): one profile, the explosion's share a body hit.
+  ['alt-fire with its AoE (Stahlta)', { weapon: 'Stahlta', enemy: 'Heavy Gunner', base: { mode: 'Alt-Fire', hit: 'head' } }],
+  ['air burst with its explosion (Corinth Prime)', { weapon: 'Corinth Prime', enemy: 'Bombard', base: { mode: 'Air Burst Projectile' } }],
+  ['grenade with its AoE (Tenet Tetra)', { weapon: 'Tenet Tetra', enemy: 'Heavy Gunner', base: { mode: 'Grenade Impact' } }],
   ['Madurai Phoenix Talons', { weapon: 'Hek', enemy: 'Corpus Tech', base: { buffs: ['phoenix-talons'] } }],
   ['Focus Void Strike + Void Fuel', { weapon: 'Hek', enemy: 'Corpus Tech', base: { buffs: ['void-strike', 'void-fuel'] } }],
   ['Infinite Ammo on hit (Chamber Cascade)', { weapon: 'Magnus Prime', enemy: 'Heavy Gunner', base: { stackMode: 'max' } }],
@@ -168,6 +173,21 @@ for (const [name, extra] of mirrored) {
     });
   });
 }
+
+void test('GPU pre-filter scores like the exact ranking: an alt-fire that spends 20 rounds a shot (#188)', () => {
+  // The snapshot gets AmmoCost on its next rebuild; until then the Stahlta's is set here.
+  const stahlta = defined(snapshot.weapons.Stahlta);
+  const withCost = { ...snapshot, weapons: { ...snapshot.weapons, Stahlta: { ...stahlta, modes: stahlta.modes.map((mode) => (mode.name === 'Alt-Fire' ? { ...mode, ammoCost: 20 } : mode)) } } };
+  const request = { weapon: 'Stahlta', enemy: 'Heavy Gunner', level: 150, pool: 16, limit: 1, workers: 1, simulate: true, kills: 1, base: { mode: 'Alt-Fire' } };
+  const model = gpuModel(withCost, request, 20);
+  const top = cpuSearch(model, 20);
+  const names = top.map(({ combo }) => combo.map((i: number) => model.candidates[i]));
+  const exact = new Map(scoreCombinations(withCost, gpuPlan(withCost, request), names, 20).top.map((build) => [build.mods.map((mod) => mod.name).sort(byCodeUnit).join(), build.score]));
+  top.forEach(({ score }, i) => {
+    const ratio = score / defined(exact.get([...names[i]].sort(byCodeUnit).join()));
+    assert.ok(ratio > 0.99 && ratio < 1.01, `proxy/exact ${String(ratio)}: ${names[i].join(', ')}`);
+  });
+});
 
 void test('GPU pre-filter scores nothing where the exact ranking deals no damage: -Damage riven without a damage mod', () => {
   // A pistol riven's worst negative Damage is -217.4% (wiki: Riven Mods): below -100% the hit deals nothing.
@@ -310,3 +330,49 @@ void test('reload buffs: without reloadTiming the GPU model has no reload slots'
   assert.equal(gpuModel(snapshot, request, 1).params[P.reload], 0);
   assert.equal(gpuModel(snapshot, request, 1, { reloadTiming: true }).params[P.reload], 1);
 });
+
+// #181: a Sensate mod's Tau pairs with a physical mod into Bind / Marrow / Rend (build.ts pairTau).
+// The Sensate mods are not in the snapshot yet, so synthetic ones join a copy of it. The proxy may
+// only offer the pairings the exact pass can reach: a dual-physical mod leads with its first type
+// (Rending Strike: Slash), and a riven after the mods never leads while a mod adds physical damage.
+const withSensate = {
+  ...snapshot,
+  mods: {
+    ...snapshot.mods,
+    'Sensate Rounds': mod('Sensate Rounds', 5, ['+90% Tau'], { category: 'Rifle' }),
+    'Sensate Strike': mod('Sensate Strike', 5, ['+90% Tau'], { category: 'Melee', classes: ['Melee'] }),
+  },
+};
+const rivenImpact = { stats: ['impact', 'multishot'], values: { impact: 120, multishot: 50 } };
+// A -200% Impact riven leaves no Impact to move: Tau still turns into Bind, with nothing added.
+const rivenNoImpact = { stats: ['damage', 'multishot'], malus: 'impact', values: { damage: 50, multishot: 10, impact: -200 } };
+// The last flag: the riven in a later slot leads only when no physical mod sits before it, an order
+// the model does not have, so the proxy offers both leads and may score above the exact pass, never below.
+const tauCases: [string, Partial<Parameters<typeof gpuModel>[1]>, string[][], boolean?][] = [
+  ['Soma Prime, a -200% Impact riven under Rupture', { fixed: ['Sensate Rounds'], base: { riven: rivenNoImpact } }, [['Rupture', 'Serration'], ['Rupture', 'Split Chamber']]],
+  ['Soma Prime, riven Impact in slot 1', { fixed: ['Sensate Rounds'], base: { riven: rivenImpact, rivenSlot: 1 } }, [['Sawtooth Clip', 'Serration'], ['Piercing Hit', 'Serration'], ['Piercing Hit', 'Rupture']], true],
+  ['Soma Prime, riven Impact in slot 2', { fixed: ['Sensate Rounds'], base: { riven: rivenImpact, rivenSlot: 2 } }, [['Sawtooth Clip', 'Serration'], ['Piercing Hit', 'Rupture']], true],
+  // One physical mod; two (the pairing the score likes best); none (Tau stays Tau).
+  ['Soma Prime', { fixed: ['Sensate Rounds'] }, [['Serration', 'Piercing Hit'], ['Sawtooth Clip', 'Rupture', 'Split Chamber'], ['Serration', 'Hellfire']]],
+  ['Skana Prime, Rending Strike', { weapon: 'Skana Prime', fixed: ['Sensate Strike'] }, [['Rending Strike', 'Jagged Edge'], ['Rending Strike', 'Primed Pressure Point'], ['Rending Strike', 'Primed Heavy Trauma']]],
+  ['Soma Prime, riven Impact after the mods', { fixed: ['Sensate Rounds'], base: { riven: rivenImpact } }, [['Sawtooth Clip', 'Serration'], ['Piercing Hit', 'Serration'], ['Serration', 'Split Chamber']]],
+  ['Soma Prime, riven Impact in the first slot', { fixed: ['Sensate Rounds'], base: { riven: rivenImpact, rivenSlot: 0 } }, [['Sawtooth Clip', 'Serration'], ['Piercing Hit', 'Rupture']]],
+];
+for (const [name, extra, builds, atLeast] of tauCases) {
+  void test(`GPU pre-filter matches the exact score with a Tau mod: ${name}`, () => {
+    for (const simulate of [false, true]) {
+      const request = { weapon: 'Soma Prime', enemy: 'Bombard', level: 150, pool: 60, limit: 1, workers: 1, simulate, kills: 1, ...extra };
+      const model = gpuModel(withSensate, request, 5);
+      for (const mods of builds) {
+        const combo = mods.map((entry) => model.candidates.indexOf(entry)).sort((a, b) => a - b);
+        assert.ok(combo.every((i) => i >= 0), `${mods.join(', ')} not in ${model.candidates.join(', ')}`);
+        const exact = defined(scoreCombinations(withSensate, gpuPlan(withSensate, request), [mods], 1).top[0]).score;
+        const ratio = proxyScore(model, combo) / exact;
+        const tolerance = simulate ? 0.01 : 1e-3;
+        const fits = atLeast ? ratio > 1 - tolerance : Math.abs(ratio - 1) < tolerance;
+        assert.ok(fits, `${mods.join(', ')}${simulate ? ', simulated' : ''}: proxy/exact ${String(ratio)}`);
+      }
+    }
+  });
+}
+

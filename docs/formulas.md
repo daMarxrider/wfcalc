@@ -44,6 +44,44 @@ Elements combine in mod-slot order (top-left to bottom-right), following the wik
 | Electricity + Toxin | Corrosive | | Cold + Electricity | Magnetic |
 | Heat + Toxin | Gas | | Heat + Electricity | Radiation |
 
+### Tau combinations (Update 45, `build.ts` `pairTau`)
+
+Patch notes 45.0 ("Tau Damage Expansion"): a mod's Tau (Sensate mods) and a mod's Impact,
+Puncture or Slash combine. Only the physical **mod's** share moves; the weapon's base physical
+damage stays physical, and a weapon without that base type gets nothing from the mod, so nothing
+pairs. The weapon's own Tau stays Tau.
+
+```
+combined = base_physical × physical_mod_bonus × damage_bonus + base_total × tau_mod_bonus × damage_bonus
+```
+
+| Pair | Result | Status (no kill-speed effect, modelled as a status type with no stack) |
+|---|---|---|
+| Impact mod + Tau mod | Bind | kills pull enemies in (room clear, #182) |
+| Puncture mod + Tau mod | Marrow | redirects damage the player takes (#183) |
+| Slash mod + Tau mod | Rend | health / energy orbs (#184); no Slash bleed |
+
+Assumptions until checked in the Simulacrum (#181):
+
+- Tau pairs once, with the physical type of the first physical mod in slot order whose type the
+  weapon has as base damage (a mod adds nothing of a type the weapon lacks, so it cannot pair).
+  Later mods of that type merge into it, other physical mods stay physical, like an element pairs
+  with one other. The brute force tries each such mod type first.
+- A mod with two physical types (Rending Strike: +Slash, +Puncture) pairs with its first listed
+  type, Slash; its Puncture stays Puncture. Open: the game may pair the Puncture too, or pick by
+  amount.
+- A riven's physical stat counts as a mod. The riven sits after the mods unless its slot is set,
+  so it only pairs when no mod adds physical damage (or it is in the first slot). In a later slot
+  (`rivenSlot` 1 or more, API only) it leads when no physical mod sits before it. The exact pass
+  follows the slot order; the GPU pre-filter does not know it, so it offers both leads and may
+  rank such a build higher than the exact pass, never lower.
+- With a lead but nothing left to move (a negative riven stat ate the type), the mod Tau still
+  becomes the combined type.
+- A riven's negative physical stat lowers the type, and no more than is left moves.
+- Tau never combines with elements.
+- Bind, Marrow and Rend are neutral to every faction (the wiki's `Module:DamageTypes` has them
+  commented out); a Tau entry in the modifier table is read like any other type.
+
 ### Crit (`Damage/Calculation → Average Shot`)
 
 ```
@@ -530,6 +568,7 @@ the GPU proxy takes the pulls the first kill needed, N times over, through the m
 | Cold | +0.1, then +0.05/stack critical multiplier (to +0.5), additive after mods | 6 s, 10 |
 | Puncture | +5%/stack critical chance (to +25%), additive after mods | 10 s, 5 |
 | Tau | +10%/stack status chance | 8 s, 10 |
+| Bind, Marrow, Rend | none on kill speed: they take their share of the status rolls only | — |
 | Blast | 30% of the hit's base damage, 1.5 s after the proc | — |
 | Slash, Toxin, Electricity, Gas | one tick per second; Slash/Toxin from 1 s, Electricity/Gas at once; Gas at most 10 stacks | 6 s |
 

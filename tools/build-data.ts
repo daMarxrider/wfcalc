@@ -23,6 +23,7 @@ import { mergeRivenStats, parseRivenStats, rivenStatsFromExport } from './lib/ri
 import { heavyAttacksFrom } from './lib/heavy-attacks.ts';
 import { readExportList, type ExportRow } from './lib/public-export.ts';
 import { weaponFromWiki } from './build-exalted.ts';
+import { attackFactsFrom, type AttackFacts } from './lib/attack-facts.ts';
 import { cleanStatText, parseModEffects } from '../src/mods/parse.ts';
 import {
   DAMAGE_TYPES,
@@ -456,7 +457,7 @@ function baseStats(weapon: Loose): WeaponStats {
  * separate, selectable modes and never add them up, because the arsenal total
  * already includes the parts of the main shot.
  */
-function buildModes(weapon: Loose, base: WeaponStats): WeaponMode[] {
+function buildModes(weapon: Loose, base: WeaponStats, facts: Map<string, AttackFacts> | undefined): WeaponMode[] {
   const attacks: Loose[] = Array.isArray(weapon.attacks) ? weapon.attacks : [];
   const modes: WeaponMode[] = [];
   for (const attack of attacks) {
@@ -474,11 +475,14 @@ function buildModes(weapon: Loose, base: WeaponStats): WeaponMode[] {
           reduction: Number(attack.falloff.reduction ?? 0),
         }
       : undefined;
+    const name = String(attack.name ?? 'Attack');
     modes.push({
-      name: String(attack.name ?? 'Attack'),
+      name,
       stats,
       trigger: typeof attack.shot_type === 'string' ? attack.shot_type : null,
       ...(falloff && falloff.end > 0 ? { falloff } : {}),
+      // Ammo per shot and the parent attack, from the wiki module (#188).
+      ...facts?.get(name),
     });
   }
   return modes;
@@ -664,7 +668,8 @@ function incarnonFormStats(raw: RawIncarnonForm, base: WeaponStats): WeaponStats
  * that are a form of a weapon WFCD has (Link "Dark Split-Sword" for its Dual Swords and Heavy Blade
  * rows). Disposition is retired: every weapon is 1.2.
  */
-function addWikiOnlyWeapons(out: Record<string, WeaponData>, wfcdInternals: Set<string>, heavyAttacks: ReturnType<typeof heavyAttacksFrom>): void {
+function addWikiOnlyWeapons(out: Record<string, WeaponData>, wfcdInternals: Set<string>, heavyAttacks: ReturnType<typeof heavyAttacksFrom>,
+  attackFacts: Map<string, Map<string, AttackFacts>>): void {
   const isNew = (name: string, entry: Loose): boolean => typeof entry.InternalName === 'string' && !wfcdInternals.has(entry.InternalName)
     && !entry.InternalName.includes('/Powersuits/') && !lookup(out, name) && !(typeof entry.Link === 'string' && lookup(out, entry.Link));
   const typeOf: Record<string, (entry: Loose) => string> = {
@@ -680,6 +685,7 @@ function addWikiOnlyWeapons(out: Record<string, WeaponData>, wfcdInternals: Set<
       const type = typeOf[category](entry);
       out[name] = {
         ...weapon,
+        modes: weapon.modes.map((mode) => ({ ...mode, ...attackFacts.get(name)?.get(mode.name) })),
         type,
         masteryRank: Number(entry.Mastery ?? 0),
         disposition: 4,
@@ -705,6 +711,7 @@ function buildWeapons(): Record<string, WeaponData> {
   const weaponTags = readWeaponTags();
   // Heavy attack totals, wind-ups and notes (#175), overrides applied.
   const heavyAttacks = heavyAttacksFrom(readLua('module-weapons-melee.lua'), overrides);
+  const attackFacts = attackFactsFrom(['module-weapons-primary.lua', 'module-weapons-secondary.lua', 'module-weapons-melee.lua'].map((file) => readLua(file) as Record<string, unknown>));
   const wikiPrimaryTypes = readWikiPrimaryTypes();
   for (const [file, category] of CATEGORY_FILES) {
     for (const weapon of readJson(file)) {
@@ -725,7 +732,7 @@ function buildWeapons(): Record<string, WeaponData> {
           if (typeof value === 'number' && field in stats) (stats as any)[field] = value;
         }
       }
-      const modes = buildModes(weapon, stats);
+      const modes = buildModes(weapon, stats, attackFacts.get(name));
       // Per-mode corrections: fire modes can differ in stats the top-level block does not
       // model (the Phantasma's beam has multishot 6 while its alt-fire fires 1 projectile).
       const modeOverrides = (override?.modes ?? {}) as Record<string, Record<string, number>>;
@@ -776,7 +783,7 @@ function buildWeapons(): Record<string, WeaponData> {
     }
   }
   const wfcdInternals = new Set(CATEGORY_FILES.flatMap(([file]) => readJson(file).map((weapon) => String(weapon.uniqueName))));
-  addWikiOnlyWeapons(out, wfcdInternals, heavyAttacks);
+  addWikiOnlyWeapons(out, wfcdInternals, heavyAttacks, attackFacts);
   console.log(`weapons: ${String(Object.keys(out).length)}`);
   return out;
 }

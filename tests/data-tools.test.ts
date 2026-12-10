@@ -4,6 +4,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { loadSnapshot } from '../src/data.ts';
 import { mergeRivenStats, parseRivenStats, rivenStatsFromExport } from '../tools/lib/riven-stats.ts';
 import { readExportList } from '../tools/lib/public-export.ts';
+import { attackFactsFrom } from '../tools/lib/attack-facts.ts';
 import { compareSnapshots } from '../tools/guard-snapshot.ts';
 import { lookup } from '../src/lookup.ts';
 
@@ -56,4 +57,14 @@ void test('riven base values from the Public Export override the wiki where DE l
   assert.deepEqual(de, { rifle: { 'Critical Chance': 1.49994 }, melee: { 'Chance to Gain Combo Count': 1.0485 } });
   const merged = mergeRivenStats({ rifle: { 'Critical Chance': 1.5, 'Damage vs. Murmur': 0.45 } }, de);
   assert.deepEqual(merged, { rifle: { 'Critical Chance': 1.49994, 'Damage vs. Murmur': 0.45 } });
+});
+
+void test('attack facts: ammo per shot and the parent attack from the wiki module (#188)', () => {
+  const module = { Weapons: { Stahlta: { Attacks: {
+    1: { AttackIndex: 1, AttackName: 'Auto', AmmoCost: 1 },
+    2: { AttackIndex: 2, AttackName: 'Alt-Fire', AmmoCost: 20 },
+    3: { AttackIndex: 3, AttackParentIndex: 2, AttackName: 'Alt-Fire AoE' },
+  } } } };
+  const facts = attackFactsFrom([module]).get('Stahlta');
+  assert.deepEqual(facts && Object.fromEntries(facts), { 'Alt-Fire': { ammoCost: 20 }, 'Alt-Fire AoE': { parent: 'Alt-Fire' } });
 });

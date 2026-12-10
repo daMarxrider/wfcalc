@@ -14,8 +14,12 @@
  */
 
 export const DAMAGE_TYPES = ['impact', 'puncture', 'slash', 'heat', 'cold', 'electricity', 'toxin', 'blast',
-  'corrosive', 'gas', 'magnetic', 'radiation', 'viral', 'true', 'void', 'tau'];
+  'corrosive', 'gas', 'magnetic', 'radiation', 'viral', 'true', 'void', 'tau', 'bind', 'marrow', 'rend'];
 const T = Object.fromEntries(DAMAGE_TYPES.map((type, index) => [type, index]));
+/** Damage types: the length of every per-type array and loop. */
+const NT = DAMAGE_TYPES.length;
+/** No Tau pairing (build.ts pairTau); 0-2 pair Tau with Impact, Puncture or Slash mods into Bind, Marrow or Rend. */
+const NO_TAU_PAIR = 3;
 
 /** Channel names; 4 + type index is that type's bonus (base elements: their elemental mod bonus). */
 export const CHANNELS = [
@@ -31,6 +35,10 @@ export const CHANNELS = [
   'impactProc:slash', 'impactProc:magnetic',
   // Wind Up Speed (Killing Blow): shortens a heavy attack's wind-up, P.windUp (build.ts heavyRateOf).
   'heavyAttackSpeed',
+  // The share of type:impact/puncture/slash from mods and the riven, the part a Tau mod pairs with (build.ts pairTau).
+  'physicalMod:impact', 'physicalMod:puncture', 'physicalMod:slash',
+  // Mods (count) and the riven (1) that can lead the Tau pairing with that type (build.ts physicalLeads).
+  'tauLead:impact', 'tauLead:puncture', 'tauLead:slash', 'tauLeadRiven:impact', 'tauLeadRiven:puncture', 'tauLeadRiven:slash',
 ];
 export const CH = Object.fromEntries(CHANNELS.map((name, index) => [name, index]));
 const NC = CHANNELS.length;
@@ -73,9 +81,9 @@ export const P = (() => {
   const layout = {};
   let at = 0;
   const field = (name, size = 1) => { layout[name] = at; at += size; };
-  field('stats', 16); field('critChance'); field('critMultiplier'); field('statusChance'); field('multishot');
+  field('stats', NT); field('critChance'); field('critMultiplier'); field('statusChance'); field('multishot');
   field('fireRate'); field('reloadTime'); field('comboFactor'); field('windUp');
-  field('healthMod', 16); field('overguardMod', 16);
+  field('healthMod', NT); field('overguardMod', NT);
   field('armor'); field('armored'); field('health'); field('shield'); field('overguard'); field('toxinBypass');
   field('head'); field('headShare'); field('weakPointBase'); field('critHeadshot'); field('weakPointOverride');
   field('viralFloor'); field('corrosiveFloor'); field('corrosiveCap'); field('toxinStatusBonus'); field('overguardMultiplier');
@@ -85,8 +93,8 @@ export const P = (() => {
   field('reloadFixed'); field('reloadPerShell'); field('rechargePerRound'); field('shellMagazine'); field('cryogenic'); field('madurai');
   field('ammoEfficiency'); field('ammoScale'); field('plainAmmoScale'); field('killBuffs');
   field('ammoBuffs', AMMO_SLOTS * AMMO_FIELDS); field('beamStart'); field('encumber'); field('debilitate'); field('boss'); field('continuity'); field('vitality');
-  field('quantize'); field('spoolSum'); field('shieldTakes', 16); field('kills'); field('buildUp', UP_SLOTS * UP_FIELDS); field('upPrune');
-  field('reload', RELOAD_SLOTS * RELOAD_FIELDS);
+  field('quantize'); field('spoolSum'); field('shieldTakes', NT); field('kills'); field('buildUp', UP_SLOTS * UP_FIELDS); field('upPrune');
+  field('reload', RELOAD_SLOTS * RELOAD_FIELDS); field('tauRivenSlot');
   layout.size = at;
   return layout;
 })();
@@ -163,7 +171,7 @@ function impactHitRatio(chance, share, procs, pellets) {
  * status on combined procs that land on 10+ stacks, `impact` the impactChances.
  */
 function arcaneExtra(params, rateOf, chance, multishot, pulls, duration, impact = [0, 0], impactShare = 0) {
-  const extra = new Array(16).fill(0);
+  const extra = new Array(NT).fill(0);
   const encumber = Math.min(1, params[P.encumber]);
   if (encumber > 0 && chance > 0) {
     const each = (pulls * (1 - Math.pow(1 - encumber * Math.min(1, chance), Math.max(1, multishot)))) / ENCUMBER_COUNT;
@@ -219,11 +227,14 @@ function permutations(mask) {
   return out;
 }
 
-/** Damage per projectile by type (pre-crit) for one elemental order, with `db` as the base damage bonus. */
+/**
+ * Damage per projectile by type (pre-crit) for one order, with `db` as the base damage bonus. An
+ * order is the elements in hierarchy order and the physical type a Tau mod pairs with (NO_TAU_PAIR: none).
+ */
 function composition(params, S, db, order) {
-  const stats = params.slice(P.stats, P.stats + 16);
+  const stats = params.slice(P.stats, P.stats + NT);
   const baseTotal = stats.reduce((sum, value) => sum + value, 0);
-  const damage = new Array(16).fill(0);
+  const damage = new Array(NT).fill(0);
   // A physical malus never takes a type below 0 (build.ts physicalDamage).
   for (let t = 0; t < 3; t++) damage[t] = Math.max(0, stats[t] * (1 + S[4 + t]) * db);
   // Madurai Phoenix Talons (build.ts): a share of the whole base, split by the modded physical weights.
@@ -232,9 +243,19 @@ function composition(params, S, db, order) {
     const added = baseTotal * params[P.madurai] * db;
     for (let t = 0; t < 3; t++) damage[t] += (added * damage[t]) / physical;
   }
-  for (let t = 7; t < 16; t++) damage[t] = stats[t] * db + baseTotal * S[4 + t] * db;
+  for (let t = 7; t < NT; t++) damage[t] = stats[t] * db + baseTotal * S[4 + t] * db;
+  // Tau pairing (build.ts pairTau): the mods' Tau and the pair's mod share of its physical type.
+  if (order.pair !== NO_TAU_PAIR) {
+    const tau = baseTotal * S[4 + T.tau] * db;
+    const moved = Math.min(Math.max(0, damage[order.pair]), stats[order.pair] * S[CH['physicalMod:impact'] + order.pair] * db);
+    if (tau > 0) {
+      damage[order.pair] -= moved;
+      damage[T.tau] -= tau;
+      damage[T.bind + order.pair] += moved + tau;
+    }
+  }
   const amount = [0, 1, 2, 3].map((e) => baseTotal * S[4 + 3 + e] * db + stats[3 + e] * db);
-  const hierarchy = [...order];
+  const hierarchy = [...order.elements];
   for (let e = 0; e < 4; e++) if (!hierarchy.includes(e) && stats[3 + e] > 0) hierarchy.push(e);
   for (let i = 0; i < hierarchy.length; i += 2) {
     const first = hierarchy[i];
@@ -244,7 +265,7 @@ function composition(params, S, db, order) {
   // Quantization (build.ts): each type rounds to 1/32 of the modded base damage. It moves small
   // types' status shares, which against heavy armour (Slash ticks) is worth ~2% of the kill time.
   const quantum = (baseTotal * db) / 32;
-  if (params[P.quantize] > 0 && quantum > 0) for (let t = 0; t < 16; t++) damage[t] = Math.floor(damage[t] / quantum + 0.5) * quantum;
+  if (params[P.quantize] > 0 && quantum > 0) for (let t = 0; t < NT; t++) damage[t] = Math.floor(damage[t] / quantum + 0.5) * quantum;
   return damage;
 }
 
@@ -281,8 +302,30 @@ export function proxyScore(model, combo) {
   }
   const reloads = reloadMask(params, combo);
   let best = 0;
-  for (const order of permutations(mask)) best = Math.max(best, scoreOrder(params, A, B, order, reloads));
+  for (const pair of tauPairs(params, A, B)) {
+    for (const elements of permutations(mask)) best = Math.max(best, scoreOrder(params, A, B, { elements, pair }, reloads));
+  }
   return best;
+}
+
+/**
+ * Physical types a Tau mod may pair with, as the exact pass reaches them (build.ts pairTau takes
+ * the first lead in slot order; the brute force puts each mod's lead first, bruteforce.ts
+ * tauPairings): the mods' leads; the riven's in the first slot (P.tauRivenSlot 0), or with no
+ * mod leading after the mods (-1). In a later slot it leads when no physical mod sits before it,
+ * which depends on the slot order the model does not have: both are offered and the best taken,
+ * so the proxy can score above the exact pass there, never below. NO_TAU_PAIR alone when there is no Tau mod or nothing to pair. Mirrored in WGSL bestScore.
+ */
+function tauPairs(params, A, B) {
+  if (A[4 + T.tau] + B[4 + T.tau] <= 0) return [NO_TAU_PAIR];
+  const leads = (channel) => [0, 1, 2].filter((p) => A[CH[channel] + p] + B[CH[channel] + p] > 0);
+  const mods = leads('tauLead:impact');
+  const riven = leads('tauLeadRiven:impact');
+  const slot = params[P.tauRivenSlot];
+  let pairs = mods;
+  if (riven.length && (slot === 0 || !mods.length)) pairs = riven;
+  else if (slot > 0) pairs = [...new Set([...mods, ...riven])];
+  return pairs.length ? pairs : [NO_TAU_PAIR];
 }
 
 /** Bit j set when reload slot j is in use and its item is in the combination (or is the fixed part). */
@@ -430,7 +473,7 @@ function upPerPull(params, damage, total, status, multishot, pCrit, forcedOf) {
     if (kind === UP.hit) return multishot;
     if (kind !== UP.status && kind !== UP.anyStatus) return 0;
     let procs = 0;
-    for (let t = 0; t < 16; t++) {
+    for (let t = 0; t < NT; t++) {
       if (kind === UP.anyStatus || t === params[P.buildUp + i * UP_FIELDS + 1]) procs += (status * damage[t]) / total + forcedOf(t, pCrit);
     }
     return 1 - Math.exp(-multishot * procs);
@@ -486,12 +529,12 @@ function ammoCostOf(params, plain, shells, fireRate, reload, multishot, killSpac
  * `killSpacing` seconds between kills for kill-triggered ammo buffs (0: off).
  */
 function scoreState(params, A, B, order, plain, killSpacing, out = {}) {
-  const stats = params.slice(P.stats, P.stats + 16);
+  const stats = params.slice(P.stats, P.stats + NT);
   // Status types: the build's own (types it deals, forced ones) plus the extra ones, unless pinned.
   const shape = composition(params, A.map((a, c) => a + B[c]), 1, order);
   const status0 = params[P.statusChance] * (1 + A[CH.statusChance] + B[CH.statusChance]) + A[CH.statusChanceFlat] + B[CH.statusChanceFlat];
   let own = 0;
-  for (let t = 0; t < 16; t++) {
+  for (let t = 0; t < NT; t++) {
     const forced = A[CH['forcedCrit:impact'] + t] + A[CH['forced:impact'] + t] > 0;
     if ((status0 > 0 && t !== T.true && shape[t] > 0) || forced) own++;
   }
@@ -510,11 +553,11 @@ function scoreState(params, A, B, order, plain, killSpacing, out = {}) {
   let total = damage.reduce((sum, value) => sum + value, 0);
   if (flat > 0 && total > 0) {
     const grow = 1 + flat / total;
-    for (let t = 0; t < 16; t++) damage[t] *= grow;
+    for (let t = 0; t < NT; t++) damage[t] *= grow;
     total *= grow;
   }
   const require = params[P.requireMask];
-  for (let t = 0; t < 16; t++) if ((require & (1 << t)) && !(damage[t] > 0)) return 0;
+  for (let t = 0; t < NT; t++) if ((require & (1 << t)) && !(damage[t] > 0)) return 0;
   if (!(total > 0)) return 0;
 
   const pieces = (table, count) => params[table + Math.min(7, Math.max(0, Math.round(count)))];
@@ -642,7 +685,7 @@ function scoreState(params, A, B, order, plain, killSpacing, out = {}) {
     let shield = 0;
     let overguard = 0;
     let bypass = 0;
-    for (let t = 0; t < 16; t++) {
+    for (let t = 0; t < NT; t++) {
       if (!(damage[t] > 0)) continue;
       const landed = damage[t] * location;
       const toHealth = Math.max(landed * (1 + params[P.healthMod + t]) * (1 - dr) * viral, armored ? 1 : 0);
@@ -855,6 +898,7 @@ function scoringWgsl(unroll) {
   const rows = [1, 3, 7, 15].flatMap((mask) => permutations(mask)).map((order) => [...order, 0, 0, 0].slice(0, 4));
   return /* wgsl */ `
 const NC: u32 = ${NC}u;
+const NT: u32 = ${NT}u;
 const STRIDE: u32 = ${STRIDE}u;
 @group(0) @binding(0) var<storage, read> params: array<f32>;
 @group(0) @binding(1) var<storage, read> vectors: array<f32>;
@@ -890,19 +934,30 @@ fn pieces(table: u32, count: f32) -> f32 { return params[table + u32(clamp(round
 var<private> S: array<f32, ${NC}>;
 var<private> A: array<f32, ${NC}>;
 var<private> B: array<f32, ${NC}>;
-var<private> dmg: array<f32, 16>;
+var<private> dmg: array<f32, ${NT}>;
+// The physical type a Tau mod pairs with in this order (JS composition, NO_TAU_PAIR: none); bestScore sets it.
+var<private> tauPair: u32;
 
 fn compose(db: f32, orderIn: array<u32, 4>, len: u32) {
   var order = orderIn;
   var baseTotal = 0.0;
-  for (var t = 0u; t < 16u; t++) { baseTotal += params[${P.stats}u + t]; dmg[t] = 0.0; }
+  for (var t = 0u; t < NT; t++) { baseTotal += params[${P.stats}u + t]; dmg[t] = 0.0; }
   for (var t = 0u; t < 3u; t++) { dmg[t] = max(0.0, params[${P.stats}u + t] * (1.0 + S[4u + t]) * db); }
   let physical = dmg[0] + dmg[1] + dmg[2];
   if (params[${P.madurai}u] > 0.0 && physical > 0.0) {
     let added = baseTotal * params[${P.madurai}u] * db;
     for (var t = 0u; t < 3u; t++) { dmg[t] += added * dmg[t] / physical; }
   }
-  for (var t = 7u; t < 16u; t++) { dmg[t] = params[${P.stats}u + t] * db + baseTotal * S[4u + t] * db; }
+  for (var t = 7u; t < NT; t++) { dmg[t] = params[${P.stats}u + t] * db + baseTotal * S[4u + t] * db; }
+  if (tauPair != ${NO_TAU_PAIR}u) {
+    let tauAdd = baseTotal * S[${4 + T.tau}u] * db;
+    let moved = min(max(0.0, dmg[tauPair]), params[${P.stats}u + tauPair] * S[${CH['physicalMod:impact']}u + tauPair] * db);
+    if (tauAdd > 0.0) {
+      dmg[tauPair] -= moved;
+      dmg[${T.tau}u] -= tauAdd;
+      dmg[${T.bind}u + tauPair] += moved + tauAdd;
+    }
+  }
   var hierarchy: array<u32, 4>;
   var used = 0u;
   var n = 0u;
@@ -924,7 +979,7 @@ fn compose(db: f32, orderIn: array<u32, 4>, len: u32) {
   // Quantization (JS composition).
   let quantum = baseTotal * db / 32.0;
   if (params[${P.quantize}u] > 0.0 && quantum > 0.0) {
-    for (var t = 0u; t < 16u; t++) { dmg[t] = floor(dmg[t] / quantum + 0.5) * quantum; }
+    for (var t = 0u; t < NT; t++) { dmg[t] = floor(dmg[t] / quantum + 0.5) * quantum; }
   }
 }
 
@@ -1126,7 +1181,7 @@ fn scoreState(order: array<u32, 4>, len: u32, plain: bool, killSpacing: f32) -> 
     if (round2 == 1u) { break; }
     let status0 = params[${P.statusChance}u] * (1.0 + S[${CH.statusChance}u]) + S[${CH.statusChanceFlat}u];
     var own = 0.0;
-    for (var t = 0u; t < 16u; t++) {
+    for (var t = 0u; t < NT; t++) {
       let forced = A[${CH['forcedCrit:impact']}u + t] + A[${CH['forced:impact']}u + t] > 0.0;
       if ((status0 > 0.0 && t != ${T.true}u && dmg[t] > 0.0) || forced) { own += 1.0; }
     }
@@ -1142,15 +1197,15 @@ fn scoreState(order: array<u32, 4>, len: u32, plain: bool, killSpacing: f32) -> 
   let direct = (1.0 + S[${CH.directDamage}u]) * finalFactor;
   var baseTotal = 0.0;
   var total = 0.0;
-  for (var t = 0u; t < 16u; t++) { baseTotal += params[${P.stats}u + t]; dmg[t] *= direct; total += dmg[t]; }
+  for (var t = 0u; t < NT; t++) { baseTotal += params[${P.stats}u + t]; dmg[t] *= direct; total += dmg[t]; }
   let flatAdd = S[${CH.baseDamageFlat}u] * db;
   if (flatAdd > 0.0 && total > 0.0) {
     let grow = 1.0 + flatAdd / total;
-    for (var t = 0u; t < 16u; t++) { dmg[t] *= grow; }
+    for (var t = 0u; t < NT; t++) { dmg[t] *= grow; }
     total *= grow;
   }
   let needed = u32(params[${P.requireMask}u]);
-  for (var t = 0u; t < 16u; t++) { if ((needed & (1u << t)) != 0u && !(dmg[t] > 0.0)) { return 0.0; } }
+  for (var t = 0u; t < NT; t++) { if ((needed & (1u << t)) != 0u && !(dmg[t] > 0.0)) { return 0.0; } }
   if (!(total > 0.0)) { return 0.0; }
 
   let critBase = params[${P.critChance}u] * (1.0 + S[${CH.critChance}u]) + S[${CH.critChanceFlat}u] + pieces(${P.gladiator}u, S[${CH.gladiator}u]) * params[${P.comboFactor}u];
@@ -1217,7 +1272,7 @@ fn scoreState(order: array<u32, 4>, len: u32, plain: bool, killSpacing: f32) -> 
     if (kind == ${UP.hit}.0) { perPull = kMultishot; }
     if (kind == ${UP.status}.0 || kind == ${UP.anyStatus}.0) {
       var procs = 0.0;
-      for (var t = 0u; t < 16u; t++) {
+      for (var t = 0u; t < NT; t++) {
         if (kind == ${UP.anyStatus}.0 || f32(t) == params[${P.buildUp}u + i * ${UP_FIELDS}u + 1u]) {
           procs += kStatus * dmg[t] / total + S[${CH['forcedCrit:impact']}u + t] * pUp + S[${CH['forced:impact']}u + t];
         }
@@ -1401,7 +1456,7 @@ fn stacksAt(rate: f32, life: f32, cap: f32, at: f32, inf: bool) -> f32 {
   if (!kSteady) { return 0.0; }
   return min(cap, rate * within(at, life, inf));
 }
-var<private> extraProc: array<f32, 16>;
+var<private> extraProc: array<f32, ${NT}>;
 fn atLeastTen(mean: f32) -> f32 {
   if (!(mean > 0.0)) { return 0.0; }
   var term = exp(-mean);
@@ -1413,7 +1468,7 @@ var<private> DEB_TYPES: array<u32, ${DEBILITATE.length * 3}> = array<u32, ${DEBI
 var<private> DEB_SECONDS: array<f32, ${DEBILITATE.length}> = array<f32, ${DEBILITATE.length}>(${DEBILITATE.map(([, , , sec]) => sec.toFixed(1)).join(', ')});
 // Encumber and Primed Debilitate procs per second into extraProc (JS arcaneExtra).
 fn arcaneExtra(chance: f32, pCrit: f32) {
-  for (var t = 0u; t < 16u; t++) { extraProc[t] = 0.0; }
+  for (var t = 0u; t < NT; t++) { extraProc[t] = 0.0; }
   let encumber = min(1.0, params[${P.encumber}u]);
   if (encumber > 0.0 && chance > 0.0) {
     let miss = 1.0 - encumber * min(1.0, chance);
@@ -1522,7 +1577,7 @@ fn layerDps(at: f32, firing: f32, inf: bool, beam: f32) -> vec4<f32> {
   var shield = 0.0;
   var overguard = 0.0;
   var bypass = 0.0;
-  ${repeat('t', Array.from({ length: 16 }, (_, t) => t), `if (dmg[t] > 0.0) {
+  ${repeat('t', Array.from({ length: NT }, (_, t) => t), `if (dmg[t] > 0.0) {
     let landed = dmg[t] * kZoneMul;
     var minimum = 0.0;
     if (armored) { minimum = 1.0; }
@@ -1619,19 +1674,34 @@ fn spendLayers(seconds: f32, r: vec4<f32>) -> f32 {
   return used;
 }
 
-// The best score over every order of the distinct elements in mask (at most 4! = 24).
+// The best score over every order of the distinct elements in mask (at most 4! = 24), for each
+// physical type a Tau mod may pair with (JS tauPairs; tauPair = ${NO_TAU_PAIR}: none).
 fn bestScore(mask: u32) -> f32 {
   var count = 0u;
   for (var e = 0u; e < 4u; e++) { if ((mask & (1u << e)) != 0u) { count++; } }
+  var items: array<u32, 4>;
+  var n = 0u;
+  for (var e = 0u; e < 4u; e++) { if ((mask & (1u << e)) != 0u) { items[n] = e; n++; } }
+  var pairs = 0u;
+  if (A[${4 + T.tau}u] + B[${4 + T.tau}u] > 0.0) {
+    var mods = 0u;
+    var riven = 0u;
+    for (var q = 0u; q < 3u; q++) {
+      if (A[${CH['tauLead:impact']}u + q] + B[${CH['tauLead:impact']}u + q] > 0.0) { mods |= 1u << q; }
+      if (A[${CH['tauLeadRiven:impact']}u + q] + B[${CH['tauLeadRiven:impact']}u + q] > 0.0) { riven |= 1u << q; }
+    }
+    let slot = params[${P.tauRivenSlot}u];
+    pairs = mods;
+    if (riven != 0u && (slot == 0.0 || mods == 0u)) { pairs = riven; } else if (slot > 0.0) { pairs = mods | riven; }
+  }
+  if (pairs == 0u) { pairs = 1u << ${NO_TAU_PAIR}u; }
+  // One scoreOrder call site: the compiler copies a function per call site.
+  let orders = PERM_COUNT[count];
   var best = 0.0;
-  if (count == 0u) {
-    kBest = best;
-    best = scoreOrder(array<u32, 4>(0u, 0u, 0u, 0u), 0u);
-  } else {
-    var items: array<u32, 4>;
-    var n = 0u;
-    for (var e = 0u; e < 4u; e++) { if ((mask & (1u << e)) != 0u) { items[n] = e; n++; } }
-    for (var p = 0u; p < PERM_COUNT[count]; p++) {
+  for (var q = 0u; q < 4u; q++) {
+    if ((pairs & (1u << q)) == 0u) { continue; }
+    tauPair = q;
+    for (var p = 0u; p < orders; p++) {
       var order: array<u32, 4>;
       for (var j = 0u; j < count; j++) { order[j] = items[PERMS[(PERM_START[count] + p) * 4u + j]]; }
       kBest = best;

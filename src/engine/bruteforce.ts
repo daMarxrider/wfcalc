@@ -25,18 +25,18 @@
 import { availableParallelism } from 'node:os';
 import { Worker } from 'node:worker_threads';
 import type { Build, BuildMod } from './build.ts';
-import { COMPRESSION_NOT_AIMING, incarnonFormOn, needsAiming, resolveBuild, statsForMode, weaponElementBonus } from './build.ts';
+import { COMPRESSION_NOT_AIMING, fireModeChoices, incarnonFormOn, needsAiming, resolveBuild, statsForMode, weaponElementBonus } from './build.ts';
 import { DEFAULT_KILLS, GROUP_SIZE, hitEnemy } from './damage.ts';
 import type { SimulationResult } from './simulate.ts';
 import { scaleEnemy, type ScaledEnemy } from './enemy.ts';
 import { ARCANE_SET_TRIES, arcaneCandidates, bestSetResult } from '../web/all-rounder.js';
 import { aggregateRatio, enemyLabel, planSet, setRatios, setScore, type Aggregate, type EnemyBest, type EnemyEntry, type PlanEnemy, type PlanSet, type SetTarget } from './enemy-set.ts';
 import type { AttenuationProfile } from './attenuation.ts';
-import { DAMAGE_TARGETS, drawbackTwins, factionModsAssumption, fitMods, isDrawback, objectiveScore, rankArcaneSets, search, searchableMods } from './search.ts';
+import { DAMAGE_TARGETS, drawbackTwins, factionModsAssumption, fitMods, isDrawback, objectiveScore, pickFireMode, rankArcaneSets, search, searchableMods } from './search.ts';
 import { InputError } from '../errors.ts';
 import { rivenAsMod } from './riven.ts';
 import { byExactName, loadSnapshot, modsForWeapon } from '../data.ts';
-import { BASE_ELEMENTS, DAMAGE_TYPES, ELEMENT_COMBINATIONS, type BaseElement, type DamageType, type ModData, type Snapshot, type WeaponData } from '../types.ts';
+import { BASE_ELEMENTS, DAMAGE_TYPES, ELEMENT_COMBINATIONS, PHYSICAL_TYPES, type BaseElement, type DamageType, type ModData, type PhysicalType, type Snapshot, type WeaponData, type WeaponStats } from '../types.ts';
 import { lookup } from '../lookup.ts';
 import { byCodeUnit } from '../sort.ts';
 import { isPositive } from '../numbers.ts';
@@ -104,6 +104,8 @@ export interface BruteForceRequest {
   maxEvaluations?: number;
   /** Every candidate mod, no shortlist, however many combinations that is. */
   allCombinations?: boolean;
+  /** Single-enemy searches with no mode in `base`: one brute force per attack (fireModeChoices), the best kept. */
+  bestMode?: boolean;
   /** How many builds to return. */
   limit?: number;
   /**
@@ -263,6 +265,8 @@ export interface BruteForceResult {
    * all-rounder search measures this enemy by them (EnemyEntry.best; the Find tab's GPU path).
    */
   best?: EnemyBest;
+  /** The attack the builds fire (null: the arsenal profile); set when the search chose it (bestMode). */
+  mode?: string | null;
   assumptions: string[];
   notes: string[];
 }
@@ -295,9 +299,59 @@ export function modElement(mod: ModData | undefined): BaseElement | null {
   return null;
 }
 
+/** What a mod adds to the Tau pairing (build.ts pairTau): Tau, a physical type, or nothing. */
+export type TauRole = 'tau' | PhysicalType | null;
+
+/**
+ * A physical type counts when the attack has it as base damage (`stats`): otherwise the mod adds
+ * nothing of it. A mod with two (Rending Strike: Slash, then Puncture) leads with its first.
+ */
+export function modTauRole(mod: ModData | undefined, stats: Partial<Record<DamageType, number>>): TauRole {
+  for (const effect of mod?.effects ?? []) {
+    if (effect.target !== 'element' || !effect.element || effect.value <= 0) continue;
+    if (effect.element === 'tau') return 'tau';
+    if ((PHYSICAL_TYPES as readonly string[]).includes(effect.element) && (lookup(stats, effect.element) ?? 0) > 0) return effect.element as PhysicalType;
+  }
+  return null;
+}
+
+/** modTauRole of each mod on the attack the build fires, looked up once per name (the search's inner loop asks per set). */
+function tauRoles(snapshot: Snapshot, weapon: WeaponData, base: Partial<Build>): (name: string) => TauRole {
+  const stats = attackStats(weapon, base);
+  const roles = new Map<string, TauRole>();
+  return (name) => {
+    let role = roles.get(name);
+    if (role === undefined) {
+      role = modTauRole(snapshot.mods[name], stats);
+      roles.set(name, role);
+    }
+    return role;
+  };
+}
+
+/**
+ * With a Tau mod in the set, Tau pairs with the first physical mod in slot order (build.ts
+ * pairTau), so each physical type the mods add gets an order where it leads; the order's own
+ * leader stays first. Without Tau or with one physical type, the orders are unchanged.
+ */
+function tauPairings(orders: BuildMod[][], roleOf: (name: string) => TauRole): BuildMod[][] {
+  const roles = orders[0].map((mod) => roleOf(mod.name));
+  const physical = [...new Set(roles.filter((role): role is PhysicalType => role !== null && role !== 'tau'))];
+  if (!roles.includes('tau') || physical.length < 2) return orders;
+  return orders.flatMap((order) => {
+    const lead = order.map((mod) => roleOf(mod.name)).find((role) => role !== null && role !== 'tau');
+    return [order, ...physical.filter((type) => type !== lead).map((type) => [
+      ...order.filter((mod) => roleOf(mod.name) === type), ...order.filter((mod) => roleOf(mod.name) !== type),
+    ])];
+  });
+}
+
+/** The base profile of the attack the build fires: the Incarnon form's or the mode's. */
+const attackStats = (weapon: WeaponData, base: Partial<Build>): WeaponStats => (incarnonFormOn(weapon, base) && weapon.incarnonForm ? weapon.incarnonForm : statsForMode(weapon, base.mode).stats);
+
 /** Innate base elements of the profile the build fires, in the hierarchy's HCET order. */
 function innateElements(weapon: WeaponData, base: Partial<Build>): BaseElement[] {
-  const stats = incarnonFormOn(weapon, base) && weapon.incarnonForm ? weapon.incarnonForm : statsForMode(weapon, base.mode).stats;
+  const stats = attackStats(weapon, base);
   const bonus = weaponElementBonus(weapon, base.elementBonus);
   return BASE_ELEMENTS.filter((element) => (lookup(stats, element) ?? 0) > 0 || bonus?.type === element);
 }
@@ -317,11 +371,17 @@ function pairingSignature(hierarchy: BaseElement[]): string {
 }
 
 /**
- * Slot orders worth evaluating for a set of mods: one per distinct elemental pairing.
+ * Slot orders worth evaluating for a set of mods: one per distinct elemental pairing, times one
+ * per physical type a Tau mod can pair with (`tauRoleOf`, tauPairings).
  * Non-elemental mods keep their place; elemental mods are grouped by element, in the order of
  * each permutation of the distinct elements.
  */
-export function elementalOrders(mods: BuildMod[], elementOf: (name: string) => BaseElement | null, innate: BaseElement[]): BuildMod[][] {
+export function elementalOrders(mods: BuildMod[], elementOf: (name: string) => BaseElement | null, innate: BaseElement[], tauRoleOf?: (name: string) => TauRole): BuildMod[][] {
+  const orders = elementPairings(mods, elementOf, innate);
+  return tauRoleOf ? tauPairings(orders, tauRoleOf) : orders;
+}
+
+function elementPairings(mods: BuildMod[], elementOf: (name: string) => BaseElement | null, innate: BaseElement[]): BuildMod[][] {
   const distinct: BaseElement[] = [];
   for (const mod of mods) {
     const element = elementOf(mod.name);
@@ -956,6 +1016,7 @@ function leafScorer(snapshot: Snapshot, plan: BruteForcePlan) {
     [...plan.fixed.map((mod) => mod.name), ...plan.candidates].map((name) => [name, modElement(snapshot.mods[name])]),
   );
   const elementOf = (name: string): BaseElement | null => elementByName.get(name) ?? null;
+  const tauRoleOf = tauRoles(snapshot, weapon, plan.base);
   // Incompatibility as index pairs, so the inner loop does not compare strings.
   const index = new Map(plan.candidates.map((name, i) => [name, i]));
   const clashes = mods.map((mod) => new Set(mod.incompatible.map((name) => index.get(name)).filter((i): i is number => i !== undefined)));
@@ -991,7 +1052,7 @@ function leafScorer(snapshot: Snapshot, plan: BruteForcePlan) {
     const set: BuildMod[] = [...plan.fixed, ...chosen.map((i) => ({ name: plan.candidates[i] }))];
     let best: ScoredCombination | null = null;
     let orders = 0;
-    for (const order of elementalOrders(set, elementOf, innate)) {
+    for (const order of elementalOrders(set, elementOf, innate, tauRoleOf)) {
       const score = scoreOf(order, plan.exilus);
       orders++;
       if (!best || score > best.score) best = { mods: order, score };
@@ -1168,6 +1229,8 @@ export function bestArcaneSet(results: BruteForceResult[], elapsedMs: number): B
 export async function bruteForce(snapshot: Snapshot, request: BruteForceRequest): Promise<BruteForceResult> {
   const set = planSet(snapshot, request);
   if (set) return bruteForceSet(snapshot, request, set);
+  const modes = request.bestMode ? fireModeChoices(lookup(snapshot.weapons, request.weapon), request.base) : [];
+  if (modes.length > 1) return bestModeBruteForce(snapshot, request, modes);
   if (!request.chooseArcane) return (await bruteForceOnce(snapshot, request)).result;
   const started = performance.now();
   const sets = arcaneSetsFor(snapshot, request);
@@ -1182,6 +1245,20 @@ export async function bruteForce(snapshot: Snapshot, request: BruteForceRequest)
     results.push(result);
   }
   return bestArcaneSet(results, performance.now() - started);
+}
+
+/** One brute force per fire mode, the best kept (search.ts pickFireMode). */
+async function bestModeBruteForce(snapshot: Snapshot, request: BruteForceRequest, modes: (string | undefined)[]): Promise<BruteForceResult> {
+  const { onProgress } = request;
+  const tries: { mode: string | undefined; result: BruteForceResult }[] = [];
+  for (const [index, mode] of modes.entries()) {
+    const result = await bruteForce(snapshot, {
+      ...request, bestMode: false, base: { ...(request.base ?? {}), mode },
+      onProgress: onProgress && ((done, total) => { onProgress(index * total + done, modes.length * total); }),
+    });
+    tries.push({ mode, result });
+  }
+  return pickFireMode(tries, (result) => objectiveScore(result.builds[0], result.objective));
 }
 
 /**
@@ -1201,8 +1278,9 @@ async function bruteForceSet(snapshot: Snapshot, request: BruteForceRequest, set
   const stage = (index: number): BruteForceRequest['onProgress'] => onProgress && ((done, total) => { onProgress(index * total + done, stages * total); });
   const winners: Arcanes[] = [];
   for (const [index, entry] of missing.entries()) {
+    // shortcut: a set keeps the request's mode (no bestMode), so every enemy's best is on the attack the set searches; try modes per set if asked for.
     const single = await bruteForce(snapshot, {
-      ...request, enemies: [], allRounder: false, enemy: entry.enemy, level: entry.level, steelPath: entry.steelPath, limit: 1, onProgress: stage(index),
+      ...request, bestMode: false, enemies: [], allRounder: false, enemy: entry.enemy, level: entry.level, steelPath: entry.steelPath, limit: 1, onProgress: stage(index),
     });
     if (!single.best) throw new InputError(`no build fits and kills ${enemyLabel(entry)}, so it cannot be part of the set`, 'no_build');
     entry.best = single.best;
@@ -1464,7 +1542,8 @@ function resultSet(set: PlanSet, targets: SetTargets): BruteForceResult['set'] {
 function slotOrdersOf(snapshot: Snapshot, plan: BruteForcePlan): (mods: BuildMod[]) => BuildMod[][] {
   const innate = innateElements(snapshot.weapons[plan.weapon], plan.base);
   const elementOf = (name: string): BaseElement | null => modElement(snapshot.mods[name]);
-  return (mods) => elementalOrders(mods, elementOf, innate);
+  const tauRoleOf = tauRoles(snapshot, snapshot.weapons[plan.weapon], plan.base);
+  return (mods) => elementalOrders(mods, elementOf, innate, tauRoleOf);
 }
 
 /** The order the score likes best; a tie keeps the first, the build's own. */

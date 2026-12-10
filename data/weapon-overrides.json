@@ -51,5 +51,99 @@
   "Wrath": {
     "note": "The wiki weapon module HeavyAttack is the bugged 18x arsenal figure; inferred from wiki Hespar (same 18x figure, same class), Bugs: \"1680 x 3 = 5040, is actually 1680 / 3 = 560 per hit\", so the real total is 6x the normal attack, the Heavy Scythe class value (#175).",
     "heavyAttack": 1320
+  },
+  "Corinth": {
+    "_note": "The air burst is one grenade (wiki Module:Weapons/data Multishot 1); WFCD copies the buckshot's 6 pellets onto it (#188).",
+    "modes": {
+      "Air Burst Projectile": {
+        "multishot": 1
+      },
+      "Air Burst Explosion": {
+        "multishot": 1
+      }
+    }
+  },
+  "Corinth Prime": {
+    "_note": "The air burst is one grenade (wiki Module:Weapons/data Multishot 1); WFCD copies the buckshot's 6 pellets onto it (#188).",
+    "modes": {
+      "Air Burst Projectile": {
+        "multishot": 1
+      },
+      "Air Burst Explosion": {
+        "multishot": 1
+      }
+    }
+  },
+  "Bubonico": {
+    "_note": "The burst fires single shots (wiki Module:Weapons/data Multishot 1); WFCD copies the shotgun's 7 pellets onto it (#188).",
+    "modes": {
+      "Burst": {
+        "multishot": 1
+      },
+      "Radial Attack": {
+        "multishot": 1
+      }
+    }
+  },
+  "Coda Bubonico": {
+    "_note": "The burst fires single shots (wiki Module:Weapons/data Multishot 1); WFCD copies the shotgun's 7 pellets onto it (#188).",
+    "modes": {
+      "Burst": {
+        "multishot": 1
+      },
+      "Radial Attack": {
+        "multishot": 1
+      }
+    }
+  },
+  "Quanta": {
+    "_note": "One cube per alt-fire (wiki Module:Weapons/data Multishot 1); WFCD lists 2 (#188).",
+    "modes": {
+      "Cube (direct hit)": {
+        "multishot": 1
+      },
+      "Cube Explosion": {
+        "multishot": 1
+      },
+      "Cube (shot by player)": {
+        "multishot": 1
+      }
+    }
+  },
+  "Quanta Vandal": {
+    "_note": "One cube per alt-fire (wiki Module:Weapons/data Multishot 1); WFCD lists 2 (#188).",
+    "modes": {
+      "Cube (direct hit)": {
+        "multishot": 1
+      },
+      "Cube Explosion": {
+        "multishot": 1
+      },
+      "Cube (shot by player)": {
+        "multishot": 1
+      }
+    }
+  },
+  "Tenet Quanta": {
+    "_note": "One cube per alt-fire (wiki Module:Weapons/data Multishot 1); WFCD lists 2 (#188).",
+    "modes": {
+      "Cube (direct hit)": {
+        "multishot": 1
+      },
+      "Cube Explosion": {
+        "multishot": 1
+      },
+      "Cube (shot by player)": {
+        "multishot": 1
+      }
+    }
+  },
+  "Mandonel": {
+    "_note": "The charged shot is one beam (wiki Module:Weapons/data/archwing gives it no Multishot, so 1); WFCD copies the spread's 8 projectiles onto it (#188).",
+    "modes": {
+      "Charge": {
+        "multishot": 1
+      }
+    }
   }
 }

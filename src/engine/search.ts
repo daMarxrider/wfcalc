@@ -11,7 +11,7 @@
  * and a mod marked `partial` makes the result a lower bound.
  */
 import type { Build, ResolvedBuild } from './build.ts';
-import { arcaneGroupOf, arcaneSlotsOf, COMPRESSION_NOT_AIMING, needsAiming, resolveBuild } from './build.ts';
+import { arcaneGroupOf, arcaneSlotsOf, COMPRESSION_NOT_AIMING, fireModeChoices, needsAiming, resolveBuild } from './build.ts';
 import { arcaneEffectsAt, RESIDUAL_ARCANE_ELEMENT } from './arcanes.ts';
 import { DEFAULT_KILLS, GROUP_SIZE, hitEnemy, type EnemyHit, type HitOptions } from './damage.ts';
 import { scaleEnemy, type ScaledEnemy } from './enemy.ts';
@@ -114,6 +114,8 @@ export interface SearchRequest {
   limit?: number;
   /** Evaluation budget; roughly 20k evaluations per second. */
   budget?: number;
+  /** With no mode in `base`: search every attack of the weapon (fireModeChoices) and keep the best. */
+  bestMode?: boolean;
 }
 
 export interface SearchBuild {
@@ -164,6 +166,8 @@ export interface SearchResult {
   /** Damage attenuation applied to the target, if any. */
   attenuation: ResolvedAttenuation | null;
   builds: SearchBuild[];
+  /** The attack the builds fire (null: the arsenal profile); set when the search chose it (bestMode). */
+  mode?: string | null;
   assumptions: string[];
   notes: string[];
 }
@@ -901,7 +905,27 @@ function searchOnce(snapshot: Snapshot, request: SearchRequest): SearchResult {
  * combined and searched again. Arcanes the player already chose stay; only free slots are filled.
  */
 export function search(snapshot: Snapshot, request: SearchRequest, shortlist = 3): SearchResult {
+  const modes = request.bestMode ? fireModeChoices(lookup(snapshot.weapons, request.weapon), request.base) : [];
+  if (modes.length > 1) {
+    const tries = modes.map((mode) => ({ mode, result: search(snapshot, { ...request, bestMode: false, base: { ...request.base, mode } }, shortlist) }));
+    return pickFireMode(tries, (result) => objectiveScore(result.builds[0], result.objective));
+  }
   return request.chooseArcane ? rankArcaneSets(snapshot, request, shortlist)[0].result : searchOnce(snapshot, request);
+}
+
+/**
+ * The best of one search per fire mode (fireModeChoices), naming the mode that won.
+ * Every try is the same search with another `base.mode`, so their scores compare directly.
+ */
+export function pickFireMode<R extends { mode?: string | null; notes?: string[]; assumptions?: string[] }>(tries: { mode: string | undefined; result: R }[], score: (result: R) => number): R {
+  const scored = tries.map((entry) => ({ ...entry, score: score(entry.result) }));
+  const first = lookup(scored, 0);
+  if (!first) throw new Error('no fire mode was searched');
+  const best = scored.reduce((a, b) => (b.score > a.score + 1e-9 ? b : a), first);
+  const label = (mode: string | undefined): string => mode ?? 'arsenal';
+  const note = `Best fire mode: ${label(best.mode)} (tried ${scored.map((entry) => label(entry.mode)).join(', ')}).`;
+  const { result } = best;
+  return { ...result, mode: best.mode ?? null, ...(result.notes ? { notes: [note, ...result.notes] } : { assumptions: [note, ...(result.assumptions ?? [])] }) };
 }
 
 /** How a build scores on the objective, higher is better (search and brute-force builds alike). */
