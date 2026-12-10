@@ -9,6 +9,8 @@
  * Left out: Robotic weapons and Amps (no Condition Overload-style source fits them), and attacks the
  * data cannot fire (Zenith's disk, Exodia Contagion, Exalted Umbra Blade waves).
  * tests/condition-overload.test.ts holds the catalog rows; re-read the wiki table when it changes.
+ * Update 45: the table has no rows yet for Vondar, Rain & Shine, Dabormu, Rauta Prime or Vitrica
+ * Prime, so they add (the default); Corecracker is not in the data (Brysko is not either).
  */
 import { lookup } from '../lookup.ts';
 /** Secondary kitgun grips: the wiki lists Catchmoon and Tombfinger secondaries as Multiplying with any grip. */
