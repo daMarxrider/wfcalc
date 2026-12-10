@@ -1049,6 +1049,31 @@ function buildArcanes(): Record<string, ArcaneData> {
   return out;
 }
 
+/**
+ * Warframes Module:Warframes/data has and WFCD has not exported yet (Update 45's Brysko on patch
+ * day), matched by internal name so WFCD's own copy takes over. Same fields, same base (rank 0) values.
+ * Left out: unreleased or hidden rows (no `Introduced`, CodexSecret, no Health: Kullervo Prime, Stalker).
+ */
+function addWikiOnlyWarframes(out: Record<string, WarframeData>, wfcdInternals: Set<string>): void {
+  const module = readLua('module-warframes.lua') as { Warframes?: Record<string, Loose> };
+  for (const frame of Object.values(module.Warframes ?? {})) {
+    const name = typeof frame.Name === 'string' ? frame.Name : '';
+    const released = frame.Introduced !== undefined && frame.CodexSecret !== true && Number(frame.Health) > 0;
+    if (frame.Type !== 'Warframe' || !released || !name || wfcdInternals.has(String(frame.InternalName)) || lookup(out, name)) continue;
+    out[name] = {
+      id: name,
+      name,
+      health: Number(frame.Health ?? 0),
+      shield: Number(frame.Shield ?? 0),
+      armor: Number(frame.Armor ?? 0),
+      energy: Number(frame.Energy ?? 0),
+      sprintSpeed: Number(frame.Sprint ?? 0),
+      abilities: Object.values((frame.Abilities ?? {}) as Record<string, unknown>).map(String),
+    };
+    console.log(`warframes: ${name} taken from the wiki module (not in WFCD)`);
+  }
+}
+
 function buildWarframes(): Record<string, WarframeData> {
   const out: Record<string, WarframeData> = {};
   for (const frame of readJson('wfcd-Warframes.json')) {
@@ -1065,6 +1090,7 @@ function buildWarframes(): Record<string, WarframeData> {
       abilities: Array.isArray(frame.abilities) ? frame.abilities.map((a: Loose) => String(a.name ?? '')) : [],
     };
   }
+  addWikiOnlyWarframes(out, new Set(readJson('wfcd-Warframes.json').map((frame: Loose) => String(frame.uniqueName))));
   console.log(`warframes: ${String(Object.keys(out).length)}`);
   return out;
 }

@@ -2817,7 +2817,7 @@ const MIRRORED_FIELDS = [
 function renderExalted() {
   const info = weaponData.get(state.weapon)?.exalted;
   $('exalted-box').hidden = !info;
-  $('mod-arcane').hidden = Boolean(info && !info.arcanes); // only Regulators take arcanes
+  $('mod-arcane').hidden = Boolean(info && !info.arcanes); // only Regulators and Corecracker take arcanes
   if (!info) return;
   const fromMods = (state.frameMods ?? []).length > 0;
   $('exalted-info').textContent = `${info.frame}'s ${info.ability}: damage scales with Ability Strength`

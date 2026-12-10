@@ -9,7 +9,7 @@ import { arcaneSlotsOf, fireModeChoices, resolveBuild, type Build } from '../src
 import { GROUP_SIZE, hitEnemy } from '../src/engine/damage.ts';
 import { scaleEnemy } from '../src/engine/enemy.ts';
 import { exaltedInfo } from '../src/engine/exalted.ts';
-import { loadSnapshot } from '../src/data.ts';
+import { loadSnapshot, modsForWeapon } from '../src/data.ts';
 import { search } from '../src/engine/search.ts';
 import { bruteForce, gpuPlan, scoreCombinations } from '../src/engine/bruteforce.ts';
 import { gpuModel } from '../src/engine/gpu-model.ts';
@@ -71,26 +71,46 @@ void test('overspheres: every kill sends 3 beams of 7,500 Tau x Ability Strength
   const orbs = group(200);
   // 3 beams x 7,500 x 2 shared by the 4 others; Tau is neutral to Grineer flesh, no armour.
   assert.ok(orbs.warnings.includes('Overspheres: 11250 Tau damage per kill on each neighbour (3 beams of 15000 shared by 4)'), orbs.warnings.join('; '));
+  // 11,250 of the 50,000 health: each kill carries 22.5% off every neighbour, so the 5 enemies
+  // take 1 + 0.775 + 0.55 + 0.325 + 0.1 = 2.75 kills' work.
+  close(defined(orbs.groupTimeToKill), defined(orbs.timeToKill) * 2.75);
   const without = group(200, 'Not Corecracker');
-  assert.ok(defined(orbs.groupTimeToKill) < defined(without.groupTimeToKill), `${String(orbs.groupTimeToKill)} vs ${String(without.groupTimeToKill)}`);
-  // One target: no neighbour, no bonus.
-  const single = hitEnemy(snap, resolveBuild(snap, { weapon: 'Corecracker', mods: [] }), enemy);
-  assert.ok(!single.warnings.some((warning) => warning.startsWith('Overspheres')));
+  close(defined(without.groupTimeToKill), defined(without.timeToKill) * 5);
+  // One target: no neighbour, no bonus, the same kill time (100%: the unknown family keeps the stored stats).
+  const single = (family: string) => {
+    const withFamily = { ...snap, weapons: { ...real.weapons, Corecracker: { ...corecracker, exalted: { frames: ['Brysko'], family } } } };
+    return hitEnemy(withFamily, resolveBuild(withFamily, { weapon: 'Corecracker', mods: [], abilityStrength: 100 }), enemy);
+  };
+  assert.ok(!single('Corecracker').warnings.some((warning) => warning.startsWith('Overspheres')));
+  close(defined(single('Corecracker').timeToKill), defined(single('Not Corecracker').timeToKill));
 });
 
-void test('Blood Gambit: +150% x Ability Strength multishot on Corecracker up to +400%, nothing on a normal weapon', () => {
+void test('Blood Gambit: +150% x Ability Strength multishot on Brysko\'s Corecracker up to +400%, nothing on other weapons', () => {
   close(shot({ buffs: ['blood-gambit'], abilityStrength: 100 }).multishot, 2.5);
-  close(shot({ buffs: ['blood-gambit'], abilityStrength: 300 }).multishot, 5);
-  const lex = resolveBuild(real, { weapon: 'Lex', mods: [], buffs: ['blood-gambit'] });
-  close(lex.multishot, 1);
-  assert.ok(lex.warnings.includes('Blood Gambit: buffs ability weapons only, buff ignored'));
+  close(shot({ buffs: ['blood-gambit'], abilityStrength: 300, frame: 'Brysko' }).multishot, 5);
+  const ignored = "Blood Gambit: buffs Brysko's ability weapons only, buff ignored";
+  // A normal weapon, another frame's exalted weapon, and Corecracker on a build naming another frame.
+  for (const build of [
+    { weapon: 'Lex', mods: [], buffs: ['blood-gambit'] },
+    { weapon: 'Regulators', mods: [], buffs: ['blood-gambit'], abilityStrength: 200 },
+    { weapon: 'Corecracker', mods: [], buffs: ['blood-gambit'], abilityStrength: 200, frame: 'Mesa' },
+  ]) {
+    const resolved = resolveBuild(real, build);
+    close(resolved.multishot, 1);
+    assert.ok(resolved.warnings.includes(ignored), `${build.weapon}: ${resolved.warnings.join('; ')}`);
+  }
 });
 
-void test('Laika\'s Stena-Zix claws take companion weapon mods', () => {
+void test('Laika\'s Stena-Zix claws take Melee mods (wiki: like other Hound weapons)', () => {
   const claws = defined(real.weapons['Stena-Zix']);
   assert.equal(claws.category, 'sentinel');
   assert.equal(claws.type, 'Companion Weapon');
-  close(resolveBuild(real, { weapon: 'Stena-Zix', mods: [], quantize: false }).shotDamage, 375);
+  assert.ok(modsForWeapon(real, claws).some((mod) => mod.name === 'Pressure Point'));
+  const plain = resolveBuild(real, { weapon: 'Stena-Zix', mods: [], quantize: false });
+  const pressure = resolveBuild(real, { weapon: 'Stena-Zix', mods: [{ name: 'Pressure Point' }], quantize: false });
+  close(plain.shotDamage, 375);
+  assert.ok(!pressure.modsThatDoNotFit.length, pressure.modsThatDoNotFit.join());
+  assert.ok(pressure.shotDamage > plain.shotDamage, `${String(pressure.shotDamage)} vs ${String(plain.shotDamage)}`);
 });
 
 void test('the Find tab optimises Corecracker: quick search and brute force with best fire mode and arcanes', async () => {

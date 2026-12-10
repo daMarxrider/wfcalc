@@ -129,7 +129,11 @@ interface Curated { category: string; type?: string; modClasses?: string[]; sour
 export function curatedWeapons(curated: Record<string, Curated | string>, taken: (name: string) => boolean): Record<string, WeaponData> {
   const out: Record<string, WeaponData> = {};
   for (const [name, item] of Object.entries(curated)) {
-    if (typeof item === 'string' || taken(name)) continue;
+    if (typeof item === 'string') continue;
+    if (taken(name)) {
+      console.log(`curated entry ${name} skipped: a real source has it, delete it from data/curated-weapons.json`);
+      continue;
+    }
     const exalted = item.entry.Class === 'Exalted Weapon' ? exaltedFromModules([[[item.entry], item.category]])[name] : undefined;
     const weapon = exalted ?? weaponFromWiki(name, item.entry, item.category);
     if (!weapon) continue;
@@ -152,7 +156,6 @@ function main(): void {
   const before = JSON.parse(readFileSync(SNAPSHOT, 'utf8')) as Snapshot;
   const own = curatedWeapons(curated, (name) => name in exalted || Boolean(lookup(before.weapons, name) && !lookup(before.weapons, name)?.curated));
   for (const name of Object.keys(own)) console.log(`curated: ${name} (data/curated-weapons.json)`);
-  Object.assign(exalted, own);
   // Melee heavy attacks (#175) the same way build-data reads them; without this a rebuild dropped them from Exalted Blade & co.
   const overrides = JSON.parse(readFileSync(join(ROOT, 'data/weapon-overrides.json'), 'utf8')) as Record<string, Record<string, unknown>>;
   const heavy = heavyAttacksFrom(modules.find(([, category]) => category === 'melee')?.[0] ?? {}, overrides);
@@ -162,7 +165,9 @@ function main(): void {
   console.log(`exalted weapons: ${String(names.length)}`);
   if (check) return;
   const snapshot = JSON.parse(readFileSync(SNAPSHOT, 'utf8')) as Snapshot;
-  for (const name of names) {
+  // Curated weapons are counted apart: the guard above checks the wiki module's layout.
+  Object.assign(exalted, own);
+  for (const name of Object.keys(exalted)) {
     if (lookup(snapshot.weapons, name) && !snapshot.weapons[name].exalted && !snapshot.weapons[name].curated) throw new Error(`${name} is already a regular weapon in the snapshot`);
     snapshot.weapons[name] = exalted[name];
   }
