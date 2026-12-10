@@ -1535,6 +1535,43 @@ void test('Focus: Void Strike and Lethal Levitation add to the base damage bonus
   close(fuel.ammo.cost, plain.ammo.cost * 0.6);
 });
 
+void test('Fornax Ante: Rain Soaked and Street Thug multiply the final Cold/Radiation and Impact/Puncture/Slash damage (patch notes 45.0)', () => {
+  const snap = snapshot([weapon({ impact: 100, slash: 40, cold: 50, radiation: 20, void: 10 })], []);
+  const damage = resolveBuild(snap, { weapon: 'Test Weapon', mods: [], buffs: ['fornax-rain-soaked', 'fornax-street-thug'] }).damage.perProjectile;
+  close(damage.impact ?? 0, 125);
+  close(damage.slash ?? 0, 50);
+  close(damage.cold ?? 0, 62.5);
+  close(damage.radiation ?? 0, 25);
+  close(damage.void ?? 0, 10);
+});
+
+void test('Fornax Ante: Heavy Metal is +25% vs Sentients on archguns only (patch notes 45.0)', () => {
+  const archgun = weapon({ impact: 100 }, { category: 'archgun', type: 'Arch-Gun' });
+  const onArchgun = resolveBuild(snapshot([archgun], []), { weapon: 'Test Weapon', mods: [], buffs: ['fornax-heavy-metal'] });
+  close(onArchgun.factionBonus.sentient, 0.25);
+  const onRifle = resolveBuild(snapshot([weapon({ impact: 100 })], []), { weapon: 'Test Weapon', mods: [], buffs: ['fornax-heavy-metal'] });
+  assert.equal(onRifle.factionBonus.sentient, undefined);
+  assert.ok(onRifle.inactiveConditions.some((line) => line.startsWith('Heavy Metal')), onRifle.inactiveConditions.join('; '));
+});
+
+void test('Fornax Ante: Over-Under multiplies damage to Overguard by 1.5, on top of the other Overguard multipliers', () => {
+  const snap = snapshot([weapon({ impact: 100 })], []);
+  assert.equal(resolveBuild(snap, { weapon: 'Test Weapon', mods: [] }).overguardDamageMultiplier, 1);
+  close(resolveBuild(snap, { weapon: 'Test Weapon', mods: [], buffs: ['fornax-over-under'] }).overguardDamageMultiplier, 1.5);
+});
+
+void test('Update 45 augments: Blazing Glory adds 10% Heat and Undying Rampage 20% damage, melee only', () => {
+  const melee = weapon({ impact: 100 }, { category: 'melee', type: 'Sword' });
+  const glory = resolveBuild(snapshot([melee], []), { weapon: 'Test Weapon', mods: [], buffs: ['blazing-glory'] }).damage.perProjectile;
+  close(glory.heat ?? 0, 10);
+  close(glory.impact ?? 0, 100);
+  const rampage = resolveBuild(snapshot([melee], []), { weapon: 'Test Weapon', mods: [], buffs: ['undying-rampage'] }).damage.perProjectile;
+  close(rampage.impact ?? 0, 120);
+  const rifle = resolveBuild(snapshot([weapon({ impact: 100 })], []), { weapon: 'Test Weapon', mods: [], buffs: ['blazing-glory', 'undying-rampage'] });
+  close(rifle.damage.perProjectile.impact ?? 0, 100);
+  assert.equal(rifle.damage.perProjectile.heat ?? 0, 0);
+});
+
 // ------------------------------------------------------------------ Archon Shards
 
 void test('Violet shard: +30% Primary Electricity, +10% per Crimson/Azure/Violet shard, combined last like innate', () => {

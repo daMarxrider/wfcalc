@@ -303,8 +303,10 @@ export interface ResolvedBuild {
   critTierBonus: number;
   /** Extra damage on non-critical hits (Cull the Weak: +2.4), 0 when none. */
   nonCritBonus: number;
-  /** Multiplier on damage to Overguard (Secondary Fortifier: x8), 1 when none. */
+  /** Multiplier on damage to Overguard (Secondary Fortifier: x8, times Over-Under's x1.5), 1 when none. */
   overguardDamageMultiplier: number;
+  /** Multipliers on single damage types in the final damage (Accelerant, Fornax Ante), for the GPU model. */
+  elementMultipliers: Partial<Record<DamageType, number>>;
   /** Flat damage per status proc, of the proc's own type (Cascadia Empowered: 750), 0 when none. */
   procDamage: number;
   /**
@@ -1303,6 +1305,10 @@ function addBuffSources(r: Resolving, abilityStrength: number): string[] {
       continue;
     }
     warnNotSubsumable(r, definition);
+    if (definition.categories && !definition.categories.includes(r.weapon.category)) {
+      collected.inactive.push(`${definition.ability}: ${definition.categories.join(' and ')} only`);
+      continue;
+    }
     const amp = r.weapon.category === 'amp';
     const effects = buffEffects(r.snapshot, definition, abilityStrength, { conditions: r.conditions, headshot: build.headshot, amp });
     if (!effects.length) {
@@ -2316,7 +2322,8 @@ function resolveOnce(snapshot: Snapshot, build: Build): ResolvedBuild {
     physicalLeads: collected.physicalLeads,
     baseStats: r.stats,
     windUp: r.windUp,
-    overguardDamageMultiplier: bonus('overguardDamage') || 1,
+    overguardDamageMultiplier: (bonus('overguardDamage') || 1) * (collected.byTarget.get('overguardDamageMult') ?? 1),
+    elementMultipliers: Object.fromEntries(collected.elementMultipliers),
     procDamage: bonus('procDamage'),
     elementBonuses: elementBonusTotals(collected),
     forcedProcs: collected.forcedProcs,

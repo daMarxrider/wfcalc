@@ -157,6 +157,11 @@ const mirrored: [string, Record<string, unknown>][] = [
   ['grenade with its AoE (Tenet Tetra)', { weapon: 'Tenet Tetra', enemy: 'Heavy Gunner', base: { mode: 'Grenade Impact' } }],
   ['Madurai Phoenix Talons', { weapon: 'Hek', enemy: 'Corpus Tech', base: { buffs: ['phoenix-talons'] } }],
   ['Focus Void Strike + Void Fuel', { weapon: 'Hek', enemy: 'Corpus Tech', base: { buffs: ['void-strike', 'void-fuel'] } }],
+  // Fornax Ante (#192): per-type multipliers on the final damage, a faction bonus on archguns, Overguard.
+  ['Fornax Rain Soaked (Cold/Radiation x1.25)', { weapon: 'Glaxion Vandal', enemy: 'Heavy Gunner', requireStatus: ['cold'], base: { buffs: ['fornax-rain-soaked'] } }],
+  ['Fornax Street Thug (physical x1.25)', { weapon: 'Hek', enemy: 'Bombard', base: { buffs: ['fornax-street-thug'] } }],
+  ['Fornax Heavy Metal (archgun vs Sentient)', { weapon: 'Imperator Vandal', enemy: 'Battalyst', base: { buffs: ['fornax-heavy-metal'] } }],
+  ['Fornax Over-Under on Overguard', { weapon: 'Hek', enemy: 'Heavy Gunner', overguard: 50_000, base: { buffs: ['fornax-over-under'] } }],
   ['Infinite Ammo on hit (Chamber Cascade)', { weapon: 'Magnus Prime', enemy: 'Heavy Gunner', base: { stackMode: 'max' } }],
   ['Infinite Ammo on kill (Arcane Pistoleer)', { weapon: 'Lex Prime', enemy: 'Heavy Gunner', base: { hit: 'head', stackMode: 'max', warframeArcanes: ['Arcane Pistoleer'] } }],
 ];

@@ -11,7 +11,7 @@
  *
  * Ability Strength is a percentage: 100 = unmodded, 284 = a typical Intensify build.
  */
-import type { AbilityData, DamageType, Effect, Snapshot } from '../types.ts';
+import type { AbilityData, DamageType, Effect, Faction, Snapshot } from '../types.ts';
 import type { Conditions } from './build.ts';
 import { arcaneEffectsAt } from './arcanes.ts';
 import { byExactName } from '../data.ts';
@@ -36,7 +36,9 @@ export type BuffKind =
   | 'flatCrit' // flat critical chance added after mods
   | 'ammoEfficiencyAdd' // adds to the ammo efficiency sources, capped with them (Void Fuel)
   | 'ammoEfficiency' // multiplies the ammo per shot (Energized Munitions)
-  | 'maduraiPhysical'; // Phoenix Talons: physical damage worth N% of the whole base damage
+  | 'maduraiPhysical' // Phoenix Talons: physical damage worth N% of the whole base damage
+  | 'typeMultiplier' // multiplies each of `elements` in the final damage (Fornax Ante: +25% Cold & Radiation)
+  | 'overguardDamage'; // multiplies damage to Overguard (Fornax Ante Over-Under: +50%)
 
 export interface BuffDefinition {
   /** Stable id used by the CLI/UI. */
@@ -46,6 +48,12 @@ export interface BuffDefinition {
   kind: BuffKind;
   /** Which damage type the buff adds or multiplies, when relevant. */
   element?: DamageType;
+  /** The damage types a `typeMultiplier` buff multiplies. */
+  elements?: DamageType[];
+  /** The faction a fixed `faction` buff is against (Heavy Metal: Sentients). */
+  faction?: Faction;
+  /** Weapon categories the buff works on (snapshot `category`); every weapon when absent. */
+  categories?: string[];
   /** Picks the right number when the infobox lists several stats. */
   pick?: (ability: AbilityData) => number | null;
   /**
@@ -119,6 +127,24 @@ const byIndex =
  * | Vikla-Safor | +30% Amp Ammo Efficiency and +30% Amp Fire Rate | Vikla-Safor |
  * | Astral Bond | +30% Amp Efficiency for 5 s after the companion deals Void damage | Astral_Bond |
  * | Lethal Levitation | +50% weapon damage per Lifted enemy, 4 stacks (+200%) | Focus/Naramon |
+ * | Blazing Glory | +10% Melee Heat for 25 s after Glory on High ends | Update 45.0 patch notes (augment) |
+ * | Undying Rampage | +20% Melee Damage on melee kill | Update 45.0 patch notes (augment) |
+ * | Fornax Ante (see below) | Fornax missions only, the upgrades the player picked | Update 45.0 patch notes, "The Fornax Ante" |
+ *
+ * Fornax Ante: of the 33 upgrades only these change weapon kill speed and have a number:
+ * Rain Soaked ("Deal +25% Cold & Radiation Damage in Fornax"), Street Thug ("Inflict +25% more physical
+ * damage in Fornax"), Heavy Metal ("Heavy weapons deal +25% more damage to Sentients") and Over-Under
+ * ("Deal +50% damage to Overguard"). Assumptions (#192, not measured in game):
+ *   - Rain Soaked and Street Thug multiply the final Cold/Radiation and Impact/Puncture/Slash damage, like
+ *     Accelerant, rather than adding to the elemental/IPS mods. Bind/Marrow/Rend are not "physical".
+ *   - "Heavy weapons" are archguns: the game's Heavy Ammo (Loaded Limos, the sibling upgrade) is archgun
+ *     ammo. The bonus joins the faction pool (additive with Roar), like Kinbound's x1.33 to Sentients.
+ *   - Over-Under multiplies the other Overguard multipliers (Secondary Fortifier).
+ * Left out: Blasted Rain / Rain Sick (30 s Blast / Viral Elemental Ammo) and the Parazon mod Essence Siphon
+ * (10 s random Elemental Ammo on Eximus Mercy Kills): elemental ammo is an Extra Hit (wiki: Resupply)
+ * whose percentage neither the patch notes nor the wiki give yet. Protracted Power (+15% Ability Duration)
+ * and Striking Stamina (+5 s combo duration): the engine models neither. Big Bind (+2 max Bind stacks)
+ * and Marrow Contagion: Bind pulls and Marrow redirects, neither changes the damage model (#182, #183).
  */
 export const BUFFS: BuffDefinition[] = [
   { id: 'roar', ability: 'Roar', kind: 'faction' },
@@ -148,17 +174,31 @@ export const BUFFS: BuffDefinition[] = [
   { id: 'vikla-safor', ability: 'Vikla-Safor', kind: 'ammoEfficiencyAdd', fixed: { value: 0, amp: 0.3, ampFireRate: 0.3, frame: 'Tektolyst Artifact' }, note: 'max rank, amps only' },
   { id: 'astral-bond', ability: 'Astral Bond', kind: 'ammoEfficiencyAdd', fixed: { value: 0, amp: 0.3, frame: 'Companion' }, note: 'max rank, amps only, 5 s after the companion deals Void damage' },
   { id: 'lethal-levitation', ability: 'Lethal Levitation', kind: 'damage', fixed: { value: 2, frame: 'Naramon Focus' }, note: 'max rank, 4 stacks of 50%, 60 s' },
+  // Update 45 augments (max rank, mod text; not scaled by Ability Strength). Stacking per kill is not
+  // stated, so each counts once.
+  { id: 'blazing-glory', ability: 'Blazing Glory', kind: 'element', element: 'heat', augment: true, categories: ['melee'], fixed: { value: 0.1, frame: 'Jade' }, note: 'max rank, 25 s after Glory on High ends' },
+  { id: 'undying-rampage', ability: 'Undying Rampage', kind: 'damage', augment: true, categories: ['melee'], fixed: { value: 0.2, frame: 'Inaros' }, note: 'max rank, on melee kill' },
+  // Fornax Ante upgrades: Fornax missions only (see the table above).
+  { id: 'fornax-rain-soaked', ability: 'Rain Soaked', kind: 'typeMultiplier', elements: ['cold', 'radiation'], fixed: { value: 0.25, frame: 'Fornax Ante' }, note: 'Fornax missions only' },
+  { id: 'fornax-street-thug', ability: 'Street Thug', kind: 'typeMultiplier', elements: ['impact', 'puncture', 'slash'], fixed: { value: 0.25, frame: 'Fornax Ante' }, note: 'Fornax missions only' },
+  { id: 'fornax-heavy-metal', ability: 'Heavy Metal', kind: 'faction', faction: 'sentient', categories: ['archgun'], fixed: { value: 0.25, frame: 'Fornax Ante' }, note: 'Fornax missions only, archguns vs Sentients' },
+  { id: 'fornax-over-under', ability: 'Over-Under', kind: 'overguardDamage', fixed: { value: 0.5, frame: 'Fornax Ante' }, note: 'Fornax missions only' },
 ];
 
 export const buffById = (id: string): BuffDefinition | undefined =>
   BUFFS.find((buff) => buff.id === id) ?? BUFFS.find((buff) => buff.ability.toLowerCase() === id.toLowerCase());
 
 /** Buffs with a fixed value (no Ability Strength), by kind: `value` is a fraction. */
-const FIXED_BUFFS: Partial<Record<BuffKind, (ability: string, value: number) => Effect>> = {
-  ammoEfficiency: (ability, value) => ({ target: 'ammoEfficiencyMult', op: 'add', value, raw: `${ability}: ${String(value * 100)}% Ammo Efficiency, multiplicative` }),
-  ammoEfficiencyAdd: (ability, value) => ({ target: 'ammoEfficiency', op: 'add', value, raw: `${ability}: +${String(value * 100)}% Ammo Efficiency` }),
-  damage: (ability, value) => ({ target: 'baseDamage', op: 'add', value, raw: `${ability}: +${String(value * 100)}% weapon damage` }),
-  maduraiPhysical: (ability, value) => ({ target: 'maduraiPhysical', op: 'add', value, raw: `${ability}: +${String(value * 100)}% of base damage as physical` }),
+const FIXED_BUFFS: Partial<Record<BuffKind, (definition: BuffDefinition, value: number) => Effect[]>> = {
+  ammoEfficiency: ({ ability }, value) => [{ target: 'ammoEfficiencyMult', op: 'add', value, raw: `${ability}: ${String(value * 100)}% Ammo Efficiency, multiplicative` }],
+  ammoEfficiencyAdd: ({ ability }, value) => [{ target: 'ammoEfficiency', op: 'add', value, raw: `${ability}: +${String(value * 100)}% Ammo Efficiency` }],
+  damage: ({ ability }, value) => [{ target: 'baseDamage', op: 'add', value, raw: `${ability}: +${String(value * 100)}% weapon damage` }],
+  maduraiPhysical: ({ ability }, value) => [{ target: 'maduraiPhysical', op: 'add', value, raw: `${ability}: +${String(value * 100)}% of base damage as physical` }],
+  element: ({ ability, element }, value) => [{ target: 'element', element, op: 'add', value, raw: `${ability}: +${String(value * 100)}% ${String(element)}` }],
+  faction: ({ ability, faction }, value) => [{ target: 'factionDamage', faction, op: 'add', value, raw: `${ability}: +${String(value * 100)}% damage to ${String(faction)}` }],
+  // Like Accelerant: the engine applies (1 + value) to each type in the final damage.
+  typeMultiplier: ({ ability, elements = [] }, value) => elements.map((element) => ({ target: 'elementMultiplier', element, op: 'mult' as const, value, raw: `${ability}: +${String(value * 100)}% ${element} damage` })),
+  overguardDamage: ({ ability }, value) => [{ target: 'overguardDamageMult', op: 'mult', value, raw: `${ability}: +${String(value * 100)}% damage to Overguard` }],
 };
 
 /** Buffs scaled by Ability Strength, by kind: `value` is the scaled bonus or factor. */
@@ -204,17 +244,17 @@ export function buffEffects(
   context: BuffContext = {},
 ): Effect[] {
   const fixed = definition.fixed ? lookup(FIXED_BUFFS, definition.kind) : undefined;
-  if (fixed && definition.fixed) return fixedBuff(definition.ability, fixed, definition.fixed, Boolean(context.amp));
+  if (fixed && definition.fixed) return fixedBuff(definition, fixed, definition.fixed, Boolean(context.amp));
   const ability = lookup(snapshot.abilities, definition.ability);
   return ability ? scaledBuff(ability, definition, strength, context) : [];
 }
 
 /** A fixed-value buff: its amp value on amps, nothing off them for an amp-only one (value 0). */
-function fixedBuff(ability: string, make: (ability: string, value: number) => Effect, fixed: NonNullable<BuffDefinition['fixed']>, amp: boolean): Effect[] {
+function fixedBuff(definition: BuffDefinition, make: (definition: BuffDefinition, value: number) => Effect[], fixed: NonNullable<BuffDefinition['fixed']>, amp: boolean): Effect[] {
   const value = amp ? (fixed.amp ?? fixed.value) : fixed.value;
   if (!value) return [];
-  const fireRate = amp && fixed.ampFireRate ? [{ target: 'fireRate', op: 'add' as const, value: fixed.ampFireRate, raw: `${ability}: +${String(fixed.ampFireRate * 100)}% Fire Rate` }] : [];
-  return [make(ability, value), ...fireRate];
+  const fireRate = amp && fixed.ampFireRate ? [{ target: 'fireRate', op: 'add' as const, value: fixed.ampFireRate, raw: `${definition.ability}: +${String(fixed.ampFireRate * 100)}% Fire Rate` }] : [];
+  return [...make(definition, value), ...fireRate];
 }
 
 /** A buff whose number comes from the ability data, scaled by Ability Strength. */

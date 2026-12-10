@@ -179,6 +179,7 @@ function damageParams({ snapshot, enemy, zero, params }: ParamSource): void {
     params[P.healthMod + t] = modifier(type, enemy.healthClass);
     params[P.overguardMod + t] = modifier(type, 'Overguard');
     params[P.shieldTakes + t] = shieldTakes(enemy, type);
+    params[P.typeMult + t] = lookup(zero.elementMultipliers, type) ?? 1;
   });
 }
 
