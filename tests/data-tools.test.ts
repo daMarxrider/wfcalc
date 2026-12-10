@@ -8,6 +8,7 @@ import { mergeRivenStats, parseRivenStats, rivenStatsFromExport } from '../tools
 import { PUBLIC_EXPORT_FILES, PUBLIC_EXPORT_INDEX, readExportList, rowsByName, saveExportFiles } from '../tools/lib/public-export.ts';
 import { attackFactsFrom } from '../tools/lib/attack-facts.ts';
 import { compareSnapshots } from '../tools/guard-snapshot.ts';
+import { addAssumedModifiers } from '../tools/lib/new-factions.ts';
 import { lookup } from '../src/lookup.ts';
 
 const RAW = new URL('../data/raw/wiki-riven-mods.wiki', import.meta.url).pathname;
@@ -106,4 +107,22 @@ void test('a failed export download keeps the old copies and the old index', asy
   } finally {
     rmSync(dir, { recursive: true });
   }
+});
+
+// Update 45's sub-factions (#191): assumed ±50 values only while the wiki names neither class.
+void test('assumed sub-faction multipliers fill an empty table and give way per class to the wiki', () => {
+  const empty: Record<string, Record<string, number>> = {};
+  assert.deepEqual(addAssumedModifiers(empty), { assumed: ['Fornax Drowners', 'Sump Dazannah'], dropped: [] });
+  assert.deepEqual(empty, {
+    cold: { 'Fornax Drowners': 50 }, electricity: { 'Fornax Drowners': 50 }, toxin: { 'Fornax Drowners': -50 },
+    impact: { 'Sump Dazannah': 50 }, tau: { 'Sump Dazannah': 50 }, radiation: { 'Sump Dazannah': -50 },
+  });
+
+  // The wiki names the Drowners in one row: their other assumed cells go, Sump Dazannah's stay.
+  const wiki: Record<string, Record<string, number>> = { cold: { 'Fornax Drowners': 50 } };
+  assert.deepEqual(addAssumedModifiers(wiki), { assumed: ['Sump Dazannah'], dropped: ['Fornax Drowners'] });
+  assert.deepEqual(wiki, {
+    cold: { 'Fornax Drowners': 50 },
+    impact: { 'Sump Dazannah': 50 }, tau: { 'Sump Dazannah': 50 }, radiation: { 'Sump Dazannah': -50 },
+  });
 });

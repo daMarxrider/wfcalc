@@ -30,8 +30,9 @@ const MIN_PRIMES = 50;
 const PRIME = ' Prime';
 
 const text = (value: LuaValue | undefined): string => (typeof value === 'string' || typeof value === 'number' ? String(value) : '');
-const entries = (value: LuaValue | undefined): LuaTable[] =>
-  Object.values((value ?? {}) as LuaTable).filter((entry): entry is LuaTable => entry !== null && typeof entry === 'object');
+/** A module's entries with their table keys, the page titles. */
+const entries = (value: LuaValue | undefined): [string, LuaTable][] =>
+  Object.entries((value ?? {}) as LuaTable).filter((pair): pair is [string, LuaTable] => pair[1] !== null && typeof pair[1] === 'object');
 
 /** Update name or alias ("44.0", "Vanilla") to its date. The module ends in Lua code; only its `Versions` table is read. */
 export function versionDates(module: string): Map<string, string> {
@@ -52,11 +53,14 @@ function releaseOf(entry: LuaTable, dates: Map<string, string>): PrimeRelease | 
   return version && date ? { version, date } : null;
 }
 
-/** Entries by name, without the ones the wiki marks as not real items. */
-function named(list: LuaTable[]): Map<string, LuaTable> {
+/**
+ * Entries by their table key (the page title), without the ones the wiki marks as not real items.
+ * Not by Name: Vitrica Prime's entry is named "Vitrica" and took the base weapon's place.
+ */
+function named(list: [string, LuaTable][]): Map<string, LuaTable> {
   // An exalted weapon belongs to its Warframe's abilities; its "Prime" comes with the Prime Warframe and is no release of its own.
   const real = (entry: LuaTable): boolean => entry._IgnoreEntry !== true && text(entry.Class) !== 'Exalted Weapon' && text(entry.Name) !== '';
-  return new Map(list.filter(real).map((entry) => [text(entry.Name), entry]));
+  return new Map(list.filter(([, entry]) => real(entry)));
 }
 
 /** The wiki's `Vaulted`: true, false, or "N/A" for a Prime that never came from relics (Excalibur Prime: Founders only). */

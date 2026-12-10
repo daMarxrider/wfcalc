@@ -1176,7 +1176,7 @@ interface SteadyCritTarget { overguard?: boolean; boss?: boolean; settledCold?: 
 
 /**
  * Puncture, Cold and Tau from the build's own procs, as the simulation applies them (simulate.ts),
- * all additive after mods: Puncture +5% crit chance per stack (5, 10 s); Cold +0.1, then +0.05 per
+ * all additive after mods: Puncture +5% crit chance per stack (5 plus punctureCapBonus, 10 s); Cold +0.1, then +0.05 per
  * stack, to the crit multiplier (+0.5 at 9, 6 s; Cryogenic adds stacks per Puncture proc); Tau
  * +10% status chance per stack (10, 8 s). Ten Cold procs in a window freeze the target: +1.0 for
  * 3 s, then 3 stacks back and 7 more procs to the next freeze. On Overguard only Cold lands, at
@@ -1188,7 +1188,7 @@ function withSteadyCrit(build: ResolvedBuild, seconds: number, target: SteadyCri
   const duration = 1 + Math.max(-0.9, build.statusDurationBonus);
   const rate = steadyProcRate(build, sustainedPulls(build));
   const window = (procs: number, life: number, cap: number): number => stacksAt(build, seconds, { procs, life, cap });
-  const puncture = overguard ? 0 : window(rate('puncture'), 10 * duration, 5);
+  const puncture = overguard ? 0 : window(rate('puncture'), 10 * duration, 5 + build.punctureCapBonus);
   const coldRate = rate('cold');
   const cold = window(coldRate, 6 * duration, canFreeze ? Infinity : COLD_OVERGUARD_CAP);
   const tau = overguard ? 0 : window(rate('tau'), 8 * duration, 10);

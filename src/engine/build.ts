@@ -37,7 +37,7 @@ import { shardEffects, type ShardSpec } from './shards.ts';
 import { rivenEffects, type RivenSpec } from './riven.ts';
 import { arcaneEffectsAt, arcaneScopeMiss, GATED_OFF, energyDepletedUptime, enervateCritChance, enervateHitsPerShot, isDualPistols, reloadBuffSeconds, reloadConditionUptime, reloadUptimeIn, RESIDUAL_ARCANE_ELEMENT, type ResidualElement } from './arcanes.ts';
 import { ammoCost, incarnonAmmoEffects, modAmmoEffects, weaponAmmoEffects, type AmmoBuff } from './ammo.ts';
-import { COMBO, NEXT_SHOT, necrophagicVigor, shellReload, spoolSeconds, weaponTraitEffects } from './traits.ts';
+import { COMBO, isBatteryWeapon, NEXT_SHOT, necrophagicVigor, shellReload, spoolSeconds, weaponTraitEffects } from './traits.ts';
 import { arcaneProcRates, ENCUMBER_TYPES, procRates, sustainedPulls } from './dot.ts';
 import { critTierAverage, hitProfile } from './hit.ts';
 import { InputError } from '../errors.ts';
@@ -65,10 +65,12 @@ const MIN_FIRE_RATE = 0.05;
 const WEAK_POINT_CONDITION = /weakpoint|weak_point|headshot/i;
 /**
  * Conditions that describe how the player plays: "max" stacks never assume them, the switch decides.
+ * mercyOpen (Update 45's Exploitation, Death Sender, Final Mercy): the target is open to a Mercy
+ * Kill, which only low-health enemies of mercy-capable factions are.
  * Also the Update 45 arcanes that need a rare setup: invisible vs an Overguard target (Primary
  * Darkshot), a blast split between weak point and body (Shotgun Chipflip), the player's own Overguard (Secondary Dauntless).
  */
-const PLAYED_CONDITIONS = ['aiming', 'surgeShot', 'sliding', 'airborne', 'sprinting', 'throwing', 'invisibleOverguard', 'weakPointSplit', 'playerOverguard'];
+const PLAYED_CONDITIONS = ['aiming', 'surgeShot', 'sliding', 'airborne', 'sprinting', 'throwing', 'mercyOpen', 'invisibleOverguard', 'weakPointSplit', 'playerOverguard'];
 
 /** The throw a glaive fires with the "throwing" switch on: the charged one on a heavy attack. */
 export function throwModeOf(weapon: WeaponData, heavyAttack: boolean): string | undefined {
@@ -96,7 +98,7 @@ export interface Build {
   buffs?: string[];
   /** Caster's Ability Strength as a percentage (100 = unmodded). */
   abilityStrength?: number;
-  /** Caster's Warframe mods; Ability Strength is derived from them when given. */
+  /** Caster's Warframe mods; Ability Strength is derived from them when given. Aura mods among them also buff the weapon (addAuraSources). */
   frameMods?: (string | BuildMod)[];
   /** Caster's Warframe arcanes (Arcane Avenger, Molt Augmented...). */
   warframeArcanes?: (string | BuildMod)[];
@@ -279,6 +281,8 @@ export interface ResolvedBuild {
   scourgeProcs: number;
   /** Secondary Cryogenic's Cold stacks per Puncture proc, 0 when none. */
   cryogenicStacks: number;
+  /** Puncture stacks allowed above the usual 5 (Update 45's Piercing Caliber family: +1 at every rank). */
+  punctureCapBonus: number;
   /** Archon Continuity on an exalted weapon's frame: a Corrosive proc per Toxin proc. */
   archonContinuity: boolean;
   /** Archon Vitality on an exalted weapon's frame: a second Heat proc per Heat proc. */
@@ -321,8 +325,10 @@ export interface ResolvedBuild {
   elementBonuses: Partial<Record<BaseElement, number>>;
   /** Status effects forced by mods (Hunter Munitions and friends). */
   forcedProcs: { type: DamageType; chance: number; requiresCrit: boolean }[];
-  /** Ability Strength used for buffs (from frame mods when provided). */
+  /** Ability Strength used for buffs (from frame mods when one carries Ability Strength). */
   abilityStrength: number;
+  /** True when abilityStrength came from the frame mods and arcanes, not the typed-in figure. */
+  strengthFromFrame: boolean;
   /** Status debuffs kept up on the target (viral/corrosive stacks). */
   debuffs: {
     viralStacks?: number; corrosiveStacks?: number; armorStrip?: number;
@@ -430,6 +436,12 @@ function healthPercentOf(snapshot: Snapshot, entry: string | BuildMod): number {
   const rank = Math.min(mod.maxRank, typeof entry === 'string' ? mod.maxRank : (entry.rank ?? mod.maxRank));
   return Number(/^\+(\d+(?:\.\d+)?)% Health$/.exec(mod.levels?.[rank] ?? '')?.[1] ?? 0) / 100;
 }
+
+/**
+ * Extra Puncture stacks: "+1" at every rank of the mod, so a rank-scaled share still means a whole
+ * stack per mod (one such mod fits per weapon class). Mirrored in src/web/gpu-search.js.
+ */
+export const punctureCapBonusOf = (summed: number): number => Math.ceil(Math.max(0, summed) - 1e-9);
 
 /**
  * Scales an effect value from max rank down to the equipped rank.
@@ -819,7 +831,7 @@ interface Source {
   incompatible: string[];
   set?: string | null;
   /** Where the bonus comes from: a melee form treats them differently. */
-  kind: 'mod' | 'weaponArcane' | 'incarnon' | 'riven' | 'warframeArcane' | 'buff' | 'shard' | 'zoom' | 'weapon';
+  kind: 'mod' | 'weaponArcane' | 'incarnon' | 'riven' | 'warframeArcane' | 'buff' | 'shard' | 'zoom' | 'weapon' | 'aura';
 }
 
 /** A source with no rank scaling and nothing incompatible. */
@@ -1121,6 +1133,8 @@ function arcaneMisfit(weapon: WeaponData, arcane: ArcaneData, allowed: string[])
   if ((arcane.slot === 'bow' && weapon.type !== 'Bow') || (arcane.slot === 'shotgun' && weapon.type !== 'Shotgun')) {
     return `${arcane.name} is a ${arcane.slot} arcane and does not fit a ${weapon.type}; ignored`;
   }
+  // Update 45: "This Arcane cannot be equipped on battery weapons, such as the Haalvu."
+  if (arcane.name === 'Primary Plated Round' && isBatteryWeapon(weapon.name)) return `${arcane.name} cannot go on a battery weapon (${weapon.name}); ignored`;
   return null;
 }
 
@@ -1245,24 +1259,32 @@ function useExalted(r: Resolving, exalted: ExaltedSetup): void {
 /**
  * Archon Shards and Ability Strength: shard weapon bonuses join the mod pools; Crimson strength
  * only adds to a strength derived from frame mods (a typed-in strength is the frame's final figure).
+ * Frame mods decide the strength only when one of them (or a frame arcane) carries Ability
+ * Strength: an aura or Vitality alone keeps the typed-in figure.
  */
-function addStrengthSources(r: Resolving): { abilityStrength: number; shards: ReturnType<typeof shardEffects>; exalted: ReturnType<typeof exaltedSetup> } {
+/** Ability Strength from the frame's mods and arcanes, when one of them carries it; null otherwise. */
+function frameStrengthOf(r: Resolving): number | null {
+  const { build } = r;
+  if (!build.frameMods?.length && !build.warframeArcanes?.length) return null;
+  const derived = abilityStrengthFromMods(r.snapshot, build.frameMods ?? [], build.warframeArcanes ?? [], r.conditions);
+  for (const warning of derived.warnings) r.collected.warnings.push(`frame: ${warning}`);
+  return derived.hasStrengthSource ? derived.strength : null;
+}
+
+function addStrengthSources(r: Resolving): { abilityStrength: number; strengthFromFrame: boolean; shards: ReturnType<typeof shardEffects>; exalted: ReturnType<typeof exaltedSetup> } {
   const { build, collected, weapon } = r;
-  // Ability Strength from the frame's mods and arcanes, when they are provided.
-  const frameStrength = build.frameMods?.length || build.warframeArcanes?.length
-    ? abilityStrengthFromMods(r.snapshot, build.frameMods ?? [], build.warframeArcanes ?? [], r.conditions)
-    : null;
-  for (const warning of frameStrength?.warnings ?? []) collected.warnings.push(`frame: ${warning}`);
+  const frameStrength = frameStrengthOf(r);
   const shards = shardEffects(build.shards, weapon.category);
   for (const warning of shards.warnings) collected.warnings.push(warning);
-  const abilityStrength = frameStrength ? frameStrength.strength + shards.abilityStrength : build.abilityStrength ?? 100;
+  const strengthFromFrame = frameStrength !== null;
+  const abilityStrength = frameStrength !== null ? frameStrength + shards.abilityStrength : build.abilityStrength ?? 100;
   const exalted = exaltedSetup(weapon, {
     strength: abilityStrength, frameMods: [...(build.frameMods ?? []), ...(build.augments ?? [])], frame: build.frame,
     modeName: r.mode?.name ?? weapon.modes[0]?.name, chromaticElement: build.chromaticElement, stackMode: build.stackMode,
   });
   if (exalted) useExalted(r, exalted);
   if (shards.effects.length) r.sources.push(plainSource('Archon Shards', shards.effects, 'shard'));
-  return { abilityStrength, shards, exalted };
+  return { abilityStrength, strengthFromFrame, shards, exalted };
 }
 
 type SniperData = NonNullable<Snapshot['snipers']>[string];
@@ -1302,6 +1324,33 @@ function addWarframeArcanes(r: Resolving): void {
     // Ability Strength is already handled by the strength calculation, so that line is left out.
     const effects = arcaneEffectsAt(arcane, named.rank, options).filter((effect) => effect.target !== 'abilityStrength');
     r.sources.push(plainSource(arcane.name, effects, 'warframeArcane'));
+  }
+}
+
+/** Aura mods name a weapon class when their bonus is for that class only (Rifle Amp, Steel Charge). */
+const CLASS_SCOPED_AURA = /\b(?:rifle|pistol|shotgun|sniper|melee|companion)\b/i;
+
+/**
+ * Aura mods among the frame mods buff the weapon like a mod of the same stat (Elemental Focus:
+ * +12% Status Chance, Worthy Comradery). Melee auras (Steel Charge, Swift Momentum) count on melee
+ * weapons only. shortcut: the other class-scoped auras (Rifle Amp, Pistol Amp, Shotgun Amp, Dead
+ * Eye) are left out with a warning.
+ */
+function addAuraSources(r: Resolving): void {
+  for (const entry of r.build.frameMods ?? []) {
+    const named = typeof entry === 'string' ? { name: entry } : entry;
+    const mod = byExactName(r.snapshot.mods, named.name);
+    if (!mod?.classes.includes('Aura') || !mod.effects.length) continue;
+    const scope = CLASS_SCOPED_AURA.exec(mod.description)?.[0].toLowerCase();
+    if (scope === 'melee' && r.weapon.category !== 'melee') {
+      r.collected.inactive.push(`${mod.name}: only buffs melee weapons`);
+      continue;
+    }
+    if (scope && scope !== 'melee') {
+      r.collected.warnings.push(`${mod.name}: weapon-class auras other than melee are not modelled yet; ignored`);
+      continue;
+    }
+    r.sources.push({ name: mod.name, maxRank: mod.maxRank, rank: named.rank, effects: mod.effects, partial: mod.partial, incompatible: [], kind: 'aura' });
   }
 }
 
@@ -1352,8 +1401,11 @@ function setPiecesOf(sources: Source[]): Map<string, number> {
   return setPieces;
 }
 
-/** An amplify set's factor for one of its mods, at the highest threshold the equipped count reaches. */
-function amplifyFor(r: Resolving, set: string | null | undefined, modName: string): number {
+/**
+ * An amplify set's factor for one of its mods' effects, at the highest threshold the equipped count
+ * reaches: by mod name, else by effect target (`target:factionDamage`, the Kinbound Set), else `*`.
+ */
+function amplifyFor(r: Resolving, set: string | null | undefined, modName: string, target: string): number {
   if (!set) return 0;
   const bonus = lookup(r.snapshot.setBonuses, set);
   const pieces = r.setPieces.get(set) ?? 0;
@@ -1361,7 +1413,7 @@ function amplifyFor(r: Resolving, set: string | null | undefined, modName: strin
   const thresholds = Object.keys(bonus.amplify ?? {}).map(Number).filter((value) => value <= pieces).sort((a, b) => b - a);
   if (!thresholds.length) return 0;
   const targets = bonus.amplify?.[String(thresholds[0])] ?? {};
-  return lookup(targets, modName) ?? lookup(targets, '*') ?? 0;
+  return lookup(targets, modName) ?? lookup(targets, `target:${target}`) ?? lookup(targets, '*') ?? 0;
 }
 
 /** Table-style set bonuses at the highest threshold reached (Gladiator, Vigilante). */
@@ -1464,7 +1516,7 @@ function scaledEffectValue(r: Resolving, source: Source, effect: Effect, stacks:
   const comboFactor = effect.scalesWithCombo ? Math.max(0, r.comboMultiplier - 1) : 1;
   // "(x2 for Bows)": the mod text doubles the effect on bows.
   const bowFactor = effect.doublesForBows && /bow/i.test(r.weapon.type) ? 2 : 1;
-  const setFactor = 1 + amplifyFor(r, source.set, source.name);
+  const setFactor = 1 + amplifyFor(r, source.set, source.name, effect.target);
   const directOnly = effect.perStatusType || effect.overloadBucket ? r.directShare : 1;
   return effect.value * rankFraction * stacks * comboFactor * bowFactor * setFactor * directOnly * motovoreFactor(r, source, effect) * heavyFactor(r, source, effect);
 }
@@ -2246,6 +2298,7 @@ function gatherSources(r: Resolving): { weaponTraits: Effect[]; compressionRank:
   const sniper = r.snapshot.snipers?.[weapon.name];
   addZoomSource(r, sniper);
   addWarframeArcanes(r);
+  addAuraSources(r);
   const activeBuffs = addBuffSources(r, strength.abilityStrength);
   return { weaponTraits, compressionRank, rivenLines, activeBuffs, strength, sniper };
 }
@@ -2256,7 +2309,7 @@ function resolveOnce(snapshot: Snapshot, build: Build): ResolvedBuild {
   checkDuplicateMods(snapshot, build);
   const { r, innateProcs, elementBonus } = startResolving(snapshot, build, weapon);
   const { weaponTraits, compressionRank, rivenLines, activeBuffs, strength, sniper } = gatherSources(r);
-  const { abilityStrength, shards, exalted } = strength;
+  const { abilityStrength, strengthFromFrame, shards, exalted } = strength;
   r.setPieces = setPiecesOf(r.sources);
   const { conditional, usesStatusTypes } = collectEffects(r);
   const bonus = bonusReader(r.collected);
@@ -2316,6 +2369,7 @@ function resolveOnce(snapshot: Snapshot, build: Build): ResolvedBuild {
     encumberChance: bonus('encumber'),
     scourgeProcs: bonus('scourge'),
     cryogenicStacks: bonus('cryogenic'),
+    punctureCapBonus: punctureCapBonusOf(bonus('punctureStacks')),
     archonContinuity: Boolean(exalted?.continuity),
     archonVitality: Boolean(exalted?.vitality),
     impactProcs: impactProcsOf(r, bonus, fireRate, shot.critChance),
@@ -2335,6 +2389,7 @@ function resolveOnce(snapshot: Snapshot, build: Build): ResolvedBuild {
     elementBonuses: elementBonusTotals(collected),
     forcedProcs: collected.forcedProcs,
     abilityStrength,
+    strengthFromFrame,
     debuffs: build.debuffs ?? {},
     elements: elementsOf(modded),
     unsupportedMods: collected.unsupported,

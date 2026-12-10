@@ -5,7 +5,7 @@
  */
 import { findEnemy, findWeapon, loadSnapshot, modsForWeapon } from './data.ts';
 import { arcaneSlotsOf, attackModes, fireModeChoices, hasBonusElement, resolveBuild, type Build, type BuildMod } from './engine/build.ts';
-import { scaleEnemy } from './engine/enemy.ts';
+import { enemyWarnings, scaleEnemy } from './engine/enemy.ts';
 import type { AttenuationProfile } from './engine/attenuation.ts';
 import { DEFAULT_KILLS, hitEnemy, statusProcs } from './engine/damage.ts';
 import { availableBuffs } from './engine/buffs.ts';
@@ -212,6 +212,7 @@ function targetOf(body: JsonBody, build: Build, resolved: Resolved) {
     input: build,
     kills: numberOr(body.kills, DEFAULT_KILLS),
   });
+  hit.warnings.push(...enemyWarnings(enemy));
   return { target: { name: enemy.name, faction: enemy.faction, pools: scaled.pools, ...hit }, warnings: hit.warnings };
 }
 
@@ -584,7 +585,7 @@ const ROUTES: Record<string, Route> = {
     return item ? reply(200, weaponSummary(item)) : reply(404, { error: `weapon not found: ${query}`, suggestions });
   },
   '/api/enemies': () => reply(200, sortedByName(Object.values(snapshot.enemies)
-    .map((e) => ({ name: e.name, faction: e.faction, health: e.health, shield: e.shield, armor: e.armor })))),
+    .map((e) => ({ name: e.name, faction: e.faction, healthClass: e.healthClass, health: e.health, shield: e.shield, armor: e.armor, ...(e.proxyOf ? { proxyOf: e.proxyOf } : {}) })))),
   '/api/mods': modsRoute,
   '/api/incarnons': ({ url }) => {
     const { name, weapon } = weaponParam(url);
@@ -597,10 +598,13 @@ const ROUTES: Record<string, Route> = {
   '/api/modular': () => reply(200, snapshot.modular ? modularParts(snapshot.modular) : {}),
   '/api/part-search': post(partSearchRoute),
   '/api/shards': () => reply(200, SHARD_BONUSES),
-  // The frame-mods field only counts Ability Strength, so only those mods are worth suggesting.
+  // The frame-mods field counts Ability Strength mods, and auras that buff the weapon (build.ts
+  // addAuraSources: Elemental Focus, Worthy Comradery). `strength`: the mod sets Ability Strength.
   '/api/frame-mods': () => reply(200, Object.values(snapshot.mods)
-    .filter((mod) => mod.effects.some((effect) => effect.target === 'abilityStrength'))
-    .map((mod) => mod.name).sort((a, b) => (a < b ? -1 : Number(a > b)))),
+    .map((mod) => ({ name: mod.name, strength: mod.effects.some((effect) => effect.target === 'abilityStrength'), aura: mod.classes.includes('Aura') && mod.effects.length > 0 }))
+    .filter((mod) => mod.strength || mod.aura)
+    .map(({ name, strength }) => ({ name, strength }))
+    .sort((a, b) => (a.name < b.name ? -1 : Number(a.name > b.name)))),
   '/api/riven-stats': () => reply(200, RIVEN_ATTRIBUTES.map(({ id, label }) => ({ id, label }))),
   '/api/snipers': () => reply(200, Object.fromEntries(Object.entries(snapshot.snipers ?? {}).map(([name, data]) => [name, {
     minimumCombo: data.minimumCombo,

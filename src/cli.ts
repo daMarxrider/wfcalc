@@ -38,7 +38,7 @@ import { abilityCast } from './engine/ability.ts';
 import { resolveStrip, type StripDebuff } from './engine/strip.ts';
 import { buildFromJson } from './request.ts';
 import { InputError } from './errors.ts';
-import { scaleEnemy } from './engine/enemy.ts';
+import { enemyWarnings, scaleEnemy } from './engine/enemy.ts';
 import { DEFAULT_KILLS, hitEnemy } from './engine/damage.ts';
 import { BUFFS, availableBuffs } from './engine/buffs.ts';
 import { RIVEN_ATTRIBUTES, type RivenSpec } from './engine/riven.ts';
@@ -409,7 +409,7 @@ function calcBriefLine(
     ...(hit.multiTargetDps !== null ? [`${String(hit.multiTargetTargets)} targets = ${num(hit.multiTargetDps)} dps`] : []),
     ...(fit?.mods.length ? [`${String(fit.capacityUsed)}/${String(fit.capacity)} cap${fit.fits ? '' : ' OVER'}`, `${String(fit.formaNeeded)}F`] : []),
     ...(arcanes?.length ? [`arcane ${arcanes.map((arcane) => arcane.name).join(' + ')}`] : []),
-    ...(resolved.usesStatusTypes ? [`statusTypes ${String(resolved.statusTypes)}`] : []),
+    ...(resolved.usesStatusTypes ? [`statusTypes ${num(resolved.statusTypes, 2)}`] : []),
   ];
   const warnings = resolved.warnings.length + hit.warnings.length + resolved.unsupportedMods.length;
   if (warnings) parts.push(`${String(warnings)} warning(s)`);
@@ -457,6 +457,7 @@ function report(snapshot: Snapshot, args: Args, mods: BuildMod[], label: string)
     input: build,
     kills: flag(args, 'kills') ? Number(flag(args, 'kills')) : DEFAULT_KILLS,
   });
+  hit.warnings.push(...enemyWarnings(enemy));
   const allWarnings = [...resolved.warnings, ...hit.warnings];
   const capacityLimit = flag(args, 'capacity') ? Number(flag(args, 'capacity')) : 60;
   const fit = capacityOf(snapshot, resolved.weapon, build.mods, { capacity: capacityLimit, riven: build.riven });
@@ -569,7 +570,7 @@ function report(snapshot: Snapshot, args: Args, mods: BuildMod[], label: string)
     console.log(`  capacity     ${String(fit.capacityUsed)}/${String(fit.capacity)}${fit.fits ? '' : ' over'}${fit.formaNeeded ? `   ${String(fit.formaNeeded)} forma` : ''}`);
   }
   if (resolved.usesStatusTypes) {
-    console.log(`  status types ${String(resolved.statusTypes)}${build.conditions?.statusTypes === undefined ? ' (the build\'s own + extra)' : ''}`);
+    console.log(`  status types ${num(resolved.statusTypes, 2)}${build.conditions?.statusTypes === undefined ? ' (the build\'s own + extra)' : ''}`);
   }
   console.log(
     `  target       hp ${num(scaled.health)}  shields ${num(scaled.shield)}  armor ${num(hit.armor)}` +
@@ -1230,6 +1231,7 @@ async function main(): Promise<void> {
                 }
               : undefined),
           });
+          hit.warnings.push(...enemyWarnings(enemy));
           const fit = capacityOf(snapshot, resolved.weapon, build.mods, { capacity: record.capacity === undefined ? 60 : Number(record.capacity), riven: build.riven });
           if (jsonOut) {
             // Rounded on purpose: a batch line is for comparing, and full float noise costs
@@ -1303,6 +1305,7 @@ Options: --mod NAME[:R<rank>]  --arcane NAME[:R<rank>] (search: auto)  --buff ro
          --augment "Chromatic Blade:R3"  (the frame's augments for its exalted weapon)
          --chromatic cold            (Chromatic Blade element on Exalted Blade; default heat)
          --stacks surgeShot=1400     (Secondary Surge: Energy on the next shot)
+         --stacks mercyOpen=1        (target open to a Mercy Kill: Exploitation, Death Sender, Final Mercy)
          --aoe-distance 4            (AoE falloff distance in metres)
          --capacity 30|60            (Orokin Catalyst: 60, default)
          --enemy NAME  --level N  --faction NAME  --mode "Name"
@@ -1364,7 +1367,8 @@ buffs, --strength, --incarnon and --arcane are fixed inputs, not searched):
          --enemies "A,B,C"     all-rounder: one build for several enemies (shared --level, --steel-path);
                                each enemy's time to kill is divided by the best any build reaches there
          --all-rounder         the default set: Heavy Gunner, Corpus Tech, Ancient Healer, Corrupted
-                               Bombard, Rogue Culverin, Techrot Obsolyte, Scaldra Eradicator
+                               Bombard, Rogue Culverin, Techrot Obsolyte, Scaldra Eradicator, and
+                               proxies for Fornax Drowners and Sump Dazannah (borrowed stats)
          --weights 1,1,1       one weight per enemy of the set (default: equal)
          --aggregate mean|max  minimise the weighted mean of the ratios (default) or the worst one`);
   }
