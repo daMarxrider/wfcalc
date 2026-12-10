@@ -21,7 +21,7 @@ import { join } from 'node:path';
 import { parseLuaModule } from './parse-lua.ts';
 import { mergeRivenStats, parseRivenStats, rivenStatsFromExport } from './lib/riven-stats.ts';
 import { heavyAttacksFrom } from './lib/heavy-attacks.ts';
-import { readExportList, type ExportRow } from './lib/public-export.ts';
+import { readExportList, rowsByName, type ExportRow } from './lib/public-export.ts';
 import { weaponFromWiki } from './build-exalted.ts';
 import { attackFactsFrom, type AttackFacts } from './lib/attack-facts.ts';
 import { cleanStatText, parseModEffects } from '../src/mods/parse.ts';
@@ -262,14 +262,9 @@ function buildMods(unmatchedReport: string[]): Record<string, ModData> {
     if (typeof entry.Set === 'string' && entry.Set) setOf.set(modName, entry.Set);
   }
 
-  // New wiki entries can come without an InternalName (Update 45's Sensate mods): DE's row by name,
+  // New wiki entries can come without an InternalName (Update 45's Sensate mods): the row by name,
   // when exactly one card carries it.
-  const exportNames = new Map<string, Loose | null>();
-  for (const row of wfcd.values()) {
-    if (!row.fromExport || /\/PvPMods\//.test(row.uniqueName)) continue;
-    const key = String(row.name).toLowerCase();
-    exportNames.set(key, exportNames.has(key) ? null : row);
-  }
+  const exportNames = rowsByName(wfcd.values() as Iterable<Loose & { name: unknown; uniqueName: string }>);
 
   let partialCount = 0;
   const exilusNames = exilusModNames();

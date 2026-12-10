@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
 import { loadSnapshot } from '../src/data.ts';
 import { mergeRivenStats, parseRivenStats, rivenStatsFromExport } from '../tools/lib/riven-stats.ts';
-import { readExportList } from '../tools/lib/public-export.ts';
+import { readExportList, rowsByName } from '../tools/lib/public-export.ts';
 import { attackFactsFrom } from '../tools/lib/attack-facts.ts';
 import { compareSnapshots } from '../tools/guard-snapshot.ts';
 import { lookup } from '../src/lookup.ts';
@@ -67,4 +67,22 @@ void test('attack facts: ammo per shot and the parent attack from the wiki modul
   } } } };
   const facts = attackFactsFrom([module]).get('Stahlta');
   assert.deepEqual(facts && Object.fromEntries(facts), { 'Alt-Fire': { ammoCost: 20 }, 'Alt-Fire AoE': { parent: 'Alt-Fire' } });
+});
+
+// Without the saved export a rebuild would drop every mod, arcane and riven value only DE has.
+void test('a missing Public Export file stops the rebuild instead of reading as empty', () => {
+  assert.throws(() => readExportList('/nonexistent/ExportUpgrades_en.json', 'ExportUpgrades'), /tools\/fetch\.ts/);
+});
+
+void test('wiki mods without an InternalName find their card by name, WFCD rows included', () => {
+  const rows = [
+    { uniqueName: '/Lotus/Upgrades/Mods/Rifle/SensateRounds', name: 'Sensate Rounds' },
+    { uniqueName: '/Lotus/Upgrades/Mods/PvPMods/Rifle/SensateRounds', name: 'Sensate Rounds' },
+    { uniqueName: '/Lotus/Upgrades/Mods/A/Twin', name: 'Twin' },
+    { uniqueName: '/Lotus/Upgrades/Mods/B/Twin', name: 'Twin', fromExport: true },
+  ];
+  const byName = rowsByName(rows);
+  // A WFCD row (no fromExport) still matches, and the Conclave card does not make the name ambiguous.
+  assert.equal(byName.get('sensate rounds'), rows[0]);
+  assert.equal(byName.get('twin'), null);
 });
