@@ -100,6 +100,8 @@ const WEAPON_SCOPE: Record<string, { label: string; fits: (weapon: WeaponData) =
   'Arcane Strike': { label: 'melee weapons', fits: (w) => w.category === 'melee' },
   'Arcane Tempo': { label: 'shotguns', fits: (w) => w.type === 'Shotgun' },
   'Arcane Velocity': { label: 'secondary weapons', fits: (w) => w.category === 'secondary' },
+  // Robotic companion weapons; beast claws (Stena-Zix) are not in the data.
+  'Arcane Rapport': { label: 'companion weapons', fits: (w) => w.category === 'sentinel' },
 };
 
 /**
@@ -132,6 +134,10 @@ export interface ArcaneContext {
   residualElement?: ResidualElement;
   /** The weapon is a pair of pistols (Akimbo Slip Shot). */
   dualPistols?: boolean;
+  /** Melee combo multiplier of the attack (Melee Scourge works below 5x); 1 when unset. */
+  comboMultiplier?: number;
+  /** Pellets per shot before mods (Shotgun Chipflip); 1 when unset. */
+  pellets?: number;
 }
 
 const CURATED: Record<string, (r: number, context: ArcaneContext) => Effect[]> = {
@@ -231,6 +237,29 @@ const CURATED: Record<string, (r: number, context: ArcaneContext) => Effect[]> =
       effect('residualZoneSeconds', 3 * (r + 1), `Residual zone lasts ${String(3 * (r + 1))}s`),
     ],
   ])),
+  // Update 45 arcanes, rank tables from DE's ExportRelicArcane (patch notes 45.0 give max rank).
+  // One stack per pickup for 20 s, up to 10x: the stacks are the pickup rate the player sets.
+  'Arcane Thermodynamic': (r) => [
+    effect('element', 0.04 * (r + 1), `On Energy Pickup: +${pct(0.04 * (r + 1))} Weapon Cold Damage, up to 10x`, { condition: 'onEnergyPickup', maxStacks: 10, element: 'cold' }),
+    effect('element', 0.04 * (r + 1), `On Health Pickup: +${pct(0.04 * (r + 1))} Weapon Heat Damage, up to 10x`, { condition: 'onHealthPickup', maxStacks: 10, element: 'heat' }),
+  ],
+  // Needs invisibility and an Overguard target: a played condition, "max" never assumes it.
+  // shortcut: once triggered the buff counts for the whole fight; at low ranks it lasts 4-20 s.
+  'Primary Darkshot': (r) => [effect('critChance', 0.5 * (r + 1), `While invisible, on damaging Overguard: +${pct(0.5 * (r + 1))} Critical Chance for ${String(4 * (r + 1))}s`, { condition: 'invisibleOverguard' })],
+  // Needs `8 - r` pellets off the weak point while the rest hit it. The engine hits all-head or
+  // all-body, where neither half ever applies, so a played switch says the blast splits; the
+  // Non-Weak Point Status Chance half is left out (no body pellets on a head shot here).
+  // shortcut: base pellets, multishot mods ignored; a split model would need a per-pellet head share.
+  'Shotgun Chipflip': (r, { pellets = 1 }) => (pellets > 8 - r
+    ? [effect('weakPointDamage', 2, `Non-Weak Point hits with ${String(8 - r)} pellets: +200% Weak Point Damage for 4s`, { condition: 'weakPointSplit' })]
+    : []),
+  // 200% of the 3..18 Overguard consumed per hit as flat base damage; needs the player's own Overguard.
+  'Secondary Dauntless': (r) => [effect('baseDamage', 6 * (r + 1), `Consume ${String(3 * (r + 1))} Overguard per hit: +${String(6 * (r + 1))} Base Damage`, { flat: true, condition: 'playerOverguard' })],
+  // Value = random statuses per hit (15% chance of 2..7); dot.ts and simulate.ts add them like Encumber's.
+  'Melee Scourge': (r, { comboMultiplier = 1 }) => (comboMultiplier < 5
+    ? [effect('scourge', 0.15 * (r + 2), `On Melee Hit: 15% chance to apply ${String(r + 2)} random Status Effects below 5x Combo`)]
+    : []),
+  'Arcane Rapport': (r) => [effect('baseDamage', 0.5 * (r + 1), `On Ability Blast Damage: +${pct(0.5 * (r + 1))} Companion Weapon Damage for 5s`, { condition: 'onAbilityBlast' })],
   // Per Cold stack on the target (10 at most); additive to Hornet Strike.
   'Secondary Shiver': (r) => [effect('baseDamage', 0.075 * (r + 1), `+${pct(0.075 * (r + 1))} damage per Cold stack on the target`, { condition: 'on_cold_status_effect', maxStacks: 10, overloadBucket: true })],
 };

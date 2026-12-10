@@ -762,10 +762,12 @@ class KillSimulation {
     this.procHit(state, type, procs);
   }
 
-  /** Secondary Encumber: at most one extra random status per pull (dot.ts arcaneProcRates). */
+  /** Secondary Encumber: at most one extra random status per pull; Melee Scourge's per hit (dot.ts arcaneProcRates). */
   encumberProcs(state: StepState, pulls: number, statusChance: number): void {
-    if (this.encumber > 0 && statusChance > 0) {
-      const procs = (pulls * (1 - Math.pow(1 - this.encumber * Math.min(1, statusChance), Math.max(1, this.build.multishot)))) / ENCUMBER_TYPES.length;
+    const perPull = this.encumber > 0 && statusChance > 0 ? 1 - Math.pow(1 - this.encumber * Math.min(1, statusChance), Math.max(1, this.build.multishot)) : 0;
+    const random = perPull + this.build.scourgeProcs;
+    if (random > 0) {
+      const procs = (pulls * random) / ENCUMBER_TYPES.length;
       for (const type of ENCUMBER_TYPES) this.addProcHit(state, type, procs, state.averageCrit * this.ramp);
     }
   }

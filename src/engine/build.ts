@@ -63,8 +63,12 @@ export const hitZoneOf = (build: Pick<Build, 'hit' | 'headshot'>): HitZone =>
 const MIN_FIRE_RATE = 0.05;
 /** Conditions that only a weak-point or headshot hit can trigger. */
 const WEAK_POINT_CONDITION = /weakpoint|weak_point|headshot/i;
-/** Conditions that describe how the player plays: "max" stacks never assume them, the switch decides. */
-const PLAYED_CONDITIONS = ['aiming', 'surgeShot', 'sliding', 'airborne', 'sprinting', 'throwing'];
+/**
+ * Conditions that describe how the player plays: "max" stacks never assume them, the switch decides.
+ * Also the Update 45 arcanes that need a rare setup: invisible vs an Overguard target (Primary
+ * Darkshot), a blast split between weak point and body (Shotgun Chipflip), the player's own Overguard (Secondary Dauntless).
+ */
+const PLAYED_CONDITIONS = ['aiming', 'surgeShot', 'sliding', 'airborne', 'sprinting', 'throwing', 'invisibleOverguard', 'weakPointSplit', 'playerOverguard'];
 
 /** The throw a glaive fires with the "throwing" switch on: the charged one on a heavy attack. */
 export function throwModeOf(weapon: WeaponData, heavyAttack: boolean): string | undefined {
@@ -271,6 +275,8 @@ export interface ResolvedBuild {
   debilitateChance: number;
   /** Secondary Encumber's chance for a second random status, 0 when none. */
   encumberChance: number;
+  /** Melee Scourge's random statuses per hit, 0 when none. */
+  scourgeProcs: number;
   /** Secondary Cryogenic's Cold stacks per Puncture proc, 0 when none. */
   cryogenicStacks: number;
   /** Archon Continuity on an exalted weapon's frame: a Corrosive proc per Toxin proc. */
@@ -1152,7 +1158,7 @@ function addWeaponArcanes(r: Resolving): number | null {
     usedGroups.set(group, [...taken, arcane.name]);
     if (arcane.name === 'Primary Compression') compressionRank = Math.min(rank ?? arcane.maxRank, arcane.maxRank);
     // Values come at the equipped rank already (arcanes.ts), so no further rank scaling.
-    const effects = arcaneEffectsAt(arcane, rank, { heavyAttack: Boolean(build.heavyAttack), dualPistols: isDualPistols(weapon) });
+    const effects = arcaneEffectsAt(arcane, rank, { heavyAttack: Boolean(build.heavyAttack), dualPistols: isDualPistols(weapon), comboMultiplier: r.comboMultiplier, pellets: r.stats.multishot });
     r.sources.push(plainSource(arcane.name, effects, 'weaponArcane'));
   }
   return compressionRank;
@@ -2301,6 +2307,7 @@ function resolveOnce(snapshot: Snapshot, build: Build): ResolvedBuild {
     elementBonus,
     debilitateChance: bonus('debilitate'),
     encumberChance: bonus('encumber'),
+    scourgeProcs: bonus('scourge'),
     cryogenicStacks: bonus('cryogenic'),
     archonContinuity: Boolean(exalted?.continuity),
     archonVitality: Boolean(exalted?.vitality),

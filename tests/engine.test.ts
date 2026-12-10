@@ -13,7 +13,7 @@ import { armorDamageReduction, eximusBaseHealth, overguardForLevel, scaleEnemy }
 import { elementalOrders } from '../src/engine/bruteforce.ts';
 import { hitProfile, weakPointBase } from '../src/engine/hit.ts';
 import { hitEnemy } from '../src/engine/damage.ts';
-import { objectiveScore } from '../src/engine/search.ts';
+import { objectiveScore, rankArcaneSets } from '../src/engine/search.ts';
 import { simulateKill } from '../src/engine/simulate.ts';
 import { parseModEffects } from '../src/mods/parse.ts';
 import { byExactName } from '../src/data.ts';
@@ -898,6 +898,53 @@ void test('Encumber, Cryogenic, Irradiate, Surge and Theorem Demulcent', () => {
   // Theorem Demulcent: +180% of the zone's element at 15 stacks, like an elemental mod.
   const zone = build(snap, [], { warframeArcanes: ['Theorem Demulcent'], residualElement: 'heat', stackMode: 'max' });
   close(zone.damage.perProjectile.heat ?? 0, 180, 1e-6);
+});
+
+void test('Update 45 arcanes (#186): Thermodynamic, Darkshot, Chipflip, Dauntless, Scourge, Rapport', () => {
+  const arcane = (name: string, slot: string): ArcaneData => ({ id: name, name, category: '', rarity: 'Rare', maxRank: 5, description: '', effects: [], slot });
+  const arcanes = [arcane('Arcane Thermodynamic', 'warframe'), arcane('Arcane Rapport', 'warframe'), arcane('Primary Darkshot', 'primary'),
+    arcane('Shotgun Chipflip', 'shotgun'), arcane('Secondary Dauntless', 'secondary'), arcane('Melee Scourge', 'melee')];
+  const of = (data: Partial<WeaponData>, overrides: Partial<WeaponStats> = {}) => snapshot([weapon({ impact: 100, critChance: 0.2, magazineSize: 1000, reloadTime: 0, ...overrides }, data)], [], [dummy], { arcanes });
+
+  // Thermodynamic: +24% Cold per Energy pickup stack and +24% Heat per Health pickup stack, 10x each; together Blast.
+  const rifle = of({});
+  const cold = build(rifle, [], { warframeArcanes: ['Arcane Thermodynamic'], conditions: { onEnergyPickup: 10 } }).damage.perProjectile;
+  close(cold.cold ?? 0, 240, 1e-6);
+  const both = build(rifle, [], { warframeArcanes: ['Arcane Thermodynamic'], conditions: { onEnergyPickup: 10, onHealthPickup: 5 } }).damage.perProjectile;
+  close(both.blast ?? 0, 360, 1e-6);
+  close(build(rifle, [], { warframeArcanes: [{ name: 'Arcane Thermodynamic', rank: 0 }], conditions: { onEnergyPickup: 10 } }).damage.perProjectile.cold ?? 0, 40, 1e-6);
+
+  // Darkshot: +300% crit chance only with the switch; "max" never assumes invisibility vs Overguard.
+  close(build(rifle, [], { arcanes: ['Primary Darkshot'], stackMode: 'max' }).critChance, 0.2, 1e-9);
+  close(build(rifle, [], { arcanes: ['Primary Darkshot'], conditions: { invisibleOverguard: true } }).critChance, 0.8, 1e-9);
+
+  // Chipflip: +200% Weak Point Damage with the split switch, only when the shot has more pellets than rank needs (8 - rank).
+  const shotgun = (pellets: number) => of({ type: 'Shotgun', modClasses: ['Shotgun'] }, { multishot: pellets });
+  const chip = (pellets: number, rank = 5) => build(shotgun(pellets), [], { hit: 'head', arcanes: [{ name: 'Shotgun Chipflip', rank }], conditions: { weakPointSplit: true } }).weakPointDamageBonus;
+  close(chip(7), 2, 1e-9);
+  assert.equal(chip(3), 0);
+  assert.equal(chip(7, 0), 0);
+  assert.equal(build(shotgun(7), [], { hit: 'head', arcanes: ['Shotgun Chipflip'], stackMode: 'max' }).weakPointDamageBonus, 0);
+
+  // Dauntless: 18 Overguard consumed per hit, 200% of it as +36 base damage, with the player's Overguard only.
+  const pistol = of({ category: 'secondary', type: 'Pistol', modClasses: ['Pistol'] });
+  close(build(pistol, [], { arcanes: ['Secondary Dauntless'], stackMode: 'max' }).damage.projectileTotal, 100, 1e-6);
+  close(build(pistol, [], { arcanes: ['Secondary Dauntless'], conditions: { playerOverguard: true } }).damage.projectileTotal, 136, 1e-6);
+
+  // Scourge: 15% x 7 random statuses per hit over 13 types, below 5x combo only, whatever the status chance.
+  const sword = of({ category: 'melee', type: 'Sword', modClasses: ['Melee'] }, { statusChance: 0, fireRate: 1 });
+  const slash = (extra: Partial<Build>) => hitEnemy(sword, build(sword, [], { arcanes: ['Melee Scourge'], ...extra }), scaleEnemy(sword, dummy, 1)).dot.find((entry) => entry.type === 'slash')?.procsPerSecond ?? 0;
+  close(slash({}), 1.05 / 13, 1e-9);
+  assert.equal(slash({ comboHits: 80 }), 0);
+  // The arcane auto-pick takes it at a low combo; at the search's assumed 12x it does nothing.
+  const picked = (base: Partial<Build>) => rankArcaneSets(sword, { weapon: 'Test Weapon', enemy: 'Dummy', level: 1, limit: 1, chooseArcane: true, objective: 'dps', base })[0].arcanes.map((entry) => entry.name);
+  assert.deepEqual(picked({ comboHits: 0 }), ['Melee Scourge']);
+  assert.deepEqual(picked({}), []);
+
+  // Rapport: companion weapons only, +300% damage after a Blast ability.
+  const companion = of({ category: 'sentinel', type: 'Companion Weapon' });
+  close(build(companion, [], { warframeArcanes: ['Arcane Rapport'], stackMode: 'max' }).damage.projectileTotal, 400, 1e-6);
+  close(build(rifle, [], { warframeArcanes: ['Arcane Rapport'], stackMode: 'max' }).damage.projectileTotal, 100, 1e-6);
 });
 
 void test('wiki DoT example: Toxin, 40 seed, +225% Toxin and +55% faction -> 158.68 per tick', () => {

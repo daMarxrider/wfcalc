@@ -243,6 +243,7 @@ function ammoParams({ zero, params }: ParamSource): void {
 function extraParams({ enemy, zero, params }: ParamSource): void {
   params[P.cryogenic] = zero.cryogenicStacks;
   params[P.encumber] = zero.encumberChance;
+  params[P.scourge] = zero.scourgeProcs;
   params[P.boss] = enemy.boss ? 1 : 0;
   params[P.debilitate] = zero.debilitateChance;
   params[P.continuity] = zero.archonContinuity ? 1 : 0;
@@ -277,7 +278,7 @@ function targetParams({ enemy, zero, scaled, params }: ParamSource): void {
 }
 
 /** Status-type counts, required types, the fixed mods' elements and the set bonus tables. */
-function statusParams({ snapshot, plan, params }: ParamSource): void {
+function statusParams({ snapshot, plan, zero, params }: ParamSource): void {
   params[P.fixedStatusTypes] = plan.base.conditions?.statusTypes !== undefined ? Number(plan.base.conditions.statusTypes) : -1;
   params[P.extraStatusTypes] = Math.max(0, plan.base.extraStatusTypes ?? 0);
   // Where the riven sits decides when it leads the Tau pairing (gpu-search.js tauPairs); -1: after the mods.
@@ -287,6 +288,8 @@ function statusParams({ snapshot, plan, params }: ParamSource): void {
     const element = modElement(snapshot.mods[mod.name]);
     return element ? mask | (1 << BASE_ELEMENTS.indexOf(element)) : mask;
   }, 0);
+  // Base elements of the fixed part's arcanes and buffs (Arcane Thermodynamic): they pair after every mod's (build.ts combineElements).
+  params[P.tailElementMask] = BASE_ELEMENTS.reduce((mask, element, e) => ((zero.elementBonuses[element] ?? 0) > 0 ? mask | (1 << e) : mask), 0) & ~params[P.fixedElementMask];
   for (const [key, set] of Object.entries(SETS)) {
     const table = lookup(snapshot.setBonuses, set)?.table ?? {};
     for (let count = 0; count < 8; count++) {
