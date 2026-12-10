@@ -250,7 +250,8 @@ previously parsed broke (`npm test` covers the important cases).
 
 ## Refresh order
 
-`npm run update` runs, in order: the fetchers (`fetch.ts` for WFCD + wiki pages,
+`npm run update` runs, in order: the fetchers (`fetch.ts` for WFCD, wiki pages and DE's Public
+Export mod, arcane and weapon files,
 `fetch-abilities.ts`, `fetch-damage-abilities.ts`, `fetch-incarnon.ts`, `fetch-sets.ts`), then
 `npm run rebuild`: `build-data.ts` (snapshot from `data/raw/`) followed by `npm run patch`, the
 tools that write what build-data does not build: `public-export.ts` (DE's weapon stats),
@@ -267,7 +268,16 @@ entries, or validation failed. `npm run rebuild -- --force` keeps the rebuild an
 `build-data.ts` reads `data/raw/ability-stats.json` and `data/raw/set-bonuses.json`, so running it
 alone after a fresh checkout fails (or loses the set bonuses) until those fetchers ran once. The
 riven tables come from the wiki's per-class tabs through `tools/lib/riven-stats.ts`, the same
-parser `npm run riven-stats` uses; Helminth flags come from Module:Warframes/data (`Subsumed`).
+parser `npm run riven-stats` uses, with DE's riven cards (ExportUpgrades) laid over them: per-level
+value x 90 is the wiki's base value, and DE had Update 45's Impact/Puncture/Slash x1.5 and the
+archgun table first. Helminth flags come from Module:Warframes/data (`Subsumed`).
+
+Where WFCD lags the game, build-data takes from the Public Export copies fetch.ts saved
+(`data/raw/Export*_en.json`): DE's per-rank mod and arcane lines replace WFCD's when they differ,
+mods and arcanes neither WFCD nor the wiki module has are added (a wiki entry without an
+InternalName finds DE's card by name), and weapons the wiki weapon modules have but WFCD lacks are
+built from the module. The console says `taken from the Public Export` / `taken from the wiki
+module` for each; once WFCD catches up those lines disappear on their own.
 
 After a game update, `node tools/survey-weapon-traits.ts --force --new` re-reads every weapon page
 and lists only the weapons whose trait text is new or changed since the last review

@@ -12,6 +12,7 @@
 import { mkdir, writeFile, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { WFCD_ITEMS, WIKI_PAGE_SOURCES, WIKI_CATEGORY_SOURCES } from './sources.ts';
+import { PUBLIC_EXPORT_FILES, downloadExport, exportIndex } from './lib/public-export.ts';
 
 const ROOT = new URL('..', import.meta.url).pathname;
 const RAW = join(ROOT, 'data/raw');
@@ -89,6 +90,32 @@ async function categoryPage(category: string, cont: string | undefined): Promise
   return { titles: (body.query?.categorymembers ?? []).map((member) => member.title), cont: body.continue?.cmcontinue };
 }
 
+/**
+ * DE's Public Export files build-data reads (mods and arcanes newer than WFCD). public-export.ts
+ * downloads them again in the patch step; this copy is for the rebuild that runs before it.
+ */
+async function fetchPublicExport(): Promise<Promise<void>[]> {
+  const missing = [];
+  for (const name of PUBLIC_EXPORT_FILES) {
+    const out = join(RAW, `${name}_en.json`);
+    if (!force && (await exists(out))) console.log(`skip   ${out.slice(ROOT.length)}`);
+    else missing.push(name);
+  }
+  if (!missing.length) return [];
+  let index: string;
+  try {
+    index = await exportIndex();
+  } catch (error) {
+    return [Promise.reject(error instanceof Error ? error : new Error(String(error)))];
+  }
+  return missing.map(async (name) => {
+    const out = join(RAW, `${name}_en.json`);
+    const { text } = await downloadExport(index, name);
+    await writeFile(out, text);
+    console.log(`ok     ${out.slice(ROOT.length)}  ${(text.length / 1024).toFixed(0)}KB`);
+  });
+}
+
 async function main(): Promise<void> {
   await mkdir(RAW, { recursive: true });
 
@@ -113,6 +140,7 @@ async function main(): Promise<void> {
   for (const [category, file] of WIKI_CATEGORY_SOURCES) {
     jobs.push(fetchCategory(category, join(RAW, file)));
   }
+  jobs.push(...(await fetchPublicExport()));
 
   const results = await Promise.allSettled(jobs);
   const failed = results.filter((r) => r.status === 'rejected');

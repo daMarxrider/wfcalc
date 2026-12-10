@@ -2,16 +2,19 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
 import { loadSnapshot } from '../src/data.ts';
-import { parseRivenStats } from '../tools/lib/riven-stats.ts';
+import { mergeRivenStats, parseRivenStats, rivenStatsFromExport } from '../tools/lib/riven-stats.ts';
+import { readExportList } from '../tools/lib/public-export.ts';
 import { compareSnapshots } from '../tools/guard-snapshot.ts';
 import { lookup } from '../src/lookup.ts';
 
 const RAW = new URL('../data/raw/wiki-riven-mods.wiki', import.meta.url).pathname;
+const EXPORT_UPGRADES = new URL('../data/raw/ExportUpgrades_en.json', import.meta.url).pathname;
 
-// A rebuild (tools/build-data.ts) parses the riven tables with this parser: it has to give back
-// exactly what the snapshot holds, or `npm run update` silently changes every riven.
-void test('the riven parser reproduces the snapshot\'s riven tables', { skip: !existsSync(RAW) && 'data/raw is not downloaded' }, () => {
-  const parsed = parseRivenStats(readFileSync(RAW, 'utf8'));
+// A rebuild (tools/build-data.ts) parses the riven tables with this parser and lays DE's export
+// over them: it has to give back exactly what the snapshot holds, or `npm run update` silently
+// changes every riven.
+void test('the riven parser reproduces the snapshot\'s riven tables', { skip: !(existsSync(RAW) && existsSync(EXPORT_UPGRADES)) && 'data/raw is not downloaded' }, () => {
+  const parsed = mergeRivenStats(parseRivenStats(readFileSync(RAW, 'utf8')), rivenStatsFromExport(readExportList(EXPORT_UPGRADES, 'ExportUpgrades')));
   const stored = loadSnapshot().rivenStats;
   for (const klass of Object.keys(stored)) {
     for (const [label, value] of Object.entries(stored[klass])) {
@@ -30,4 +33,27 @@ void test('the snapshot guard blocks empty or shrunk sections and allows small c
   assert.equal(compareSnapshots(previous, { ...previous, mods: { a: { effects: [] }, b: { effects: [1] } } }).bad, true);
   assert.equal(compareSnapshots(previous, { ...previous, rivenStats: { rifle: { x: 1 } } }).bad, true);
   assert.equal(compareSnapshots(previous, { ...previous, enemies: {} }).bad, false);
+});
+
+// The 2026-12-10 page edit put damage-type icons into two labels; the Impact/Puncture/Slash one is Physical Damage.
+void test('riven table labels with damage-type icons parse like plain ones', () => {
+  const row = (label: string, high: string): string => `| style="text-align: left | ${label}|| 1% — ${high} || x || x || x || -1% — -1% || x || `;
+  const page = ['|-|Rifle Attribute Ranges=',
+    row('Elemental Damage{{D|Cold|ㅤ}}{{D|Heat|ㅤ}}', '111.4%'),
+    row('Elemental Damage {{D|Impact|ㅤ}} {{D|Puncture|ㅤ}} {{D|Slash|ㅤ}}', '148.5%')].join('\n');
+  const rifle = parseRivenStats(page).rifle;
+  assert.equal(rifle['Cold Damage'], 0.900202);
+  assert.equal(rifle['Impact Damage'], 1.2);
+});
+
+// DE's riven cards hold a per-level value; x90 is the wiki's base value (Rifle Critical Chance 150%).
+void test('riven base values from the Public Export override the wiki where DE lists them', () => {
+  const card = (uniqueName: string, tag: string, value: number) => ({ uniqueName, upgradeEntries: [{ tag, upgradeValues: [{ value }] }] });
+  const de = rivenStatsFromExport([
+    card('/Lotus/Upgrades/Mods/Randomized/LotusRifleRandomModRare', 'WeaponCritChanceMod', 0.016666),
+    card('/Lotus/Upgrades/Mods/Randomized/PlayerMeleeWeaponRandomModRare', 'WeaponMeleeComboPointsOnHitMod', -0.01165),
+  ]);
+  assert.deepEqual(de, { rifle: { 'Critical Chance': 1.49994 }, melee: { 'Chance to Gain Combo Count': 1.0485 } });
+  const merged = mergeRivenStats({ rifle: { 'Critical Chance': 1.5, 'Damage vs. Murmur': 0.45 } }, de);
+  assert.deepEqual(merged, { rifle: { 'Critical Chance': 1.49994, 'Damage vs. Murmur': 0.45 } });
 });

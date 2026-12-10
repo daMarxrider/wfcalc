@@ -59,6 +59,19 @@ function upper(cell: string): number | null {
   return number; // seconds, metres, flat counts
 }
 
+/** Damage-type icons in a label ("Elemental Damage{{D|Cold|ㅤ}}", since 2026-12-10). */
+const ICON = /\{\{D\|([A-Za-z]+)(?:\|[^}]*)?\}\}/g;
+
+/** One table row's label and cells, or null for any other line. Icons are dropped from the label. */
+function readRow(row: string): { label: string; cells: string[] } | null {
+  const icons = [...row.matchAll(ICON)].map((icon) => icon[1]);
+  const match = /^\| style="text-align: left \| ([^|]+?)\s*\|\|(.*)$/.exec(row.replace(ICON, ''));
+  if (!match) return null;
+  const label = match[1].replace(/\s*\(.*\)$/, '').trim();
+  // The Impact/Puncture/Slash icons mark the physical row, whatever the label says.
+  return { label: label === 'Elemental Damage' && icons.includes('Impact') ? 'Physical Damage' : label, cells: match[2].split('||') };
+}
+
 export function parseRivenStats(wikitext: string): Record<string, Record<string, number>> {
   const out: Record<string, Record<string, number>> = {};
   const tabs = wikitext.split(/^\|-\|(\w+) Attribute Ranges=$/m);
@@ -68,13 +81,12 @@ export function parseRivenStats(wikitext: string): Record<string, Record<string,
     const table: Record<string, number> = {};
     let factionRows = 0;
     for (const line of tabs[i + 1].split('\n')) {
-      const match = /^\| style="text-align: left \| ([^|]+?)\s*\|\|(.*)$/.exec(line);
-      if (!match) continue;
-      let label = match[1].replace(/\s*\(.*\)$/, '').trim();
+      const row = readRow(line);
+      if (!row) continue;
+      let label = row.label;
       if (label === 'Faction Damage' && factionRows++ > 0) label = 'Faction Damage (spliced)';
-      const cells = match[2].split('||');
-      const positive = upper(cells[0] ?? '');
-      const malus = upper(cells[4] ?? '');
+      const positive = upper(row.cells[0] ?? '');
+      const malus = upper(row.cells[4] ?? '');
       const value = positive !== null ? positive / POSITIVE : malus !== null ? malus / NEGATIVE : null;
       if (value === null) continue;
       for (const key of LABELS[label] ?? []) table[key] ??= Math.round(value * 1e6) / 1e6;
@@ -87,3 +99,72 @@ export function parseRivenStats(wikitext: string): Record<string, Record<string,
   return out;
 }
 
+
+/** DE's riven card per class in ExportUpgrades (data/raw/ExportUpgrades_en.json). */
+const EXPORT_RIVENS: Record<(typeof RIVEN_CLASSES)[number], string> = {
+  rifle: '/Lotus/Upgrades/Mods/Randomized/LotusRifleRandomModRare',
+  shotgun: '/Lotus/Upgrades/Mods/Randomized/LotusShotgunRandomModRare',
+  pistol: '/Lotus/Upgrades/Mods/Randomized/LotusPistolRandomModRare',
+  archgun: '/Lotus/Upgrades/Mods/Randomized/LotusArchgunRandomModRare',
+  melee: '/Lotus/Upgrades/Mods/Randomized/PlayerMeleeWeaponRandomModRare',
+};
+
+/** DE's upgrade tag -> the snapshot label. Tags without one (Parry Angle, Slam Attack Damage...) are not modelled. */
+const EXPORT_TAGS: Record<string, string> = {
+  WeaponImpactDamageMod: 'Impact Damage', WeaponArmorPiercingDamageMod: 'Puncture Damage', WeaponSlashDamageMod: 'Slash Damage',
+  WeaponFreezeDamageMod: 'Cold Damage', WeaponElectricityDamageMod: 'Electricity Damage', WeaponFireDamageMod: 'Heat Damage', WeaponToxinDamageMod: 'Toxin Damage',
+  WeaponBlastDamageMod: 'Blast Damage', WeaponCorrosiveDamageMod: 'Corrosive Damage', WeaponGasDamageMod: 'Gas Damage',
+  WeaponMagneticDamageMod: 'Magnetic Damage', WeaponRadiationDamageMod: 'Radiation Damage', WeaponViralDamageMod: 'Viral Damage',
+  WeaponCritChanceMod: 'Critical Chance', WeaponCritDamageMod: 'Critical Damage', WeaponDamageAmountMod: 'Damage', WeaponMeleeDamageMod: 'Damage',
+  WeaponFireRateMod: 'Fire Rate', WeaponFireIterationsMod: 'Multishot', WeaponStunChanceMod: 'Status Chance', WeaponProcTimeMod: 'Status Duration',
+  WeaponAmmoMaxMod: 'Ammo Maximum', WeaponClipMaxMod: 'Magazine Capacity', WeaponReloadSpeedMod: 'Reload Speed', WeaponProjectileSpeedMod: 'Projectile Speed',
+  WeaponPunctureDepthMod: 'Punch Through', WeaponRecoilReductionMod: 'Recoil', WeaponZoomFovMod: 'Zoom', WeaponAmmoEfficiency: 'Ammo Efficiency',
+  WeaponStatusDamage: 'Status Damage', WeaponWeakpointDamage: 'Weakpoint Damage', WeaponWeakpointCriticalChance: 'Weakpoint Critical Chance',
+  ComboDurationMod: 'Combo Duration', SlideAttackCritChanceMod: 'Critical Chance for Slide Attack', WeaponMeleeRangeIncMod: 'Range',
+  WeaponMeleeFinisherDamageMod: 'Finisher Damage', WeaponMeleeComboEfficiencyMod: 'Heavy Attack Efficiency', WeaponMeleeComboInitialBonusMod: 'Initial Combo',
+  WeaponMeleeComboPointsOnHitMod: 'Chance to Gain Combo Count', WeaponMeleeComboBonusOnHitMod: 'Additional Combo Count Chance',
+  WeaponFactionDamageCorpus: 'Damage vs. Corpus', WeaponFactionDamageGrineer: 'Damage vs. Grineer', WeaponFactionDamageInfested: 'Damage vs. Infested',
+  WeaponFactionDamageOrokin: 'Damage vs. Orokin', WeaponFactionDamageScaldra: 'Damage vs. Scaldra', WeaponFactionDamageTechrot: 'Damage vs. Techrot',
+  WeaponMeleeFactionDamageCorpus: 'Damage vs. Corpus', WeaponMeleeFactionDamageGrineer: 'Damage vs. Grineer', WeaponMeleeFactionDamageInfested: 'Damage vs. Infested',
+};
+
+/**
+ * DE's per-level value times this is the wiki's base value. Checked on the 2026-12-10 export: it
+ * gives back every rifle, shotgun, pistol and melee base value the wiki table had before Update 45
+ * (within the table's rounding), so the two describe the same thing.
+ */
+const EXPORT_SCALE = 90;
+
+interface ExportRiven { uniqueName: string; upgradeEntries?: { tag: string; upgradeValues?: { value: number }[] }[] }
+
+/**
+ * Riven base values from DE's Public Export, in parseRivenStats' shape (only what the export
+ * lists: no Murmur or Sentient faction stat). Signs are dropped like the wiki table's: a stat
+ * that only rolls negative is stored as its size.
+ */
+export function rivenStatsFromExport(upgrades: ExportRiven[]): Record<string, Record<string, number>> {
+  const out: Record<string, Record<string, number>> = {};
+  for (const klass of RIVEN_CLASSES) {
+    const card = upgrades.find((upgrade) => upgrade.uniqueName === EXPORT_RIVENS[klass]);
+    const table: Record<string, number> = {};
+    for (const entry of card?.upgradeEntries ?? []) {
+      const label = lookup(EXPORT_TAGS, entry.tag);
+      const value = entry.upgradeValues?.[0]?.value;
+      if (label && typeof value === 'number') table[label] ??= Math.round(Math.abs(value) * EXPORT_SCALE * 1e6) / 1e6;
+    }
+    if (Object.keys(table).length) out[klass] = table;
+  }
+  return out;
+}
+
+/**
+ * The wiki table with DE's values laid over it: the export is the game's own data and was current
+ * on Update 45's patch day (Impact/Puncture/Slash x1.5, the archgun table), the wiki page was not.
+ * Stats only the wiki has stay.
+ */
+export function mergeRivenStats(wiki: Record<string, Record<string, number>>, de: Record<string, Record<string, number>>): Record<string, Record<string, number>> {
+  return Object.fromEntries(Object.entries(wiki).map(([klass, table]) => {
+    const fresh = lookup(de, klass) ?? {};
+    return [klass, Object.fromEntries(Object.entries(table).map(([label, value]) => [label, lookup(fresh, label) ?? value]))];
+  }));
+}

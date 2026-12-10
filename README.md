@@ -399,7 +399,11 @@ Everything comes from two upstreams, rebuilt into `data/snapshot.json` (1.7 MB):
 - **DE Public Export** (`origin.warframe.com/PublicExport`, the game's official data API):
   weapon stat blocks, checked and applied by `npm run public-export`. Corrections in
   `data/weapon-overrides.json` win over it, and riven dispositions are kept from WFCD because
-  the export now carries a placeholder (1.2) for every weapon.
+  the export now carries a placeholder (1.2) for every weapon. It lands on patch day, days
+  before WFCD and the wiki, so the rebuild also takes from it: per-rank mod and arcane stats
+  where they differ from WFCD's, mods and arcanes WFCD lacks, riven base values (its riven
+  cards), and a short list of new weapons neither WFCD nor the wiki has yet (`EXPORT_ONLY` in
+  `tools/public-export.ts`).
 
 `wfcalc update` refreshes all three. Raw files land in `data/raw/`, the digest in
 `data/snapshot.json`. Nothing talks to the network at calculation time.

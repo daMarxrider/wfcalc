@@ -14,6 +14,7 @@ import { join } from 'node:path';
 import { parseLuaModule } from './parse-lua.ts';
 import { DAMAGE_TYPES, type DamageType, type Snapshot, type WeaponData, type WeaponMode, type WeaponStats } from '../src/types.ts';
 import { lookup } from '../src/lookup.ts';
+import { heavyAttacksFrom } from './lib/heavy-attacks.ts';
 
 const ROOT = new URL('..', import.meta.url).pathname;
 const SNAPSHOT = join(ROOT, 'data/snapshot.json');
@@ -57,47 +58,59 @@ function typeOf(category: string, entry: Loose): { type: string; modClasses: str
   return { type: 'Rifle', modClasses: ['Rifle'] };
 }
 
+/**
+ * One wiki weapon-module entry as a snapshot weapon: every attack a mode, the first one the stats.
+ * Null without attacks. Shared with build-data, which takes weapons WFCD has not exported yet from
+ * the same modules.
+ */
+export function weaponFromWiki(name: string, entry: Loose, category: string): WeaponData | null {
+  const attacks = list(entry.Attacks);
+  if (!attacks.length) return null;
+  // The wiki repeats a name now and then (Artemis Bow's two headshot explosions); modes need unique names.
+  const seen = new Map<string, number>();
+  const modes: WeaponMode[] = attacks.map((attack) => ({
+    name: ((base) => { const n = (seen.get(base) ?? 0) + 1; seen.set(base, n); return n > 1 ? `${base} ${String(n)}` : base; })(String(attack.AttackName ?? 'Attack')),
+    stats: statsOf(attack, entry),
+    trigger: typeof attack.ShotType === 'string' ? attack.ShotType : null,
+    ...(attack.Falloff?.EndRange > 0
+      ? { falloff: { start: Number(attack.Falloff.StartRange ?? 0), end: Number(attack.Falloff.EndRange), reduction: Number(attack.Falloff.Reduction ?? 0) } }
+      : {}),
+  }));
+  return {
+    id: name,
+    name,
+    category,
+    ...typeOf(category, entry),
+    masteryRank: 0,
+    disposition: 0,
+    dispositionMultiplier: 1,
+    polarities: list(entry.Polarities).map((p) => String(p).toLowerCase()),
+    exilusPolarity: null,
+    trigger: String(entry.Trigger ?? ''),
+    image: typeof entry.Image === 'string' ? entry.Image : null,
+    stancePolarity: typeof entry.StancePolarity === 'string' ? entry.StancePolarity.toLowerCase() : null,
+    description: '',
+    stats: modes[0].stats,
+    modes,
+    hasRivenSlot: false,
+    tags: list(entry.CompatibilityTags).map(String),
+  };
+}
+
 export function exaltedFromModules(modules: [module: Loose, category: string][]): Record<string, WeaponData> {
   const out: Record<string, WeaponData> = {};
   for (const [module, category] of modules) {
     for (const entry of list(module.Weapons ?? module)) {
       if (entry?.Class !== 'Exalted Weapon' || !entry.Name) continue;
-      const attacks = list(entry.Attacks);
-      if (!attacks.length) continue;
       const name = String(entry.Name);
-      // The wiki repeats a name now and then (Artemis Bow's two headshot explosions); modes need unique names.
-      const seen = new Map<string, number>();
-      const modes: WeaponMode[] = attacks.map((attack) => ({
-        name: ((base) => { const n = (seen.get(base) ?? 0) + 1; seen.set(base, n); return n > 1 ? `${base} ${String(n)}` : base; })(String(attack.AttackName ?? 'Attack')),
-        stats: statsOf(attack, entry),
-        trigger: typeof attack.ShotType === 'string' ? attack.ShotType : null,
-        ...(attack.Falloff?.EndRange > 0
-          ? { falloff: { start: Number(attack.Falloff.StartRange ?? 0), end: Number(attack.Falloff.EndRange), reduction: Number(attack.Falloff.Reduction ?? 0) } }
-          : {}),
-      }));
-      const tags = list(entry.CompatibilityTags).map(String);
+      const weapon = weaponFromWiki(name, entry, category);
+      if (!weapon) continue;
       out[name] = {
-        id: name,
-        name,
-        category,
-        ...typeOf(category, entry),
-        masteryRank: 0,
-        disposition: 0,
-        dispositionMultiplier: 1,
-        polarities: list(entry.Polarities).map((p) => String(p).toLowerCase()),
-        exilusPolarity: null,
-        trigger: String(entry.Trigger ?? ''),
-        image: typeof entry.Image === 'string' ? entry.Image : null,
-        stancePolarity: typeof entry.StancePolarity === 'string' ? entry.StancePolarity.toLowerCase() : null,
-        description: '',
-        stats: modes[0].stats,
-        modes,
-        hasRivenSlot: false,
-        tags,
+        ...weapon,
         exalted: {
           frames: list(entry.Users).map(String),
           family: String(entry.Family ?? name),
-          ...(tags.includes('NO_ATTACK_SPEED') ? { fixedRate: true } : {}),
+          ...(weapon.tags?.includes('NO_ATTACK_SPEED') ? { fixedRate: true } : {}),
         },
       };
     }
@@ -108,6 +121,10 @@ export function exaltedFromModules(modules: [module: Loose, category: string][])
 function main(): void {
   const modules = FILES.map(([file, category]) => [parseLuaModule(readFileSync(join(ROOT, 'data/raw', file), 'utf8')) as Loose, category] as [Loose, string]);
   const exalted = exaltedFromModules(modules);
+  // Melee heavy attacks (#175) the same way build-data reads them; without this a rebuild dropped them from Exalted Blade & co.
+  const overrides = JSON.parse(readFileSync(join(ROOT, 'data/weapon-overrides.json'), 'utf8')) as Record<string, Record<string, unknown>>;
+  const heavy = heavyAttacksFrom(modules.find(([, category]) => category === 'melee')?.[0] ?? {}, overrides);
+  for (const weapon of Object.values(exalted)) if (weapon.category === 'melee') Object.assign(weapon, heavy.get(weapon.name.toLowerCase()));
   const names = Object.keys(exalted);
   if (names.length < 30) throw new Error(`exalted weapons: only ${String(names.length)} found (wiki module layout changed?)`);
   console.log(`exalted weapons: ${String(names.length)}`);
