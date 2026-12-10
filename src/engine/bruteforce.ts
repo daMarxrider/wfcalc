@@ -36,7 +36,7 @@ import { DAMAGE_TARGETS, drawbackTwins, factionModsAssumption, fitMods, isDrawba
 import { InputError } from '../errors.ts';
 import { rivenAsMod } from './riven.ts';
 import { byExactName, loadSnapshot, modsForWeapon } from '../data.ts';
-import { BASE_ELEMENTS, DAMAGE_TYPES, ELEMENT_COMBINATIONS, type BaseElement, type DamageType, type ModData, type Snapshot, type WeaponData } from '../types.ts';
+import { BASE_ELEMENTS, DAMAGE_TYPES, ELEMENT_COMBINATIONS, PHYSICAL_TYPES, type BaseElement, type DamageType, type ModData, type PhysicalType, type Snapshot, type WeaponData } from '../types.ts';
 import { lookup } from '../lookup.ts';
 import { byCodeUnit } from '../sort.ts';
 import { isPositive } from '../numbers.ts';
@@ -295,6 +295,41 @@ export function modElement(mod: ModData | undefined): BaseElement | null {
   return null;
 }
 
+/** What a mod adds to the Tau pairing (build.ts pairTau): Tau, a physical type, or nothing. */
+export type TauRole = 'tau' | PhysicalType | null;
+
+export function modTauRole(mod: ModData | undefined): TauRole {
+  for (const effect of mod?.effects ?? []) {
+    if (effect.target !== 'element' || !effect.element || effect.value <= 0) continue;
+    if (effect.element === 'tau') return 'tau';
+    if ((PHYSICAL_TYPES as readonly string[]).includes(effect.element)) return effect.element as PhysicalType;
+  }
+  return null;
+}
+
+/** modTauRole of each named mod, looked up once (the search's inner loop asks per set). */
+function tauRoles(snapshot: Snapshot, names: string[]): (name: string) => TauRole {
+  const roles = new Map(names.map((name) => [name, modTauRole(snapshot.mods[name])]));
+  return (name) => roles.get(name) ?? null;
+}
+
+/**
+ * With a Tau mod in the set, Tau pairs with the first physical mod in slot order (build.ts
+ * pairTau), so each physical type the mods add gets an order where it leads; the order's own
+ * leader stays first. Without Tau or with one physical type, the orders are unchanged.
+ */
+function tauPairings(orders: BuildMod[][], roleOf: (name: string) => TauRole): BuildMod[][] {
+  const roles = orders[0].map((mod) => roleOf(mod.name));
+  const physical = [...new Set(roles.filter((role): role is PhysicalType => role !== null && role !== 'tau'))];
+  if (!roles.includes('tau') || physical.length < 2) return orders;
+  return orders.flatMap((order) => {
+    const lead = order.map((mod) => roleOf(mod.name)).find((role) => role !== null && role !== 'tau');
+    return [order, ...physical.filter((type) => type !== lead).map((type) => [
+      ...order.filter((mod) => roleOf(mod.name) === type), ...order.filter((mod) => roleOf(mod.name) !== type),
+    ])];
+  });
+}
+
 /** Innate base elements of the profile the build fires, in the hierarchy's HCET order. */
 function innateElements(weapon: WeaponData, base: Partial<Build>): BaseElement[] {
   const stats = incarnonFormOn(weapon, base) && weapon.incarnonForm ? weapon.incarnonForm : statsForMode(weapon, base.mode).stats;
@@ -317,11 +352,17 @@ function pairingSignature(hierarchy: BaseElement[]): string {
 }
 
 /**
- * Slot orders worth evaluating for a set of mods: one per distinct elemental pairing.
+ * Slot orders worth evaluating for a set of mods: one per distinct elemental pairing, times one
+ * per physical type a Tau mod can pair with (`tauRoleOf`, tauPairings).
  * Non-elemental mods keep their place; elemental mods are grouped by element, in the order of
  * each permutation of the distinct elements.
  */
-export function elementalOrders(mods: BuildMod[], elementOf: (name: string) => BaseElement | null, innate: BaseElement[]): BuildMod[][] {
+export function elementalOrders(mods: BuildMod[], elementOf: (name: string) => BaseElement | null, innate: BaseElement[], tauRoleOf?: (name: string) => TauRole): BuildMod[][] {
+  const orders = elementPairings(mods, elementOf, innate);
+  return tauRoleOf ? tauPairings(orders, tauRoleOf) : orders;
+}
+
+function elementPairings(mods: BuildMod[], elementOf: (name: string) => BaseElement | null, innate: BaseElement[]): BuildMod[][] {
   const distinct: BaseElement[] = [];
   for (const mod of mods) {
     const element = elementOf(mod.name);
@@ -956,6 +997,7 @@ function leafScorer(snapshot: Snapshot, plan: BruteForcePlan) {
     [...plan.fixed.map((mod) => mod.name), ...plan.candidates].map((name) => [name, modElement(snapshot.mods[name])]),
   );
   const elementOf = (name: string): BaseElement | null => elementByName.get(name) ?? null;
+  const tauRoleOf = tauRoles(snapshot, [...plan.fixed.map((mod) => mod.name), ...plan.candidates]);
   // Incompatibility as index pairs, so the inner loop does not compare strings.
   const index = new Map(plan.candidates.map((name, i) => [name, i]));
   const clashes = mods.map((mod) => new Set(mod.incompatible.map((name) => index.get(name)).filter((i): i is number => i !== undefined)));
@@ -991,7 +1033,7 @@ function leafScorer(snapshot: Snapshot, plan: BruteForcePlan) {
     const set: BuildMod[] = [...plan.fixed, ...chosen.map((i) => ({ name: plan.candidates[i] }))];
     let best: ScoredCombination | null = null;
     let orders = 0;
-    for (const order of elementalOrders(set, elementOf, innate)) {
+    for (const order of elementalOrders(set, elementOf, innate, tauRoleOf)) {
       const score = scoreOf(order, plan.exilus);
       orders++;
       if (!best || score > best.score) best = { mods: order, score };
@@ -1464,7 +1506,8 @@ function resultSet(set: PlanSet, targets: SetTargets): BruteForceResult['set'] {
 function slotOrdersOf(snapshot: Snapshot, plan: BruteForcePlan): (mods: BuildMod[]) => BuildMod[][] {
   const innate = innateElements(snapshot.weapons[plan.weapon], plan.base);
   const elementOf = (name: string): BaseElement | null => modElement(snapshot.mods[name]);
-  return (mods) => elementalOrders(mods, elementOf, innate);
+  const tauRoleOf = (name: string): TauRole => modTauRole(snapshot.mods[name]);
+  return (mods) => elementalOrders(mods, elementOf, innate, tauRoleOf);
 }
 
 /** The order the score likes best; a tie keeps the first, the build's own. */

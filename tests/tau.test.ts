@@ -6,6 +6,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { resolveBuild as resolveQuantized, type Build } from '../src/engine/build.ts';
+import { elementalOrders, type TauRole } from '../src/engine/bruteforce.ts';
 import { hitEnemy, statusProcs } from '../src/engine/damage.ts';
 import { scaleEnemy } from '../src/engine/enemy.ts';
 import type { EnemyData } from '../src/types.ts';
@@ -97,4 +98,18 @@ void test('Bind takes its share of the status procs', () => {
   const procs = statusProcs(resolveBuild(snap, { weapon: 'Test Weapon', mods: ['Sensate Rounds', 'Rupture'] }));
   close(procs.find((entry) => entry.type === 'bind')?.procs ?? 0, 93 / 193);
   assert.equal(procs.some((entry) => entry.type === 'tau'), false);
+});
+
+void test('brute force tries each physical mod as the one a Tau mod pairs with', () => {
+  const roles: Record<string, TauRole> = { 'Sensate Rounds': 'tau', Rupture: 'impact', 'Piercing Hit': 'puncture', 'Sawtooth Clip': 'slash' };
+  const roleOf = (name: string): TauRole => roles[name] ?? null;
+  const none = () => null;
+  const leaders = (names: string[]) => elementalOrders(names.map((name) => ({ name })), none, [], roleOf)
+    .map((order) => order.map((entry) => roleOf(entry.name)).find((role) => role !== null && role !== 'tau'));
+  // The build's own leader first, then each other physical type once.
+  assert.deepEqual(leaders(['Piercing Hit', 'Sensate Rounds', 'Rupture', 'Serration']), ['puncture', 'impact']);
+  assert.deepEqual(leaders(['Sensate Rounds', 'Rupture', 'Piercing Hit', 'Sawtooth Clip']), ['impact', 'puncture', 'slash']);
+  // No Tau mod, or one physical type: nothing to choose.
+  assert.equal(leaders(['Piercing Hit', 'Rupture']).length, 1);
+  assert.equal(leaders(['Sensate Rounds', 'Rupture']).length, 1);
 });
