@@ -26,7 +26,8 @@
  *       Cold       +0.1 then +0.05/stack crit multiplier to +0.5 (9 stacks), additive after mods;
  *                  the 10th stack freezes the target for 3 s at +1.0, no Cold stacks while frozen,
  *                  3 left afterwards
- *       Puncture   +5% crit chance per stack to +25%, additive after mods, 10 s
+ *       Puncture   +5% crit chance per stack to +25% (+5% per extra stack of the Piercing
+ *                  Caliber family), additive after mods, 10 s
  *       Tau        +10% status chance per stack to +100%, 8 s
  *       Blast      30% of the hit's base damage, 1.5 s after the proc
  *       Slash, Toxin, Electricity, Gas: one tick per second for the duration, Slash and Toxin
@@ -114,7 +115,8 @@ const BLAST_DELAY = 1.5;
 /** +100% at the first stack, +25% per further stack, to +325% (Viral and Magnetic). */
 const amplifier = (stacks: number): number => (stacks <= 0 ? 1 : 1 + Math.min(3.25, 1 + 0.25 * (stacks - 1)));
 const coldCritBonus = (stacks: number): number => (stacks <= 0 ? 0 : Math.min(0.5, 0.1 + 0.05 * (stacks - 1)));
-const punctureCritBonus = (stacks: number): number => Math.min(0.25, 0.05 * Math.max(0, stacks));
+/** Stacks come capped (stackCaps: 5 plus the build's punctureCapBonus). */
+const punctureCritBonus = (stacks: number): number => 0.05 * Math.max(0, stacks);
 const tauStatusBonus = (stacks: number): number => Math.min(1, 0.1 * Math.max(0, stacks));
 
 export interface SimulationOptions {
@@ -461,7 +463,7 @@ class KillSimulation {
     this.perProjectile = initial.damage.perProjectile;
 
     this.stackWindows = STACK_TYPES.map((type) => new Window(this.slots(STACKING[type].duration)));
-    this.stackCaps = STACK_TYPES.map((type) => STACKING[type].cap + (type === 'corrosive' ? initial.corrosiveCapBonus : 0));
+    this.stackCaps = STACK_TYPES.map((type) => STACKING[type].cap + (type === 'corrosive' ? initial.corrosiveCapBonus : 0) + (type === 'puncture' ? initial.punctureCapBonus : 0));
     this.ticks = dotTicks(this.durationScale);
     this.tickLines = TICKING.map((type) => new TickLine(Array.from({ length: this.ticks }, (_, k) => Math.round((FIRST_TICK[type] + k) / dt))));
     this.tickHealthMod = TICKING.map((type) => (TICK_DAMAGE_TYPE[type] === 'true' ? 1 : this.modOf(lookup(TICK_DAMAGE_TYPE, type) ?? type)));

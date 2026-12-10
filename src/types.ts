@@ -573,7 +573,7 @@ export interface IncarnonOption {
 export interface SetBonus {
   set: string;
   kind: 'amplify' | 'table';
-  /** amplify: pieces equipped -> mod name (or "*") -> percentage bonus. */
+  /** amplify: pieces equipped -> mod name, `target:<effect target>` or "*" -> percentage bonus. */
   amplify?: Record<string, Record<string, number>>;
   /** table: pieces equipped -> value (fraction). */
   table?: Record<string, number>;
