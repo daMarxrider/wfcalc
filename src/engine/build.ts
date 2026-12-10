@@ -544,11 +544,128 @@ function arcaneGroupName(weapon: WeaponData, slot: string): string {
   return 'weapon';
 }
 
+const leadingWordsShared = (a: string, b: string): number => {
+  const [x, y] = [a.split(' '), b.split(' ')];
+  let shared = 0;
+  while (shared < x.length && x[shared] === y[shared]) shared++;
+  return shared;
+};
+
+/**
+ * The attack an AoE mode hangs off, fired by the same trigger pull (Stahlta "Alt-Fire AoE" ->
+ * "Alt-Fire", Corinth "Air Burst Explosion" -> "Air Burst Projectile"): the wiki's parent when the
+ * data names it, else the earlier non-AoE mode sharing the most leading words, else (for an
+ * AFTERMATH name: explosion, cloud, radial...) the mode right before it. Any other AoE mode, and an
+ * "Alt..." one with no shared name, is an attack of its own. Melee slams, Incarnon modes
+ * (incarnonFormExtra) and headshot-only explosions stand alone. Without the wiki parent a few are
+ * misread (Lenz's Bubble Collapse, Battacor); `parent` fixes them once a data rebuild carries it.
+ */
+function attackParent(weapon: WeaponData, index: number): WeaponMode | null {
+  const mode = lookup(weapon.modes, index);
+  // Only a gun's AoE hit folds into another attack: melee slams and DoT ticks stay apart even where the wiki names a parent.
+  if (mode?.trigger !== 'AoE' || weapon.category.includes('melee') || /incarnon|headshot/i.test(mode.name)) return null;
+  if (mode.parent !== undefined) return weapon.modes.find((candidate) => candidate.name === mode.parent) ?? null;
+  const earlier = weapon.modes.slice(0, index).filter((candidate) => candidate.trigger !== 'AoE' && !/incarnon/i.test(candidate.name));
+  let parent: WeaponMode | null = null;
+  let most = 0;
+  for (const candidate of earlier) {
+    const shared = leadingWordsShared(candidate.name, mode.name);
+    if (shared > 0 && shared >= most) [parent, most] = [candidate, shared];
+  }
+  // An aftermath right after a hit is that hit's (Astilla's Glass Explosion, Pox's Poison Cloud);
+  // any other lone AoE mode is an attack of its own (Glory, Balefire Charger, Neutralizer's grenade).
+  const previous = lookup(weapon.modes, index - 1);
+  return parent ?? (previous && earlier.includes(previous) && isAftermath(mode) ? previous : null);
+}
+
+/** AoE names that are the result of a hit, not a way to fire: never an attack of their own. */
+const AFTERMATH = /explosion|detonation|cloud|radial|blast|field|aoe|collapse|appendage|embed/i;
+/** An alt-fire's own blast ("Alt-Fire Explosion") is a way to fire even when named like an aftermath. */
+const isAftermath = (mode: WeaponMode): boolean => mode.trigger === 'AoE' && AFTERMATH.test(mode.name) && !/^alt/i.test(mode.name);
+
+/** The attacks a player picks from: every mode but the AoE parts that go off with another attack. */
+export const attackModes = (weapon: WeaponData): WeaponMode[] => weapon.modes.filter((_, index) => !attackParent(weapon, index));
+
+/**
+ * Modes that are not a way to fire the gun: an explosion or cloud on its own (AFTERMATH), a DoT tick, a headshot-only or
+ * reload-triggered hit, a turret, beacon, embedded charge or expiry, the cube the player shoots
+ * (Quanta), a step of a fixed attack sequence (Arbucep's 1st..6th, Deconstructor's Third Attack),
+ * and Incarnon modes (the form switch decides those).
+ */
+const NOT_A_FIRE_MODE = /incarnon|headshot|reload|expir|shot by player|turret|beacon|embedded|damage over time/i;
+const SEQUENCE_STEP = /\b(?:\d+(?:st|nd|rd|th)|second|third|fourth|fifth|sixth) attack\b/i;
+const isFireMode = (mode: WeaponMode): boolean =>
+  mode.trigger !== 'DoT' && !isAftermath(mode) && !NOT_A_FIRE_MODE.test(mode.name) && !SEQUENCE_STEP.test(mode.name);
+
+/**
+ * The attacks a "best fire mode" search tries: the arsenal profile (undefined), then every other
+ * attack that is a way to fire the gun (isFireMode). A mode the player picked stays, and so does
+ * the Incarnon form; melee (slams, throws) is not tried.
+ */
+export function fireModeChoices(weapon: WeaponData | undefined, base: Pick<Build, 'mode' | 'incarnon'> = {}): (string | undefined)[] {
+  if (base.mode || !weapon || weapon.category.includes('melee') || incarnonFormOn(weapon, { incarnon: base.incarnon })) return [base.mode];
+  return [undefined, ...attackModes(weapon).slice(1).filter(isFireMode).map((mode) => mode.name)];
+}
+
+/** The AoE modes fired with `direct`. */
+const radialChildren = (weapon: WeaponData, direct: WeaponMode): WeaponMode[] => weapon.modes.filter((_, index) => attackParent(weapon, index) === direct);
+
+/**
+ * The radial hit of an attack: the arsenal block's summed explosion (no mode), the AoE mode itself,
+ * or the explosions a direct mode sets off, as one radial hit.
+ * shortcut: several explosions (Lenz) share the biggest one's falloff; split them if distance matters there.
+ */
+export function radialOf(weapon: WeaponData, mode: WeaponMode | null): WeaponMode | null {
+  if (!mode) return summedRadial(weapon);
+  if (mode.trigger === 'AoE') return mode;
+  const children = radialChildren(weapon, mode);
+  const first = lookup(children, 0);
+  if (!first || children.length === 1) return first ?? null;
+  const biggest = children.reduce((best, child) => (baseSum(child.stats) > baseSum(best.stats) ? child : best), first);
+  const stats = { ...biggest.stats };
+  for (const type of DAMAGE_TYPES) stats[type] = children.reduce((sum, child) => sum + (lookup(child.stats, type) ?? 0), 0);
+  return { ...biggest, name: children.map((child) => child.name).join(' + '), stats };
+}
+
+/**
+ * A direct mode with its explosion: both damages in one profile.
+ * shortcut: crit and status are the damage-weighted average of the two parts, so a shot counts one
+ * status roll per pellet, as for the arsenal's summed explosion (summedRadial); the game rolls each part.
+ * The error is real: Stahlta's alt-fire vs a Heavy Gunner is 3-16% high, as the averaged 44% status
+ * lands on the projectile's 300 Slash (the game: 32%) and a shot gets one proc roll instead of two.
+ * #193's two-profile work fixes it.
+ */
+function withRadial(direct: WeaponMode, radial: WeaponMode | null): WeaponStats {
+  if (!radial || radial === direct) return direct.stats;
+  const [own, blast] = [baseSum(direct.stats), baseSum(radial.stats)];
+  const stats = { ...direct.stats };
+  for (const key of ['critChance', 'critMultiplier', 'statusChance'] as const) {
+    if (own + blast > 0) stats[key] = (direct.stats[key] * own + radial.stats[key] * blast) / (own + blast);
+  }
+  for (const type of DAMAGE_TYPES) {
+    const added = lookup(radial.stats, type) ?? 0;
+    if (added) stats[type] = (lookup(stats, type) ?? 0) + added;
+  }
+  return stats;
+}
+
+/**
+ * An attack that spends several rounds a shot (wiki AmmoCost: Stahlta's alt-fire 20, Tenet Tetra's
+ * grenade the whole 80) holds fewer shots: its magazine counts shots, so every reload and ammo
+ * model downstream (GPU proxy included) sees the shots it really gets.
+ * shortcut: the modded magazine is then rounded to whole shots (at least 1, firingOf); the game
+ * fires a short remainder or waits for the reload, per weapon.
+ */
+function shotsPerMagazine(stats: WeaponStats, mode: WeaponMode): WeaponStats {
+  return mode.ammoCost && mode.ammoCost > 1 ? { ...stats, magazineSize: stats.magazineSize / mode.ammoCost } : stats;
+}
+
+/** A named attack's stats (its explosion included) and the mode; the arsenal block when none is named or found. */
 export function statsForMode(weapon: WeaponData, modeName?: string): { stats: WeaponData['stats']; mode: WeaponMode | null } {
   if (modeName) {
     const wanted = normalizeName(modeName);
     const mode = weapon.modes.find((m) => normalizeName(m.name) === wanted) ?? weapon.modes.find((m) => normalizeName(m.name).includes(wanted));
-    if (mode) return { stats: mode.stats, mode };
+    if (mode) return { stats: shotsPerMagazine(withRadial(mode, radialOf(weapon, mode)), mode), mode };
   }
   return { stats: weapon.stats, mode: null };
 }
@@ -793,7 +910,8 @@ function useElementBonus(r: Resolving, elementBonus: { type: DamageType; value: 
 /** Guaranteed procs of the attack fired (wiki ForcedProcs): one per hit, on top of the rolls. */
 function innateProcsOf(snapshot: Snapshot, weapon: WeaponData, mode: WeaponMode | null, incarnonFormActive: boolean): DamageType[] {
   const procsByAttack = snapshot.forcedProcs?.[weapon.name] ?? {};
-  if (!incarnonFormActive) return procsByAttack[mode?.name ?? ''] ?? [];
+  // A direct mode's explosion brings its own procs (the default profile '' already has them).
+  if (!incarnonFormActive) return [mode, ...(mode ? radialChildren(weapon, mode) : [])].flatMap((part) => procsByAttack[part?.name ?? ''] ?? []);
   return Object.entries(procsByAttack).filter(([attack]) => /^Incarnon Form( AoE| Radial Attack)?$/.test(attack)).flatMap(([, procs]) => procs);
 }
 
@@ -907,9 +1025,7 @@ function useRadial(r: Resolving, modeStats: WeaponStats): string | null {
     r.directShare = weapon.incarnonFormExtra?.length ? weapon.incarnonFormDirectShare ?? 1 : 1;
     return null;
   }
-  let radial: WeaponMode | null = null;
-  if (!mode) radial = summedRadial(weapon);
-  else if (mode.trigger === 'AoE') radial = mode;
+  const radial = radialOf(weapon, mode);
   const distance = r.build.aoeDistance;
   const atDistance = distance !== undefined && distance >= 0;
   const radialFactor = radial?.falloff && atDistance ? falloffFactor(radial.falloff, distance) : 1;

@@ -69,6 +69,8 @@ function parseArgs(argv: string[]): Args {
   return { command: positional.shift() ?? 'help', positional, flags };
 }
 
+/** The weapon, with the attack a best-fire-mode search chose. */
+const weaponLabel = (result: { weapon: string; mode?: string | null }): string => (result.mode ? `${result.weapon} (${result.mode})` : result.weapon);
 const flag = (args: Args, name: string): string | undefined => args.flags.get(name)?.at(-1);
 const flagAll = (args: Args, name: string): string[] => args.flags.get(name) ?? [];
 
@@ -326,7 +328,7 @@ function bruteForceTarget(result: BruteForceResult): string {
 function bruteForceHeader(result: BruteForceResult, target: string): string {
   if (result.set) return `${result.weapon} vs ${target}`;
   const overguard = result.overguard > 0 ? `  overguard ${num(result.overguard, 0)}` : '';
-  return `${result.weapon} vs ${target}  —  hp ${num(result.health, 0)}  shields ${num(result.shield, 0)}  armor ${num(result.armor, 0)}${overguard}`;
+  return `${weaponLabel(result)} vs ${target}  —  hp ${num(result.health, 0)}  shields ${num(result.shield, 0)}  armor ${num(result.armor, 0)}${overguard}`;
 }
 
 /** `--eximus` / `--overguard N`: the target's extra layer. `--steel-path`: health and shields x2.5. */
@@ -693,6 +695,7 @@ function searchOptionsFromArgs(snapshot: Snapshot, args: Args): Omit<SearchReque
     budget: flag(args, 'budget') ? Number(flag(args, 'budget')) : undefined,
     chooseIncarnon: commaList('incarnon').includes('auto'),
     chooseArcane: commaList('arcane').some((name) => name.toLowerCase() === 'auto'),
+    bestMode: args.flags.has('best-mode'),
     simulate: !args.flags.has('no-sim'),
     kills: flag(args, 'kills') ? Number(flag(args, 'kills')) : undefined,
     ...targetScale(args),
@@ -881,7 +884,7 @@ async function main(): Promise<void> {
       const brief = briefMode(args);
       if (brief !== 'off') {
         if (brief === 'full') {
-          console.log(`${result.weapon} vs ${result.enemy} ${String(result.level)}${result.overguard > 0 ? ` (overguard ${num(result.overguard)})` : ''} · ${String(result.builds.length)} of ${String(result.evaluated)} builds`);
+          console.log(`${weaponLabel(result)} vs ${result.enemy} ${String(result.level)}${result.overguard > 0 ? ` (overguard ${num(result.overguard)})` : ''} · ${String(result.builds.length)} of ${String(result.evaluated)} builds`);
         }
         result.builds.forEach((build, index) => {
           const ttk = build.timeToKill === null ? 'cannot kill' : `${num(build.timeToKill, 2)}s`;
@@ -901,7 +904,7 @@ async function main(): Promise<void> {
         if (brief === 'full' && result.notes.length) console.log(`notes: ${result.notes.join(' · ')}`);
         break;
       }
-      console.log(`${result.weapon} vs ${result.enemy} level ${String(result.level)} — best ${String(result.builds.length)} of ${String(result.evaluated)} builds tried (${String(result.elapsedMs)}ms)\n`);
+      console.log(`${weaponLabel(result)} vs ${result.enemy} level ${String(result.level)} — best ${String(result.builds.length)} of ${String(result.evaluated)} builds tried (${String(result.elapsedMs)}ms)\n`);
       result.builds.forEach((build, index) => {
         const ttk = build.timeToKill === null ? 'cannot kill' : `${build.timeToKill.toFixed(2)}s (${String(Math.ceil(build.shotsToKill ?? 0))} shots)`;
         console.log(`${String(index + 1)}. ${build.timeToKill === null ? '' : `${ttk}  ${num(build.killsPerMinute, 1)} kills/min  `}${num(build.totalDps, 0)} dps on target (${num(build.sustainedDps, 0)} direct)  crit ${pct(build.critChance)}x${num(build.critMultiplier, 1)}  status ${pct(build.statusChance)}  multishot ${num(build.multishot, 2)}`);
@@ -975,6 +978,7 @@ async function main(): Promise<void> {
         maxEvaluations: numeric('max-evals'),
         allCombinations: Boolean(flag(args, 'all-combinations')),
         chooseArcane: commaList('arcane').some((name) => name.toLowerCase() === 'auto'),
+        bestMode: args.flags.has('best-mode'),
         limit: numeric('top') ?? 5,
         workers: numeric('workers'),
         simulate: !args.flags.has('no-sim'),
@@ -1001,7 +1005,7 @@ async function main(): Promise<void> {
           console.log(`${String(index + 1)}. ${ttk} · ${num(build.totalDps)} dps · ${String(build.formaNeeded)}F · ${String(build.capacityUsed)}/${String(build.capacity)} cap · ${modList(build)}`);
           if (build.enemies) console.log(`   ${perEnemyLine(build)}`);
         });
-        if (briefMode(args) === 'full') console.log(`${result.weapon} vs ${target} · ${result.exhaustive ? 'exhaustive' : `shortlist ${String(result.candidates.length)}`} · ${num(result.combinations, 0)} combinations`);
+        if (briefMode(args) === 'full') console.log(`${weaponLabel(result)} vs ${target} · ${result.exhaustive ? 'exhaustive' : `shortlist ${String(result.candidates.length)}`} · ${num(result.combinations, 0)} combinations`);
         break;
       }
       console.log(bruteForceHeader(result, target));
@@ -1302,6 +1306,7 @@ Options: --mod NAME[:R<rank>]  --arcane NAME[:R<rank>] (search: auto)  --buff ro
          --aoe-distance 4            (AoE falloff distance in metres)
          --capacity 30|60            (Orokin Catalyst: 60, default)
          --enemy NAME  --level N  --faction NAME  --mode "Name"
+         --best-mode                  search, bruteforce: try every attack (alt-fire, grenade) without --mode
          --eximus                     target is an Eximus (raised base health/shields + Overguard)
          --steel-path                 Steel Path target: health and shields x2.5
                                       (--level is the actual enemy level, i.e. node level + 100)

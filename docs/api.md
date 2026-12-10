@@ -8,8 +8,11 @@ no schema round-trip. Same inputs and engine either way.
 ## `GET /api/weapons`
 
 ```json
-[{ "name": "Kuva Bramma", "category": "primary", "type": "Bow", "masteryRank": 15 }]
+[{ "name": "Stahlta", "category": "primary", "type": "Rifle", "masteryRank": 10, "fireModes": ["Alt-Fire"] }]
 ```
+
+`fireModes`: the attacks besides the arsenal profile that `bestMode` tries (empty for melee and
+one-attack weapons).
 
 ## `GET /api/enemies`
 
@@ -124,6 +127,11 @@ Finds the best eight-slot build for a target. Same options as the CLI's `wfcalc 
 - `mustInclude` / `exclude` are mod names; a comma-separated string is also accepted.
 - `maxForma: null` means "as many as needed" (that is the default when omitted).
 - `chooseIncarnon` lets the search pick evolution perks; it is off by default.
+- `bestMode` (default false): with no `base.mode`, search once per attack (`fireModes` of
+  `GET /api/weapons`) and keep the best; the result's `mode` names the winner (`null`: the arsenal
+  profile) and its first note lists what was tried. `/api/bruteforce` (single enemy; an all-rounder
+  keeps one attack) and `/api/riven-picker` take it too. Off by default: per-attack charge times and
+  burst delays are not modelled, so charged and burst modes can score too high.
 - `chooseArcane` (or `"arcane": "auto"`) tries every arcane whose slot fits and keeps the best
   build. An explicit arcane in `base.arcanes` wins over `auto`.
 - `eximus` adds the wiki's level-scaled Overguard to the target; `overguard` sets an explicit
@@ -248,7 +256,7 @@ The finish request may be up to 24 MB (every other route: 1 MB).
   "mods": [{ "name": "Serration" }, { "name": "Vital Sense", "rank": 3 }],
   "enemy": "Bombard",
   "level": 150,
-  "mode": "Radial Attack",
+  "mode": "Alt-Fire",
   "headshot": false,
   "conditions": { "onKill": 5, "aiming": true, "statusTypes": 3 }
 }
@@ -256,7 +264,9 @@ The finish request may be up to 24 MB (every other route: 1 MB).
 
 - `mods`: order matters — it is the slot order the game uses for elemental combination.
 - `rank` is optional; omitted means max rank.
-- `mode` is optional; omitted means the arsenal stat block.
+- `mode` is optional; omitted means the arsenal stat block. An attack includes the explosions it
+  sets off (Stahlta's `Alt-Fire` is its projectile plus `Alt-Fire AoE`); a part name alone still
+  resolves to that part.
 - `arcanes`: weapon arcanes; the slot must match the weapon category.
 - `buffs`: registry ids from `GET /api/buffs`; `abilityStrength` is a percentage (100 = unmodded).
 - Exalted weapons (Exalted Blade, Regulators, Artemis Bow...; `exalted` in `GET /api/weapons` names
@@ -297,7 +307,7 @@ Response (abridged):
 ```json
 {
   "weapon": { "name": "Kuva Bramma", "type": "Bow", "modClasses": ["Rifle", "Bow"],
-              "mode": null, "modes": ["Charged Shot", "Radial Attack", "..."] },
+              "mode": null, "modes": ["Charged Shot", "Cluster Bomb Contact"] },
   "damage": { "impact": 495.55, "blast": 7117.37 },
   "projectileTotal": 7612.92,
   "averageShotDamage": 32791.1,

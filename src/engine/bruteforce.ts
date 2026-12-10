@@ -25,14 +25,14 @@
 import { availableParallelism } from 'node:os';
 import { Worker } from 'node:worker_threads';
 import type { Build, BuildMod } from './build.ts';
-import { COMPRESSION_NOT_AIMING, incarnonFormOn, needsAiming, resolveBuild, statsForMode, weaponElementBonus } from './build.ts';
+import { COMPRESSION_NOT_AIMING, fireModeChoices, incarnonFormOn, needsAiming, resolveBuild, statsForMode, weaponElementBonus } from './build.ts';
 import { DEFAULT_KILLS, GROUP_SIZE, hitEnemy } from './damage.ts';
 import type { SimulationResult } from './simulate.ts';
 import { scaleEnemy, type ScaledEnemy } from './enemy.ts';
 import { ARCANE_SET_TRIES, arcaneCandidates, bestSetResult } from '../web/all-rounder.js';
 import { aggregateRatio, enemyLabel, planSet, setRatios, setScore, type Aggregate, type EnemyBest, type EnemyEntry, type PlanEnemy, type PlanSet, type SetTarget } from './enemy-set.ts';
 import type { AttenuationProfile } from './attenuation.ts';
-import { DAMAGE_TARGETS, drawbackTwins, factionModsAssumption, fitMods, isDrawback, objectiveScore, rankArcaneSets, search, searchableMods } from './search.ts';
+import { DAMAGE_TARGETS, drawbackTwins, factionModsAssumption, fitMods, isDrawback, objectiveScore, pickFireMode, rankArcaneSets, search, searchableMods } from './search.ts';
 import { InputError } from '../errors.ts';
 import { rivenAsMod } from './riven.ts';
 import { byExactName, loadSnapshot, modsForWeapon } from '../data.ts';
@@ -104,6 +104,8 @@ export interface BruteForceRequest {
   maxEvaluations?: number;
   /** Every candidate mod, no shortlist, however many combinations that is. */
   allCombinations?: boolean;
+  /** Single-enemy searches with no mode in `base`: one brute force per attack (fireModeChoices), the best kept. */
+  bestMode?: boolean;
   /** How many builds to return. */
   limit?: number;
   /**
@@ -263,6 +265,8 @@ export interface BruteForceResult {
    * all-rounder search measures this enemy by them (EnemyEntry.best; the Find tab's GPU path).
    */
   best?: EnemyBest;
+  /** The attack the builds fire (null: the arsenal profile); set when the search chose it (bestMode). */
+  mode?: string | null;
   assumptions: string[];
   notes: string[];
 }
@@ -1225,6 +1229,8 @@ export function bestArcaneSet(results: BruteForceResult[], elapsedMs: number): B
 export async function bruteForce(snapshot: Snapshot, request: BruteForceRequest): Promise<BruteForceResult> {
   const set = planSet(snapshot, request);
   if (set) return bruteForceSet(snapshot, request, set);
+  const modes = request.bestMode ? fireModeChoices(lookup(snapshot.weapons, request.weapon), request.base) : [];
+  if (modes.length > 1) return bestModeBruteForce(snapshot, request, modes);
   if (!request.chooseArcane) return (await bruteForceOnce(snapshot, request)).result;
   const started = performance.now();
   const sets = arcaneSetsFor(snapshot, request);
@@ -1239,6 +1245,20 @@ export async function bruteForce(snapshot: Snapshot, request: BruteForceRequest)
     results.push(result);
   }
   return bestArcaneSet(results, performance.now() - started);
+}
+
+/** One brute force per fire mode, the best kept (search.ts pickFireMode). */
+async function bestModeBruteForce(snapshot: Snapshot, request: BruteForceRequest, modes: (string | undefined)[]): Promise<BruteForceResult> {
+  const { onProgress } = request;
+  const tries: { mode: string | undefined; result: BruteForceResult }[] = [];
+  for (const [index, mode] of modes.entries()) {
+    const result = await bruteForce(snapshot, {
+      ...request, bestMode: false, base: { ...(request.base ?? {}), mode },
+      onProgress: onProgress && ((done, total) => { onProgress(index * total + done, modes.length * total); }),
+    });
+    tries.push({ mode, result });
+  }
+  return pickFireMode(tries, (result) => objectiveScore(result.builds[0], result.objective));
 }
 
 /**
@@ -1258,8 +1278,9 @@ async function bruteForceSet(snapshot: Snapshot, request: BruteForceRequest, set
   const stage = (index: number): BruteForceRequest['onProgress'] => onProgress && ((done, total) => { onProgress(index * total + done, stages * total); });
   const winners: Arcanes[] = [];
   for (const [index, entry] of missing.entries()) {
+    // shortcut: a set keeps the request's mode (no bestMode), so every enemy's best is on the attack the set searches; try modes per set if asked for.
     const single = await bruteForce(snapshot, {
-      ...request, enemies: [], allRounder: false, enemy: entry.enemy, level: entry.level, steelPath: entry.steelPath, limit: 1, onProgress: stage(index),
+      ...request, bestMode: false, enemies: [], allRounder: false, enemy: entry.enemy, level: entry.level, steelPath: entry.steelPath, limit: 1, onProgress: stage(index),
     });
     if (!single.best) throw new InputError(`no build fits and kills ${enemyLabel(entry)}, so it cannot be part of the set`, 'no_build');
     entry.best = single.best;

@@ -4,7 +4,7 @@
  * two cannot drift apart. See docs/api.md for the endpoints.
  */
 import { findEnemy, findWeapon, loadSnapshot, modsForWeapon } from './data.ts';
-import { arcaneSlotsOf, hasBonusElement, resolveBuild, type Build, type BuildMod } from './engine/build.ts';
+import { arcaneSlotsOf, attackModes, fireModeChoices, hasBonusElement, resolveBuild, type Build, type BuildMod } from './engine/build.ts';
 import { scaleEnemy } from './engine/enemy.ts';
 import type { AttenuationProfile } from './engine/attenuation.ts';
 import { DEFAULT_KILLS, hitEnemy, statusProcs } from './engine/damage.ts';
@@ -159,6 +159,7 @@ function bruteForceRequestFrom(body: JsonBody): BruteForceRequest | NotFound {
     kills: numberOr(body.kills, undefined),
     limit: clamp(body.limit, 1, 1000) ?? 5,
     chooseArcane: body.chooseArcane === true,
+    bestMode: body.bestMode === true,
     base,
   };
 }
@@ -184,6 +185,7 @@ function rivenRequestFrom(body: JsonBody): RivenPickerRequest | NotFound {
     limit: body.limit !== undefined ? Math.max(1, Math.min(1000, Number(body.limit))) : 200,
     stats: isList(body.stats) ? body.stats.map(String).slice(0, 3) : undefined,
     malus: typeof body.malus === 'string' && body.malus ? body.malus : undefined,
+    bestMode: body.bestMode === true,
   };
 }
 
@@ -275,7 +277,7 @@ function calculate(body: JsonBody) {
       disposition: weapon.disposition,
       modClasses: weapon.modClasses,
       mode: resolved.mode?.name ?? null,
-      modes: weapon.modes.map((m) => m.name),
+      modes: attackModes(weapon).map((m) => m.name),
       hasBonusElement: hasBonusElement(weapon),
     },
     elementBonus: resolved.elementBonus,
@@ -334,6 +336,8 @@ const weaponSummary = (w: WeaponData) => ({
   modular: w.modular ?? null,
   // Exalted weapons: the ability and frame they come from, and the augments the UI offers.
   exalted: w.exalted ? exaltedInfo(w) : null,
+  // The other attacks a "best fire mode" search tries besides the arsenal profile.
+  fireModes: fireModeChoices(w).filter((mode) => mode !== undefined),
 });
 
 /** Everything of a /api/search body except the weapon; /api/part-search takes the same. */
@@ -351,6 +355,7 @@ function searchOptions(body: JsonBody, base: Build): Omit<SearchRequest, 'weapon
     budget: clamp(body.budget, 1, 1_000_000),
     chooseIncarnon,
     chooseArcane: Boolean(body.chooseArcane) || body.arcane === 'auto',
+    bestMode: body.bestMode === true,
     simulate: body.simulate !== false,
     kills: numberOr(body.kills, undefined),
     // Choosing perks keeps the player's form switch.
@@ -481,6 +486,7 @@ async function rivenPickerRoute({ url, body }: ApiRequest): Promise<ApiReply> {
     const { gpu, elapsedMs, adapter } = gpuRunOf(body);
     return reply(200, await rivenPicker(snapshot, {
       ...request,
+      bestMode: false,
       rivens: rivensFrom(body.rivens),
       gpu: {
         rivens: Number(gpu.rivens) || 0,

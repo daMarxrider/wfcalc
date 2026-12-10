@@ -16,12 +16,12 @@
  * Capacity is not checked: the riven takes the replaced mod's slot whatever the drain. It only
  * takes a standard slot: the Exilus and stance mods (`fixed`) always stay.
  */
-import type { Build, BuildMod } from './build.ts';
+import { fireModeChoices, type Build, type BuildMod } from './build.ts';
 import { elementalOrders, modElement, makeScorer, scaleTarget, runOnPool } from './bruteforce.ts';
 import type { ScaledEnemy } from './enemy.ts';
 import { DEFAULT_KILLS } from './damage.ts';
 import { rivenClass, rivenEffects, RIVEN_ATTRIBUTES, type RivenSpec } from './riven.ts';
-import { searchableMods } from './search.ts';
+import { pickFireMode, searchableMods } from './search.ts';
 import { BASE_ELEMENTS, ELEMENT_COMBINATIONS, type BaseElement, type Snapshot } from '../types.ts';
 import { vectorModel, type GpuModel, type ModelItem, type ModelPlan } from './gpu-model.ts';
 import { InputError } from '../errors.ts';
@@ -55,6 +55,8 @@ export interface RivenPickerRequest {
   gpu?: { rivens: number; replacedCounts: Record<string, number>; elapsedMs: number; adapter?: string };
   workers?: number;
   snapshotPath?: string;
+  /** With no mode in `base`: one pass per attack of the weapon (fireModeChoices), the best kept. */
+  bestMode?: boolean;
 }
 
 export interface RivenPick {
@@ -92,6 +94,8 @@ export interface RivenPickerResult {
   device?: string;
   /** For every build mod, how many of all rivens replace it. */
   replacedCounts: Record<string, number>;
+  /** The attack the build fires (null: the arsenal profile); set when the picker chose it (bestMode). */
+  mode?: string | null;
   assumptions: string[];
 }
 
@@ -366,6 +370,13 @@ function pickerSetup(snapshot: Snapshot, request: RivenPickerRequest) {
 
 /** Plans, scores every effect group on the warm worker threads, and reports the best rivens. */
 export async function rivenPicker(snapshot: Snapshot, request: RivenPickerRequest): Promise<RivenPickerResult> {
+  const modes = request.bestMode ? fireModeChoices(lookup(snapshot.weapons, request.weapon), request.base) : [];
+  if (modes.length > 1) {
+    const tries: { mode: string | undefined; result: RivenPickerResult }[] = [];
+    for (const mode of modes) tries.push({ mode, result: await rivenPicker(snapshot, { ...request, bestMode: false, base: { ...request.base, mode } }) });
+    const top = (result: RivenPickerResult): number => Math.max(result.picks[0]?.score ?? -Infinity, result.picks[0]?.swap?.score ?? -Infinity);
+    return pickFireMode(tries, top);
+  }
   const started = performance.now();
   const { weapon, enemy, enemyName, mods, fixed, objective, level, base, job, kills, limit, faction } = pickerSetup(snapshot, request);
   const rivens = requestedRivens(enumerateRivens(snapshot, weapon.name), request);
