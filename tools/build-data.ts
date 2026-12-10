@@ -1205,13 +1205,13 @@ const KINBOUND = {
   set: 'Kinbound Set',
   members: { 'Kinbound Hornet Strike': ['Hornet Strike', 'Flawed Hornet Strike'], 'Kinbound Gunslinger': ['Gunslinger', 'Flawed Gunslinger'] },
   bonus: {
-    set: 'Kinbound Set', kind: 'amplify',
+    set: 'Kinbound Set', kind: 'amplify' as const,
     amplify: { '2': { '*': 0.25, 'target:factionDamage': 0.35 / 0.33 - 1 } },
     description: 'Kinbound Set (curated, wiki): both equipped: first stat +25%, Sentient Faction Damage x1.70 in all.',
   },
 };
 
-function addKinboundSet(mods: Record<string, ModData>, setBonuses: Record<string, any>): void {
+function addKinboundSet(mods: Record<string, ModData>, setBonuses: Snapshot['setBonuses']): void {
   for (const [name, family] of Object.entries(KINBOUND.members)) {
     const mod = lookup(mods, name);
     if (!mod) continue;

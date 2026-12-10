@@ -1249,17 +1249,22 @@ function useExalted(r: Resolving, exalted: ExaltedSetup): void {
  * Frame mods decide the strength only when one of them (or a frame arcane) carries Ability
  * Strength: an aura or Vitality alone keeps the typed-in figure.
  */
+/** Ability Strength from the frame's mods and arcanes, when one of them carries it; null otherwise. */
+function frameStrengthOf(r: Resolving): number | null {
+  const { build } = r;
+  if (!build.frameMods?.length && !build.warframeArcanes?.length) return null;
+  const derived = abilityStrengthFromMods(r.snapshot, build.frameMods ?? [], build.warframeArcanes ?? [], r.conditions);
+  for (const warning of derived.warnings) r.collected.warnings.push(`frame: ${warning}`);
+  return derived.hasStrengthSource ? derived.strength : null;
+}
+
 function addStrengthSources(r: Resolving): { abilityStrength: number; strengthFromFrame: boolean; shards: ReturnType<typeof shardEffects>; exalted: ReturnType<typeof exaltedSetup> } {
   const { build, collected, weapon } = r;
-  // Ability Strength from the frame's mods and arcanes, when they are provided.
-  const frameStrength = build.frameMods?.length || build.warframeArcanes?.length
-    ? abilityStrengthFromMods(r.snapshot, build.frameMods ?? [], build.warframeArcanes ?? [], r.conditions)
-    : null;
-  for (const warning of frameStrength?.warnings ?? []) collected.warnings.push(`frame: ${warning}`);
+  const frameStrength = frameStrengthOf(r);
   const shards = shardEffects(build.shards, weapon.category);
   for (const warning of shards.warnings) collected.warnings.push(warning);
-  const strengthFromFrame = frameStrength?.hasStrengthSource === true;
-  const abilityStrength = frameStrength && strengthFromFrame ? frameStrength.strength + shards.abilityStrength : build.abilityStrength ?? 100;
+  const strengthFromFrame = frameStrength !== null;
+  const abilityStrength = frameStrength !== null ? frameStrength + shards.abilityStrength : build.abilityStrength ?? 100;
   const exalted = exaltedSetup(weapon, {
     strength: abilityStrength, frameMods: [...(build.frameMods ?? []), ...(build.augments ?? [])], frame: build.frame,
     modeName: r.mode?.name ?? weapon.modes[0]?.name, chromaticElement: build.chromaticElement, stackMode: build.stackMode,

@@ -274,12 +274,18 @@ function addArcaneStrength(snapshot: Snapshot, arcanes: ModEntry[], conditions: 
       total.warnings.push(`${arcane.name} is a ${String(arcane.slot)} arcane, not a Warframe arcane`);
       continue;
     }
-    for (const effect of arcaneEffectsAt(arcane, entryRank(entry))) {
-      if (effect.target === 'abilityStrength') total.hasStrengthSource = true;
-      const stacks = effect.condition ? Number(conditions[effect.condition] ?? 0) : 1;
-      if (effect.target === 'abilityStrength' && stacks > 0) total.bonus += effect.value * Math.min(stacks, effect.maxStacks ?? stacks);
-    }
+    addArcaneEffectsStrength(arcaneEffectsAt(arcane, entryRank(entry)), conditions, total);
     total.used.push(arcane.name);
+  }
+}
+
+/** One Warframe arcane's Ability Strength effects at their stacks. */
+function addArcaneEffectsStrength(effects: Effect[], conditions: Conditions, total: StrengthTotal): void {
+  for (const effect of effects) {
+    if (effect.target !== 'abilityStrength') continue;
+    total.hasStrengthSource = true;
+    const stacks = effect.condition ? Number(conditions[effect.condition] ?? 0) : 1;
+    if (stacks > 0) total.bonus += effect.value * Math.min(stacks, effect.maxStacks ?? stacks);
   }
 }
 
