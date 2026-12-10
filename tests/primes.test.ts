@@ -85,6 +85,8 @@ const WEAPONS = parseLuaModule(`return {
   ["Gotva Prime"] = { Name = "Gotva Prime", Family = "Gotva", Slot = "Primary", Introduced = "9.1" },
   ["Iron Staff"] = { Name = "Iron Staff", Class = "Exalted Weapon", Slot = "Melee", Introduced = "9" },
   ["Lex"] = { Name = "Lex", Introduced = "9" },
+  ["Vitrica"] = { Name = "Vitrica", Family = "Vitrica", Slot = "Melee", Introduced = "Vanilla" },
+  ["Vitrica Prime"] = { Name = "Vitrica", Family = "Vitrica", Slot = "Melee", Introduced = "9.1" },
 }`) as LuaTable;
 const items = itemsFromModule(WEAPONS, dates, 'Secondary');
 
@@ -96,6 +98,10 @@ void test('items: a weapon and its Prime are one entry; a Vandal variant is no e
 void test('items: a Prime without a base weapon stands for both; an exalted weapon is left out', () => {
   assert.deepEqual(items.find((entry) => entry.name === 'Gotva'), { name: 'Gotva', kind: 'Primary', version: '9.1', date: '2013-07-20', prime: { version: '9.1', date: '2013-07-20' } });
   assert.equal(items.find((entry) => entry.name === 'Iron Staff'), undefined);
+});
+
+void test('items: entries go by their table key, so a Prime whose Name lacks " Prime" (Vitrica Prime) stays a Prime', () => {
+  assert.deepEqual(items.find((entry) => entry.name === 'Vitrica'), { name: 'Vitrica', kind: 'Melee', version: 'Vanilla', date: '2012-10-25', prime: { version: '9.1', date: '2013-07-20' } });
 });
 
 void test('items: an entry without a slot takes the module\'s kind', () => {

@@ -197,8 +197,8 @@ export function shellReload(weaponName: string, reload: number, magazine: number
 /**
  * Battery weapons (wiki weapon data, ReloadStyle "Regenerate"): the magazine refills on its own.
  * Primary Plated Round cannot go on them since Update 45. Kitguns become one with Pax Charge
- * (build.ts). Arch-guns are left out: the wiki marks mostly their Space profiles (Arbucep, not
- * "Arbucep (Atmosphere)"), and Larkspur but not Larkspur Prime.
+ * (build.ts). Arch-guns are left out: in atmosphere, where the calculator uses them, they reload
+ * normally.
  */
 const BATTERY = new Set([
   'Basmu', 'Bubonico', 'Coda Bubonico', 'Flux Rifle', 'Fulmin', 'Fulmin Prime', 'Haalvu', 'Shedu',

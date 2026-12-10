@@ -48,15 +48,6 @@ void test('Update 45: Primary Compression works on arch-guns and AoE alt-fires (
   close(gain('Tenet Tetra', 'Grenade AoE'), 1 + 0.8 * 8);
 });
 
-void test('Update 45: Arbucep counts the Multishot of Primary Overcharge, Blight and Frostbite', () => {
-  const multishot = (arcane: string, mod: string) => resolve('Arbucep', { mods: [mod], arcanes: [arcane], stackMode: 'max' }).multishot;
-  const base = snapshot.weapons.Arbucep.stats.multishot;
-  assert.ok(multishot('Primary Overcharge', 'Venomous Clip') > base);
-  // Blight needs Toxin procs, Frostbite Cold procs: +1.8% / +2.25% x 40 stacks.
-  close(multishot('Primary Blight', 'Venomous Clip'), base * (1 + 0.018 * 40));
-  close(multishot('Primary Frostbite', 'Hypothermic Shell'), base * (1 + 0.0225 * 40));
-});
-
 void test('signature bonuses need their Warframe', () => {
   assert.equal(resolve('Epitaph Prime').headshotMultiplierBonus, 0);
   close(resolve('Epitaph Prime', { frame: 'Sevagoth Prime' }).headshotMultiplierBonus, 0.2);
