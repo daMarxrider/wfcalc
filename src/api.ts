@@ -5,7 +5,7 @@
  */
 import { findEnemy, findWeapon, loadSnapshot, modsForWeapon } from './data.ts';
 import { arcaneSlotsOf, attackModes, fireModeChoices, hasBonusElement, resolveBuild, type Build, type BuildMod } from './engine/build.ts';
-import { scaleEnemy } from './engine/enemy.ts';
+import { enemyWarnings, scaleEnemy } from './engine/enemy.ts';
 import type { AttenuationProfile } from './engine/attenuation.ts';
 import { DEFAULT_KILLS, hitEnemy, statusProcs } from './engine/damage.ts';
 import { availableBuffs } from './engine/buffs.ts';
@@ -212,6 +212,7 @@ function targetOf(body: JsonBody, build: Build, resolved: Resolved) {
     input: build,
     kills: numberOr(body.kills, DEFAULT_KILLS),
   });
+  hit.warnings.push(...enemyWarnings(enemy));
   return { target: { name: enemy.name, faction: enemy.faction, pools: scaled.pools, ...hit }, warnings: hit.warnings };
 }
 
@@ -584,7 +585,7 @@ const ROUTES: Record<string, Route> = {
     return item ? reply(200, weaponSummary(item)) : reply(404, { error: `weapon not found: ${query}`, suggestions });
   },
   '/api/enemies': () => reply(200, sortedByName(Object.values(snapshot.enemies)
-    .map((e) => ({ name: e.name, faction: e.faction, healthClass: e.healthClass, health: e.health, shield: e.shield, armor: e.armor })))),
+    .map((e) => ({ name: e.name, faction: e.faction, healthClass: e.healthClass, health: e.health, shield: e.shield, armor: e.armor, ...(e.proxyOf ? { proxyOf: e.proxyOf } : {}) })))),
   '/api/mods': modsRoute,
   '/api/incarnons': ({ url }) => {
     const { name, weapon } = weaponParam(url);

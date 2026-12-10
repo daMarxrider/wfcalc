@@ -150,6 +150,11 @@ function checkLevel(level: number): void {
   }
 }
 
+/** What a result against this enemy must say about its numbers: a proxy's borrowed stats (#191). */
+export function enemyWarnings(enemy: EnemyData): string[] {
+  return enemy.note ? [`${enemy.name}: ${enemy.note}`] : [];
+}
+
 /** Overguard as given, else an Eximus's level-scaled amount, else none. */
 function overguardOf(options: ScaleOptions, level: number): number {
   const explicit = Number(options.overguard);

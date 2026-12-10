@@ -249,8 +249,10 @@ So there is one modifier table per class, and every pool of an enemy takes the s
 Update 45's sub-factions (#191) are named on the wiki's faction pages, but its table had no
 values for them on 2026-12-10, so the ±50 above is assumed (`tools/lib/new-factions.ts`) and
 drops out as soon as the wiki names them. They keep the parent's faction key (`sentient`,
-`anarchs`): level curves (assumed, the wiki does not say), weak points and faction damage mods
-(Bane of Sentient, Kinbound) are the parent's.
+`anarchs`): level curves (assumed, the wiki does not say) and weak points are the parent's, and
+the Sentient faction bonuses (Kinbound's x1.33, riven "Damage to Sentient") apply to the Drowners.
+No faction mod targets Anarchs, so none applies to Sump Dazannah. Until either faction has units,
+the all-rounder set uses stand-ins with a sibling's stats (`proxyOf`; results against them carry a warning).
 
 The snapshot stores them as `modifiers[damage_type][health_class]`, and each enemy carries
 the `healthClass` its faction maps to (`Grineer`, `Kuva Grineer`, `Corpus`, ... `Object`).

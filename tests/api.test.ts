@@ -84,6 +84,9 @@ void test('GET /api/enemies: name, faction, health class and the three pools, so
   assert.deepEqual(Object.keys(named(rows, 'Bombard') as object), ['name', 'faction', 'healthClass', 'health', 'shield', 'armor']);
   // The picker labels a sub-faction by its class (#191): the Drowners are faction sentient.
   assert.equal(at(named(rows, 'Fornax Drowner (proxy: Battalyst stats)'), 'healthClass'), 'Fornax Drowners');
+  // A stand-in names the enemy it borrows from; a real unit has no such field.
+  assert.equal(at(named(rows, 'Fornax Drowner (proxy: Battalyst stats)'), 'proxyOf'), 'Battalyst');
+  assert.equal(at(named(rows, 'Bombard'), 'proxyOf'), undefined);
   assert.deepEqual(column(rows, 'name'), column(rows, 'name').sort(byName));
 });
 
@@ -172,6 +175,14 @@ void test('POST /api/calc: an unknown weapon or enemy is 404 with suggestions', 
   assert.equal(enemy.status, 404);
   assert.equal(at(enemy.body, 'error'), 'enemy not found: ombard');
   assert.ok(list(enemy.body, 'suggestions').includes('Bombard'));
+});
+
+void test('POST /api/calc: a result against an all-rounder proxy warns that its stats are borrowed (#191)', async () => {
+  const proxy = await post('/api/calc', { weapon: 'Braton', enemy: 'Fornax Drowner (proxy: Battalyst stats)' });
+  assert.equal(proxy.status, 200);
+  assert.ok(list(proxy.body, 'warnings').some((warning) => /borrowed from Battalyst.*assumed/.test(String(warning))), JSON.stringify(at(proxy.body, 'warnings')));
+  const real = await post('/api/calc', { weapon: 'Braton', enemy: 'Battalyst' });
+  assert.ok(!list(real.body, 'warnings').some((warning) => String(warning).includes('borrowed')));
 });
 
 void test('POST /api/calc: without an enemy there is no target, only the arsenal figures', async () => {

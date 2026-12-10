@@ -7,9 +7,10 @@
  * Module:Enemies/data page, WFCD Enemy.json or the Public Export has a unit of either faction.
  *
  * Both keep the parent faction key (`sentient`, `anarchs`) and get their own health class, the
- * way Kuva Grineer and Corpus Amalgam do: level curves, weak points and faction damage mods
- * (Bane of Sentient, Kinbound, riven "Damage to Sentient") follow the parent. That the level
- * curves are the parent's is assumed; the wiki does not say.
+ * way Kuva Grineer and Corpus Amalgam do: level curves and weak points follow the parent, and so
+ * do the Sentient faction bonuses (Kinbound's x1.33, riven "Damage to Sentient") on the Drowners.
+ * No faction mod targets Anarchs, so none applies to Sump Dazannah. That the level curves are
+ * the parent's is assumed; the wiki does not say.
  */
 import type { EnemyData } from '../../src/types.ts';
 
@@ -20,18 +21,26 @@ const ASSUMED_MODIFIERS: Record<string, Record<string, number>> = {
 };
 
 /**
- * Adds the assumed ±50 values for a health class the wiki's table does not name yet. As soon as
- * the wiki names a class anywhere, its own values win and these are dropped for that class.
+ * Adds the assumed ±50 values for a health class the wiki's table does not name yet. Per class:
+ * as soon as the wiki names a class in any damage type's row, its own values win and the assumed
+ * ones are dropped for that class. Returns which classes got assumed values and which were dropped.
  */
-export function addAssumedModifiers(modifiers: Record<string, Record<string, number>>): void {
+export function addAssumedModifiers(modifiers: Record<string, Record<string, number>>): { assumed: string[]; dropped: string[] } {
   const named = new Set(Object.values(modifiers).flatMap((row) => Object.keys(row)));
+  const assumed: string[] = [];
+  const dropped: string[] = [];
   for (const [healthClass, row] of Object.entries(ASSUMED_MODIFIERS)) {
-    if (named.has(healthClass)) continue;
+    if (named.has(healthClass)) {
+      dropped.push(healthClass);
+      continue;
+    }
+    assumed.push(healthClass);
     for (const [type, pct] of Object.entries(row)) {
       modifiers[type] ??= {};
       modifiers[type][healthClass] = pct;
     }
   }
+  return { assumed, dropped };
 }
 
 /** Stand-ins for the all-rounder set: a real unit of the parent faction with the new health class. */
@@ -47,7 +56,7 @@ export function proxyEnemies(enemies: Record<string, EnemyData>): EnemyData[] {
     if (!source) throw new Error(`proxy ${name}: source enemy ${from} is not in the data`);
     return {
       ...source, id: name, name, healthClass, kind: healthClass, proxyOf: from,
-      note: `No unit of ${healthClass} has stats yet (wiki, WFCD, Public Export; checked 2026-12-10): health, shield and armour are ${from}'s, the faction multipliers are assumed ±50 from the wiki's weak/resist text.`,
+      note: `no unit of ${healthClass} has stats yet: health, shield and armour are borrowed from ${from}, the faction multipliers are assumed (±50 from the wiki's weak/resist text)`,
     };
   });
 }

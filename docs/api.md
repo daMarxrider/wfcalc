@@ -22,7 +22,9 @@ one-attack weapons).
 
 `faction` picks the level curves, weak points and faction damage mods; `healthClass` picks the
 damage-type multipliers. Sub-factions share the parent's `faction` (Kuva Grineer: `grineer`;
-Update 45's Fornax Drowners: `sentient`, Sump Dazannah: `anarchs`).
+Update 45's Fornax Drowners: `sentient`, Sump Dazannah: `anarchs`). A stand-in for a faction
+with no unit data yet also has `proxyOf`, the real enemy whose stats it borrows; `/api/calc`
+against one carries a warning saying so.
 
 ## `GET /api/mods?weapon=Kuva%20Bramma`
 

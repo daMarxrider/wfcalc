@@ -99,7 +99,9 @@ function buildDamageTypes(): { modifiers: Record<string, Record<string, number>>
     }
   }
   // Update 45's sub-factions, until the wiki's table names them (#191).
-  addAssumedModifiers(modifiers);
+  const { assumed, dropped } = addAssumedModifiers(modifiers);
+  if (assumed.length) console.log(`assumed ±50 multipliers (the wiki names none yet): ${assumed.join(', ')}`);
+  if (dropped.length) console.log(`the wiki names ${dropped.join(', ')} now: assumed multipliers dropped`);
   // Modifiers not mentioned are 0; keep the table sparse and default to 0 at runtime.
   return { modifiers, healthTypes };
 }
@@ -906,7 +908,7 @@ const WIKI_ENEMY_MODULES: [file: string, faction: string, healthClass: string][]
 ];
 /**
  * Update 45's sub-factions (#191): a row whose `General.Faction` names one keeps the module's
- * faction key (level curves, weak points, Bane/Kinbound follow the parent) and takes the
+ * faction key (level curves, weak points and faction bonuses follow the parent) and takes the
  * sub-faction as its health class, like Kuva Grineer.
  */
 const SUB_FACTION_CLASSES = new Set(['Fornax Drowners', 'Sump Dazannah']);
