@@ -92,6 +92,18 @@ void test('a Slash weapon with Sensate + a Slash mod kills slower than with the 
   assert.ok(withSensate > slashOnly, `Rend build ${String(withSensate)} s vs Slash build ${String(slashOnly)} s`);
 });
 
+// Update 45 gap check (#181): Sump Dazannah is weak to Tau, so the modifier table must read a Tau row.
+void test('a Tau row in the faction modifier table applies; Bind stays neutral without one', () => {
+  const snap = snapshot([weapon({ impact: 10, puncture: 20, slash: 70 })], mods, [slashTarget]);
+  snap.modifiers.tau = { Grineer: 50 };
+  const scaled = scaleEnemy(snap, slashTarget, 1);
+  const multiplier = (modList: string[], type: string) => hitEnemy(snap, resolveBuild(snap, { weapon: 'Test Weapon', mods: modList }), scaled)
+    .breakdown.find((entry) => entry.type === type)?.healthMultiplier ?? 0;
+  const tau = multiplier(['Sensate Rounds'], 'tau');
+  const bind = multiplier(['Sensate Rounds', 'Rupture'], 'bind');
+  close(tau / bind, 1.5);
+});
+
 // #183 / #184: the combined statuses take a share of the status rolls.
 void test('Bind takes its share of the status procs', () => {
   const snap = snapshot([weapon({ impact: 10, puncture: 20, slash: 70, statusChance: 1 })], mods);
