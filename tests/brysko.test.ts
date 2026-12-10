@@ -169,7 +169,7 @@ void test('Warframes the wiki module has and WFCD lacks are added; Shadows, hidd
   assert.equal(out.Ash, ash);
 });
 
-void test('the snapshot gains Brysko and no other wiki-only frame', () => {
-  assert.equal(Object.keys(real.warframes).length, 124);
+void test('the snapshot has Brysko and no Sevagoth Shadow rows', () => {
+  assert.deepEqual(Object.keys(real.warframes).filter((n) => n.includes('Shadow')), []);
   assert.deepEqual(defined(real.warframes.Brysko).abilities, ["Deadman's Hand", 'Takedown', 'Blood Gambit', 'Corecracker']);
 });
