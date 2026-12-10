@@ -80,6 +80,10 @@ Rate, doubled on bows (wiki `Riven Mods`, the table of each weapon class). So af
   scores such a build 0. Wiki `Riven Mods/Patch History`: Update 19.5.4 "Fixed negative Damage Rivens
   healing enemies", and 25.0.4 has enemies "properly take 0 Damage from a negative Critical Multiplier
   weapon, the same way regular enemies do". Zero is read from the second note; not measured in game;
+- each physical type stops at 0: a rifle riven's -Impact (-178% at the top roll on Soma Prime) leaves
+  Impact at 0 rather than subtracting from Puncture and Slash. Same reasoning as the damage bucket,
+  but no wiki note covers a single type: assumed, not measured in game. The GPU proxy and shader
+  clamp the same way;
 - status chance stops at 0. The wiki states no floor, and the real data never needs one: a riven's
   worst is -89.1% and no mod lowers status chance. The 0 only keeps proc counts from turning negative;
 - reload speed has no floor: the wiki's `time / (1 + bonus)` has no answer at -100%, and the worst real
