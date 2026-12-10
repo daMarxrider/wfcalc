@@ -11,7 +11,7 @@
  *
  * Ability Strength is a percentage: 100 = unmodded, 284 = a typical Intensify build.
  */
-import type { AbilityData, DamageType, Effect, Snapshot } from '../types.ts';
+import type { AbilityData, DamageType, Effect, Faction, Snapshot } from '../types.ts';
 import type { Conditions } from './build.ts';
 import { arcaneEffectsAt } from './arcanes.ts';
 import { byExactName } from '../data.ts';
@@ -39,6 +39,8 @@ export type BuffKind =
   | 'ammoEfficiencyAdd' // adds to the ammo efficiency sources, capped with them (Void Fuel)
   | 'ammoEfficiency' // multiplies the ammo per shot (Energized Munitions)
   | 'maduraiPhysical' // Phoenix Talons: physical damage worth N% of the whole base damage
+  | 'typeMultiplier' // multiplies each of `elements` in the final damage (Fornax Ante: +25% Cold & Radiation)
+  | 'overguardDamage' // multiplies damage to Overguard (Fornax Ante Over-Under: +50%)
   | 'multishot'; // adds to the multishot mods
 
 export interface BuffDefinition {
@@ -49,6 +51,12 @@ export interface BuffDefinition {
   kind: BuffKind;
   /** Which damage type the buff adds or multiplies, when relevant. */
   element?: DamageType;
+  /** The damage types a `typeMultiplier` buff multiplies. */
+  elements?: DamageType[];
+  /** The faction a fixed `faction` buff is against (Heavy Metal: Sentients). */
+  faction?: Faction;
+  /** Weapon categories the buff works on (snapshot `category`); every weapon when absent. */
+  categories?: string[];
   /** Picks the right number when the infobox lists several stats. */
   pick?: (ability: AbilityData) => number | null;
   /**
@@ -66,6 +74,8 @@ export interface BuffDefinition {
    * zero and `max` at its cap; by default it is counted at its maximum.
    */
   ramps?: boolean;
+  /** A ramping buff that stacks: its value is per stack, up to this many (the stack picker's cap). */
+  stacks?: number;
   /**
    * A buff the ability data does not carry: its value (not scaled by Ability Strength) and
    * whose ability it is, for the picker.
@@ -127,6 +137,26 @@ const byIndex =
  * | Astral Bond | +30% Amp Efficiency for 5 s after the companion deals Void damage | Astral_Bond |
  * | Lethal Levitation | +50% weapon damage per Lifted enemy, 4 stacks (+200%) | Focus/Naramon |
  * | Blood Gambit | +150% x Ability Strength Multishot on ability attacks (Corecracker), up to +400%, additive with multishot mods | Overframe (ninjase, build 1097210), wiki "?" (#202) |
+ * | Blazing Glory | +10% Melee Heat per Glory on High kill, for 25 s after Glory ends | Update 45.0 patch notes (augment) |
+ * | Undying Rampage | +20% Melee Damage per melee kill, 40 stacks (+800%) | Update 45.0 patch notes (augment), player reports |
+ * | Fornax Ante (see below) | Fornax missions only, the upgrades the player picked | Update 45.0 patch notes, "The Fornax Ante" |
+ *
+ * Fornax Ante: of the 33 upgrades only these change weapon kill speed and have a number:
+ * Rain Soaked ("Deal +25% Cold & Radiation Damage in Fornax"), Street Thug ("Inflict +25% more physical
+ * damage in Fornax"), Heavy Metal ("Heavy weapons deal +25% more damage to Sentients") and Over-Under
+ * ("Deal +50% damage to Overguard"). Assumptions (#192, not measured in game):
+ *   - Rain Soaked and Street Thug multiply the final Cold/Radiation and Impact/Puncture/Slash damage, like
+ *     Accelerant, rather than adding to the elemental/IPS mods. The weaker of the two readings: "+25% Cold &
+ *     Radiation Damage" is mod wording, so adding like an elemental/IPS mod is at least as likely.
+ *     Bind/Marrow/Rend are not "physical".
+ *   - "Heavy weapons" are archguns: the game's Heavy Ammo (Loaded Limos, the sibling upgrade) is archgun
+ *     ammo. The bonus joins the faction pool (additive with Roar), like Kinbound's x1.33 to Sentients.
+ *   - Over-Under multiplies the other Overguard multipliers (Secondary Fortifier).
+ * Left out: Blasted Rain / Rain Sick (30 s Blast / Viral Elemental Ammo) and the Parazon mod Essence Siphon
+ * (10 s random Elemental Ammo on Eximus Mercy Kills): elemental ammo is an Extra Hit (wiki: Resupply)
+ * whose percentage neither the patch notes nor the wiki give yet. Protracted Power (+15% Ability Duration)
+ * and Striking Stamina (+5 s combo duration): the engine models neither. Big Bind (+2 max Bind stacks)
+ * and Marrow Contagion: Bind pulls and Marrow redirects, neither changes the damage model (#182, #183).
  */
 export const BUFFS: BuffDefinition[] = [
   { id: 'roar', ability: 'Roar', kind: 'faction' },
@@ -159,18 +189,35 @@ export const BUFFS: BuffDefinition[] = [
   // Assumed until the wiki has numbers (its infobox: Strength N/A): ninjase's Overframe guide, overframe.gg/build/1097210
   // ("267% strength to hit the maximum cap of 400% multishot from 3"), and its sheet's 150% x Strength. In-game checks: #202.
   { id: 'blood-gambit', ability: 'Blood Gambit', kind: 'multishot', fixed: { value: 1.5, frame: 'Brysko', strengthCap: 4 }, exaltedOnly: true, note: 'ability attacks only (Corecracker); numbers assumed' },
+  // Update 45 augments (max rank, mod text; not scaled by Ability Strength).
+  // Blazing Glory: "Glory on High kills add 10% Melee Heat" reads per kill, cap not stated: counted once.
+  { id: 'blazing-glory', ability: 'Blazing Glory', kind: 'element', element: 'heat', augment: true, categories: ['melee'], fixed: { value: 0.1, frame: 'Jade' }, note: 'max rank, per Glory kill, counted once (may stack); 25 s after Glory on High ends' },
+  // Undying Rampage: +20% additive melee damage per melee kill for 2% max Health each, up to 800% at -80%
+  // Health (reddit.com/r/Warframe/comments/1yh9c03). Bug report after hotfix 45.0.1: the buff applies only
+  // once for now (forums.warframe.com/topic/1535055); counted at the intended 40 stacks, lower it in the stack picker.
+  { id: 'undying-rampage', ability: 'Undying Rampage', kind: 'damage', augment: true, categories: ['melee'], ramps: true, stacks: 40, fixed: { value: 0.2, frame: 'Inaros' }, note: 'max rank, +20% per melee kill, 40 stacks (+800%); reported bugged to 1 stack since 45.0.1' },
+  // Fornax Ante upgrades: Fornax missions only (see the table above).
+  { id: 'fornax-rain-soaked', ability: 'Rain Soaked', kind: 'typeMultiplier', elements: ['cold', 'radiation'], fixed: { value: 0.25, frame: 'Fornax Ante' }, note: 'Fornax missions only' },
+  { id: 'fornax-street-thug', ability: 'Street Thug', kind: 'typeMultiplier', elements: ['impact', 'puncture', 'slash'], fixed: { value: 0.25, frame: 'Fornax Ante' }, note: 'Fornax missions only' },
+  { id: 'fornax-heavy-metal', ability: 'Heavy Metal', kind: 'faction', faction: 'sentient', categories: ['archgun'], fixed: { value: 0.25, frame: 'Fornax Ante' }, note: 'Fornax missions only, archguns vs Sentients' },
+  { id: 'fornax-over-under', ability: 'Over-Under', kind: 'overguardDamage', fixed: { value: 0.5, frame: 'Fornax Ante' }, note: 'Fornax missions only' },
 ];
 
 export const buffById = (id: string): BuffDefinition | undefined =>
   BUFFS.find((buff) => buff.id === id) ?? BUFFS.find((buff) => buff.ability.toLowerCase() === id.toLowerCase());
 
 /** Buffs with a fixed value (no Ability Strength), by kind: `value` is a fraction. */
-const FIXED_BUFFS: Partial<Record<BuffKind, (ability: string, value: number) => Effect>> = {
-  ammoEfficiency: (ability, value) => ({ target: 'ammoEfficiencyMult', op: 'add', value, raw: `${ability}: ${String(value * 100)}% Ammo Efficiency, multiplicative` }),
-  ammoEfficiencyAdd: (ability, value) => ({ target: 'ammoEfficiency', op: 'add', value, raw: `${ability}: +${String(value * 100)}% Ammo Efficiency` }),
-  damage: (ability, value) => ({ target: 'baseDamage', op: 'add', value, raw: `${ability}: +${String(value * 100)}% weapon damage` }),
-  maduraiPhysical: (ability, value) => ({ target: 'maduraiPhysical', op: 'add', value, raw: `${ability}: +${String(value * 100)}% of base damage as physical` }),
-  multishot: (ability, value) => ({ target: 'multishot', op: 'add', value, raw: `${ability}: +${(value * 100).toFixed(0)}% Multishot` }),
+const FIXED_BUFFS: Partial<Record<BuffKind, (definition: BuffDefinition, value: number) => Effect[]>> = {
+  ammoEfficiency: ({ ability }, value) => [{ target: 'ammoEfficiencyMult', op: 'add', value, raw: `${ability}: ${String(value * 100)}% Ammo Efficiency, multiplicative` }],
+  ammoEfficiencyAdd: ({ ability }, value) => [{ target: 'ammoEfficiency', op: 'add', value, raw: `${ability}: +${String(value * 100)}% Ammo Efficiency` }],
+  damage: ({ ability }, value) => [{ target: 'baseDamage', op: 'add', value, raw: `${ability}: +${String(value * 100)}% weapon damage` }],
+  maduraiPhysical: ({ ability }, value) => [{ target: 'maduraiPhysical', op: 'add', value, raw: `${ability}: +${String(value * 100)}% of base damage as physical` }],
+  element: ({ ability, element }, value) => [{ target: 'element', element, op: 'add', value, raw: `${ability}: +${String(value * 100)}% ${String(element)}` }],
+  faction: ({ ability, faction }, value) => [{ target: 'factionDamage', faction, op: 'add', value, raw: `${ability}: +${String(value * 100)}% damage to ${String(faction)}` }],
+  // Like Accelerant: the engine applies (1 + value) to each type in the final damage.
+  typeMultiplier: ({ ability, elements = [] }, value) => elements.map((element) => ({ target: 'elementMultiplier', element, op: 'mult' as const, value, raw: `${ability}: +${String(value * 100)}% ${element} damage` })),
+  overguardDamage: ({ ability }, value) => [{ target: 'overguardDamageMult', op: 'mult', value, raw: `${ability}: +${String(value * 100)}% damage to Overguard` }],
+  multishot: ({ ability }, value) => [{ target: 'multishot', op: 'add', value, raw: `${ability}: +${(value * 100).toFixed(0)}% Multishot` }],
 };
 
 /** Buffs scaled by Ability Strength, by kind: `value` is the scaled bonus or factor. */
@@ -217,7 +264,7 @@ export function buffEffects(
 ): Effect[] {
   if (definition.exaltedOnly && !ownAbilityWeapon(definition, context)) return [];
   const fixed = definition.fixed ? lookup(FIXED_BUFFS, definition.kind) : undefined;
-  if (fixed && definition.fixed) return fixedBuff(definition.ability, fixed, definition.fixed, { amp: Boolean(context.amp), strength });
+  if (fixed && definition.fixed) return fixedBuff(definition, fixed, definition.fixed, { amp: Boolean(context.amp), strength });
   const ability = lookup(snapshot.abilities, definition.ability);
   return ability ? scaledBuff(ability, definition, strength, context) : [];
 }
@@ -229,12 +276,12 @@ export function ownAbilityWeapon(definition: BuffDefinition, context: BuffContex
 }
 
 /** A fixed-value buff: its amp value on amps, nothing off them for an amp-only one (value 0). */
-function fixedBuff(ability: string, make: (ability: string, value: number) => Effect, fixed: NonNullable<BuffDefinition['fixed']>, { amp, strength }: { amp: boolean; strength: number }): Effect[] {
+function fixedBuff(definition: BuffDefinition, make: (definition: BuffDefinition, value: number) => Effect[], fixed: NonNullable<BuffDefinition['fixed']>, { amp, strength }: { amp: boolean; strength: number }): Effect[] {
   const plain = amp ? (fixed.amp ?? fixed.value) : fixed.value;
   const value = fixed.strengthCap === undefined ? plain : Math.min(fixed.strengthCap, plain * strength / 100);
   if (!value) return [];
-  const fireRate = amp && fixed.ampFireRate ? [{ target: 'fireRate', op: 'add' as const, value: fixed.ampFireRate, raw: `${ability}: +${String(fixed.ampFireRate * 100)}% Fire Rate` }] : [];
-  return [make(ability, value), ...fireRate];
+  const fireRate = amp && fixed.ampFireRate ? [{ target: 'fireRate', op: 'add' as const, value: fixed.ampFireRate, raw: `${definition.ability}: +${String(fixed.ampFireRate * 100)}% Fire Rate` }] : [];
+  return [...make(definition, value), ...fireRate];
 }
 
 /** A buff whose number comes from the ability data, scaled by Ability Strength. */
@@ -332,7 +379,7 @@ function addModStrength(snapshot: Snapshot, mods: ModEntry[], total: StrengthTot
 /** Every buff that is currently available, for CLI/UI listings. */
 export function availableBuffs(
   snapshot: Snapshot,
-): { id: string; ability: string; frame: string; augments: boolean; subsumable: boolean }[] {
+): { id: string; ability: string; frame: string; augments: boolean; subsumable: boolean; note?: string }[] {
   return BUFFS.filter((buff) => buff.fixed !== undefined || lookup(snapshot.abilities, buff.ability) !== undefined).map((buff) => ({
     id: buff.id,
     ability: buff.ability,
@@ -340,5 +387,6 @@ export function availableBuffs(
     augments: Boolean(buff.augment),
     // Helminth: a subsumable ability can be carried by any frame.
     subsumable: Boolean(buff.fixed?.frame === 'Helminth' || lookup(snapshot.abilities, buff.ability)?.subsumable),
+    note: buff.note,
   }));
 }

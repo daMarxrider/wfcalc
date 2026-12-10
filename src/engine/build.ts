@@ -313,8 +313,10 @@ export interface ResolvedBuild {
   critTierBonus: number;
   /** Extra damage on non-critical hits (Cull the Weak: +2.4), 0 when none. */
   nonCritBonus: number;
-  /** Multiplier on damage to Overguard (Secondary Fortifier: x8), 1 when none. */
+  /** Multiplier on damage to Overguard (Secondary Fortifier: x8, times Over-Under's x1.5), 1 when none. */
   overguardDamageMultiplier: number;
+  /** Multipliers on single damage types in the final damage (Accelerant, Fornax Ante), for the GPU model. */
+  elementMultipliers: Partial<Record<DamageType, number>>;
   /** Flat damage per status proc, of the proc's own type (Cascadia Empowered: 750), 0 when none. */
   procDamage: number;
   /**
@@ -403,8 +405,8 @@ function maxedStacks(condition: string, conditions: Conditions, hit: HitZone, ca
 function countedStacks(condition: string, conditions: Conditions, cap: number): number {
   let stacks = 1;
   for (const part of condition.split('+')) {
-    // A ramping buff the player picked counts as fully built unless they say otherwise.
-    const raw = part === 'buffRamp' ? (lookup(conditions, part) ?? 1) : lookup(conditions, part);
+    // A ramping buff the player picked counts as fully built (all its stacks) unless they say otherwise.
+    const raw = part === 'buffRamp' ? (lookup(conditions, part) ?? cap) : lookup(conditions, part);
     if (!raw) return 0; // undefined, false or 0 -> effect inactive
     if (typeof raw === 'number' && raw > stacks) stacks = raw;
     // Secondary Surge counts Energy: a plain "on" means a fully charged shot.
@@ -1371,6 +1373,10 @@ function addBuffSources(r: Resolving, abilityStrength: number): string[] {
       continue;
     }
     warnNotSubsumable(r, definition);
+    if (definition.categories && !definition.categories.includes(r.weapon.category)) {
+      collected.warnings.push(`${definition.ability}: ${definition.categories.join(' and ')} only, buff ignored`);
+      continue;
+    }
     const amp = r.weapon.category === 'amp';
     // The build's frame when it names one (an empty field from the UI counts as none), else the weapon's own.
     const ownFrame = r.weapon.exalted ? lookup(EXALTED, r.weapon.exalted.family)?.frame : undefined;
@@ -1382,7 +1388,7 @@ function addBuffSources(r: Resolving, abilityStrength: number): string[] {
       continue;
     }
     activeBuffs.push(definition.ability);
-    const gated = definition.ramps ? effects.map((effect) => ({ ...effect, condition: effect.condition ?? 'buffRamp' })) : effects;
+    const gated = definition.ramps ? effects.map((effect) => ({ ...effect, condition: effect.condition ?? 'buffRamp', maxStacks: definition.stacks ?? effect.maxStacks })) : effects;
     r.sources.push(plainSource(definition.ability, gated, 'buff'));
   }
   return activeBuffs;
@@ -2393,7 +2399,8 @@ function resolveOnce(snapshot: Snapshot, build: Build): ResolvedBuild {
     physicalLeads: collected.physicalLeads,
     baseStats: r.stats,
     windUp: r.windUp,
-    overguardDamageMultiplier: bonus('overguardDamage') || 1,
+    overguardDamageMultiplier: (bonus('overguardDamage') || 1) * (collected.byTarget.get('overguardDamageMult') ?? 1),
+    elementMultipliers: Object.fromEntries(collected.elementMultipliers),
     procDamage: bonus('procDamage'),
     elementBonuses: elementBonusTotals(collected),
     forcedProcs: collected.forcedProcs,

@@ -99,6 +99,8 @@ export const P = (() => {
   field('ammoBuffs', AMMO_SLOTS * AMMO_FIELDS); field('beamStart'); field('encumber'); field('scourge'); field('debilitate'); field('boss'); field('continuity'); field('vitality');
   field('quantize'); field('spoolSum'); field('shieldTakes', NT); field('kills'); field('buildUp', UP_SLOTS * UP_FIELDS); field('upPrune');
   field('reload', RELOAD_SLOTS * RELOAD_FIELDS); field('tauRivenSlot'); field('setThreshold');
+  // Per damage type: the fixed build's multiplier on the final damage (build.ts elementMultipliers: Accelerant, Fornax Ante).
+  field('typeMult', NT);
   layout.size = at;
   return layout;
 })();
@@ -590,6 +592,9 @@ function scoreState(params, A, B, order, plain, killSpacing, out = {}) {
     for (let t = 0; t < NT; t++) damage[t] *= grow;
     total *= grow;
   }
+  // Per-type multipliers last, as build.ts applyElementMultipliers.
+  total = 0;
+  for (let t = 0; t < NT; t++) { damage[t] *= params[P.typeMult + t]; total += damage[t]; }
   const require = params[P.requireMask];
   for (let t = 0; t < NT; t++) if ((require & (1 << t)) && !(damage[t] > 0)) return 0;
   if (!(total > 0)) return 0;
@@ -1256,6 +1261,9 @@ fn scoreState(order: array<u32, 4>, len: u32, plain: bool, killSpacing: f32) -> 
     for (var t = 0u; t < NT; t++) { dmg[t] *= grow; }
     total *= grow;
   }
+  // Per-type multipliers last (JS scoreState).
+  total = 0.0;
+  for (var t = 0u; t < NT; t++) { dmg[t] *= params[${P.typeMult}u + t]; total += dmg[t]; }
   let needed = u32(params[${P.requireMask}u]);
   for (var t = 0u; t < NT; t++) { if ((needed & (1u << t)) != 0u && !(dmg[t] > 0.0)) { return 0.0; } }
   if (!(total > 0.0)) { return 0.0; }

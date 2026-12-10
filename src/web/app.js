@@ -1468,7 +1468,7 @@ function renderBuffList() {
   for (const [listId, countId] of [['buff-list', 'buff-count'], ['find-buff-list', 'find-buff-count']]) {
     $(listId).innerHTML = allBuffs
       .map(
-        (buff) => `<label>
+        (buff) => `<label title="${escapeHtml(buff.note ?? '')}">
           <input type="checkbox" value="${buff.id}" ${state.buffs.includes(buff.id) ? 'checked' : ''} />
           <span>${buff.ability}${buff.augments ? ' †' : buff.subsumable ? ' ‡' : ''} <span class="frame">${buff.frame}</span></span>
         </label>`,
