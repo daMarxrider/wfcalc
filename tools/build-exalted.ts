@@ -15,6 +15,7 @@ import { parseLuaModule } from './parse-lua.ts';
 import { DAMAGE_TYPES, type DamageType, type Snapshot, type WeaponData, type WeaponMode, type WeaponStats } from '../src/types.ts';
 import { lookup } from '../src/lookup.ts';
 import { heavyAttacksFrom } from './lib/heavy-attacks.ts';
+import { attackFactsFrom } from './lib/attack-facts.ts';
 
 const ROOT = new URL('..', import.meta.url).pathname;
 const SNAPSHOT = join(ROOT, 'data/snapshot.json');
@@ -118,9 +119,40 @@ export function exaltedFromModules(modules: [module: Loose, category: string][])
   return out;
 }
 
+/** A hand-entered weapon (data/curated-weapons.json): a wiki-module entry plus what the module would imply. */
+interface Curated { category: string; type?: string; modClasses?: string[]; sources: string[]; note: string; entry: Loose }
+
+/**
+ * Curated weapons no source has yet (Update 45's Corecracker and Stena-Zix), built like a wiki entry.
+ * `taken` says a real source already has the name: the curated entry then steps aside for good.
+ */
+export function curatedWeapons(curated: Record<string, Curated | string>, taken: (name: string) => boolean): Record<string, WeaponData> {
+  const out: Record<string, WeaponData> = {};
+  for (const [name, item] of Object.entries(curated)) {
+    if (typeof item === 'string' || taken(name)) continue;
+    const exalted = item.entry.Class === 'Exalted Weapon' ? exaltedFromModules([[[item.entry], item.category]])[name] : undefined;
+    const weapon = exalted ?? weaponFromWiki(name, item.entry, item.category);
+    if (!weapon) continue;
+    const facts = attackFactsFrom([{ [name]: item.entry }]).get(name);
+    out[name] = {
+      ...weapon,
+      ...(item.type ? { type: item.type } : {}),
+      ...(item.modClasses ? { modClasses: item.modClasses } : {}),
+      modes: weapon.modes.map((mode) => ({ ...mode, ...facts?.get(mode.name) })),
+      curated: item.sources.join(' | '),
+    };
+  }
+  return out;
+}
+
 function main(): void {
   const modules = FILES.map(([file, category]) => [parseLuaModule(readFileSync(join(ROOT, 'data/raw', file), 'utf8')) as Loose, category] as [Loose, string]);
   const exalted = exaltedFromModules(modules);
+  const curated = JSON.parse(readFileSync(join(ROOT, 'data/curated-weapons.json'), 'utf8')) as Record<string, Curated | string>;
+  const before = JSON.parse(readFileSync(SNAPSHOT, 'utf8')) as Snapshot;
+  const own = curatedWeapons(curated, (name) => name in exalted || Boolean(lookup(before.weapons, name) && !lookup(before.weapons, name)?.curated));
+  for (const name of Object.keys(own)) console.log(`curated: ${name} (data/curated-weapons.json)`);
+  Object.assign(exalted, own);
   // Melee heavy attacks (#175) the same way build-data reads them; without this a rebuild dropped them from Exalted Blade & co.
   const overrides = JSON.parse(readFileSync(join(ROOT, 'data/weapon-overrides.json'), 'utf8')) as Record<string, Record<string, unknown>>;
   const heavy = heavyAttacksFrom(modules.find(([, category]) => category === 'melee')?.[0] ?? {}, overrides);
@@ -131,7 +163,7 @@ function main(): void {
   if (check) return;
   const snapshot = JSON.parse(readFileSync(SNAPSHOT, 'utf8')) as Snapshot;
   for (const name of names) {
-    if (lookup(snapshot.weapons, name) && !snapshot.weapons[name].exalted) throw new Error(`${name} is already a regular weapon in the snapshot`);
+    if (lookup(snapshot.weapons, name) && !snapshot.weapons[name].exalted && !snapshot.weapons[name].curated) throw new Error(`${name} is already a regular weapon in the snapshot`);
     snapshot.weapons[name] = exalted[name];
   }
   writeFileSync(SNAPSHOT, JSON.stringify(snapshot));

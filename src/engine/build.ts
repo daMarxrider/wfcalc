@@ -1292,6 +1292,12 @@ function addWarframeArcanes(r: Resolving): void {
   }
 }
 
+/** Why a buff gave no effects on this weapon. */
+function whyNoBuff(definition: BuffDefinition, weapon: { amp: boolean; exalted: boolean }): string {
+  if (definition.exaltedOnly && !weapon.exalted) return 'buffs ability weapons only';
+  return definition.fixed?.value === 0 && !weapon.amp ? 'works on amps only' : 'no numbers in the dataset';
+}
+
 /** Warframe buffs from the registry; returns the abilities that apply. */
 function addBuffSources(r: Resolving, abilityStrength: number): string[] {
   const { build, collected } = r;
@@ -1304,10 +1310,10 @@ function addBuffSources(r: Resolving, abilityStrength: number): string[] {
     }
     warnNotSubsumable(r, definition);
     const amp = r.weapon.category === 'amp';
-    const effects = buffEffects(r.snapshot, definition, abilityStrength, { conditions: r.conditions, headshot: build.headshot, amp });
+    const exalted = Boolean(r.weapon.exalted);
+    const effects = buffEffects(r.snapshot, definition, abilityStrength, { conditions: r.conditions, headshot: build.headshot, amp, exalted });
     if (!effects.length) {
-      const why = definition.fixed?.value === 0 && !amp ? 'works on amps only' : 'no numbers in the dataset';
-      collected.warnings.push(`${definition.ability}: ${why}, buff ignored`);
+      collected.warnings.push(`${definition.ability}: ${whyNoBuff(definition, { amp, exalted })}, buff ignored`);
       continue;
     }
     activeBuffs.push(definition.ability);

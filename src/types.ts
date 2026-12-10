@@ -241,6 +241,8 @@ export interface WeaponData {
    * 100% Ability Strength; src/engine/exalted.ts scales them. `fixedRate`: attack speed mods do nothing.
    */
   exalted?: { frames: string[]; family: string; fixedRate?: boolean };
+  /** Entered by hand from these sources until a data source has the weapon (data/curated-weapons.json). */
+  curated?: string;
 }
 
 export type ModularKind = 'zaw' | 'kitgun-primary' | 'kitgun-secondary' | 'amp';

@@ -1,0 +1,86 @@
+{
+  "_comment": "Weapons none of the data sources has yet, entered by hand in the wiki weapon module's shape (tools/build-exalted.ts adds them). A rebuild drops an entry by itself once the wiki module (exalted weapons) or WFCD/the Public Export (other weapons) has that name. Every number marked assumed in `note` waits for an in-game check (Simulacrum list in issue #189).",
+  "Corecracker": {
+    "category": "secondary",
+    "sources": [
+      "DE Public Export ExportWeapons (U45, /Lotus/Powersuits/Brysko/BryskoRevolver): Impact 400 / Puncture 75 / Slash 75, crit 40% x3.5, status 35%, fire rate 1.8333, semi, magazine 8, reload 2.0",
+      "https://wiki.warframe.com/w/Corecracker (oldid 2828804): 1.25x Weapon Damage multiplier at max rank, x Ability Strength, multiplicative with Hornet Strike and shown in the arsenal's base damage; Fan the Hammer 75 direct + 100 in a 4 m explosion with 100% falloff, 20% crit x1.8, 40% status, 4.17 fire rate, fires the rounds left in the magazine",
+      "https://wiki.warframe.com/w/Corecracker_(Weapon): Pistol mods, Orokin Catalyst pre-installed"
+    ],
+    "note": "Damage stored x1.25 (the summon multiplier at 100% Ability Strength), like every exalted weapon at max rank. Assumed: the 1.25x also reaches Fan the Hammer; Fan the Hammer's damage types (the wiki gives totals only) split like the primary's 400:75:75; the primary fire is hit-scan; no polarities (none published).",
+    "entry": {
+      "Name": "Corecracker",
+      "Class": "Exalted Weapon",
+      "Family": "Corecracker",
+      "Users": ["Brysko"],
+      "InternalName": "/Lotus/Powersuits/Brysko/BryskoRevolver",
+      "Trigger": "Semi",
+      "Magazine": 8,
+      "Reload": 2,
+      "Polarities": [],
+      "CompatibilityTags": ["POWER_WEAPON"],
+      "Attacks": [
+        {
+          "AttackIndex": 1,
+          "AttackName": "Normal Attack",
+          "Damage": { "Impact": 500, "Puncture": 93.75, "Slash": 93.75 },
+          "CritChance": 0.4,
+          "CritMultiplier": 3.5,
+          "StatusChance": 0.35,
+          "FireRate": 1.8333334,
+          "Multishot": 1,
+          "ShotType": "Hit-Scan"
+        },
+        {
+          "AttackIndex": 2,
+          "AttackName": "Fan the Hammer",
+          "Damage": { "Impact": 68.181818, "Puncture": 12.784091, "Slash": 12.784091 },
+          "CritChance": 0.2,
+          "CritMultiplier": 1.8,
+          "StatusChance": 0.4,
+          "FireRate": 4.17,
+          "Multishot": 1,
+          "ShotType": "Projectile"
+        },
+        {
+          "AttackIndex": 3,
+          "AttackParentIndex": 2,
+          "AttackName": "Fan the Hammer AoE",
+          "Damage": { "Impact": 90.909091, "Puncture": 17.045455, "Slash": 17.045455 },
+          "CritChance": 0.2,
+          "CritMultiplier": 1.8,
+          "StatusChance": 0.4,
+          "FireRate": 4.17,
+          "Multishot": 1,
+          "ShotType": "AoE",
+          "Falloff": { "StartRange": 0, "EndRange": 4, "Reduction": 1 }
+        }
+      ]
+    }
+  },
+  "Stena-Zix": {
+    "category": "sentinel",
+    "type": "Companion Weapon",
+    "modClasses": ["Companion", "Robotic", "Sentinel"],
+    "sources": [
+      "https://overframe.gg/build/new/8189/stena-zix/ (2026-12-10): Impact 75 / Puncture 75 / Slash 225, crit 30% x3.0, status 25%, attack speed 1.0; not in DE's ExportWeapons, WFCD or the wiki yet",
+      "Update 45 patch notes (wiki Update_45:_Tau): Laika's claws, moddable in the Arsenal"
+    ],
+    "note": "Hound claws, modded like Akaten/Batoten/Lacerten (assumed). Overframe is the only source for the numbers.",
+    "entry": {
+      "Name": "Stena-Zix",
+      "Attacks": [
+        {
+          "AttackIndex": 1,
+          "AttackName": "Normal Attack",
+          "Damage": { "Impact": 75, "Puncture": 75, "Slash": 225 },
+          "CritChance": 0.3,
+          "CritMultiplier": 3,
+          "StatusChance": 0.25,
+          "FireRate": 1,
+          "Multishot": 1
+        }
+      ]
+    }
+  }
+}
