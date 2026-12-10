@@ -4,7 +4,7 @@
  * two cannot drift apart. See docs/api.md for the endpoints.
  */
 import { findEnemy, findWeapon, loadSnapshot, modsForWeapon } from './data.ts';
-import { arcaneSlotsOf, hasBonusElement, resolveBuild, type Build, type BuildMod } from './engine/build.ts';
+import { arcaneSlotsOf, attackModes, hasBonusElement, resolveBuild, type Build, type BuildMod } from './engine/build.ts';
 import { scaleEnemy } from './engine/enemy.ts';
 import type { AttenuationProfile } from './engine/attenuation.ts';
 import { DEFAULT_KILLS, hitEnemy, statusProcs } from './engine/damage.ts';
@@ -275,7 +275,7 @@ function calculate(body: JsonBody) {
       disposition: weapon.disposition,
       modClasses: weapon.modClasses,
       mode: resolved.mode?.name ?? null,
-      modes: weapon.modes.map((m) => m.name),
+      modes: attackModes(weapon).map((m) => m.name),
       hasBonusElement: hasBonusElement(weapon),
     },
     elementBonus: resolved.elementBonus,

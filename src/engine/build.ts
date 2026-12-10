@@ -532,11 +532,85 @@ function arcaneGroupName(weapon: WeaponData, slot: string): string {
   return 'weapon';
 }
 
+const leadingWordsShared = (a: string, b: string): number => {
+  const [x, y] = [a.split(' '), b.split(' ')];
+  let shared = 0;
+  while (shared < x.length && x[shared] === y[shared]) shared++;
+  return shared;
+};
+
+/**
+ * The attack an AoE mode hangs off, fired by the same trigger pull (Stahlta "Alt-Fire AoE" ->
+ * "Alt-Fire", Corinth "Air Burst Explosion" -> "Air Burst Projectile"): the wiki's parent when the
+ * data names it, else the earlier non-AoE mode sharing the most leading words, else the mode right
+ * before it. Melee slams, Incarnon modes (incarnonFormExtra) and headshot-only explosions stand alone.
+ * Checked against the wiki's AttackParentIndex: it agrees on every gun where the wiki sets one,
+ * except Battacor, Lenz's Bubble Collapse and Zymos (which `parent` fixes once the data has it).
+ */
+function attackParent(weapon: WeaponData, index: number): WeaponMode | null {
+  const mode = lookup(weapon.modes, index);
+  if (!mode) return null;
+  if (mode.parent !== undefined) return weapon.modes.find((candidate) => candidate.name === mode.parent) ?? null;
+  if (mode.trigger !== 'AoE' || weapon.category.includes('melee') || /incarnon|headshot/i.test(mode.name)) return null;
+  const earlier = weapon.modes.slice(0, index).filter((candidate) => candidate.trigger !== 'AoE' && !/incarnon/i.test(candidate.name));
+  let parent: WeaponMode | null = null;
+  let most = 0;
+  for (const candidate of earlier) {
+    const shared = leadingWordsShared(candidate.name, mode.name);
+    if (shared > 0 && shared >= most) [parent, most] = [candidate, shared];
+  }
+  const previous = lookup(weapon.modes, index - 1);
+  return parent ?? (previous && earlier.includes(previous) ? previous : null);
+}
+
+/** The attacks a player picks from: every mode but the AoE parts that go off with another attack. */
+export const attackModes = (weapon: WeaponData): WeaponMode[] => weapon.modes.filter((_, index) => !attackParent(weapon, index));
+
+/** The AoE modes fired with `direct`. */
+const radialChildren = (weapon: WeaponData, direct: WeaponMode): WeaponMode[] => weapon.modes.filter((_, index) => attackParent(weapon, index) === direct);
+
+/**
+ * The radial hit of an attack: the arsenal block's summed explosion (no mode), the AoE mode itself,
+ * or the explosions a direct mode sets off, as one radial hit.
+ * shortcut: several explosions (Lenz) share the biggest one's falloff; split them if distance matters there.
+ */
+export function radialOf(weapon: WeaponData, mode: WeaponMode | null): WeaponMode | null {
+  if (!mode) return summedRadial(weapon);
+  if (mode.trigger === 'AoE') return mode;
+  const children = radialChildren(weapon, mode);
+  const first = lookup(children, 0);
+  if (!first || children.length === 1) return first ?? null;
+  const biggest = children.reduce((best, child) => (baseSum(child.stats) > baseSum(best.stats) ? child : best), first);
+  const stats = { ...biggest.stats };
+  for (const type of DAMAGE_TYPES) stats[type] = children.reduce((sum, child) => sum + (lookup(child.stats, type) ?? 0), 0);
+  return { ...biggest, name: children.map((child) => child.name).join(' + '), stats };
+}
+
+/**
+ * A direct mode with its explosion: both damages in one profile.
+ * shortcut: crit and status are the damage-weighted average of the two parts, so a shot counts one
+ * status roll per pellet, as for the arsenal's summed explosion (summedRadial); the game rolls each part.
+ */
+function withRadial(direct: WeaponMode, radial: WeaponMode | null): WeaponStats {
+  if (!radial || radial === direct) return direct.stats;
+  const [own, blast] = [baseSum(direct.stats), baseSum(radial.stats)];
+  const stats = { ...direct.stats };
+  for (const key of ['critChance', 'critMultiplier', 'statusChance'] as const) {
+    if (own + blast > 0) stats[key] = (direct.stats[key] * own + radial.stats[key] * blast) / (own + blast);
+  }
+  for (const type of DAMAGE_TYPES) {
+    const added = lookup(radial.stats, type) ?? 0;
+    if (added) stats[type] = (lookup(stats, type) ?? 0) + added;
+  }
+  return stats;
+}
+
+/** A named attack's stats (its explosion included) and the mode; the arsenal block when none is named or found. */
 export function statsForMode(weapon: WeaponData, modeName?: string): { stats: WeaponData['stats']; mode: WeaponMode | null } {
   if (modeName) {
     const wanted = normalizeName(modeName);
     const mode = weapon.modes.find((m) => normalizeName(m.name) === wanted) ?? weapon.modes.find((m) => normalizeName(m.name).includes(wanted));
-    if (mode) return { stats: mode.stats, mode };
+    if (mode) return { stats: withRadial(mode, radialOf(weapon, mode)), mode };
   }
   return { stats: weapon.stats, mode: null };
 }
@@ -781,7 +855,8 @@ function useElementBonus(r: Resolving, elementBonus: { type: DamageType; value: 
 /** Guaranteed procs of the attack fired (wiki ForcedProcs): one per hit, on top of the rolls. */
 function innateProcsOf(snapshot: Snapshot, weapon: WeaponData, mode: WeaponMode | null, incarnonFormActive: boolean): DamageType[] {
   const procsByAttack = snapshot.forcedProcs?.[weapon.name] ?? {};
-  if (!incarnonFormActive) return procsByAttack[mode?.name ?? ''] ?? [];
+  // A direct mode's explosion brings its own procs (the default profile '' already has them).
+  if (!incarnonFormActive) return [mode, ...(mode ? radialChildren(weapon, mode) : [])].flatMap((part) => procsByAttack[part?.name ?? ''] ?? []);
   return Object.entries(procsByAttack).filter(([attack]) => /^Incarnon Form( AoE| Radial Attack)?$/.test(attack)).flatMap(([, procs]) => procs);
 }
 
@@ -895,9 +970,7 @@ function useRadial(r: Resolving, modeStats: WeaponStats): string | null {
     r.directShare = weapon.incarnonFormExtra?.length ? weapon.incarnonFormDirectShare ?? 1 : 1;
     return null;
   }
-  let radial: WeaponMode | null = null;
-  if (!mode) radial = summedRadial(weapon);
-  else if (mode.trigger === 'AoE') radial = mode;
+  const radial = radialOf(weapon, mode);
   const distance = r.build.aoeDistance;
   const atDistance = distance !== undefined && distance >= 0;
   const radialFactor = radial?.falloff && atDistance ? falloffFactor(radial.falloff, distance) : 1;

@@ -141,6 +141,8 @@ export interface WeaponMode {
   falloff?: { start: number; end: number; reduction: number };
   /** Damage of the AoE part, kept separately from the direct hit. */
   aoeDamage?: number;
+  /** The attack this AoE hangs off (wiki AttackParentIndex): fired by the same trigger pull. */
+  parent?: string;
 }
 
 export interface WeaponData {
