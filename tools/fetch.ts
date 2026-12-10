@@ -14,7 +14,7 @@
 import { mkdir, readFile, writeFile, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { WFCD_ITEMS, WIKI_PAGE_SOURCES, WIKI_CATEGORY_SOURCES } from './sources.ts';
-import { PUBLIC_EXPORT_FILES, PUBLIC_EXPORT_INDEX, downloadExport, exportIndex, indexEntry } from './lib/public-export.ts';
+import { PUBLIC_EXPORT_FILES, PUBLIC_EXPORT_INDEX, exportIndex, indexEntry, saveExportFiles } from './lib/public-export.ts';
 
 const ROOT = new URL('..', import.meta.url).pathname;
 const RAW = join(ROOT, 'data/raw');
@@ -97,7 +97,8 @@ async function categoryPage(category: string, cont: string | undefined): Promise
  * DE's Public Export files the rebuild reads: build-data (mods and arcanes newer than WFCD, riven
  * values) and public-export.ts (weapon stats, stack caps). The index is small and names each
  * file's version, so it is checked on every run: the files are downloaded again, all of them
- * together with the index, as soon as one version changed or a copy is missing.
+ * together with the index, as soon as one version changed or a copy is missing. The index is
+ * saved last (saveExportFiles), so a failed run is retried by the next one.
  */
 async function fetchPublicExport(): Promise<Promise<void>[]> {
   const paths = [...PUBLIC_EXPORT_FILES.map((name) => `${name}_en.json`), PUBLIC_EXPORT_INDEX].map((file) => join(RAW, file));
@@ -113,13 +114,9 @@ async function fetchPublicExport(): Promise<Promise<void>[]> {
     for (const path of paths) console.log(`same   ${path.slice(ROOT.length)}`);
     return [];
   }
-  await writeFile(join(RAW, PUBLIC_EXPORT_INDEX), index);
-  return PUBLIC_EXPORT_FILES.map(async (name) => {
-    const out = join(RAW, `${name}_en.json`);
-    const { text } = await downloadExport(index, name);
-    await writeFile(out, text);
-    console.log(`ok     ${out.slice(ROOT.length)}  ${(text.length / 1024).toFixed(0)}KB`);
-  });
+  return [(async () => {
+    for (const [name, size] of await saveExportFiles(RAW, index)) console.log(`ok     data/raw/${name}_en.json  ${(size / 1024).toFixed(0)}KB`);
+  })()];
 }
 
 async function main(): Promise<void> {
@@ -160,7 +157,7 @@ async function report(jobs: Promise<void>[]): Promise<void> {
   const failed = results.filter((r) => r.status === 'rejected');
   for (const f of failed) console.error(`FAIL   ${(f.reason as Error).message}`);
   if (failed.length) {
-    console.error(`\n${String(failed.length)} source(s) failed. Re-run 'node tools/fetch.ts' to retry missing files.`);
+    console.error(`\n${String(failed.length)} source(s) failed. Re-run 'node tools/fetch.ts' to retry missing or outdated files.`);
     process.exitCode = 1;
   } else {
     console.log(`\nall ${String(jobs.length)} sources present in data/raw/`);

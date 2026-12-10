@@ -9,6 +9,8 @@
  * downloads them again.
  */
 import { existsSync, readFileSync } from 'node:fs';
+import { rename, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
 import { decompressLzma } from './lzma.ts';
 
 const INDEX_URL = 'https://origin.warframe.com/PublicExport/index_en.txt.lzma';
@@ -43,6 +45,25 @@ export async function downloadExport(index: string, name: string): Promise<{ ent
   const entry = indexEntry(index, name);
   if (!entry) throw new Error(`${name}_en.json is missing from the Public Export index`);
   return { entry, text: new TextDecoder().decode(await download(`${MANIFEST_URL}/${entry}`)) };
+}
+
+/** Writes a file whole or not at all: a crash mid-write leaves the old copy, not a truncated one. */
+async function replaceFile(path: string, text: string): Promise<void> {
+  await writeFile(`${path}.part`, text);
+  await rename(`${path}.part`, path);
+}
+
+/**
+ * Downloads every export file of one index and saves them in `dir`, the index last: all three are
+ * fetched before anything is written, so a failed download leaves the old copies and the old index,
+ * and the next run sees the version as changed and tries again. Returns each file's size.
+ */
+export async function saveExportFiles(dir: string, index: string,
+  fetchText: (name: string) => Promise<string> = async (name) => (await downloadExport(index, name)).text): Promise<Map<string, number>> {
+  const texts = await Promise.all(PUBLIC_EXPORT_FILES.map(fetchText));
+  for (const [i, name] of PUBLIC_EXPORT_FILES.entries()) await replaceFile(join(dir, `${name}_en.json`), texts[i]);
+  await replaceFile(join(dir, PUBLIC_EXPORT_INDEX), index);
+  return new Map(PUBLIC_EXPORT_FILES.map((name, i) => [name, texts[i].length]));
 }
 
 /** C0 control characters, built from char codes so the source holds none. */
