@@ -1,7 +1,8 @@
 /**
  * Per-attack facts the WFCD attack list lacks, from the wiki's weapon modules (#188), keyed by
  * weapon name, then attack name:
- * - `ammoCost`: rounds one shot spends when it is not 1 (Stahlta's alt-fire 20, Tenet Tetra's grenade 80).
+ * - `ammoCost`: rounds one shot spends, when above 1 (Stahlta's alt-fire 20, Tenet Tetra's grenade 80);
+ *   a beam's 0.5 a tick is left out: it would double the magazine only when the mode is named.
  * - `parent`: the attack an explosion hangs off (AttackParentIndex), fired by the same trigger pull.
  */
 export interface AttackFacts { ammoCost?: number; parent?: string }
@@ -17,7 +18,7 @@ function weaponFacts(attacks: Attack[]): Map<string, AttackFacts> {
   for (const attack of attacks) {
     const cost = Number(attack.AmmoCost);
     const parent = attack.AttackParentIndex === undefined ? undefined : nameAt.get(String(attack.AttackParentIndex));
-    const fact: AttackFacts = { ...(cost > 0 && cost !== 1 ? { ammoCost: cost } : {}), ...(parent ? { parent } : {}) };
+    const fact: AttackFacts = { ...(cost > 1 ? { ammoCost: cost } : {}), ...(parent ? { parent } : {}) };
     if (attack.AttackName && Object.keys(fact).length) facts.set(attack.AttackName, fact);
   }
   return facts;

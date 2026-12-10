@@ -8,6 +8,8 @@ import { attackModes, fireModeChoices, resolveBuild as resolveQuantized, type Bu
 import { search } from '../src/engine/search.ts';
 import { bruteForce } from '../src/engine/bruteforce.ts';
 import { rivenPicker } from '../src/engine/riven-picker.ts';
+import { hitEnemy } from '../src/engine/damage.ts';
+import { scaleEnemy } from '../src/engine/enemy.ts';
 import { loadSnapshot } from '../src/data.ts';
 import type { EnemyData, Snapshot } from '../src/types.ts';
 import { close, mod, snapshot, stats, weapon } from './builders.ts';
@@ -66,6 +68,22 @@ void test('an attack that spends several rounds a shot holds fewer shots (wiki A
   close(resolveBuild(snap, { weapon: 'Test Weapon', mods: [], mode: 'Auto' }).magazineSize, 10);
 });
 
+void test('a wiki parent never folds a melee slam or a DoT tick into another attack', () => {
+  const axe = weapon({ slash: 100 }, { category: 'melee', type: 'Sword', modClasses: ['Melee'] });
+  axe.modes = [
+    { name: 'Normal Attack', stats: stats({ slash: 100 }), trigger: null },
+    { name: 'Spectral Axe', stats: stats({ impact: 50 }), trigger: 'Projectile' },
+    { name: 'Slam Attack', stats: stats({ impact: 200 }), trigger: 'AoE', falloff: { start: 0, end: 5, reduction: 0.5 }, parent: 'Spectral Axe' },
+  ];
+  assert.deepEqual(attackModes(axe).map((mode) => mode.name), ['Normal Attack', 'Spectral Axe', 'Slam Attack']);
+  const rifle = weapon({ impact: 20 });
+  rifle.modes = [
+    { name: 'Normal Attack', stats: stats({ impact: 20 }), trigger: 'Projectile' },
+    { name: 'Corrosive DoT', stats: stats({ corrosive: 50 }), trigger: 'DoT', parent: 'Normal Attack' },
+  ];
+  close(resolveBuild(snapshot([rifle], []), { weapon: 'Test Weapon', mods: [], mode: 'Normal Attack' }).damage.projectileTotal, 20);
+});
+
 void test('melee slams stay their own attack', () => {
   const sword = weapon({ slash: 100 }, { category: 'melee', type: 'Sword', modClasses: ['Melee'] });
   sword.modes = [
@@ -81,6 +99,9 @@ void test('Stahlta alt-fire is its projectile plus its AoE', () => {
   const projectile = resolveBuild(real, { weapon: 'Stahlta', mods: [], mode: 'Alt-Fire' });
   assert.equal(projectile.mode?.name, 'Alt-Fire');
   close(projectile.damage.projectileTotal, 120 + 180 + 300 + 1200);
+  // Crit 40% on both parts; status weighted by damage: (600 x 32% + 1200 x 50%) / 1800 = 44%.
+  close(projectile.critChance, 0.4);
+  close(projectile.statusChance, 0.44);
   close(resolveBuild(real, { weapon: 'Stahlta', mods: [], mode: 'Alt-Fire AoE' }).damage.projectileTotal, 1200);
   assert.deepEqual(attackModes(real.weapons.Stahlta).map((mode) => mode.name), ['Auto', 'Alt-Fire']);
   assert.deepEqual(attackModes(real.weapons['Corinth Prime']).map((mode) => mode.name), ['Buckshot', 'Air Burst Projectile']);
@@ -107,6 +128,42 @@ void test('best fire mode tries the arsenal profile and every other gun attack, 
   const rifle = grenadeRifle().weapons['Test Weapon'];
   assert.deepEqual(fireModeChoices(rifle), [undefined, 'Grenade Impact']);
   assert.deepEqual(fireModeChoices(rifle, { mode: 'Auto' }), ['Auto']);
+});
+
+void test('best fire mode skips what is not a way to fire the gun', () => {
+  const gun = weapon({ impact: 20 });
+  const mode = (name: string, trigger: string | null) => ({ name, stats: stats({ impact: 50 }), trigger });
+  gun.modes = [
+    mode('Normal Attack', 'Projectile'), mode('Headshot Explosion', 'AoE'), mode('Reload From Empty Impact', 'Projectile'),
+    mode('Turret Expiry', 'AoE'), mode('Cube (shot by player)', null), mode('Beacon', 'Projectile'), mode('Embedded Detonation', 'Projectile'),
+    mode('2nd Attack', 'Projectile'), mode('Third Attack', 'Projectile'), mode('Radial Field', 'AoE'), mode('Alt-Fire', 'Projectile'),
+  ];
+  // Radial Field pairs with Third Attack (the mode before it); Alt-Fire is the only other way to fire.
+  assert.deepEqual(fireModeChoices(gun), [undefined, 'Alt-Fire']);
+});
+
+void test('best fire mode keeps the Incarnon form and an all-rounder on one attack', async () => {
+  const rifle = grenadeRifle().weapons['Test Weapon'];
+  assert.deepEqual(fireModeChoices({ ...rifle, incarnonForm: rifle.stats }, { incarnon: ['form'] }), [undefined]);
+  const result = await bruteForce(grenadeRange(), { weapon: 'Test Weapon', enemies: ['Dummy'], level: 1, objective: 'dps', simulate: false, bestMode: true });
+  assert.equal(result.mode, undefined);
+});
+
+void test('best fire mode works on the time to kill too', () => {
+  const best = search(grenadeRange(), { weapon: 'Test Weapon', enemy: 'Dummy', level: 1, objective: 'ttk', base: {}, bestMode: true });
+  assert.equal(best.mode, 'Grenade Impact');
+});
+
+void test('group damage spreads the attack\'s own explosion, not a shotgun\'s falloff', () => {
+  const snap = grenadeRange();
+  const enemy = scaleEnemy(snap, dummy, 1);
+  const group = (build: Build) => hitEnemy(snap, resolveBuild(snap, build), enemy, { targets: 3 }).multiTargetFactor;
+  // Grenade: the 300 of 400 that explodes reaches both other targets (its Blast procs spread a little more).
+  const grenade = group({ weapon: 'Test Weapon', mods: [], mode: 'Grenade Impact' });
+  assert.ok(grenade >= 1 + 2 * 0.75 && grenade < 2.6, String(grenade));
+  const shotgun = weapon({ impact: 100 }, { type: 'Shotgun', modClasses: ['Shotgun'] });
+  shotgun.modes = [{ name: 'Buckshot', stats: stats({ impact: 100 }), trigger: 'Hit-Scan', falloff: { start: 10, end: 20, reduction: 0.5 } }];
+  close(hitEnemy(snapshot([shotgun], [], [dummy]), resolveBuild(snapshot([shotgun], [], [dummy]), { weapon: 'Test Weapon', mods: [] }), enemy, { targets: 3 }).multiTargetFactor, 1);
 });
 
 void test('quick search with best fire mode picks the alt-fire and says so', () => {

@@ -1652,7 +1652,9 @@ function renderWeaponMeta(result) {
   }
   $('mode-field').hidden = modes.length === 0;
   if (modes.length) {
-    $('mode-select').innerHTML = ['<option value="">arsenal (default)</option>', ...modes.map((mode) => `<option value="${mode}">${mode}</option>`)].join('');
+    // A saved part name the list no longer shows ("Alt-Fire AoE") still resolves: keep it as an option.
+    const shown = state.mode && !modes.includes(state.mode) ? [...modes, state.mode] : modes;
+    $('mode-select').innerHTML = ['<option value="">arsenal (default)</option>', ...shown.map((mode) => `<option value="${escapeHtml(mode)}">${escapeHtml(mode)}</option>`)].join('');
     $('mode-select').value = state.mode;
   }
 }

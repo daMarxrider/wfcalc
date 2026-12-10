@@ -549,9 +549,9 @@ const leadingWordsShared = (a: string, b: string): number => {
  */
 function attackParent(weapon: WeaponData, index: number): WeaponMode | null {
   const mode = lookup(weapon.modes, index);
-  if (!mode || /incarnon|headshot/i.test(mode.name)) return null;
+  // Only a gun's AoE hit folds into another attack: melee slams and DoT ticks stay apart even where the wiki names a parent.
+  if (mode?.trigger !== 'AoE' || weapon.category.includes('melee') || /incarnon|headshot/i.test(mode.name)) return null;
   if (mode.parent !== undefined) return weapon.modes.find((candidate) => candidate.name === mode.parent) ?? null;
-  if (mode.trigger !== 'AoE' || weapon.category.includes('melee')) return null;
   const earlier = weapon.modes.slice(0, index).filter((candidate) => candidate.trigger !== 'AoE' && !/incarnon/i.test(candidate.name));
   let parent: WeaponMode | null = null;
   let most = 0;
@@ -567,13 +567,24 @@ function attackParent(weapon: WeaponData, index: number): WeaponMode | null {
 export const attackModes = (weapon: WeaponData): WeaponMode[] => weapon.modes.filter((_, index) => !attackParent(weapon, index));
 
 /**
+ * Modes that are not a way to fire the gun: an explosion alone, a DoT tick, a headshot-only or
+ * reload-triggered hit, a turret, beacon, embedded charge or expiry, the cube the player shoots
+ * (Quanta), a step of a fixed attack sequence (Arbucep's 1st..6th, Deconstructor's Third Attack),
+ * and Incarnon modes (the form switch decides those).
+ */
+const NOT_A_FIRE_MODE = /incarnon|headshot|reload|expir|shot by player|turret|beacon|embedded/i;
+const SEQUENCE_STEP = /\b(?:\d+(?:st|nd|rd|th)|second|third|fourth|fifth|sixth) attack\b/i;
+const isFireMode = (mode: WeaponMode): boolean =>
+  mode.trigger !== 'AoE' && mode.trigger !== 'DoT' && !NOT_A_FIRE_MODE.test(mode.name) && !SEQUENCE_STEP.test(mode.name);
+
+/**
  * The attacks a "best fire mode" search tries: the arsenal profile (undefined), then every other
- * attack. A mode the player picked stays, and so does the Incarnon form; melee (slams, throws) and
- * Incarnon modes (the form switch decides those) are not tried.
+ * attack that is a way to fire the gun (isFireMode). A mode the player picked stays, and so does
+ * the Incarnon form; melee (slams, throws) is not tried.
  */
 export function fireModeChoices(weapon: WeaponData | undefined, base: Pick<Build, 'mode' | 'incarnon'> = {}): (string | undefined)[] {
   if (base.mode || !weapon || weapon.category.includes('melee') || incarnonFormOn(weapon, { incarnon: base.incarnon })) return [base.mode];
-  return [undefined, ...attackModes(weapon).slice(1).filter((mode) => !/incarnon/i.test(mode.name)).map((mode) => mode.name)];
+  return [undefined, ...attackModes(weapon).slice(1).filter(isFireMode).map((mode) => mode.name)];
 }
 
 /** The AoE modes fired with `direct`. */
@@ -600,6 +611,9 @@ export function radialOf(weapon: WeaponData, mode: WeaponMode | null): WeaponMod
  * A direct mode with its explosion: both damages in one profile.
  * shortcut: crit and status are the damage-weighted average of the two parts, so a shot counts one
  * status roll per pellet, as for the arsenal's summed explosion (summedRadial); the game rolls each part.
+ * The error is real: Stahlta's alt-fire vs a Heavy Gunner is 3-16% high, as the averaged 44% status
+ * lands on the projectile's 300 Slash (the game: 32%) and a shot gets one proc roll instead of two.
+ * #193's two-profile work fixes it.
  */
 function withRadial(direct: WeaponMode, radial: WeaponMode | null): WeaponStats {
   if (!radial || radial === direct) return direct.stats;
@@ -619,10 +633,11 @@ function withRadial(direct: WeaponMode, radial: WeaponMode | null): WeaponStats 
  * An attack that spends several rounds a shot (wiki AmmoCost: Stahlta's alt-fire 20, Tenet Tetra's
  * grenade the whole 80) holds fewer shots: its magazine counts shots, so every reload and ammo
  * model downstream (GPU proxy included) sees the shots it really gets.
- * shortcut: a partial last shot counts pro rata; the game fires the remainder or waits for a reload, per weapon.
+ * shortcut: the modded magazine is then rounded to whole shots (at least 1, firingOf); the game
+ * fires a short remainder or waits for the reload, per weapon.
  */
 function shotsPerMagazine(stats: WeaponStats, mode: WeaponMode): WeaponStats {
-  return mode.ammoCost && mode.ammoCost > 0 ? { ...stats, magazineSize: stats.magazineSize / mode.ammoCost } : stats;
+  return mode.ammoCost && mode.ammoCost > 1 ? { ...stats, magazineSize: stats.magazineSize / mode.ammoCost } : stats;
 }
 
 /** A named attack's stats (its explosion included) and the mode; the arsenal block when none is named or found. */
