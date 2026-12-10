@@ -63,8 +63,12 @@ export const hitZoneOf = (build: Pick<Build, 'hit' | 'headshot'>): HitZone =>
 const MIN_FIRE_RATE = 0.05;
 /** Conditions that only a weak-point or headshot hit can trigger. */
 const WEAK_POINT_CONDITION = /weakpoint|weak_point|headshot/i;
-/** Conditions that describe how the player plays: "max" stacks never assume them, the switch decides. */
-const PLAYED_CONDITIONS = ['aiming', 'surgeShot', 'sliding', 'airborne', 'sprinting', 'throwing'];
+/**
+ * Conditions that describe how the player plays: "max" stacks never assume them, the switch decides.
+ * mercyOpen (Update 45's Exploitation, Death Sender, Final Mercy): the target is open to a Mercy
+ * Kill, which only low-health enemies of mercy-capable factions are.
+ */
+const PLAYED_CONDITIONS = ['aiming', 'surgeShot', 'sliding', 'airborne', 'sprinting', 'throwing', 'mercyOpen'];
 
 /** The throw a glaive fires with the "throwing" switch on: the charged one on a heavy attack. */
 export function throwModeOf(weapon: WeaponData, heavyAttack: boolean): string | undefined {
@@ -92,7 +96,7 @@ export interface Build {
   buffs?: string[];
   /** Caster's Ability Strength as a percentage (100 = unmodded). */
   abilityStrength?: number;
-  /** Caster's Warframe mods; Ability Strength is derived from them when given. */
+  /** Caster's Warframe mods; Ability Strength is derived from them when given. Aura mods among them also buff the weapon (addAuraSources). */
   frameMods?: (string | BuildMod)[];
   /** Caster's Warframe arcanes (Arcane Avenger, Molt Augmented...). */
   warframeArcanes?: (string | BuildMod)[];
@@ -273,6 +277,8 @@ export interface ResolvedBuild {
   encumberChance: number;
   /** Secondary Cryogenic's Cold stacks per Puncture proc, 0 when none. */
   cryogenicStacks: number;
+  /** Puncture stacks allowed above the usual 5 (Update 45's Piercing Caliber family: +1 at every rank). */
+  punctureCapBonus: number;
   /** Archon Continuity on an exalted weapon's frame: a Corrosive proc per Toxin proc. */
   archonContinuity: boolean;
   /** Archon Vitality on an exalted weapon's frame: a second Heat proc per Heat proc. */
@@ -430,6 +436,12 @@ function healthPercentOf(snapshot: Snapshot, entry: string | BuildMod): number {
  * Mods have `maxRank + 1` steps of equal size, so rank 0 is already 1/(maxRank+1)
  * of the max value: Serration R0 is +15%, R9 is +150%, R10 is +165%.
  */
+/**
+ * Extra Puncture stacks: "+1" at every rank of the mod, so a rank-scaled share still means a whole
+ * stack per mod (one such mod fits per weapon class). Mirrored in src/web/gpu-search.js.
+ */
+export const punctureCapBonusOf = (summed: number): number => Math.ceil(Math.max(0, summed) - 1e-9);
+
 function rankScale(mod: ModData, rank: number | undefined): number {
   if (rank === undefined || mod.maxRank <= 0) return 1;
   return Math.max(0, Math.min(1, (rank + 1) / (mod.maxRank + 1)));
@@ -808,7 +820,7 @@ interface Source {
   incompatible: string[];
   set?: string | null;
   /** Where the bonus comes from: a melee form treats them differently. */
-  kind: 'mod' | 'weaponArcane' | 'incarnon' | 'riven' | 'warframeArcane' | 'buff' | 'shard' | 'zoom' | 'weapon';
+  kind: 'mod' | 'weaponArcane' | 'incarnon' | 'riven' | 'warframeArcane' | 'buff' | 'shard' | 'zoom' | 'weapon' | 'aura';
 }
 
 /** A source with no rank scaling and nothing incompatible. */
@@ -1289,6 +1301,27 @@ function addWarframeArcanes(r: Resolving): void {
     // Ability Strength is already handled by the strength calculation, so that line is left out.
     const effects = arcaneEffectsAt(arcane, named.rank, options).filter((effect) => effect.target !== 'abilityStrength');
     r.sources.push(plainSource(arcane.name, effects, 'warframeArcane'));
+  }
+}
+
+/** Aura mods name a weapon class when their bonus is for that class only (Rifle Amp, Steel Charge). */
+const CLASS_SCOPED_AURA = /\b(?:rifle|pistol|shotgun|sniper|melee|companion)\b/i;
+
+/**
+ * Aura mods among the frame mods buff the weapon like a mod of the same stat (Elemental Focus:
+ * +12% Status Chance, Worthy Comradery). shortcut: class-scoped auras (Rifle Amp, Pistol Amp,
+ * Steel Charge...) are left out with a warning.
+ */
+function addAuraSources(r: Resolving): void {
+  for (const entry of r.build.frameMods ?? []) {
+    const named = typeof entry === 'string' ? { name: entry } : entry;
+    const mod = byExactName(r.snapshot.mods, named.name);
+    if (!mod?.classes.includes('Aura') || !mod.effects.length) continue;
+    if (CLASS_SCOPED_AURA.test(mod.description)) {
+      r.collected.warnings.push(`${mod.name}: weapon-class auras are not modelled yet; ignored`);
+      continue;
+    }
+    r.sources.push({ name: mod.name, maxRank: mod.maxRank, rank: named.rank, effects: mod.effects, partial: mod.partial, incompatible: [], kind: 'aura' });
   }
 }
 
@@ -2233,6 +2266,7 @@ function gatherSources(r: Resolving): { weaponTraits: Effect[]; compressionRank:
   const sniper = r.snapshot.snipers?.[weapon.name];
   addZoomSource(r, sniper);
   addWarframeArcanes(r);
+  addAuraSources(r);
   const activeBuffs = addBuffSources(r, strength.abilityStrength);
   return { weaponTraits, compressionRank, rivenLines, activeBuffs, strength, sniper };
 }
@@ -2302,6 +2336,7 @@ function resolveOnce(snapshot: Snapshot, build: Build): ResolvedBuild {
     debilitateChance: bonus('debilitate'),
     encumberChance: bonus('encumber'),
     cryogenicStacks: bonus('cryogenic'),
+    punctureCapBonus: punctureCapBonusOf(bonus('punctureStacks')),
     archonContinuity: Boolean(exalted?.continuity),
     archonVitality: Boolean(exalted?.vitality),
     impactProcs: impactProcsOf(r, bonus, fireRate, shot.critChance),

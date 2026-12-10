@@ -39,6 +39,8 @@ export const CHANNELS = [
   'physicalMod:impact', 'physicalMod:puncture', 'physicalMod:slash',
   // Mods (count) and the riven (1) that can lead the Tau pairing with that type (build.ts physicalLeads).
   'tauLead:impact', 'tauLead:puncture', 'tauLead:slash', 'tauLeadRiven:impact', 'tauLeadRiven:puncture', 'tauLeadRiven:slash',
+  // Puncture stacks above 5 (Piercing Caliber family), rank-scaled shares: a whole stack per mod (build.ts punctureCapBonusOf).
+  'punctureStacks',
 ];
 export const CH = Object.fromEntries(CHANNELS.map((name, index) => [name, index]));
 const NC = CHANNELS.length;
@@ -643,7 +645,7 @@ function scoreState(params, A, B, order, plain, killSpacing, out = {}) {
     const pCrit0 = Math.min(1, crit0);
     // Encumber and Debilitate procs, at the crit and status before the build-up (damage.ts withSteadyCrit).
     const extra0 = arcaneExtra(params, (t) => rateAt(t, status, pCrit0), status, multishot, pulls, duration, impact, damage[T.impact] / total);
-    const puncture = stacks(rateAt(T.puncture, status, pCrit0) + extra0[T.puncture], 10 * duration, 5);
+    const puncture = stacks(rateAt(T.puncture, status, pCrit0) + extra0[T.puncture], 10 * duration, 5 + Math.ceil(Math.max(0, S[CH.punctureStacks]) - 1e-6));
     // Secondary Cryogenic: Cold stacks per Puncture proc.
     const coldRate = rateAt(T.cold, status, pCrit0) + extra0[T.cold] + params[P.cryogenic] * (rateAt(T.puncture, status, pCrit0) + extra0[T.puncture]);
     // A boss takes at most 4 Cold stacks and never freezes (damage.ts withSteadyCrit).
@@ -1525,7 +1527,7 @@ fn layerDps(at: f32, firing: f32, inf: bool, beam: f32) -> vec4<f32> {
   for (var round2 = 0u; round2 < 2u; round2++) {
     arcaneExtra(chance, pCrit);
     if (round2 == 1u) { break; }
-    puncture = stacksAt(rateAt(${T.puncture}u, kStatus, pCrit0) + extraProc[${T.puncture}u], 10.0 * d, 5.0, at, inf);
+    puncture = stacksAt(rateAt(${T.puncture}u, kStatus, pCrit0) + extraProc[${T.puncture}u], 10.0 * d, 5.0 + ceil(max(0.0, S[${CH.punctureStacks}u]) - 1e-4), at, inf);
     coldRate = rateAt(${T.cold}u, kStatus, pCrit0) + extraProc[${T.cold}u] + params[${P.cryogenic}u] * (rateAt(${T.puncture}u, kStatus, pCrit0) + extraProc[${T.puncture}u]);
     tau = stacksAt(rateAt(${T.tau}u, kStatus, pCrit0), 8.0 * d, 10.0, at, inf);
     chance = kStatus * (1.0 + min(1.0, 0.1 * tau));

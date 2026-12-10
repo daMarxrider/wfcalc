@@ -64,7 +64,7 @@ export interface ModelItem {
 const SUMMED_CHANNELS = ['baseDamage', 'overloadAdd', 'directDamage', 'critChance', 'critChanceFlat', 'critDamage', 'critDamageFlat',
   'statusChance', 'statusChanceFlat', 'multishot', 'fireRate', 'fireRateLock', 'reloadSpeed', 'magazine', 'statusDamage',
   'statusDuration', 'weakPointDamage', 'headshotMultiplier', 'bodyshotMultiplier', 'weakPointCritChance', 'baseDamageFlat', 'heavyAttackSpeed',
-  'physicalMod:impact', 'physicalMod:puncture', 'physicalMod:slash'];
+  'physicalMod:impact', 'physicalMod:puncture', 'physicalMod:slash', 'punctureStacks'];
 
 type Resolved = ReturnType<typeof resolveBuild>;
 
