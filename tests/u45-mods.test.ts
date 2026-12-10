@@ -99,11 +99,20 @@ void test('Caustic Trigger adds Corrosive beside the elements the other mods com
   const heat = types(['Caustic Trigger', 'Hellfire']);
   close(heat.corrosive ?? 0, 60);
   close(heat.heat ?? 0, 90);
+  // Heat and Toxin pair into Gas wherever the Caustic mod sits: its Corrosive takes no place in the order.
+  for (const order of [['Caustic Trigger', 'Hellfire', 'Infected Clip'], ['Hellfire', 'Caustic Trigger', 'Infected Clip'], ['Hellfire', 'Infected Clip', 'Caustic Trigger']]) {
+    const mixed = types(order);
+    close(mixed.gas ?? 0, 180);
+    close(mixed.corrosive ?? 0, 60);
+    assert.equal(mixed.heat ?? 0, 0, order.join(', '));
+  }
 });
 
+const aura = { category: 'Aura', classes: ['Aura'] };
+
 // #187: an aura among the frame mods buffs the weapon like a mod; class-scoped ones are left out.
+// Assumption: Elemental Focus adds to the status chance mods (same bucket as Rifle Aptitude).
 void test('Elemental Focus in the frame mods adds +12% Status Chance; Rifle Amp is ignored with a warning', () => {
-  const aura = { category: 'Aura', classes: ['Aura'] };
   const snap = snapshot([weapon({ impact: 100, statusChance: 0.2 })], [
     mod('Elemental Focus', 5, ['Squad Receives +12% Status Chance'], aura),
     mod('Rifle Amp', 5, ['Squad receives +27% Rifle Damage'], aura),
@@ -113,6 +122,45 @@ void test('Elemental Focus in the frame mods adds +12% Status Chance; Rifle Amp 
   const amp = build(snap, [], { frameMods: ['Rifle Amp'] });
   close(amp.damage.projectileTotal, 100);
   assert.ok(amp.warnings.some((line) => line.includes('Rifle Amp')));
+});
+
+void test('melee auras (Steel Charge) buff melee weapons only', () => {
+  const steelCharge = mod('Steel Charge', 5, ['Squad receives +60% Melee Damage'], aura);
+  const sword = weapon({ slash: 100 }, { category: 'melee', type: 'Sword', modClasses: ['Melee'] });
+  const onSword = build(snapshot([sword], [steelCharge]), [], { frameMods: ['Steel Charge'] });
+  close(onSword.damage.projectileTotal, 160);
+  const onRifle = build(snapshot([weapon({ impact: 100 })], [steelCharge]), [], { frameMods: ['Steel Charge'] });
+  close(onRifle.damage.projectileTotal, 100);
+  assert.ok(onRifle.inactiveConditions.some((line) => line.includes('only buffs melee weapons')));
+});
+
+// An aura alone in the frame mods must not reset a typed-in Ability Strength to 100%.
+void test('frame mods decide Ability Strength only when one carries Ability Strength', () => {
+  const shipped = loadSnapshot();
+  const strength = (frameMods: string[]) => resolveBuild(shipped, { weapon: 'Soma Prime', mods: [], buffs: ['roar'], abilityStrength: 200, frameMods });
+  assert.equal(strength([]).abilityStrength, 200);
+  assert.equal(strength(['Elemental Focus']).abilityStrength, 200);
+  assert.equal(strength(['Elemental Focus']).strengthFromFrame, false);
+  close(strength(['Elemental Focus', 'Intensify']).abilityStrength, 130);
+  assert.equal(strength(['Intensify']).strengthFromFrame, true);
+});
+
+// Kinbound Set (wiki): both equipped raise the first stat 25% and Sentient Faction Damage to x1.70 in all.
+void test('Kinbound Set: both mods +25% first stat and x1.70 against Sentients; each excludes its plain family', () => {
+  const shipped = loadSnapshot();
+  const lex = (mods: string[]) => resolveBuild(shipped, { weapon: 'Lex Prime', mods });
+  const alone = lex(['Kinbound Hornet Strike']);
+  close(alone.bonusTotals.baseDamage, 2.2);
+  close(alone.factionBonus.sentient, 0.33);
+  const pair = lex(['Kinbound Hornet Strike', 'Kinbound Gunslinger']);
+  close(pair.bonusTotals.baseDamage, 2.75);
+  close(pair.bonusTotals.fireRate, 1.65);
+  close(pair.factionBonus.sentient, 0.7);
+  for (const [kinbound, plain] of [['Kinbound Hornet Strike', 'Hornet Strike'], ['Kinbound Gunslinger', 'Gunslinger']]) {
+    assert.ok(shipped.mods[kinbound].incompatible.includes(plain), `${kinbound} excludes ${plain}`);
+    assert.ok(shipped.mods[plain].incompatible.includes(kinbound), `${plain} excludes ${kinbound}`);
+    assert.ok(lex([kinbound, plain]).warnings.some((line) => line.includes('cannot be equipped with')));
+  }
 });
 
 // The GPU proxy (src/web/gpu-search.js) against the exact ranking on real data, simulated. Without

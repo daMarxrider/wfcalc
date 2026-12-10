@@ -245,18 +245,21 @@ export function abilityStrengthFromMods(
   mods: (string | { name: string; rank?: number })[],
   arcanes: (string | { name: string; rank?: number })[] = [],
   conditions: Conditions = {},
-): { strength: number; bonus: number; mods: string[]; warnings: string[] } {
-  const total: StrengthTotal = { bonus: 0, used: [], warnings: [] };
+): { strength: number; bonus: number; mods: string[]; warnings: string[]; hasStrengthSource: boolean } {
+  const total: StrengthTotal = { bonus: 0, used: [], warnings: [], hasStrengthSource: false };
   addArcaneStrength(snapshot, arcanes, conditions, total);
   addModStrength(snapshot, mods, total);
-  return { strength: 100 * (1 + total.bonus), bonus: total.bonus, mods: total.used, warnings: total.warnings };
+  return { strength: 100 * (1 + total.bonus), bonus: total.bonus, mods: total.used, warnings: total.warnings, hasStrengthSource: total.hasStrengthSource };
 }
 
 type ModEntry = string | { name: string; rank?: number };
 const entryName = (entry: ModEntry): string => (typeof entry === 'string' ? entry : entry.name);
 const entryRank = (entry: ModEntry): number | undefined => (typeof entry === 'string' ? undefined : entry.rank);
-/** The Ability Strength bonus summed so far, with the sources used and what was skipped. */
-interface StrengthTotal { bonus: number; used: string[]; warnings: string[] }
+/**
+ * The Ability Strength bonus summed so far, with the sources used and what was skipped.
+ * `hasStrengthSource`: a mod or arcane that carries Ability Strength at all (an aura alone does not).
+ */
+interface StrengthTotal { bonus: number; used: string[]; warnings: string[]; hasStrengthSource: boolean }
 
 /** Ability Strength from Warframe arcanes (Molt Augmented: +0.24% per kill x250), at their stacks. */
 function addArcaneStrength(snapshot: Snapshot, arcanes: ModEntry[], conditions: Conditions, total: StrengthTotal): void {
@@ -272,6 +275,7 @@ function addArcaneStrength(snapshot: Snapshot, arcanes: ModEntry[], conditions: 
       continue;
     }
     for (const effect of arcaneEffectsAt(arcane, entryRank(entry))) {
+      if (effect.target === 'abilityStrength') total.hasStrengthSource = true;
       const stacks = effect.condition ? Number(conditions[effect.condition] ?? 0) : 1;
       if (effect.target === 'abilityStrength' && stacks > 0) total.bonus += effect.value * Math.min(stacks, effect.maxStacks ?? stacks);
     }
@@ -291,7 +295,9 @@ function addModStrength(snapshot: Snapshot, mods: ModEntry[], total: StrengthTot
     }
     const rankFraction = rank === undefined || mod.maxRank <= 0 ? 1 : Math.max(0, Math.min(1, (rank + 1) / (mod.maxRank + 1)));
     for (const effect of mod.effects) {
-      if (effect.target === 'abilityStrength') total.bonus += effect.value * rankFraction;
+      if (effect.target !== 'abilityStrength') continue;
+      total.bonus += effect.value * rankFraction;
+      total.hasStrengthSource = true;
     }
     total.used.push(mod.name);
   }

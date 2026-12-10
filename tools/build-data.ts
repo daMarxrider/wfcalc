@@ -1193,6 +1193,39 @@ function buildSetBonuses(): Record<string, any> {
   return raw;
 }
 
+/**
+ * Update 45's Kinbound Set, which Module:Mods/data does not list yet (its mods come from DE's
+ * Public Export with no `Set` field). Wiki: Kinbound Set: with both equipped, the first stat of
+ * each mod rises 25% (+275% Damage, +165% Fire Rate) and Faction Damage to Sentients becomes x1.70.
+ * Assumption: x1.70 is the pair's total (0.35 each instead of 0.33), not x1.70 per card.
+ * The wiki calls each one the Kinbound variant of Hornet Strike / Gunslinger: like Primed and
+ * Flawed variants, it cannot be equipped beside its family (assumption, not stated in game text).
+ */
+const KINBOUND = {
+  set: 'Kinbound Set',
+  members: { 'Kinbound Hornet Strike': ['Hornet Strike', 'Flawed Hornet Strike'], 'Kinbound Gunslinger': ['Gunslinger', 'Flawed Gunslinger'] },
+  bonus: {
+    set: 'Kinbound Set', kind: 'amplify',
+    amplify: { '2': { '*': 0.25, 'target:factionDamage': 0.35 / 0.33 - 1 } },
+    description: 'Kinbound Set (curated, wiki): both equipped: first stat +25%, Sentient Faction Damage x1.70 in all.',
+  },
+};
+
+function addKinboundSet(mods: Record<string, ModData>, setBonuses: Record<string, any>): void {
+  for (const [name, family] of Object.entries(KINBOUND.members)) {
+    const mod = lookup(mods, name);
+    if (!mod) continue;
+    mod.set ??= KINBOUND.set;
+    for (const other of family) {
+      const relative = lookup(mods, other);
+      if (!relative) continue;
+      if (!mod.incompatible.includes(other)) mod.incompatible.push(other);
+      if (!relative.incompatible.includes(name)) relative.incompatible.push(name);
+    }
+  }
+  setBonuses[KINBOUND.set] ??= KINBOUND.bonus;
+}
+
 // ----------------------------------------------------------------- abilities
 
 function buildAbilities(): Record<string, AbilityData> {
@@ -1237,19 +1270,22 @@ function main(): void {
   const { modifiers, healthTypes } = buildDamageTypes();
 
   const weapons = buildWeapons();
+  const mods = buildMods(unmatched);
+  const setBonuses = buildSetBonuses();
+  addKinboundSet(mods, setBonuses);
   const snapshot: Snapshot = {
     version: 1,
     generatedAt: new Date().toISOString(),
     gameVersion: '',
     weapons,
-    mods: buildMods(unmatched),
+    mods,
     arcanes: buildArcanes(),
     warframes: buildWarframes(),
     abilities: buildAbilities(),
     rivenStats: buildRivenStats(),
     incarnons: buildIncarnons(weapons),
     damageAbilities: buildDamageAbilities(),
-    setBonuses: buildSetBonuses(),
+    setBonuses,
     enemies: buildEnemies(healthTypes),
     modifiers,
     healthTypes,
