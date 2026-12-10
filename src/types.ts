@@ -100,6 +100,10 @@ export interface EnemyData {
   shieldDamageReduction?: number;
   /** Damage types that do nothing to the shields (and do not bypass them either). */
   shieldIgnores?: DamageType[];
+  /** A stand-in for a faction with no unit data yet (#191): the real enemy whose stats it borrows. */
+  proxyOf?: string;
+  /** Where the numbers come from, when they are not the game's own (a proxy's borrowed stats). */
+  note?: string;
 }
 
 /** Weapon stat block: unmodded values used as the engine's input. */
@@ -241,6 +245,8 @@ export interface WeaponData {
    * 100% Ability Strength; src/engine/exalted.ts scales them. `fixedRate`: attack speed mods do nothing.
    */
   exalted?: { frames: string[]; family: string; fixedRate?: boolean };
+  /** Entered by hand from these sources until a data source has the weapon (data/curated-weapons.json). */
+  curated?: string;
 }
 
 export type ModularKind = 'zaw' | 'kitgun-primary' | 'kitgun-secondary' | 'amp';

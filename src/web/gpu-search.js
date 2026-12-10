@@ -91,12 +91,12 @@ export const P = (() => {
   field('armor'); field('armored'); field('health'); field('shield'); field('overguard'); field('toxinBypass');
   field('head'); field('headShare'); field('weakPointBase'); field('critHeadshot'); field('weakPointOverride');
   field('viralFloor'); field('corrosiveFloor'); field('corrosiveCap'); field('toxinStatusBonus'); field('overguardMultiplier');
-  field('fixedStatusTypes'); field('extraStatusTypes'); field('requireMask'); field('fixedElementMask');
+  field('fixedStatusTypes'); field('extraStatusTypes'); field('requireMask'); field('fixedElementMask'); field('tailElements');
   field('vigilante', 8); field('gladiator', 8); field('capacityHalf'); field('steady');
   field('timedSeconds'); field('timedFireRate'); field('kpm');
   field('reloadFixed'); field('reloadPerShell'); field('rechargePerRound'); field('shellMagazine'); field('cryogenic'); field('madurai');
   field('ammoEfficiency'); field('ammoScale'); field('plainAmmoScale'); field('killBuffs');
-  field('ammoBuffs', AMMO_SLOTS * AMMO_FIELDS); field('beamStart'); field('encumber'); field('debilitate'); field('boss'); field('continuity'); field('vitality');
+  field('ammoBuffs', AMMO_SLOTS * AMMO_FIELDS); field('beamStart'); field('encumber'); field('scourge'); field('debilitate'); field('boss'); field('continuity'); field('vitality');
   field('quantize'); field('spoolSum'); field('shieldTakes', NT); field('kills'); field('buildUp', UP_SLOTS * UP_FIELDS); field('upPrune');
   field('reload', RELOAD_SLOTS * RELOAD_FIELDS); field('tauRivenSlot'); field('setThreshold');
   // Per damage type: the fixed build's multiplier on the final damage (build.ts elementMultipliers: Accelerant, Fornax Ante).
@@ -179,9 +179,10 @@ function impactHitRatio(chance, share, procs, pellets) {
 function arcaneExtra(params, rateOf, chance, multishot, pulls, duration, impact = [0, 0], impactShare = 0) {
   const extra = new Array(NT).fill(0);
   const encumber = Math.min(1, params[P.encumber]);
-  if (encumber > 0 && chance > 0) {
-    const each = (pulls * (1 - Math.pow(1 - encumber * Math.min(1, chance), Math.max(1, multishot)))) / ENCUMBER_COUNT;
-    for (let t = 0; t < ENCUMBER_COUNT; t++) extra[t] = each;
+  // Melee Scourge: random statuses per hit on top of Encumber's (dot.ts addEncumber).
+  const random = (encumber > 0 && chance > 0 ? 1 - Math.pow(1 - encumber * Math.min(1, chance), Math.max(1, multishot)) : 0) + params[P.scourge];
+  if (random > 0) {
+    for (let t = 0; t < ENCUMBER_COUNT; t++) extra[t] = (pulls * random) / ENCUMBER_COUNT;
   }
   const debilitate = Math.min(1, params[P.debilitate]);
   if (debilitate > 0) {
@@ -262,6 +263,11 @@ function composition(params, S, db, order) {
   }
   const amount = [0, 1, 2, 3].map((e) => baseTotal * S[4 + 3 + e] * db + stats[3 + e] * db);
   const hierarchy = [...order.elements];
+  // The fixed arcanes' elements after the mods' (build.ts combineElements), then the innate ones.
+  for (let code = params[P.tailElements]; code > 0; code = Math.floor(code / 5)) {
+    const e = (code % 5) - 1;
+    if (!hierarchy.includes(e)) hierarchy.push(e);
+  }
   for (let e = 0; e < 4; e++) if (!hierarchy.includes(e) && stats[3 + e] > 0) hierarchy.push(e);
   for (let i = 0; i < hierarchy.length; i += 2) {
     const first = hierarchy[i];
@@ -385,6 +391,18 @@ function withReloads(params, half, offset, reloads, shares) {
 function heavyRate(params, S, swingRate) {
   const windUp = params[P.windUp];
   return windUp > 0 ? 1 / (windUp / Math.max(0.01, 1 + S[CH.heavyAttackSpeed]) + 1 / swingRate) : swingRate;
+}
+
+/**
+ * The share of time each of Melee Scourge's random status types is up: each type the build does not
+ * proc itself counts that much (build.ts ownStatusTypes), at the A channels' swing rate.
+ * shortcut: a melee swing rate without reloads; the per-status-type channels are left out of it.
+ */
+function scourgeUpShare(params, A) {
+  if (params[P.scourge] <= 0) return 0;
+  const swing = A[CH.fireRateLock] > 0 ? params[P.fireRate] : Math.max(0.05, params[P.fireRate] * (1 + A[CH.fireRate]));
+  const duration = 1 + Math.max(-0.9, A[CH.statusDuration]);
+  return 1 - Math.exp((-heavyRate(params, A, swing) * params[P.scourge] * 6 * duration) / ENCUMBER_COUNT);
 }
 
 /** The fire rate with every active reload buff off, from the long-fight state `out` (damage.ts: the first magazine). */
@@ -550,9 +568,11 @@ function scoreState(params, A, B, order, plain, killSpacing, out = {}) {
   const shape = composition(params, A.map((a, c) => a + B[c]), 1, order);
   const status0 = params[P.statusChance] * (1 + A[CH.statusChance] + B[CH.statusChance]) + A[CH.statusChanceFlat] + B[CH.statusChanceFlat];
   let own = 0;
+  const scourge = scourgeUpShare(params, A);
   for (let t = 0; t < NT; t++) {
     const forced = A[CH['forcedCrit:impact'] + t] + A[CH['forced:impact'] + t] > 0;
     if ((status0 > 0 && t !== T.true && shape[t] > 0) || forced) own++;
+    else if (t < ENCUMBER_COUNT) own += scourge;
   }
   const types = params[P.fixedStatusTypes] >= 0 ? params[P.fixedStatusTypes] : Math.max(1, own + params[P.extraStatusTypes]);
   const S = A.map((a, c) => a + B[c] * (types - 1));
@@ -981,6 +1001,14 @@ fn compose(db: f32, orderIn: array<u32, 4>, len: u32) {
   var used = 0u;
   var n = 0u;
   for (var i = 0u; i < len; i++) { hierarchy[n] = order[i]; n++; used |= 1u << order[i]; }
+  // The fixed arcanes' elements after the mods' (JS composition), then the innate ones.
+  var code = u32(params[${P.tailElements}u]);
+  loop {
+    if (code == 0u) { break; }
+    let e = code % 5u - 1u;
+    if ((used & (1u << e)) == 0u) { hierarchy[n] = e; n++; used |= 1u << e; }
+    code = code / 5u;
+  }
   for (var e = 0u; e < 4u; e++) {
     if ((used & (1u << e)) == 0u && params[${P.stats}u + 3u + e] > 0.0) { hierarchy[n] = e; n++; }
   }
@@ -1200,9 +1228,19 @@ fn scoreState(order: array<u32, 4>, len: u32, plain: bool, killSpacing: f32) -> 
     if (round2 == 1u) { break; }
     let status0 = params[${P.statusChance}u] * (1.0 + S[${CH.statusChance}u]) + S[${CH.statusChanceFlat}u];
     var own = 0.0;
+    // Melee Scourge's random statuses by the share of time each is up (JS scourgeUpShare).
+    var scourge = 0.0;
+    if (params[${P.scourge}u] > 0.0) {
+      var swing = params[${P.fireRate}u];
+      if (A[${CH.fireRateLock}u] <= 0.0) { swing = max(0.05, swing * (1.0 + A[${CH.fireRate}u])); }
+      if (params[${P.windUp}u] > 0.0) { swing = 1.0 / (params[${P.windUp}u] / max(0.01, 1.0 + A[${CH.heavyAttackSpeed}u]) + 1.0 / swing); }
+      let duration = 1.0 + max(-0.9, A[${CH.statusDuration}u]);
+      scourge = 1.0 - exp(-swing * params[${P.scourge}u] * 6.0 * duration / ${ENCUMBER_COUNT}.0);
+    }
     for (var t = 0u; t < NT; t++) {
       let forced = A[${CH['forcedCrit:impact']}u + t] + A[${CH['forced:impact']}u + t] > 0.0;
       if ((status0 > 0.0 && t != ${T.true}u && dmg[t] > 0.0) || forced) { own += 1.0; }
+      else if (t < ${ENCUMBER_COUNT}u) { own += scourge; }
     }
     var types = max(1.0, own + params[${P.extraStatusTypes}u]);
     if (params[${P.fixedStatusTypes}u] >= 0.0) { types = params[${P.fixedStatusTypes}u]; }
@@ -1317,7 +1355,7 @@ fn scoreState(order: array<u32, 4>, len: u32, plain: bool, killSpacing: f32) -> 
   // Encumber can proc Heat; Debilitate does on Gas, Blast or Radiation procs.
   let debilitateHeat = params[${P.debilitate}u] > 0.0 && kStatus * (dmg[${T.gas}u] + dmg[${T.blast}u] + dmg[${T.radiation}u]) > 0.0;
   if (kStatus * dmg[${T.heat}u] > 0.0 || S[${CH['forced:impact']}u + ${T.heat}u] + S[${CH['forcedCrit:impact']}u + ${T.heat}u] > 0.0
-    || (params[${P.encumber}u] > 0.0 && kStatus > 0.0) || debilitateHeat) { settled = 1e30; }
+    || (params[${P.encumber}u] > 0.0 && kStatus > 0.0) || params[${P.scourge}u] > 0.0 || debilitateHeat) { settled = 1e30; }
   var t = 0.0;
   var pools = start;
   let first = min(killTime / 4.0, settled / 8.0);
@@ -1492,10 +1530,15 @@ var<private> DEB_SECONDS: array<f32, ${DEBILITATE.length}> = array<f32, ${DEBILI
 fn arcaneExtra(chance: f32, pCrit: f32) {
   for (var t = 0u; t < NT; t++) { extraProc[t] = 0.0; }
   let encumber = min(1.0, params[${P.encumber}u]);
+  var perPull = 0.0;
   if (encumber > 0.0 && chance > 0.0) {
     let miss = 1.0 - encumber * min(1.0, chance);
-    var perPull = 1.0;
+    perPull = 1.0;
     if (miss > 0.0) { perPull = 1.0 - pow(miss, max(1.0, kMultishot)); }
+  }
+  // Melee Scourge's random statuses per hit (JS arcaneExtra).
+  perPull += params[${P.scourge}u];
+  if (perPull > 0.0) {
     for (var t = 0u; t < ${ENCUMBER_COUNT}u; t++) { extraProc[t] = kPulls * perPull / ${ENCUMBER_COUNT}.0; }
   }
   let debilitate = min(1.0, params[${P.debilitate}u]);

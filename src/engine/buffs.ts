@@ -23,6 +23,8 @@ export interface BuffContext {
   headshot?: boolean;
   /** The weapon is an amp (buffs with an `amp` value). */
   amp?: boolean;
+  /** Who wields this ability weapon (the build's frame, else the exalted weapon's own); absent for other weapons. */
+  exaltedFrame?: string;
 }
 
 export type BuffKind =
@@ -38,7 +40,8 @@ export type BuffKind =
   | 'ammoEfficiency' // multiplies the ammo per shot (Energized Munitions)
   | 'maduraiPhysical' // Phoenix Talons: physical damage worth N% of the whole base damage
   | 'typeMultiplier' // multiplies each of `elements` in the final damage (Fornax Ante: +25% Cold & Radiation)
-  | 'overguardDamage'; // multiplies damage to Overguard (Fornax Ante Over-Under: +50%)
+  | 'overguardDamage' // multiplies damage to Overguard (Fornax Ante Over-Under: +50%)
+  | 'multishot'; // adds to the multishot mods
 
 export interface BuffDefinition {
   /** Stable id used by the CLI/UI. */
@@ -84,7 +87,11 @@ export interface BuffDefinition {
     amp?: number;
     /** Fire rate it adds on amps (Vikla-Safor). */
     ampFireRate?: number;
+    /** `value` x Ability Strength up to this cap, for an ability the wiki has no numbers for yet (Blood Gambit). */
+    strengthCap?: number;
   };
+  /** Only the frame's own ability weapons take it ("Ability Attacks gain..."): an exalted weapon wielded by `fixed.frame`. */
+  exaltedOnly?: boolean;
 }
 
 /** Reads the first segment whose label contains all the given words. */
@@ -129,6 +136,7 @@ const byIndex =
  * | Vikla-Safor | +30% Amp Ammo Efficiency and +30% Amp Fire Rate | Vikla-Safor |
  * | Astral Bond | +30% Amp Efficiency for 5 s after the companion deals Void damage | Astral_Bond |
  * | Lethal Levitation | +50% weapon damage per Lifted enemy, 4 stacks (+200%) | Focus/Naramon |
+ * | Blood Gambit | +150% x Ability Strength Multishot on ability attacks (Corecracker), up to +400%, additive with multishot mods | Overframe (ninjase, build 1097210), wiki "?" (#202) |
  * | Blazing Glory | +10% Melee Heat per Glory on High kill, for 25 s after Glory ends | Update 45.0 patch notes (augment) |
  * | Undying Rampage | +20% Melee Damage per melee kill, 40 stacks (+800%) | Update 45.0 patch notes (augment), player reports |
  * | Fornax Ante (see below) | Fornax missions only, the upgrades the player picked | Update 45.0 patch notes, "The Fornax Ante" |
@@ -178,13 +186,16 @@ export const BUFFS: BuffDefinition[] = [
   { id: 'vikla-safor', ability: 'Vikla-Safor', kind: 'ammoEfficiencyAdd', fixed: { value: 0, amp: 0.3, ampFireRate: 0.3, frame: 'Tektolyst Artifact' }, note: 'max rank, amps only' },
   { id: 'astral-bond', ability: 'Astral Bond', kind: 'ammoEfficiencyAdd', fixed: { value: 0, amp: 0.3, frame: 'Companion' }, note: 'max rank, amps only, 5 s after the companion deals Void damage' },
   { id: 'lethal-levitation', ability: 'Lethal Levitation', kind: 'damage', fixed: { value: 2, frame: 'Naramon Focus' }, note: 'max rank, 4 stacks of 50%, 60 s' },
+  // Assumed until the wiki has numbers (its infobox: Strength N/A): ninjase's Overframe guide, overframe.gg/build/1097210
+  // ("267% strength to hit the maximum cap of 400% multishot from 3"), and its sheet's 150% x Strength. In-game checks: #202.
+  { id: 'blood-gambit', ability: 'Blood Gambit', kind: 'multishot', fixed: { value: 1.5, frame: 'Brysko', strengthCap: 4 }, exaltedOnly: true, note: 'ability attacks only (Corecracker); numbers assumed' },
   // Update 45 augments (max rank, mod text; not scaled by Ability Strength).
   // Blazing Glory: "Glory on High kills add 10% Melee Heat" reads per kill, cap not stated: counted once.
   { id: 'blazing-glory', ability: 'Blazing Glory', kind: 'element', element: 'heat', augment: true, categories: ['melee'], fixed: { value: 0.1, frame: 'Jade' }, note: 'max rank, per Glory kill, counted once (may stack); 25 s after Glory on High ends' },
   // Undying Rampage: +20% additive melee damage per melee kill for 2% max Health each, up to 800% at -80%
   // Health (reddit.com/r/Warframe/comments/1yh9c03). Bug report after hotfix 45.0.1: the buff applies only
   // once for now (forums.warframe.com/topic/1535055); counted at the intended 40 stacks, lower it in the stack picker.
-  { id: 'undying-rampage', ability: 'Undying Rampage', kind: 'damage', augment: true, categories: ['melee'], ramps: true, stacks: 40, fixed: { value: 0.2, frame: 'Inaros' }, note: 'max rank, +20% per melee kill, 40 stacks (+800%); bugged to 1 stack in 45.0.1' },
+  { id: 'undying-rampage', ability: 'Undying Rampage', kind: 'damage', augment: true, categories: ['melee'], ramps: true, stacks: 40, fixed: { value: 0.2, frame: 'Inaros' }, note: 'max rank, +20% per melee kill, 40 stacks (+800%); reported bugged to 1 stack since 45.0.1' },
   // Fornax Ante upgrades: Fornax missions only (see the table above).
   { id: 'fornax-rain-soaked', ability: 'Rain Soaked', kind: 'typeMultiplier', elements: ['cold', 'radiation'], fixed: { value: 0.25, frame: 'Fornax Ante' }, note: 'Fornax missions only' },
   { id: 'fornax-street-thug', ability: 'Street Thug', kind: 'typeMultiplier', elements: ['impact', 'puncture', 'slash'], fixed: { value: 0.25, frame: 'Fornax Ante' }, note: 'Fornax missions only' },
@@ -206,6 +217,7 @@ const FIXED_BUFFS: Partial<Record<BuffKind, (definition: BuffDefinition, value: 
   // Like Accelerant: the engine applies (1 + value) to each type in the final damage.
   typeMultiplier: ({ ability, elements = [] }, value) => elements.map((element) => ({ target: 'elementMultiplier', element, op: 'mult' as const, value, raw: `${ability}: +${String(value * 100)}% ${element} damage` })),
   overguardDamage: ({ ability }, value) => [{ target: 'overguardDamageMult', op: 'mult', value, raw: `${ability}: +${String(value * 100)}% damage to Overguard` }],
+  multishot: ({ ability }, value) => [{ target: 'multishot', op: 'add', value, raw: `${ability}: +${(value * 100).toFixed(0)}% Multishot` }],
 };
 
 /** Buffs scaled by Ability Strength, by kind: `value` is the scaled bonus or factor. */
@@ -250,15 +262,23 @@ export function buffEffects(
   strength = 100,
   context: BuffContext = {},
 ): Effect[] {
+  if (definition.exaltedOnly && !ownAbilityWeapon(definition, context)) return [];
   const fixed = definition.fixed ? lookup(FIXED_BUFFS, definition.kind) : undefined;
-  if (fixed && definition.fixed) return fixedBuff(definition, fixed, definition.fixed, Boolean(context.amp));
+  if (fixed && definition.fixed) return fixedBuff(definition, fixed, definition.fixed, { amp: Boolean(context.amp), strength });
   const ability = lookup(snapshot.abilities, definition.ability);
   return ability ? scaledBuff(ability, definition, strength, context) : [];
 }
 
+/** The weapon is an ability weapon of the buff's own frame (Blood Gambit: Brysko's Corecracker, not Mesa's Regulators). */
+export function ownAbilityWeapon(definition: BuffDefinition, context: BuffContext): boolean {
+  const frame = definition.fixed?.frame.toLowerCase();
+  return Boolean(frame && context.exaltedFrame?.toLowerCase().startsWith(frame));
+}
+
 /** A fixed-value buff: its amp value on amps, nothing off them for an amp-only one (value 0). */
-function fixedBuff(definition: BuffDefinition, make: (definition: BuffDefinition, value: number) => Effect[], fixed: NonNullable<BuffDefinition['fixed']>, amp: boolean): Effect[] {
-  const value = amp ? (fixed.amp ?? fixed.value) : fixed.value;
+function fixedBuff(definition: BuffDefinition, make: (definition: BuffDefinition, value: number) => Effect[], fixed: NonNullable<BuffDefinition['fixed']>, { amp, strength }: { amp: boolean; strength: number }): Effect[] {
+  const plain = amp ? (fixed.amp ?? fixed.value) : fixed.value;
+  const value = fixed.strengthCap === undefined ? plain : Math.min(fixed.strengthCap, plain * strength / 100);
   if (!value) return [];
   const fireRate = amp && fixed.ampFireRate ? [{ target: 'fireRate', op: 'add' as const, value: fixed.ampFireRate, raw: `${definition.ability}: +${String(fixed.ampFireRate * 100)}% Fire Rate` }] : [];
   return [...make(definition, value), ...fireRate];

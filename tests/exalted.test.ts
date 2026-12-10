@@ -15,12 +15,12 @@ const snapshot = loadSnapshot();
 const close = (actual: number, expected: number) => { assert.ok(Math.abs(actual - expected) < 1e-6 * Math.max(1, expected), `${String(actual)} != ${String(expected)}`); };
 const shot = (build: Parameters<typeof resolveBuild>[1]) => resolveBuild(snapshot, { quantize: false, ...build });
 
-void test('all 33 exalted weapons are in the snapshot, without riven slot; only Regulators take arcanes', () => {
+void test('all 34 exalted weapons are in the snapshot, without riven slot; only Regulators and Corecracker take arcanes', () => {
   const exalted = Object.values(snapshot.weapons).filter((weapon) => weapon.exalted);
-  assert.equal(exalted.length, 33);
+  assert.equal(exalted.length, 34);
   for (const weapon of exalted) {
     assert.equal(weapon.hasRivenSlot, false, weapon.name);
-    if (weapon.exalted?.family === 'Regulators') assert.deepEqual(arcaneSlotsOf(weapon), ['secondary'], weapon.name);
+    if (weapon.exalted?.family === 'Regulators' || weapon.exalted?.family === 'Corecracker') assert.deepEqual(arcaneSlotsOf(weapon), ['secondary'], weapon.name);
     else assert.deepEqual(arcaneSlotsOf(weapon), [], weapon.name);
   }
 });

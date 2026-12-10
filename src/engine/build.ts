@@ -32,13 +32,13 @@ import {
   type WeaponStats,
 } from '../types.ts';
 import { byExactName, findWarframe, modFitter, normalizeName } from '../data.ts';
-import { abilityStrengthFromMods, buffById, buffEffects, type BuffDefinition } from './buffs.ts';
+import { abilityStrengthFromMods, buffById, buffEffects, ownAbilityWeapon, type BuffContext, type BuffDefinition } from './buffs.ts';
 import { shardEffects, type ShardSpec } from './shards.ts';
 import { rivenEffects, type RivenSpec } from './riven.ts';
-import { arcaneEffectsAt, arcaneScopeMiss, energyDepletedUptime, enervateCritChance, enervateHitsPerShot, isDualPistols, reloadBuffSeconds, reloadConditionUptime, reloadUptimeIn, RESIDUAL_ARCANE_ELEMENT, type ResidualElement } from './arcanes.ts';
+import { arcaneEffectsAt, arcaneScopeMiss, GATED_OFF, energyDepletedUptime, enervateCritChance, enervateHitsPerShot, isDualPistols, reloadBuffSeconds, reloadConditionUptime, reloadUptimeIn, RESIDUAL_ARCANE_ELEMENT, type ResidualElement } from './arcanes.ts';
 import { ammoCost, incarnonAmmoEffects, modAmmoEffects, weaponAmmoEffects, type AmmoBuff } from './ammo.ts';
-import { COMBO, NEXT_SHOT, necrophagicVigor, shellReload, spoolSeconds, weaponTraitEffects } from './traits.ts';
-import { arcaneProcRates, procRates, sustainedPulls } from './dot.ts';
+import { COMBO, isBatteryWeapon, NEXT_SHOT, necrophagicVigor, shellReload, spoolSeconds, weaponTraitEffects } from './traits.ts';
+import { arcaneProcRates, ENCUMBER_TYPES, procRates, sustainedPulls } from './dot.ts';
 import { critTierAverage, hitProfile } from './hit.ts';
 import { InputError } from '../errors.ts';
 import { overloadMultiplies } from './overload.ts';
@@ -67,8 +67,10 @@ const WEAK_POINT_CONDITION = /weakpoint|weak_point|headshot/i;
  * Conditions that describe how the player plays: "max" stacks never assume them, the switch decides.
  * mercyOpen (Update 45's Exploitation, Death Sender, Final Mercy): the target is open to a Mercy
  * Kill, which only low-health enemies of mercy-capable factions are.
+ * Also the Update 45 arcanes that need a rare setup: invisible vs an Overguard target (Primary
+ * Darkshot), a blast split between weak point and body (Shotgun Chipflip), the player's own Overguard (Secondary Dauntless).
  */
-const PLAYED_CONDITIONS = ['aiming', 'surgeShot', 'sliding', 'airborne', 'sprinting', 'throwing', 'mercyOpen'];
+const PLAYED_CONDITIONS = ['aiming', 'surgeShot', 'sliding', 'airborne', 'sprinting', 'throwing', 'mercyOpen', 'invisibleOverguard', 'weakPointSplit', 'playerOverguard'];
 
 /** The throw a glaive fires with the "throwing" switch on: the charged one on a heavy attack. */
 export function throwModeOf(weapon: WeaponData, heavyAttack: boolean): string | undefined {
@@ -275,6 +277,8 @@ export interface ResolvedBuild {
   debilitateChance: number;
   /** Secondary Encumber's chance for a second random status, 0 when none. */
   encumberChance: number;
+  /** Melee Scourge's random statuses per hit, 0 when none. */
+  scourgeProcs: number;
   /** Secondary Cryogenic's Cold stacks per Puncture proc, 0 when none. */
   cryogenicStacks: number;
   /** Puncture stacks allowed above the usual 5 (Update 45's Piercing Caliber family: +1 at every rank). */
@@ -532,7 +536,7 @@ export const ARCANE_SLOTS: Record<string, string[]> = {
 
 /** Arcane slots of a weapon: zaws and kitguns add a slot of their own (wiki: Arcane Enhancement). */
 export function arcaneSlotsOf(weapon: WeaponData): string[] {
-  // Exalted weapons take no arcanes (wiki: Exalted Weapon), except Regulators.
+  // Exalted weapons take no arcanes (wiki: Exalted Weapon), except those marked `arcanes` (Regulators, Corecracker).
   if (weapon.exalted && !lookup(EXALTED, weapon.exalted.family)?.arcanes) return [];
   // The Arquebex is an Archgun without Arcane Enhancement slots (wiki: Arquebex).
   if (weapon.name === 'Arquebex') return [];
@@ -717,10 +721,15 @@ function ownStatusTypes(resolved: ResolvedBuild): number {
   for (const proc of resolved.forcedProcs) types.add(proc.type);
   // Arcane procs (Debilitate, Encumber, Cryogenic) count once they are up more often than not.
   const durationScale = 1 + Math.max(-0.9, resolved.statusDurationBonus);
-  for (const [type, extra] of Object.entries(arcaneExtraProcs(resolved))) {
-    if (1 - Math.exp(-extra * 6 * durationScale) >= 0.5) types.add(type);
+  // Melee Scourge spreads its procs over 13 types: each counts by the share of time it is up
+  // (gpu-search.js scourgeUpShare), so 13 rare types do not all count at once.
+  const scourgeRate = (sustainedPulls(resolved) * resolved.scourgeProcs) / ENCUMBER_TYPES.length;
+  for (const [type, extra] of Object.entries(arcaneExtraProcs(resolved)) as [DamageType, number][]) {
+    const rest = extra - (ENCUMBER_TYPES.includes(type) ? scourgeRate : 0);
+    if (1 - Math.exp(-rest * 6 * durationScale) >= 0.5) types.add(type);
   }
-  return types.size;
+  const scourgeUp = 1 - Math.exp(-scourgeRate * 6 * durationScale);
+  return types.size + ENCUMBER_TYPES.filter((type) => !types.has(type)).length * scourgeUp;
 }
 
 /** Procs per second arcanes add to the build's own (dot.ts arcaneProcRates). */
@@ -1126,6 +1135,8 @@ function arcaneMisfit(weapon: WeaponData, arcane: ArcaneData, allowed: string[])
   if ((arcane.slot === 'bow' && weapon.type !== 'Bow') || (arcane.slot === 'shotgun' && weapon.type !== 'Shotgun')) {
     return `${arcane.name} is a ${arcane.slot} arcane and does not fit a ${weapon.type}; ignored`;
   }
+  // Update 45: "This Arcane cannot be equipped on battery weapons, such as the Haalvu."
+  if (arcane.name === 'Primary Plated Round' && isBatteryWeapon(weapon.name)) return `${arcane.name} cannot go on a battery weapon (${weapon.name}); ignored`;
   return null;
 }
 
@@ -1168,7 +1179,9 @@ function addWeaponArcanes(r: Resolving): number | null {
     usedGroups.set(group, [...taken, arcane.name]);
     if (arcane.name === 'Primary Compression') compressionRank = Math.min(rank ?? arcane.maxRank, arcane.maxRank);
     // Values come at the equipped rank already (arcanes.ts), so no further rank scaling.
-    const effects = arcaneEffectsAt(arcane, rank, { heavyAttack: Boolean(build.heavyAttack), dualPistols: isDualPistols(weapon) });
+    const effects = arcaneEffectsAt(arcane, rank, { heavyAttack: Boolean(build.heavyAttack), dualPistols: isDualPistols(weapon), comboMultiplier: r.comboMultiplier, pellets: r.stats.multishot });
+    const gatedOff = effects.length ? undefined : lookup(GATED_OFF, arcane.name);
+    if (gatedOff) collected.warnings.push(`${arcane.name} is ${gatedOff}`);
     r.sources.push(plainSource(arcane.name, effects, 'weaponArcane'));
   }
   return compressionRank;
@@ -1316,6 +1329,12 @@ function addWarframeArcanes(r: Resolving): void {
   }
 }
 
+/** Why a buff gave no effects on this weapon. */
+function whyNoBuff(definition: BuffDefinition, weapon: BuffContext & { amp: boolean }): string {
+  if (definition.exaltedOnly && !ownAbilityWeapon(definition, weapon)) return `buffs ${String(definition.fixed?.frame)}'s ability weapons only`;
+  return definition.fixed?.value === 0 && !weapon.amp ? 'works on amps only' : 'no numbers in the dataset';
+}
+
 /** Aura mods name a weapon class when their bonus is for that class only (Rifle Amp, Steel Charge). */
 const CLASS_SCOPED_AURA = /\b(?:rifle|pistol|shotgun|sniper|melee|companion)\b/i;
 
@@ -1359,10 +1378,13 @@ function addBuffSources(r: Resolving, abilityStrength: number): string[] {
       continue;
     }
     const amp = r.weapon.category === 'amp';
-    const effects = buffEffects(r.snapshot, definition, abilityStrength, { conditions: r.conditions, headshot: build.headshot, amp });
+    // The build's frame when it names one (an empty field from the UI counts as none), else the weapon's own.
+    const ownFrame = r.weapon.exalted ? lookup(EXALTED, r.weapon.exalted.family)?.frame : undefined;
+    const exaltedFrame = r.weapon.exalted ? [build.frame?.trim(), ownFrame].find(Boolean) : undefined;
+    const context = { conditions: r.conditions, headshot: build.headshot, amp, exaltedFrame };
+    const effects = buffEffects(r.snapshot, definition, abilityStrength, context);
     if (!effects.length) {
-      const why = definition.fixed?.value === 0 && !amp ? 'works on amps only' : 'no numbers in the dataset';
-      collected.warnings.push(`${definition.ability}: ${why}, buff ignored`);
+      collected.warnings.push(`${definition.ability}: ${whyNoBuff(definition, context)}, buff ignored`);
       continue;
     }
     activeBuffs.push(definition.ability);
@@ -2360,6 +2382,7 @@ function resolveOnce(snapshot: Snapshot, build: Build): ResolvedBuild {
     elementBonus,
     debilitateChance: bonus('debilitate'),
     encumberChance: bonus('encumber'),
+    scourgeProcs: bonus('scourge'),
     cryogenicStacks: bonus('cryogenic'),
     punctureCapBonus: punctureCapBonusOf(bonus('punctureStacks')),
     archonContinuity: Boolean(exalted?.continuity),

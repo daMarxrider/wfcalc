@@ -155,6 +155,14 @@ const mirrored: [string, Record<string, unknown>][] = [
   ['alt-fire with its AoE (Stahlta)', { weapon: 'Stahlta', enemy: 'Heavy Gunner', base: { mode: 'Alt-Fire', hit: 'head' } }],
   ['air burst with its explosion (Corinth Prime)', { weapon: 'Corinth Prime', enemy: 'Bombard', base: { mode: 'Air Burst Projectile' } }],
   ['grenade with its AoE (Tenet Tetra)', { weapon: 'Tenet Tetra', enemy: 'Heavy Gunner', base: { mode: 'Grenade Impact' } }],
+  // Update 45 arcanes (#186): Scourge's random procs below 5x combo, the rest on existing channels.
+  ['Melee Scourge', { weapon: 'Nikana Prime', enemy: 'Heavy Gunner', base: { arcanes: ['Melee Scourge'], comboHits: 1 } }],
+  ['Arcane Thermodynamic', { weapon: 'Soma Prime', enemy: 'Heavy Gunner', base: { stackMode: 'max', warframeArcanes: ['Arcane Thermodynamic'] } }],
+  // Its Cold pairs before its Heat (source order): Infected Clip's Toxin makes Viral, Heat stays alone.
+  ['Arcane Thermodynamic after Infected Clip', { weapon: 'Soma Prime', enemy: 'Heavy Gunner', simulate: false, fixed: ['Infected Clip'], base: { stackMode: 'max', warframeArcanes: ['Arcane Thermodynamic'] } }],
+  ['Primary Darkshot', { weapon: 'Soma Prime', enemy: 'Heavy Gunner', overguard: 50_000, base: { arcanes: ['Primary Darkshot'], conditions: { invisibleOverguard: true } } }],
+  ['Shotgun Chipflip', { weapon: 'Hek', enemy: 'Heavy Gunner', base: { hit: 'head', arcanes: ['Shotgun Chipflip'], conditions: { weakPointSplit: true } } }],
+  ['Secondary Dauntless', { weapon: 'Lex Prime', enemy: 'Heavy Gunner', base: { arcanes: ['Secondary Dauntless'], conditions: { playerOverguard: true } } }],
   ['Madurai Phoenix Talons', { weapon: 'Hek', enemy: 'Corpus Tech', base: { buffs: ['phoenix-talons'] } }],
   ['Focus Void Strike + Void Fuel', { weapon: 'Hek', enemy: 'Corpus Tech', base: { buffs: ['void-strike', 'void-fuel'] } }],
   // Fornax Ante (#192): per-type multipliers on the final damage, a faction bonus on archguns, Overguard.

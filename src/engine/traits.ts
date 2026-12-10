@@ -20,6 +20,12 @@
  * mechanics (Mandonel, Simulor, Mutalist Quanta), reload mini-games (Sirocco, Reconifex), random
  * buffs (Amanata), Vadarya Prime's lightning (no damage value), block charges (Cobra Crane,
  * Silva & Aegis, Sigma & Octantis, Ack & Brunt) and the Kohm family's pellet and ammo spool.
+ *
+ * Update 45 (patch notes 45.0.0; Vondar, Dabormu and Rain & Shine have no wiki page yet), none
+ * of it modelled: Rain & Shine's Sunshower (finisher damage and finisher openings), Dabormu's slide
+ * orb (Tau status with no number, and slide attacks are not an attack in the data), Vondar's
+ * homing alt-fire (no damage numbers and no mode in the data, #193), Rauta Prime's melee combo
+ * gain, and Vitrica Prime's glassing (an aim-glide projectile that freezes, then a slam shatters).
  */
 import type { Effect, WeaponData } from '../types.ts';
 import { lookup } from '../lookup.ts';
@@ -187,6 +193,18 @@ export function shellReload(weaponName: string, reload: number, magazine: number
   if (delay === undefined || !isPositive(magazine)) return null;
   return { delay, perShell: Math.max(0, reload - delay) / magazine };
 }
+
+/**
+ * Battery weapons (wiki weapon data, ReloadStyle "Regenerate"): the magazine refills on its own.
+ * Primary Plated Round cannot go on them since Update 45. Kitguns become one with Pax Charge
+ * (build.ts). Arch-guns are left out: in atmosphere, where the calculator uses them, they reload
+ * normally.
+ */
+const BATTERY = new Set([
+  'Basmu', 'Bubonico', 'Coda Bubonico', 'Flux Rifle', 'Fulmin', 'Fulmin Prime', 'Haalvu', 'Shedu',
+  'Cycron', 'Tenet Cycron', 'Plinx', 'Tenet Plinx',
+]);
+export const isBatteryWeapon = (weaponName: string): boolean => BATTERY.has(weaponName);
 
 /** Melee combo rules that differ (wiki): hits per step and the highest multiplier. */
 export const COMBO: Record<string, { hitsPerStep: number; max: number }> = {
