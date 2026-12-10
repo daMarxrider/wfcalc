@@ -22,7 +22,10 @@ interface Curve {
   e2: number;
 }
 
-/** Health scaling coefficients per faction family. */
+/**
+ * Health scaling coefficients per faction family. Update 45's Fornax Drowners and Sump Dazannah
+ * carry their parent's key and so scale as `sentient` and `anarchs` (assumed, the wiki does not say; #191).
+ */
 const HEALTH_CURVES: Record<string, Curve> = {
   grineer: { c1: 0.015, e1: 2.12, c2: 10.7332, e2: 0.72 },
   scaldra: { c1: 0.015, e1: 2.12, c2: 10.7332, e2: 0.72 },

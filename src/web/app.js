@@ -3298,7 +3298,7 @@ async function loadStaticLists() {
   // Exalted weapons carry their Warframe in the hint, so typing the frame's name finds them.
   $('weapon-list').innerHTML = weapons.map((weapon) => listOption(weapon.name, weapon.exalted ? `exalted · ${weapon.exalted.frame}` : weapon.type)).join('');
   enemyNames = enemies.map((enemy) => enemy.name);
-  $('enemy-list').innerHTML = enemies.map((enemy) => listOption(enemy.name, `${enemy.faction ?? ''} hp${enemy.health}`.trim())).join('');
+  $('enemy-list').innerHTML = enemies.map((enemy) => listOption(enemy.name, `${enemy.healthClass ?? enemy.faction ?? ''} hp${enemy.health}`.trim())).join('');
   $('arcane-list').innerHTML = arcanes.map((arcane) => listOption(arcane.name, arcaneHint(arcane))).join('');
   for (const arcane of arcanes) arcaneSlot.set(arcane.name, arcane.slot);
   allBuffs = buffs;

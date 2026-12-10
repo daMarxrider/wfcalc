@@ -1364,7 +1364,8 @@ buffs, --strength, --incarnon and --arcane are fixed inputs, not searched):
          --enemies "A,B,C"     all-rounder: one build for several enemies (shared --level, --steel-path);
                                each enemy's time to kill is divided by the best any build reaches there
          --all-rounder         the default set: Heavy Gunner, Corpus Tech, Ancient Healer, Corrupted
-                               Bombard, Rogue Culverin, Techrot Obsolyte, Scaldra Eradicator
+                               Bombard, Rogue Culverin, Techrot Obsolyte, Scaldra Eradicator, and
+                               proxies for Fornax Drowners and Sump Dazannah (borrowed stats)
          --weights 1,1,1       one weight per enemy of the set (default: equal)
          --aggregate mean|max  minimise the weighted mean of the ratios (default) or the worst one`);
   }

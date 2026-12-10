@@ -584,7 +584,7 @@ const ROUTES: Record<string, Route> = {
     return item ? reply(200, weaponSummary(item)) : reply(404, { error: `weapon not found: ${query}`, suggestions });
   },
   '/api/enemies': () => reply(200, sortedByName(Object.values(snapshot.enemies)
-    .map((e) => ({ name: e.name, faction: e.faction, health: e.health, shield: e.shield, armor: e.armor })))),
+    .map((e) => ({ name: e.name, faction: e.faction, healthClass: e.healthClass, health: e.health, shield: e.shield, armor: e.armor })))),
   '/api/mods': modsRoute,
   '/api/incarnons': ({ url }) => {
     const { name, weapon } = weaponParam(url);

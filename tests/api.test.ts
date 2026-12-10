@@ -78,10 +78,12 @@ void test('GET /api/weapon: one weapon by name, 404 with suggestions otherwise',
   assert.deepEqual(at(blank.body, 'suggestions'), []);
 });
 
-void test('GET /api/enemies: name, faction and the three pools, sorted', async () => {
+void test('GET /api/enemies: name, faction, health class and the three pools, sorted', async () => {
   const rows = list((await get('/api/enemies')).body);
   assert.equal(rows.length, Object.keys(snapshot.enemies).length);
-  assert.deepEqual(Object.keys(named(rows, 'Bombard') as object), ['name', 'faction', 'health', 'shield', 'armor']);
+  assert.deepEqual(Object.keys(named(rows, 'Bombard') as object), ['name', 'faction', 'healthClass', 'health', 'shield', 'armor']);
+  // The picker labels a sub-faction by its class (#191): the Drowners are faction sentient.
+  assert.equal(at(named(rows, 'Fornax Drowner (proxy: Battalyst stats)'), 'healthClass'), 'Fornax Drowners');
   assert.deepEqual(column(rows, 'name'), column(rows, 'name').sort(byName));
 });
 
@@ -310,10 +312,10 @@ void test('a weapon with an Incarnon form needs the form named: 400 choose_form'
 
 void test('GET /api/bruteforce/all-rounder: the default set, one known enemy per faction', async () => {
   const names = list((await get('/api/bruteforce/all-rounder')).body, 'enemies').map(String);
-  assert.equal(names.length, 7);
+  assert.equal(names.length, 9);
   const known = new Set(list((await get('/api/enemies')).body).map((enemy) => String(at(enemy, 'name'))));
   for (const name of names) assert.ok(known.has(name), name);
-  assert.equal(new Set(names.map((name) => snapshot.enemies[name].faction)).size, 7);
+  assert.equal(new Set(names.map((name) => snapshot.enemies[name].healthClass)).size, 9);
 });
 
 void test('POST /api/bruteforce with enemies: one build scored on each, with its ratio to the best there', async () => {

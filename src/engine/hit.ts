@@ -17,7 +17,10 @@
  */
 import type { ResolvedBuild } from './build.ts';
 
-/** Factions whose heads are softer weak points (wiki: "closer to 1.5x"). */
+/**
+ * Factions whose heads are softer weak points (wiki: "closer to 1.5x"). Update 45's Fornax Drowners
+ * and Sump Dazannah carry the parent's key (sentient, anarchs); the wiki names no weak points for them yet (#191).
+ */
 const SOFT_HEADS = new Set(['murmur', 'techrot']);
 
 /**
