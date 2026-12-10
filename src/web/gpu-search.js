@@ -94,7 +94,7 @@ export const P = (() => {
   field('ammoEfficiency'); field('ammoScale'); field('plainAmmoScale'); field('killBuffs');
   field('ammoBuffs', AMMO_SLOTS * AMMO_FIELDS); field('beamStart'); field('encumber'); field('debilitate'); field('boss'); field('continuity'); field('vitality');
   field('quantize'); field('spoolSum'); field('shieldTakes', NT); field('kills'); field('buildUp', UP_SLOTS * UP_FIELDS); field('upPrune');
-  field('reload', RELOAD_SLOTS * RELOAD_FIELDS); field('tauRivenFirst');
+  field('reload', RELOAD_SLOTS * RELOAD_FIELDS); field('tauRivenSlot');
   layout.size = at;
   return layout;
 })();
@@ -247,7 +247,7 @@ function composition(params, S, db, order) {
   if (order.pair !== NO_TAU_PAIR) {
     const tau = baseTotal * S[4 + T.tau] * db;
     const moved = Math.min(Math.max(0, damage[order.pair]), stats[order.pair] * S[CH['physicalMod:impact'] + order.pair] * db);
-    if (tau > 0 && moved > 0) {
+    if (tau > 0) {
       damage[order.pair] -= moved;
       damage[T.tau] -= tau;
       damage[T.bind + order.pair] += moved + tau;
@@ -310,15 +310,20 @@ export function proxyScore(model, combo) {
 /**
  * Physical types a Tau mod may pair with, as the exact pass reaches them (build.ts pairTau takes
  * the first lead in slot order; the brute force puts each mod's lead first, bruteforce.ts
- * tauPairings): the mods' leads; the riven's only when no mod leads or it sits in the first slot.
- * NO_TAU_PAIR alone when there is no Tau mod or nothing to pair. Mirrored in WGSL bestScore.
+ * tauPairings): the mods' leads; the riven's in the first slot (P.tauRivenSlot 0), or with no
+ * mod leading after the mods (-1). In a later slot it leads when no physical mod sits before it,
+ * which depends on the slot order the model does not have: both are offered and the best taken,
+ * so the proxy can score above the exact pass there, never below. NO_TAU_PAIR alone when there is no Tau mod or nothing to pair. Mirrored in WGSL bestScore.
  */
 function tauPairs(params, A, B) {
   if (A[4 + T.tau] + B[4 + T.tau] <= 0) return [NO_TAU_PAIR];
   const leads = (channel) => [0, 1, 2].filter((p) => A[CH[channel] + p] + B[CH[channel] + p] > 0);
   const mods = leads('tauLead:impact');
   const riven = leads('tauLeadRiven:impact');
-  const pairs = riven.length && (params[P.tauRivenFirst] > 0 || !mods.length) ? riven : mods;
+  const slot = params[P.tauRivenSlot];
+  let pairs = mods;
+  if (riven.length && (slot === 0 || !mods.length)) pairs = riven;
+  else if (slot > 0) pairs = [...new Set([...mods, ...riven])];
   return pairs.length ? pairs : [NO_TAU_PAIR];
 }
 
@@ -946,7 +951,7 @@ fn compose(db: f32, orderIn: array<u32, 4>, len: u32) {
   if (tauPair != ${NO_TAU_PAIR}u) {
     let tauAdd = baseTotal * S[${4 + T.tau}u] * db;
     let moved = min(max(0.0, dmg[tauPair]), params[${P.stats}u + tauPair] * S[${CH['physicalMod:impact']}u + tauPair] * db);
-    if (tauAdd > 0.0 && moved > 0.0) {
+    if (tauAdd > 0.0) {
       dmg[tauPair] -= moved;
       dmg[${T.tau}u] -= tauAdd;
       dmg[${T.bind}u + tauPair] += moved + tauAdd;
@@ -1684,8 +1689,9 @@ fn bestScore(mask: u32) -> f32 {
       if (A[${CH['tauLead:impact']}u + q] + B[${CH['tauLead:impact']}u + q] > 0.0) { mods |= 1u << q; }
       if (A[${CH['tauLeadRiven:impact']}u + q] + B[${CH['tauLeadRiven:impact']}u + q] > 0.0) { riven |= 1u << q; }
     }
+    let slot = params[${P.tauRivenSlot}u];
     pairs = mods;
-    if (riven != 0u && (params[${P.tauRivenFirst}u] > 0.0 || mods == 0u)) { pairs = riven; }
+    if (riven != 0u && (slot == 0.0 || mods == 0u)) { pairs = riven; } else if (slot > 0.0) { pairs = mods | riven; }
   }
   if (pairs == 0u) { pairs = 1u << ${NO_TAU_PAIR}u; }
   // One scoreOrder call site: the compiler copies a function per call site.

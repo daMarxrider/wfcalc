@@ -319,14 +319,21 @@ const withSensate = {
   },
 };
 const rivenImpact = { stats: ['impact', 'multishot'], values: { impact: 120, multishot: 50 } };
-const tauCases: [string, Partial<Parameters<typeof gpuModel>[1]>, string[][]][] = [
+// A -200% Impact riven leaves no Impact to move: Tau still turns into Bind, with nothing added.
+const rivenNoImpact = { stats: ['damage', 'multishot'], malus: 'impact', values: { damage: 50, multishot: 10, impact: -200 } };
+// The last flag: the riven in a later slot leads only when no physical mod sits before it, an order
+// the model does not have, so the proxy offers both leads and may score above the exact pass, never below.
+const tauCases: [string, Partial<Parameters<typeof gpuModel>[1]>, string[][], boolean?][] = [
+  ['Soma Prime, a -200% Impact riven under Rupture', { fixed: ['Sensate Rounds'], base: { riven: rivenNoImpact } }, [['Rupture', 'Serration'], ['Rupture', 'Split Chamber']]],
+  ['Soma Prime, riven Impact in slot 1', { fixed: ['Sensate Rounds'], base: { riven: rivenImpact, rivenSlot: 1 } }, [['Sawtooth Clip', 'Serration'], ['Piercing Hit', 'Serration'], ['Piercing Hit', 'Rupture']], true],
+  ['Soma Prime, riven Impact in slot 2', { fixed: ['Sensate Rounds'], base: { riven: rivenImpact, rivenSlot: 2 } }, [['Sawtooth Clip', 'Serration'], ['Piercing Hit', 'Rupture']], true],
   // One physical mod; two (the pairing the score likes best); none (Tau stays Tau).
   ['Soma Prime', { fixed: ['Sensate Rounds'] }, [['Serration', 'Piercing Hit'], ['Sawtooth Clip', 'Rupture', 'Split Chamber'], ['Serration', 'Hellfire']]],
   ['Skana Prime, Rending Strike', { weapon: 'Skana Prime', fixed: ['Sensate Strike'] }, [['Rending Strike', 'Jagged Edge'], ['Rending Strike', 'Primed Pressure Point'], ['Rending Strike', 'Primed Heavy Trauma']]],
   ['Soma Prime, riven Impact after the mods', { fixed: ['Sensate Rounds'], base: { riven: rivenImpact } }, [['Sawtooth Clip', 'Serration'], ['Piercing Hit', 'Serration'], ['Serration', 'Split Chamber']]],
   ['Soma Prime, riven Impact in the first slot', { fixed: ['Sensate Rounds'], base: { riven: rivenImpact, rivenSlot: 0 } }, [['Sawtooth Clip', 'Serration'], ['Piercing Hit', 'Rupture']]],
 ];
-for (const [name, extra, builds] of tauCases) {
+for (const [name, extra, builds, atLeast] of tauCases) {
   void test(`GPU pre-filter matches the exact score with a Tau mod: ${name}`, () => {
     for (const simulate of [false, true]) {
       const request = { weapon: 'Soma Prime', enemy: 'Bombard', level: 150, pool: 60, limit: 1, workers: 1, simulate, kills: 1, ...extra };
@@ -336,7 +343,9 @@ for (const [name, extra, builds] of tauCases) {
         assert.ok(combo.every((i) => i >= 0), `${mods.join(', ')} not in ${model.candidates.join(', ')}`);
         const exact = defined(scoreCombinations(withSensate, gpuPlan(withSensate, request), [mods], 1).top[0]).score;
         const ratio = proxyScore(model, combo) / exact;
-        assert.ok(Math.abs(ratio - 1) < (simulate ? 0.01 : 1e-3), `${mods.join(', ')}${simulate ? ', simulated' : ''}: proxy/exact ${String(ratio)}`);
+        const tolerance = simulate ? 0.01 : 1e-3;
+        const fits = atLeast ? ratio > 1 - tolerance : Math.abs(ratio - 1) < tolerance;
+        assert.ok(fits, `${mods.join(', ')}${simulate ? ', simulated' : ''}: proxy/exact ${String(ratio)}`);
       }
     }
   });
