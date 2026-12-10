@@ -2,8 +2,8 @@
  * Weapon stats straight from DE's official Public Export.
  *
  * The snapshot's weapons come from WFCD/warframe-items, which is itself built from this export.
- * This tool goes to the source: it downloads the export index from origin.warframe.com
- * (LZMA-compressed), then ExportWeapons_en.json from content.warframe.com, and checks every
+ * This tool goes to the source: it reads ExportWeapons_en.json as `node tools/fetch.ts` saved it
+ * in data/raw (`--export` downloads a fresh copy), the same copy build-data read, and checks every
  * snapshot weapon's arsenal stat block against it.
  *
  *   node tools/public-export.ts           report differences and write them into the snapshot
@@ -26,9 +26,9 @@
  * has but the snapshot lacks are listed; they cannot be added here because the export carries
  * no polarities or mod classes.
  */
-import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { downloadExport, exportIndex, parseExport } from './lib/public-export.ts';
+import { PUBLIC_EXPORT_INDEX, indexEntry, readExportList, type ExportRow } from './lib/public-export.ts';
 import { parseModEffects } from '../src/mods/parse.ts';
 import { lookup } from '../src/lookup.ts';
 import { DAMAGE_TYPES, type DamageType, type Snapshot, type WeaponData } from '../src/types.ts';
@@ -138,15 +138,20 @@ function addMissingWeapons(snapshot: Snapshot, byName: Map<string, ExportWeapon[
   return added;
 }
 
+/** A saved file from data/raw, or a hint to fetch it. */
+function readExportText(file: string): string {
+  if (!existsSync(join(RAW, file))) throw new Error(`data/raw/${file} is missing: run node tools/fetch.ts --export`);
+  return readFileSync(join(RAW, file), 'utf8');
+}
+
 const close = (a: number, b: number): boolean => Math.abs(a - b) <= 1e-4 * Math.max(1, Math.abs(a), Math.abs(b));
 const total = (stats: Partial<Record<DamageType, number>>): number => DAMAGE_TYPES.reduce((sum, type) => sum + (stats[type] ?? 0), 0);
 
-async function main(): Promise<void> {
-  const index = await exportIndex();
-  const { entry, text } = await downloadExport(index, 'ExportWeapons');
-  mkdirSync(RAW, { recursive: true });
-  writeFileSync(join(RAW, 'ExportWeapons_en.json'), text);
-  const exported = parseExport(text).ExportWeapons as ExportWeapon[];
+function main(): void {
+  // The saved index names the version (`ExportWeapons_en.json!<hash>`) for the report and the snapshot.
+  const entry = indexEntry(readExportText(PUBLIC_EXPORT_INDEX), 'ExportWeapons');
+  if (!entry) throw new Error(`${PUBLIC_EXPORT_INDEX} names no ExportWeapons file: run node tools/fetch.ts --export`);
+  const exported = readExportList(join(RAW, 'ExportWeapons_en.json'), 'ExportWeapons') as unknown as ExportWeapon[];
   console.log(`Public Export: ${String(exported.length)} weapons (${entry})`);
 
   const snapshot = JSON.parse(readFileSync(SNAPSHOT, 'utf8')) as Snapshot & { publicExport?: unknown };
@@ -211,13 +216,10 @@ async function main(): Promise<void> {
   // ---- stack caps from DE's mod and arcane text
   const stackChanges: { item: string; effect: string; from: number | null; to: number }[] = [];
   const stackUnconfirmed: string[] = [];
-  const exportFile = async (name: string, key: string): Promise<{ name: string; levelStats?: { stats: string[] }[] }[]> => {
-    const body = (await downloadExport(index, name)).text;
-    writeFileSync(join(RAW, `${name}_en.json`), body);
-    return (parseExport(body) as unknown as Record<string, { name: string; levelStats?: { stats: string[] }[] }[]>)[key] ?? [];
-  };
-  const upgrades = await exportFile('ExportUpgrades', 'ExportUpgrades');
-  const relicArcane = await exportFile('ExportRelicArcane', 'ExportRelicArcane');
+  type ExportCard = ExportRow & { levelStats?: { stats: string[] }[] };
+  const exportFile = (name: string): ExportCard[] => readExportList(join(RAW, `${name}_en.json`), name);
+  const upgrades = exportFile('ExportUpgrades');
+  const relicArcane = exportFile('ExportRelicArcane');
   const effectKey = (effect: { target: string; condition?: string; element?: string }): string =>
     `${effect.target}|${effect.condition ?? ''}|${effect.element ?? ''}`;
   for (const [list, items] of [[upgrades, snapshot.mods], [relicArcane, snapshot.arcanes]] as const) {
@@ -264,7 +266,9 @@ async function main(): Promise<void> {
   console.log('snapshot updated');
 }
 
-main().catch((error) => {
+try {
+  main();
+} catch (error) {
   console.error(error instanceof Error ? error.message : error);
   process.exitCode = 1;
-});
+}

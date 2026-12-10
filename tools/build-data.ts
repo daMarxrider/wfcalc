@@ -21,7 +21,7 @@ import { join } from 'node:path';
 import { parseLuaModule } from './parse-lua.ts';
 import { mergeRivenStats, parseRivenStats, rivenStatsFromExport } from './lib/riven-stats.ts';
 import { heavyAttacksFrom } from './lib/heavy-attacks.ts';
-import { readExportList, type ExportRow } from './lib/public-export.ts';
+import { PUBLIC_EXPORT_FILES, PUBLIC_EXPORT_INDEX, readExportList, rowsByName, type ExportRow } from './lib/public-export.ts';
 import { weaponFromWiki } from './build-exalted.ts';
 import { attackFactsFrom, type AttackFacts } from './lib/attack-facts.ts';
 import { cleanStatText, parseModEffects } from '../src/mods/parse.ts';
@@ -262,20 +262,17 @@ function buildMods(unmatchedReport: string[]): Record<string, ModData> {
     if (typeof entry.Set === 'string' && entry.Set) setOf.set(modName, entry.Set);
   }
 
-  // New wiki entries can come without an InternalName (Update 45's Sensate mods): DE's row by name,
+  // New wiki entries can come without an InternalName (Update 45's Sensate mods): the row by name,
   // when exactly one card carries it.
-  const exportNames = new Map<string, Loose | null>();
-  for (const row of wfcd.values()) {
-    if (!row.fromExport || /\/PvPMods\//.test(row.uniqueName)) continue;
-    const key = String(row.name).toLowerCase();
-    exportNames.set(key, exportNames.has(key) ? null : row);
-  }
+  const exportNames = rowsByName(wfcd.values() as Iterable<Loose & { name: unknown; uniqueName: string }>);
 
   let partialCount = 0;
   const exilusNames = exilusModNames();
   for (const [name, entry] of Object.entries<Loose>(module.Mods ?? {})) {
     const internal = typeof entry.InternalName === 'string' ? entry.InternalName : '';
-    const source = internal ? wfcd.get(internal) : (exportNames.get(name.toLowerCase()) ?? undefined);
+    const byName = internal ? undefined : exportNames.get(name.toLowerCase());
+    if (byName === null) console.log(`mods: ${name} has no InternalName and its name fits several cards: no per-rank stats`);
+    const source = internal ? wfcd.get(internal) : (byName ?? undefined);
 
     // Per-rank stat strings: WFCD if we have them, else the wiki's max-rank description.
     const wfcdRanks = Array.isArray(source?.levelStats) && source.levelStats.length > 0;
@@ -1266,6 +1263,10 @@ function buildAbilities(): Record<string, AbilityData> {
 // --------------------------------------------------------------------- main
 
 function main(): void {
+  // Checked before anything is built: public-export.ts in the patch step reads the same copies, and
+  // failing there would come after this run has already replaced the snapshot.
+  const exportCopies = [...PUBLIC_EXPORT_FILES.map((name) => `${name}_en.json`), PUBLIC_EXPORT_INDEX].filter((file) => !existsSync(join(RAW, file)));
+  if (exportCopies.length) throw new Error(`data/raw is missing ${exportCopies.join(', ')}: run node tools/fetch.ts --export`);
   const unmatched: string[] = [];
   const { modifiers, healthTypes } = buildDamageTypes();
 
