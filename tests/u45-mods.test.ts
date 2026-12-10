@@ -169,6 +169,8 @@ const proxyCases: [string, string, string[][]][] = [
   ['Tiberon Prime', 'Heavy Gunner', [['Piercing Caliber', 'Rifle Aptitude', 'Serration'], ['Piercing Caliber', 'Galvanized Aptitude', 'Split Chamber']]],
   ['Hek', 'Heavy Gunner', [['Breach Loader', 'Shotgun Savvy', 'Primed Point Blank'], ['Caustic Ravage', 'Primed Point Blank', 'Hell\'s Chamber']]],
   ['Soma Prime', 'Bombard', [['Caustic Trigger', 'Infected Clip', 'Stormbringer'], ['Caustic Trigger', 'Hellfire', 'Piercing Caliber']]],
+  // The Kinbound Set's bonus is the set vector (gpu-search.js SET_VECTOR): one piece alone, then both.
+  ['Lex Prime', 'Battalyst', [['Kinbound Hornet Strike', 'Barrel Diffusion', 'Lethal Torrent'], ['Kinbound Hornet Strike', 'Kinbound Gunslinger', 'Barrel Diffusion']]],
 ];
 for (const [weaponName, enemy, builds] of proxyCases) {
   void test(`GPU pre-filter matches the exact score with Update 45 mods: ${weaponName}`, () => {

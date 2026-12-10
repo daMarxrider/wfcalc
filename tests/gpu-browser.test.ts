@@ -35,6 +35,8 @@ const REQUESTS = [
   { weapon: 'Soma Prime', enemy: 'Bombard', level: 150, pool: 14, simulate: false, kills: 1, limit: 1, form: 'normal', fixed: ['Sensate Rounds', 'Rupture'] },
   // Update 45 (#185): Piercing Caliber's 6th Puncture stack in the shader's build-up.
   { weapon: 'Tiberon Prime', enemy: 'Heavy Gunner', level: 150, pool: 14, simulate: true, kills: 1, limit: 1, fixed: ['Piercing Caliber'] },
+  // The Kinbound Set's bonus once Kinbound Gunslinger joins the fixed Kinbound Hornet Strike (gpu-search.js SET_VECTOR).
+  { weapon: 'Lex Prime', enemy: 'Battalyst', level: 150, pool: 14, simulate: false, kills: 1, limit: 1, fixed: ['Kinbound Hornet Strike'] },
 ];
 
 /** What the page sends back from a GPU search and its exact pass. */

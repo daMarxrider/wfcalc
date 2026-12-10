@@ -41,6 +41,8 @@ export const CHANNELS = [
   'tauLead:impact', 'tauLead:puncture', 'tauLead:slash', 'tauLeadRiven:impact', 'tauLeadRiven:puncture', 'tauLeadRiven:slash',
   // Puncture stacks above 5 (Piercing Caliber family), rank-scaled shares: a whole stack per mod (build.ts punctureCapBonusOf).
   'punctureStacks',
+  // Pieces of the model's amplify set (Kinbound, Sacrificial): at P.setThreshold the set vector joins the sums.
+  'setAmplify',
 ];
 export const CH = Object.fromEntries(CHANNELS.map((name, index) => [name, index]));
 const NC = CHANNELS.length;
@@ -96,7 +98,7 @@ export const P = (() => {
   field('ammoEfficiency'); field('ammoScale'); field('plainAmmoScale'); field('killBuffs');
   field('ammoBuffs', AMMO_SLOTS * AMMO_FIELDS); field('beamStart'); field('encumber'); field('debilitate'); field('boss'); field('continuity'); field('vitality');
   field('quantize'); field('spoolSum'); field('shieldTakes', NT); field('kills'); field('buildUp', UP_SLOTS * UP_FIELDS); field('upPrune');
-  field('reload', RELOAD_SLOTS * RELOAD_FIELDS); field('tauRivenSlot');
+  field('reload', RELOAD_SLOTS * RELOAD_FIELDS); field('tauRivenSlot'); field('setThreshold');
   layout.size = at;
   return layout;
 })();
@@ -271,13 +273,23 @@ function composition(params, S, db, order) {
   return damage;
 }
 
-/** Sums the A and B halves of base + chosen candidates. */
+/**
+ * Where the amplify set's A and B channels sit in `params`, after the reload slots: what the full
+ * set adds over its pieces one by one (build.ts amplifyFor), added once the pieces reach P.setThreshold.
+ */
+export const SET_VECTOR = P.size + 2 * NC * (1 + UP_SLOTS + RELOAD_SLOTS);
+
+/** Sums the A and B halves of base + chosen candidates, plus the amplify set's bonus when complete. */
 function sums(model, combo) {
   const A = model.params.slice(P.size, P.size + NC);
   const B = model.params.slice(P.size + NC, P.size + 2 * NC);
   for (const i of combo) {
     const at = i * STRIDE;
     for (let c = 0; c < NC; c++) { A[c] += model.vectors[at + c]; B[c] += model.vectors[at + NC + c]; }
+  }
+  const threshold = model.params[P.setThreshold];
+  if (threshold > 0 && A[CH.setAmplify] > threshold - 0.5) {
+    for (let c = 0; c < NC; c++) { A[c] += model.params[SET_VECTOR + c]; B[c] += model.params[SET_VECTOR + NC + c]; }
   }
   return { A, B };
 }
@@ -1679,6 +1691,11 @@ fn spendLayers(seconds: f32, r: vec4<f32>) -> f32 {
 // The best score over every order of the distinct elements in mask (at most 4! = 24), for each
 // physical type a Tau mod may pair with (JS tauPairs; tauPair = ${NO_TAU_PAIR}: none).
 fn bestScore(mask: u32) -> f32 {
+  // The amplify set's bonus once its pieces are all there (the JS sums).
+  let threshold = params[${P.setThreshold}u];
+  if (threshold > 0.0 && A[${CH.setAmplify}u] > threshold - 0.5) {
+    for (var c = 0u; c < NC; c++) { A[c] += params[${SET_VECTOR}u + c]; B[c] += params[${SET_VECTOR}u + NC + c]; }
+  }
   var count = 0u;
   for (var e = 0u; e < 4u; e++) { if ((mask & (1u << e)) != 0u) { count++; } }
   var items: array<u32, 4>;
