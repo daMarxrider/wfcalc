@@ -918,12 +918,14 @@ void test('Update 45 arcanes (#186): Thermodynamic, Darkshot, Chipflip, Dauntles
   close(build(rifle, [], { arcanes: ['Primary Darkshot'], stackMode: 'max' }).critChance, 0.2, 1e-9);
   close(build(rifle, [], { arcanes: ['Primary Darkshot'], conditions: { invisibleOverguard: true } }).critChance, 0.8, 1e-9);
 
-  // Chipflip: +200% Weak Point Damage with the split switch, only when the shot has more pellets than rank needs (8 - rank).
+  // Chipflip: +200% Weak Point Damage with the split switch, only when the shot has the pellets the rank needs (8 - rank).
   const shotgun = (pellets: number) => of({ type: 'Shotgun', modClasses: ['Shotgun'] }, { multishot: pellets });
   const chip = (pellets: number, rank = 5) => build(shotgun(pellets), [], { hit: 'head', arcanes: [{ name: 'Shotgun Chipflip', rank }], conditions: { weakPointSplit: true } }).weakPointDamageBonus;
-  close(chip(7), 2, 1e-9);
-  assert.equal(chip(3), 0);
+  close(chip(3), 2, 1e-9);
+  assert.equal(chip(2), 0);
+  close(chip(8, 0), 2, 1e-9);
   assert.equal(chip(7, 0), 0);
+  assert.ok(build(shotgun(2), [], { arcanes: ['Shotgun Chipflip'] }).warnings.some((line) => line.startsWith('Shotgun Chipflip is off')));
   assert.equal(build(shotgun(7), [], { hit: 'head', arcanes: ['Shotgun Chipflip'], stackMode: 'max' }).weakPointDamageBonus, 0);
 
   // Dauntless: 18 Overguard consumed per hit, 200% of it as +36 base damage, with the player's Overguard only.
@@ -935,7 +937,14 @@ void test('Update 45 arcanes (#186): Thermodynamic, Darkshot, Chipflip, Dauntles
   const sword = of({ category: 'melee', type: 'Sword', modClasses: ['Melee'] }, { statusChance: 0, fireRate: 1 });
   const slash = (extra: Partial<Build>) => hitEnemy(sword, build(sword, [], { arcanes: ['Melee Scourge'], ...extra }), scaleEnemy(sword, dummy, 1)).dot.find((entry) => entry.type === 'slash')?.procsPerSecond ?? 0;
   close(slash({}), 1.05 / 13, 1e-9);
+  // 79 hits is 4x, 80 is 5x (2x at 20, +1x every 20).
+  close(slash({ comboHits: 79 }), 1.05 / 13, 1e-9);
   assert.equal(slash({ comboHits: 80 }), 0);
+  assert.ok(build(sword, [], { arcanes: ['Melee Scourge'], comboHits: 80 }).warnings.some((line) => line.startsWith('Melee Scourge is off at 5x combo')));
+  // Each of its 13 types counts toward per-status-type mods by the share of time it is up, not as a whole type.
+  const overload = mod('Condition Overload', 5, ['+80% Melee Damage per Status Type affecting the target'], { classes: ['Melee'] });
+  const withOverload = snapshot([...Object.values(sword.weapons)], [overload], [dummy], { arcanes });
+  close(resolveBuild(withOverload, { weapon: 'Test Weapon', mods: ['Condition Overload'], arcanes: ['Melee Scourge'] }).statusTypes, 13 * (1 - Math.exp(-6 * 1.05 / 13)), 1e-9);
   // The arcane auto-pick takes it at a low combo; at the search's assumed 12x it does nothing.
   const picked = (base: Partial<Build>) => rankArcaneSets(sword, { weapon: 'Test Weapon', enemy: 'Dummy', level: 1, limit: 1, chooseArcane: true, objective: 'dps', base })[0].arcanes.map((entry) => entry.name);
   assert.deepEqual(picked({ comboHits: 0 }), ['Melee Scourge']);

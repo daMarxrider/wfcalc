@@ -35,10 +35,10 @@ import { byExactName, findWarframe, modFitter, normalizeName } from '../data.ts'
 import { abilityStrengthFromMods, buffById, buffEffects, type BuffDefinition } from './buffs.ts';
 import { shardEffects, type ShardSpec } from './shards.ts';
 import { rivenEffects, type RivenSpec } from './riven.ts';
-import { arcaneEffectsAt, arcaneScopeMiss, energyDepletedUptime, enervateCritChance, enervateHitsPerShot, isDualPistols, reloadBuffSeconds, reloadConditionUptime, reloadUptimeIn, RESIDUAL_ARCANE_ELEMENT, type ResidualElement } from './arcanes.ts';
+import { arcaneEffectsAt, arcaneScopeMiss, GATED_OFF, energyDepletedUptime, enervateCritChance, enervateHitsPerShot, isDualPistols, reloadBuffSeconds, reloadConditionUptime, reloadUptimeIn, RESIDUAL_ARCANE_ELEMENT, type ResidualElement } from './arcanes.ts';
 import { ammoCost, incarnonAmmoEffects, modAmmoEffects, weaponAmmoEffects, type AmmoBuff } from './ammo.ts';
 import { COMBO, NEXT_SHOT, necrophagicVigor, shellReload, spoolSeconds, weaponTraitEffects } from './traits.ts';
-import { arcaneProcRates, procRates, sustainedPulls } from './dot.ts';
+import { arcaneProcRates, ENCUMBER_TYPES, procRates, sustainedPulls } from './dot.ts';
 import { critTierAverage, hitProfile } from './hit.ts';
 import { InputError } from '../errors.ts';
 import { overloadMultiplies } from './overload.ts';
@@ -707,10 +707,15 @@ function ownStatusTypes(resolved: ResolvedBuild): number {
   for (const proc of resolved.forcedProcs) types.add(proc.type);
   // Arcane procs (Debilitate, Encumber, Cryogenic) count once they are up more often than not.
   const durationScale = 1 + Math.max(-0.9, resolved.statusDurationBonus);
-  for (const [type, extra] of Object.entries(arcaneExtraProcs(resolved))) {
-    if (1 - Math.exp(-extra * 6 * durationScale) >= 0.5) types.add(type);
+  // Melee Scourge spreads its procs over 13 types: each counts by the share of time it is up
+  // (gpu-search.js scourgeUpShare), so 13 rare types do not all count at once.
+  const scourgeRate = (sustainedPulls(resolved) * resolved.scourgeProcs) / ENCUMBER_TYPES.length;
+  for (const [type, extra] of Object.entries(arcaneExtraProcs(resolved)) as [DamageType, number][]) {
+    const rest = extra - (ENCUMBER_TYPES.includes(type) ? scourgeRate : 0);
+    if (1 - Math.exp(-rest * 6 * durationScale) >= 0.5) types.add(type);
   }
-  return types.size;
+  const scourgeUp = 1 - Math.exp(-scourgeRate * 6 * durationScale);
+  return types.size + ENCUMBER_TYPES.filter((type) => !types.has(type)).length * scourgeUp;
 }
 
 /** Procs per second arcanes add to the build's own (dot.ts arcaneProcRates). */
@@ -1159,6 +1164,8 @@ function addWeaponArcanes(r: Resolving): number | null {
     if (arcane.name === 'Primary Compression') compressionRank = Math.min(rank ?? arcane.maxRank, arcane.maxRank);
     // Values come at the equipped rank already (arcanes.ts), so no further rank scaling.
     const effects = arcaneEffectsAt(arcane, rank, { heavyAttack: Boolean(build.heavyAttack), dualPistols: isDualPistols(weapon), comboMultiplier: r.comboMultiplier, pellets: r.stats.multishot });
+    const gatedOff = effects.length ? undefined : lookup(GATED_OFF, arcane.name);
+    if (gatedOff) collected.warnings.push(`${arcane.name} is ${gatedOff}`);
     r.sources.push(plainSource(arcane.name, effects, 'weaponArcane'));
   }
   return compressionRank;

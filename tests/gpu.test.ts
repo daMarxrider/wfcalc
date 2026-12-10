@@ -158,6 +158,8 @@ const mirrored: [string, Record<string, unknown>][] = [
   // Update 45 arcanes (#186): Scourge's random procs below 5x combo, the rest on existing channels.
   ['Melee Scourge', { weapon: 'Nikana Prime', enemy: 'Heavy Gunner', base: { arcanes: ['Melee Scourge'], comboHits: 1 } }],
   ['Arcane Thermodynamic', { weapon: 'Soma Prime', enemy: 'Heavy Gunner', base: { stackMode: 'max', warframeArcanes: ['Arcane Thermodynamic'] } }],
+  // Its Cold pairs before its Heat (source order): Infected Clip's Toxin makes Viral, Heat stays alone.
+  ['Arcane Thermodynamic after Infected Clip', { weapon: 'Soma Prime', enemy: 'Heavy Gunner', simulate: false, fixed: ['Infected Clip'], base: { stackMode: 'max', warframeArcanes: ['Arcane Thermodynamic'] } }],
   ['Primary Darkshot', { weapon: 'Soma Prime', enemy: 'Heavy Gunner', overguard: 50_000, base: { arcanes: ['Primary Darkshot'], conditions: { invisibleOverguard: true } } }],
   ['Shotgun Chipflip', { weapon: 'Hek', enemy: 'Heavy Gunner', base: { hit: 'head', arcanes: ['Shotgun Chipflip'], conditions: { weakPointSplit: true } } }],
   ['Secondary Dauntless', { weapon: 'Lex Prime', enemy: 'Heavy Gunner', base: { arcanes: ['Secondary Dauntless'], conditions: { playerOverguard: true } } }],

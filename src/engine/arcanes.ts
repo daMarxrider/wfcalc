@@ -100,7 +100,7 @@ const WEAPON_SCOPE: Record<string, { label: string; fits: (weapon: WeaponData) =
   'Arcane Strike': { label: 'melee weapons', fits: (w) => w.category === 'melee' },
   'Arcane Tempo': { label: 'shotguns', fits: (w) => w.type === 'Shotgun' },
   'Arcane Velocity': { label: 'secondary weapons', fits: (w) => w.category === 'secondary' },
-  // Robotic companion weapons; beast claws (Stena-Zix) are not in the data.
+  // Companion weapons (category 'sentinel', Stena-Zix included).
   'Arcane Rapport': { label: 'companion weapons', fits: (w) => w.category === 'sentinel' },
 };
 
@@ -139,6 +139,12 @@ export interface ArcaneContext {
   /** Pellets per shot before mods (Shotgun Chipflip); 1 when unset. */
   pellets?: number;
 }
+
+/** Why a gated CURATED arcane gives no effects on this attack, for a warning. */
+export const GATED_OFF: Record<string, string> = {
+  'Melee Scourge': 'off at 5x combo or more (searches assume 12x when combo is unset; set 1-79 hits)',
+  'Shotgun Chipflip': 'off: the shot has fewer base pellets than this rank needs (8 - rank)',
+};
 
 const CURATED: Record<string, (r: number, context: ArcaneContext) => Effect[]> = {
   'Arcane Awakening': (r) => [effect('baseDamage', 0.25 * (r + 1), `On Reload: +${pct(0.25 * (r + 1))} Damage to Pistols`, { condition: 'onReload' })],
@@ -246,11 +252,11 @@ const CURATED: Record<string, (r: number, context: ArcaneContext) => Effect[]> =
   // Needs invisibility and an Overguard target: a played condition, "max" never assumes it.
   // shortcut: once triggered the buff counts for the whole fight; at low ranks it lasts 4-20 s.
   'Primary Darkshot': (r) => [effect('critChance', 0.5 * (r + 1), `While invisible, on damaging Overguard: +${pct(0.5 * (r + 1))} Critical Chance for ${String(4 * (r + 1))}s`, { condition: 'invisibleOverguard' })],
-  // Needs `8 - r` pellets off the weak point while the rest hit it. The engine hits all-head or
-  // all-body, where neither half ever applies, so a played switch says the blast splits; the
-  // Non-Weak Point Status Chance half is left out (no body pellets on a head shot here).
+  // A shot with `8 - r` pellets off the weak point buffs the next 4 s of weak-point hits. The engine
+  // hits all-head or all-body, where neither half ever applies, so a played switch says the shots
+  // split; the Non-Weak Point Status Chance half is left out (no body pellets on a head shot here).
   // shortcut: base pellets, multishot mods ignored; a split model would need a per-pellet head share.
-  'Shotgun Chipflip': (r, { pellets = 1 }) => (pellets > 8 - r
+  'Shotgun Chipflip': (r, { pellets = 1 }) => (pellets >= 8 - r
     ? [effect('weakPointDamage', 2, `Non-Weak Point hits with ${String(8 - r)} pellets: +200% Weak Point Damage for 4s`, { condition: 'weakPointSplit' })]
     : []),
   // 200% of the 3..18 Overguard consumed per hit as flat base damage; needs the player's own Overguard.
@@ -259,6 +265,7 @@ const CURATED: Record<string, (r: number, context: ArcaneContext) => Effect[]> =
   'Melee Scourge': (r, { comboMultiplier = 1 }) => (comboMultiplier < 5
     ? [effect('scourge', 0.15 * (r + 2), `On Melee Hit: 15% chance to apply ${String(r + 2)} random Status Effects below 5x Combo`)]
     : []),
+  // Assumed additive with damage mods (Serration's bucket): the text does not say.
   'Arcane Rapport': (r) => [effect('baseDamage', 0.5 * (r + 1), `On Ability Blast Damage: +${pct(0.5 * (r + 1))} Companion Weapon Damage for 5s`, { condition: 'onAbilityBlast' })],
   // Per Cold stack on the target (10 at most); additive to Hornet Strike.
   'Secondary Shiver': (r) => [effect('baseDamage', 0.075 * (r + 1), `+${pct(0.075 * (r + 1))} damage per Cold stack on the target`, { condition: 'on_cold_status_effect', maxStacks: 10, overloadBucket: true })],

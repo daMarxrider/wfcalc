@@ -33,6 +33,8 @@ const REQUESTS = [
   { weapon: 'Braton Prime', enemy: 'Heavy Gunner', level: 30, pool: 14, simulate: true, kills: 1, limit: 1, form: 'normal', reloadTiming: true, fixed: ['Spring-Loaded Chamber'], base: { stackMode: 'max' as const, conditions: { aiming: 1 } } },
   // Update 45 Tau on real data (#181): Sensate's Tau pairs with Rupture's Impact into Bind in the shader too.
   { weapon: 'Soma Prime', enemy: 'Bombard', level: 150, pool: 14, simulate: false, kills: 1, limit: 1, form: 'normal', fixed: ['Sensate Rounds', 'Rupture'] },
+  // Arcane Thermodynamic (#186): its Cold then Heat pair after Infected Clip's Toxin (the shader's tail elements).
+  { weapon: 'Soma Prime', enemy: 'Heavy Gunner', level: 150, pool: 14, simulate: false, kills: 1, limit: 1, form: 'normal', fixed: ['Infected Clip'], base: { stackMode: 'max' as const, warframeArcanes: ['Arcane Thermodynamic'] } },
   // Melee Scourge (#186): random procs per hit in the shader's arcaneExtra; 1 hit (1x), as the API reads 0 as unset (12x).
   { weapon: 'Nikana Prime', enemy: 'Heavy Gunner', level: 150, pool: 14, simulate: true, kills: 1, limit: 1, base: { arcanes: ['Melee Scourge'], comboHits: 1 } },
 ];
