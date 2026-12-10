@@ -161,6 +161,7 @@ const mirrored: [string, Record<string, unknown>][] = [
   ['Fornax Rain Soaked (Cold/Radiation x1.25)', { weapon: 'Glaxion Vandal', enemy: 'Heavy Gunner', requireStatus: ['cold'], base: { buffs: ['fornax-rain-soaked'] } }],
   ['Fornax Street Thug (physical x1.25)', { weapon: 'Hek', enemy: 'Bombard', base: { buffs: ['fornax-street-thug'] } }],
   ['Fornax Heavy Metal (archgun vs Sentient)', { weapon: 'Imperator Vandal', enemy: 'Battalyst', base: { buffs: ['fornax-heavy-metal'] } }],
+  ['Accelerant (Heat x2.5)', { weapon: 'Soma Prime', enemy: 'Bombard', requireStatus: ['heat'], base: { buffs: ['accelerant'] } }],
   ['Fornax Over-Under on Overguard', { weapon: 'Hek', enemy: 'Heavy Gunner', overguard: 50_000, base: { buffs: ['fornax-over-under'] } }],
   ['Infinite Ammo on hit (Chamber Cascade)', { weapon: 'Magnus Prime', enemy: 'Heavy Gunner', base: { stackMode: 'max' } }],
   ['Infinite Ammo on kill (Arcane Pistoleer)', { weapon: 'Lex Prime', enemy: 'Heavy Gunner', base: { hit: 'head', stackMode: 'max', warframeArcanes: ['Arcane Pistoleer'] } }],

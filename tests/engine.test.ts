@@ -1551,25 +1551,38 @@ void test('Fornax Ante: Heavy Metal is +25% vs Sentients on archguns only (patch
   close(onArchgun.factionBonus.sentient, 0.25);
   const onRifle = resolveBuild(snapshot([weapon({ impact: 100 })], []), { weapon: 'Test Weapon', mods: [], buffs: ['fornax-heavy-metal'] });
   assert.equal(onRifle.factionBonus.sentient, undefined);
-  assert.ok(onRifle.inactiveConditions.some((line) => line.startsWith('Heavy Metal')), onRifle.inactiveConditions.join('; '));
+  assert.ok(onRifle.warnings.includes('Heavy Metal: archgun only, buff ignored'), onRifle.warnings.join('; '));
 });
 
 void test('Fornax Ante: Over-Under multiplies damage to Overguard by 1.5, on top of the other Overguard multipliers', () => {
   const snap = snapshot([weapon({ impact: 100 })], []);
   assert.equal(resolveBuild(snap, { weapon: 'Test Weapon', mods: [] }).overguardDamageMultiplier, 1);
   close(resolveBuild(snap, { weapon: 'Test Weapon', mods: [], buffs: ['fornax-over-under'] }).overguardDamageMultiplier, 1.5);
+  // Secondary Fortifier at max rank: x8, times 1.5.
+  const real = loadSnapshot();
+  const fortified = { weapon: 'Lex Prime', mods: [], arcanes: [{ name: 'Secondary Fortifier', rank: 5 }] };
+  close(resolveBuild(real, fortified).overguardDamageMultiplier, 8);
+  close(resolveBuild(real, { ...fortified, buffs: ['fornax-over-under'] }).overguardDamageMultiplier, 12);
 });
 
-void test('Update 45 augments: Blazing Glory adds 10% Heat and Undying Rampage 20% damage, melee only', () => {
+void test('Update 45 augments: Blazing Glory adds 10% Heat, melee only (a warning elsewhere)', () => {
   const melee = weapon({ impact: 100 }, { category: 'melee', type: 'Sword' });
   const glory = resolveBuild(snapshot([melee], []), { weapon: 'Test Weapon', mods: [], buffs: ['blazing-glory'] }).damage.perProjectile;
   close(glory.heat ?? 0, 10);
   close(glory.impact ?? 0, 100);
-  const rampage = resolveBuild(snapshot([melee], []), { weapon: 'Test Weapon', mods: [], buffs: ['undying-rampage'] }).damage.perProjectile;
-  close(rampage.impact ?? 0, 120);
   const rifle = resolveBuild(snapshot([weapon({ impact: 100 })], []), { weapon: 'Test Weapon', mods: [], buffs: ['blazing-glory', 'undying-rampage'] });
   close(rifle.damage.perProjectile.impact ?? 0, 100);
   assert.equal(rifle.damage.perProjectile.heat ?? 0, 0);
+  assert.ok(rifle.warnings.includes('Blazing Glory: melee only, buff ignored'), rifle.warnings.join('; '));
+});
+
+void test('Undying Rampage: +20% melee damage per kill, 40 stacks by default, fewer from the stack picker or none', () => {
+  const snap = snapshot([weapon({ impact: 100 }, { category: 'melee', type: 'Sword' })], []);
+  const at = (extra: Partial<Build>) => resolveBuild(snap, { weapon: 'Test Weapon', mods: [], buffs: ['undying-rampage'], ...extra }).damage.perProjectile.impact ?? 0;
+  close(at({}), 100 * (1 + 8));
+  close(at({ stackMode: 'max' }), 100 * (1 + 8));
+  close(at({ sourceStacks: { 'Undying Rampage': 1 } }), 120);
+  close(at({ stackMode: 'none' }), 100);
 });
 
 // ------------------------------------------------------------------ Archon Shards

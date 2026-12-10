@@ -401,8 +401,8 @@ function maxedStacks(condition: string, conditions: Conditions, hit: HitZone, ca
 function countedStacks(condition: string, conditions: Conditions, cap: number): number {
   let stacks = 1;
   for (const part of condition.split('+')) {
-    // A ramping buff the player picked counts as fully built unless they say otherwise.
-    const raw = part === 'buffRamp' ? (lookup(conditions, part) ?? 1) : lookup(conditions, part);
+    // A ramping buff the player picked counts as fully built (all its stacks) unless they say otherwise.
+    const raw = part === 'buffRamp' ? (lookup(conditions, part) ?? cap) : lookup(conditions, part);
     if (!raw) return 0; // undefined, false or 0 -> effect inactive
     if (typeof raw === 'number' && raw > stacks) stacks = raw;
     // Secondary Surge counts Energy: a plain "on" means a fully charged shot.
@@ -1355,7 +1355,7 @@ function addBuffSources(r: Resolving, abilityStrength: number): string[] {
     }
     warnNotSubsumable(r, definition);
     if (definition.categories && !definition.categories.includes(r.weapon.category)) {
-      collected.inactive.push(`${definition.ability}: ${definition.categories.join(' and ')} only`);
+      collected.warnings.push(`${definition.ability}: ${definition.categories.join(' and ')} only, buff ignored`);
       continue;
     }
     const amp = r.weapon.category === 'amp';
@@ -1366,7 +1366,7 @@ function addBuffSources(r: Resolving, abilityStrength: number): string[] {
       continue;
     }
     activeBuffs.push(definition.ability);
-    const gated = definition.ramps ? effects.map((effect) => ({ ...effect, condition: effect.condition ?? 'buffRamp' })) : effects;
+    const gated = definition.ramps ? effects.map((effect) => ({ ...effect, condition: effect.condition ?? 'buffRamp', maxStacks: definition.stacks ?? effect.maxStacks })) : effects;
     r.sources.push(plainSource(definition.ability, gated, 'buff'));
   }
   return activeBuffs;

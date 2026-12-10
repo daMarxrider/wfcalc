@@ -71,6 +71,8 @@ export interface BuffDefinition {
    * zero and `max` at its cap; by default it is counted at its maximum.
    */
   ramps?: boolean;
+  /** A ramping buff that stacks: its value is per stack, up to this many (the stack picker's cap). */
+  stacks?: number;
   /**
    * A buff the ability data does not carry: its value (not scaled by Ability Strength) and
    * whose ability it is, for the picker.
@@ -127,8 +129,8 @@ const byIndex =
  * | Vikla-Safor | +30% Amp Ammo Efficiency and +30% Amp Fire Rate | Vikla-Safor |
  * | Astral Bond | +30% Amp Efficiency for 5 s after the companion deals Void damage | Astral_Bond |
  * | Lethal Levitation | +50% weapon damage per Lifted enemy, 4 stacks (+200%) | Focus/Naramon |
- * | Blazing Glory | +10% Melee Heat for 25 s after Glory on High ends | Update 45.0 patch notes (augment) |
- * | Undying Rampage | +20% Melee Damage on melee kill | Update 45.0 patch notes (augment) |
+ * | Blazing Glory | +10% Melee Heat per Glory on High kill, for 25 s after Glory ends | Update 45.0 patch notes (augment) |
+ * | Undying Rampage | +20% Melee Damage per melee kill, 40 stacks (+800%) | Update 45.0 patch notes (augment), player reports |
  * | Fornax Ante (see below) | Fornax missions only, the upgrades the player picked | Update 45.0 patch notes, "The Fornax Ante" |
  *
  * Fornax Ante: of the 33 upgrades only these change weapon kill speed and have a number:
@@ -136,7 +138,9 @@ const byIndex =
  * damage in Fornax"), Heavy Metal ("Heavy weapons deal +25% more damage to Sentients") and Over-Under
  * ("Deal +50% damage to Overguard"). Assumptions (#192, not measured in game):
  *   - Rain Soaked and Street Thug multiply the final Cold/Radiation and Impact/Puncture/Slash damage, like
- *     Accelerant, rather than adding to the elemental/IPS mods. Bind/Marrow/Rend are not "physical".
+ *     Accelerant, rather than adding to the elemental/IPS mods. The weaker of the two readings: "+25% Cold &
+ *     Radiation Damage" is mod wording, so adding like an elemental/IPS mod is at least as likely.
+ *     Bind/Marrow/Rend are not "physical".
  *   - "Heavy weapons" are archguns: the game's Heavy Ammo (Loaded Limos, the sibling upgrade) is archgun
  *     ammo. The bonus joins the faction pool (additive with Roar), like Kinbound's x1.33 to Sentients.
  *   - Over-Under multiplies the other Overguard multipliers (Secondary Fortifier).
@@ -174,10 +178,13 @@ export const BUFFS: BuffDefinition[] = [
   { id: 'vikla-safor', ability: 'Vikla-Safor', kind: 'ammoEfficiencyAdd', fixed: { value: 0, amp: 0.3, ampFireRate: 0.3, frame: 'Tektolyst Artifact' }, note: 'max rank, amps only' },
   { id: 'astral-bond', ability: 'Astral Bond', kind: 'ammoEfficiencyAdd', fixed: { value: 0, amp: 0.3, frame: 'Companion' }, note: 'max rank, amps only, 5 s after the companion deals Void damage' },
   { id: 'lethal-levitation', ability: 'Lethal Levitation', kind: 'damage', fixed: { value: 2, frame: 'Naramon Focus' }, note: 'max rank, 4 stacks of 50%, 60 s' },
-  // Update 45 augments (max rank, mod text; not scaled by Ability Strength). Stacking per kill is not
-  // stated, so each counts once.
-  { id: 'blazing-glory', ability: 'Blazing Glory', kind: 'element', element: 'heat', augment: true, categories: ['melee'], fixed: { value: 0.1, frame: 'Jade' }, note: 'max rank, 25 s after Glory on High ends' },
-  { id: 'undying-rampage', ability: 'Undying Rampage', kind: 'damage', augment: true, categories: ['melee'], fixed: { value: 0.2, frame: 'Inaros' }, note: 'max rank, on melee kill' },
+  // Update 45 augments (max rank, mod text; not scaled by Ability Strength).
+  // Blazing Glory: "Glory on High kills add 10% Melee Heat" reads per kill, cap not stated: counted once.
+  { id: 'blazing-glory', ability: 'Blazing Glory', kind: 'element', element: 'heat', augment: true, categories: ['melee'], fixed: { value: 0.1, frame: 'Jade' }, note: 'max rank, per Glory kill, counted once (may stack); 25 s after Glory on High ends' },
+  // Undying Rampage: +20% additive melee damage per melee kill for 2% max Health each, up to 800% at -80%
+  // Health (reddit.com/r/Warframe/comments/1yh9c03). Bug report after hotfix 45.0.1: the buff applies only
+  // once for now (forums.warframe.com/topic/1535055); counted at the intended 40 stacks, lower it in the stack picker.
+  { id: 'undying-rampage', ability: 'Undying Rampage', kind: 'damage', augment: true, categories: ['melee'], ramps: true, stacks: 40, fixed: { value: 0.2, frame: 'Inaros' }, note: 'max rank, +20% per melee kill, 40 stacks (+800%); bugged to 1 stack in 45.0.1' },
   // Fornax Ante upgrades: Fornax missions only (see the table above).
   { id: 'fornax-rain-soaked', ability: 'Rain Soaked', kind: 'typeMultiplier', elements: ['cold', 'radiation'], fixed: { value: 0.25, frame: 'Fornax Ante' }, note: 'Fornax missions only' },
   { id: 'fornax-street-thug', ability: 'Street Thug', kind: 'typeMultiplier', elements: ['impact', 'puncture', 'slash'], fixed: { value: 0.25, frame: 'Fornax Ante' }, note: 'Fornax missions only' },
@@ -352,7 +359,7 @@ function addModStrength(snapshot: Snapshot, mods: ModEntry[], total: StrengthTot
 /** Every buff that is currently available, for CLI/UI listings. */
 export function availableBuffs(
   snapshot: Snapshot,
-): { id: string; ability: string; frame: string; augments: boolean; subsumable: boolean }[] {
+): { id: string; ability: string; frame: string; augments: boolean; subsumable: boolean; note?: string }[] {
   return BUFFS.filter((buff) => buff.fixed !== undefined || lookup(snapshot.abilities, buff.ability) !== undefined).map((buff) => ({
     id: buff.id,
     ability: buff.ability,
@@ -360,5 +367,6 @@ export function availableBuffs(
     augments: Boolean(buff.augment),
     // Helminth: a subsumable ability can be carried by any frame.
     subsumable: Boolean(buff.fixed?.frame === 'Helminth' || lookup(snapshot.abilities, buff.ability)?.subsumable),
+    note: buff.note,
   }));
 }

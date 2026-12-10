@@ -17,7 +17,8 @@ import { browserName, launchBrowser, type Browser } from './browser.ts';
 // Hek runs the default run of 10 kills (the shader's run-of-kills finish); the rest one kill at a time, which
 // keeps the exact pass (a simulated fight per kill and build) within the time limit.
 const REQUESTS = [
-  { weapon: 'Soma Prime', enemy: 'Bombard', level: 150, pool: 14, simulate: false, limit: 1, form: 'normal' },
+  // Accelerant: a per-type multiplier (P.typeMult) other than 1 in the shader.
+  { weapon: 'Soma Prime', enemy: 'Bombard', level: 150, pool: 14, simulate: false, limit: 1, form: 'normal', base: { buffs: ['accelerant'] } },
   { weapon: 'Hek', enemy: 'Corpus Tech', level: 150, pool: 14, simulate: true, limit: 1 },
   { weapon: 'Acceltra', enemy: 'Bombard', level: 150, pool: 14, simulate: true, kills: 1, limit: 1, objective: 'kpm' as const, base: { arcanes: ['Primary Compression'] } },
   // Timed ammo buffs on hit (Chamber Cascade) and on kill (Pistoleer), Madurai, Encumber.
