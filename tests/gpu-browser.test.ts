@@ -59,7 +59,8 @@ function started(child: ChildProcess, ready: RegExp): Promise<void> {
   });
 }
 
-void test('GPU mode (WGSL in a browser + exact pass) finds the CPU brute force\'s winner', { skip: (!browserName && 'no Chromium-family browser installed'), timeout: 600_000 }, async () => {
+// 15 minutes: 14 requests since Update 45 (#185, #186, the Kinbound Set) pass 10 minutes on CI.
+void test('GPU mode (WGSL in a browser + exact pass) finds the CPU brute force\'s winner', { skip: (!browserName && 'no Chromium-family browser installed'), timeout: 900_000 }, async () => {
   const appPort = 20_000 + Math.floor(Math.random() * 20_000);
   const server = spawn(process.execPath, ['src/server.ts', '--port', String(appPort)], { stdio: ['ignore', 'pipe', 'inherit'] });
   let browser: Browser | undefined;
