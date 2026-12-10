@@ -502,3 +502,14 @@ void test('Arcane Fury on Dark Split-Sword (0% crit): no damage in max mode, lis
 void test('Arcane Fury on Skana (crits): +180% damage in max mode', () => {
   assert.equal(resolve({ weapon: 'Skana', mods: [], warframeArcanes: ['Arcane Fury'], stackMode: 'max' }).bonusTotals.baseDamage, 1.8);
 });
+
+void test('Sensate Rounds + Rupture on Soma Prime: the Tau and Rupture\'s Impact share become Bind (#181)', () => {
+  const tauOnly = resolveBuild(snap, { weapon: 'Soma Prime', mods: ['Sensate Rounds'], quantize: false }).damage.perProjectile;
+  const paired = resolveBuild(snap, { weapon: 'Soma Prime', mods: ['Sensate Rounds', 'Rupture'], quantize: false });
+  const damage = paired.damage.perProjectile;
+  const impact = snap.weapons['Soma Prime'].stats.impact;
+  close(damage.bind ?? 0, defined(tauOnly.tau) + impact * 1.5);
+  close(damage.impact ?? 0, impact);
+  assert.equal(damage.tau ?? 0, 0);
+  assert.ok(paired.traitLines.some((line) => line.includes('Bind')), paired.traitLines.join('; '));
+});

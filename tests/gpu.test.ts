@@ -146,6 +146,8 @@ const mirrored: [string, Record<string, unknown>][] = [
   // -Impact below -100% would leave Impact negative; build.ts floors each physical type at 0.
   ['riven with -Impact below -100%', { weapon: 'Soma Prime', enemy: 'Heavy Gunner', base: { riven: { stats: ['damage', 'multishot', 'crit-chance'], malus: 'impact', roll: 1.1 } } }],
   ['riven with -Multishot on a held beam', { weapon: 'Glaxion Vandal', enemy: 'Heavy Gunner', base: { riven: { stats: ['crit-chance', 'toxin'], malus: 'multishot', roll: 1.1 } } }],
+  // Update 45 Tau on real data (#181): Sensate's Tau and Rupture's Impact share combine into Bind.
+  ['Sensate Rounds + Rupture (Bind)', { weapon: 'Soma Prime', enemy: 'Heavy Gunner', fixed: ['Sensate Rounds', 'Rupture'] }],
   // Radial damage gets no headshot bonus (#22): a launcher's head shot is a headshot on the direct share only.
   ['launcher head shot, direct share only (Kuva Bramma)', { weapon: 'Kuva Bramma', enemy: 'Heavy Gunner', base: { hit: 'head' } }],
   ['launcher head shot, direct share only (Ogris)', { weapon: 'Ogris', enemy: 'Bombard', base: { hit: 'head' } }],
