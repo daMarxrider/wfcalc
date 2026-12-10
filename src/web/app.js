@@ -191,6 +191,8 @@ let sniperCatalog = {};
 let rivenStatCatalog = [];
 /** Warframe mods that give Ability Strength, from /api/frame-mods. */
 let frameModNames = [];
+/** Lower-case names of the Warframe mods that set Ability Strength (the rest, auras, leave the slider alone). */
+let strengthModNames = new Set();
 /** Enemy names, for the all-rounder enemy list. */
 let enemyNames = [];
 const SHARD_COLORS = { crimson: '#d9474b', amber: '#e8a33c', azure: '#4fa3e0', violet: '#a565e0', topaz: '#e2b04a', emerald: '#4fc28a' };
@@ -2700,6 +2702,7 @@ const TIPS = {
   'airborne': 'Airborne: turns on "while airborne" effects (Zazvat-Kar\'s Ammo Efficiency). Like aiming, "all" stacks never assume it.',
   'sprinting': 'Reloading while sprinting: Acceltra and Akarius reload faster (twice as much with Gauss). Like aiming, "all" stacks never assume it.',
   'throwing': 'Throwing: a glaive fires its throw (the charged throw on a heavy attack), and "Throw Damage" mods (Power Throw) count. Like aiming, "all" stacks never assume it.',
+  'mercy-open': 'The target is open to a Mercy Kill (low health, a faction that can be Mercy-killed): turns on Exploitation, Death Sender and Final Mercy (+300% weak point damage). It counts for the whole fight, although a target only opens near death, so the kill time comes out faster than in game. Like aiming, "all" stacks never assume it.',
   'aiming': 'Aiming / scoped: turns on "when aiming" effects (Bladed Rounds, Argon Scope, Primary Compression).',
   'onkill': 'On-kill stacks you keep up (Merciless, Galvanized mods). Each effect stops at its own cap: Merciless 12, Galvanized Chamber 5; effects that do not stack count once.',
   'status-types': 'Status types OTHER sources keep on the target (an ally\'s Toxin, an ability\'s Cold). Each build adds the types it procs itself. Feeds Galvanized Aptitude, Galvanized Savvy and Condition Overload.',
@@ -2805,7 +2808,7 @@ function applyTips() {
 
 /** Build-tab fields and their copies on the brute-force tab. */
 const MIRRORED_FIELDS = [
-  ['aiming', 'find-aiming'], ['sliding', 'find-sliding'], ['airborne', 'find-airborne'], ['sprinting', 'find-sprinting'], ['throwing', 'find-throwing'], ['onkill', 'find-onkill'], ['status-types', 'find-status-types'],
+  ['aiming', 'find-aiming'], ['sliding', 'find-sliding'], ['airborne', 'find-airborne'], ['sprinting', 'find-sprinting'], ['throwing', 'find-throwing'], ['mercy-open', 'find-mercy-open'], ['onkill', 'find-onkill'], ['status-types', 'find-status-types'],
   ['viral', 'find-viral'], ['corrosive', 'find-corrosive'], ['cp-input', 'find-cp-input'],
   ['strip-input', 'find-strip-input'], ['shattering-input', 'find-shattering-input'], ['strip-from', 'find-strip-from'],
   ['riven-input', 'find-riven-input'], ['riven-drain', 'find-riven-drain'], ['riven-polarity', 'find-riven-polarity'],
@@ -2819,7 +2822,7 @@ function renderExalted() {
   $('exalted-box').hidden = !info;
   $('mod-arcane').hidden = Boolean(info && !info.arcanes); // only Regulators take arcanes
   if (!info) return;
-  const fromMods = (state.frameMods ?? []).length > 0;
+  const fromMods = (state.frameMods ?? []).some((mod) => strengthModNames.has(mod.name.toLowerCase()));
   $('exalted-info').textContent = `${info.frame}'s ${info.ability}: damage scales with Ability Strength`
     + (fromMods ? ' (taken from the Warframe mods under Frame & buffs, the slider is ignored).' : '.');
   const picked = new Map((state.augments ?? []).map((augment) => [augment.name, augment.rank ?? 3]));
@@ -2859,6 +2862,7 @@ function syncInputs() {
   $('airborne').checked = Boolean(state.conditions.airborne);
   $('sprinting').checked = Boolean(state.conditions.sprinting);
   $('throwing').checked = Boolean(state.conditions.throwing);
+  $('mercy-open').checked = Boolean(state.conditions.mercyOpen);
   $('viral').value = String(state.debuffs?.viralStacks ?? 0);
   $('corrosive').value = String(state.debuffs?.corrosiveStacks ?? 0);
   $('covenant-damage').value = state.conditions.covenantDamage ? String(state.conditions.covenantDamage) : '';
@@ -3032,6 +3036,7 @@ function bindEvents() {
   conditionInput('airborne', 'airborne', false);
   conditionInput('sprinting', 'sprinting', false);
   conditionInput('throwing', 'throwing', false);
+  conditionInput('mercy-open', 'mercyOpen', false);
   conditionInput('covenant-damage', 'covenantDamage', true);
   conditionInput('surge-shot', 'surgeShot', true);
   $('residual-element').addEventListener('change', (event) => {
@@ -3287,7 +3292,8 @@ async function loadStaticLists() {
   ]);
   shardCatalog = shards;
   rivenStatCatalog = rivenStats;
-  frameModNames = frameMods;
+  frameModNames = frameMods.map((mod) => mod.name);
+  strengthModNames = new Set(frameMods.filter((mod) => mod.strength).map((mod) => mod.name.toLowerCase()));
   sniperCatalog = await getJson('/api/snipers').catch(() => ({}));
   modularCatalog = await getJson('/api/modular').catch(() => ({}));
   await ensureWeaponMeta(state.weapon);
