@@ -21,7 +21,7 @@ import { join } from 'node:path';
 import { parseLuaModule } from './parse-lua.ts';
 import { mergeRivenStats, parseRivenStats, rivenStatsFromExport } from './lib/riven-stats.ts';
 import { heavyAttacksFrom } from './lib/heavy-attacks.ts';
-import { readExportList, type ExportRow } from './lib/public-export.ts';
+import { PUBLIC_EXPORT_FILES, PUBLIC_EXPORT_INDEX, readExportList, rowsByName, type ExportRow } from './lib/public-export.ts';
 import { addAssumedModifiers, proxyEnemies } from './lib/new-factions.ts';
 import { weaponFromWiki } from './build-exalted.ts';
 import { attackFactsFrom, type AttackFacts } from './lib/attack-facts.ts';
@@ -267,20 +267,17 @@ function buildMods(unmatchedReport: string[]): Record<string, ModData> {
     if (typeof entry.Set === 'string' && entry.Set) setOf.set(modName, entry.Set);
   }
 
-  // New wiki entries can come without an InternalName (Update 45's Sensate mods): DE's row by name,
+  // New wiki entries can come without an InternalName (Update 45's Sensate mods): the row by name,
   // when exactly one card carries it.
-  const exportNames = new Map<string, Loose | null>();
-  for (const row of wfcd.values()) {
-    if (!row.fromExport || /\/PvPMods\//.test(row.uniqueName)) continue;
-    const key = String(row.name).toLowerCase();
-    exportNames.set(key, exportNames.has(key) ? null : row);
-  }
+  const exportNames = rowsByName(wfcd.values() as Iterable<Loose & { name: unknown; uniqueName: string }>);
 
   let partialCount = 0;
   const exilusNames = exilusModNames();
   for (const [name, entry] of Object.entries<Loose>(module.Mods ?? {})) {
     const internal = typeof entry.InternalName === 'string' ? entry.InternalName : '';
-    const source = internal ? wfcd.get(internal) : (exportNames.get(name.toLowerCase()) ?? undefined);
+    const byName = internal ? undefined : exportNames.get(name.toLowerCase());
+    if (byName === null) console.log(`mods: ${name} has no InternalName and its name fits several cards: no per-rank stats`);
+    const source = internal ? wfcd.get(internal) : (byName ?? undefined);
 
     // Per-rank stat strings: WFCD if we have them, else the wiki's max-rank description.
     const wfcdRanks = Array.isArray(source?.levelStats) && source.levelStats.length > 0;
@@ -1223,6 +1220,39 @@ function buildSetBonuses(): Record<string, any> {
   return raw;
 }
 
+/**
+ * Update 45's Kinbound Set, which Module:Mods/data does not list yet (its mods come from DE's
+ * Public Export with no `Set` field). Wiki: Kinbound Set: with both equipped, the first stat of
+ * each mod rises 25% (+275% Damage, +165% Fire Rate) and Faction Damage to Sentients becomes x1.70.
+ * Assumption: x1.70 is the pair's total (0.35 each instead of 0.33), not x1.70 per card.
+ * The wiki calls each one the Kinbound variant of Hornet Strike / Gunslinger: like Primed and
+ * Flawed variants, it cannot be equipped beside its family (assumption, not stated in game text).
+ */
+const KINBOUND = {
+  set: 'Kinbound Set',
+  members: { 'Kinbound Hornet Strike': ['Hornet Strike', 'Flawed Hornet Strike'], 'Kinbound Gunslinger': ['Gunslinger', 'Flawed Gunslinger'] },
+  bonus: {
+    set: 'Kinbound Set', kind: 'amplify' as const,
+    amplify: { '2': { '*': 0.25, 'target:factionDamage': 0.35 / 0.33 - 1 } },
+    description: 'Kinbound Set (curated, wiki): both equipped: first stat +25%, Sentient Faction Damage x1.70 in all.',
+  },
+};
+
+function addKinboundSet(mods: Record<string, ModData>, setBonuses: Snapshot['setBonuses']): void {
+  for (const [name, family] of Object.entries(KINBOUND.members)) {
+    const mod = lookup(mods, name);
+    if (!mod) continue;
+    mod.set ??= KINBOUND.set;
+    for (const other of family) {
+      const relative = lookup(mods, other);
+      if (!relative) continue;
+      if (!mod.incompatible.includes(other)) mod.incompatible.push(other);
+      if (!relative.incompatible.includes(name)) relative.incompatible.push(name);
+    }
+  }
+  setBonuses[KINBOUND.set] ??= KINBOUND.bonus;
+}
+
 // ----------------------------------------------------------------- abilities
 
 function buildAbilities(): Record<string, AbilityData> {
@@ -1263,23 +1293,30 @@ function buildAbilities(): Record<string, AbilityData> {
 // --------------------------------------------------------------------- main
 
 function main(): void {
+  // Checked before anything is built: public-export.ts in the patch step reads the same copies, and
+  // failing there would come after this run has already replaced the snapshot.
+  const exportCopies = [...PUBLIC_EXPORT_FILES.map((name) => `${name}_en.json`), PUBLIC_EXPORT_INDEX].filter((file) => !existsSync(join(RAW, file)));
+  if (exportCopies.length) throw new Error(`data/raw is missing ${exportCopies.join(', ')}: run node tools/fetch.ts --export`);
   const unmatched: string[] = [];
   const { modifiers, healthTypes } = buildDamageTypes();
 
   const weapons = buildWeapons();
+  const mods = buildMods(unmatched);
+  const setBonuses = buildSetBonuses();
+  addKinboundSet(mods, setBonuses);
   const snapshot: Snapshot = {
     version: 1,
     generatedAt: new Date().toISOString(),
     gameVersion: '',
     weapons,
-    mods: buildMods(unmatched),
+    mods,
     arcanes: buildArcanes(),
     warframes: buildWarframes(),
     abilities: buildAbilities(),
     rivenStats: buildRivenStats(),
     incarnons: buildIncarnons(weapons),
     damageAbilities: buildDamageAbilities(),
-    setBonuses: buildSetBonuses(),
+    setBonuses,
     enemies: buildEnemies(healthTypes),
     modifiers,
     healthTypes,

@@ -12,6 +12,7 @@ export const UP_FIELDS: number;
 export const RELOAD_SLOTS: number;
 export const RELOAD_FIELDS: number;
 export const RELOAD_FOREVER: number;
+export const SET_VECTOR: number;
 export const UP: { status: number; anyStatus: number; crit: number; hit: number; kill: number };
 export function binomial(n: number, k: number): number;
 export function critTierAverage(crit: number, tier: number, perTier: number): number;

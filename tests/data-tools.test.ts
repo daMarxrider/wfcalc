@@ -1,9 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { loadSnapshot } from '../src/data.ts';
 import { mergeRivenStats, parseRivenStats, rivenStatsFromExport } from '../tools/lib/riven-stats.ts';
-import { readExportList } from '../tools/lib/public-export.ts';
+import { PUBLIC_EXPORT_FILES, PUBLIC_EXPORT_INDEX, readExportList, rowsByName, saveExportFiles } from '../tools/lib/public-export.ts';
 import { attackFactsFrom } from '../tools/lib/attack-facts.ts';
 import { compareSnapshots } from '../tools/guard-snapshot.ts';
 import { addAssumedModifiers } from '../tools/lib/new-factions.ts';
@@ -68,6 +70,43 @@ void test('attack facts: ammo per shot and the parent attack from the wiki modul
   } } } };
   const facts = attackFactsFrom([module]).get('Stahlta');
   assert.deepEqual(facts && Object.fromEntries(facts), { 'Alt-Fire': { ammoCost: 20 }, 'Alt-Fire AoE': { parent: 'Alt-Fire' } });
+});
+
+// Without the saved export a rebuild would drop every mod, arcane and riven value only DE has.
+void test('a missing Public Export file stops the rebuild instead of reading as empty', () => {
+  assert.throws(() => readExportList('/nonexistent/ExportUpgrades_en.json', 'ExportUpgrades'), /tools\/fetch\.ts/);
+});
+
+void test('wiki mods without an InternalName find their card by name, WFCD rows included', () => {
+  const rows = [
+    { uniqueName: '/Lotus/Upgrades/Mods/Rifle/SensateRounds', name: 'Sensate Rounds' },
+    { uniqueName: '/Lotus/Upgrades/Mods/PvPMods/Rifle/SensateRounds', name: 'Sensate Rounds' },
+    { uniqueName: '/Lotus/Upgrades/Mods/A/Twin', name: 'Twin' },
+    { uniqueName: '/Lotus/Upgrades/Mods/B/Twin', name: 'Twin', fromExport: true },
+  ];
+  const byName = rowsByName(rows);
+  // A WFCD row (no fromExport) still matches, and the Conclave card does not make the name ambiguous.
+  assert.equal(byName.get('sensate rounds'), rows[0]);
+  assert.equal(byName.get('twin'), null);
+});
+
+// fetch.ts saves the index last: a failed download must leave the old copies and the old index,
+// or the next run would take the half-written set as current.
+void test('a failed export download keeps the old copies and the old index', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'wfcalc-export-'));
+  try {
+    for (const name of PUBLIC_EXPORT_FILES) writeFileSync(join(dir, `${name}_en.json`), 'old');
+    writeFileSync(join(dir, PUBLIC_EXPORT_INDEX), 'old index');
+    const failing = (name: string): Promise<string> => (name === 'ExportRelicArcane' ? Promise.reject(new Error('503')) : Promise.resolve('new'));
+    await assert.rejects(saveExportFiles(dir, 'new index', failing), /503/);
+    assert.equal(readFileSync(join(dir, PUBLIC_EXPORT_INDEX), 'utf8'), 'old index');
+    for (const name of PUBLIC_EXPORT_FILES) assert.equal(readFileSync(join(dir, `${name}_en.json`), 'utf8'), 'old');
+    await saveExportFiles(dir, 'new index', () => Promise.resolve('new'));
+    assert.equal(readFileSync(join(dir, PUBLIC_EXPORT_INDEX), 'utf8'), 'new index');
+    assert.deepEqual(readdirSync(dir).filter((file) => file.endsWith('.part')), []);
+  } finally {
+    rmSync(dir, { recursive: true });
+  }
 });
 
 // Update 45's sub-factions (#191): assumed ±50 values only while the wiki names neither class.

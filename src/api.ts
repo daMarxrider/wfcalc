@@ -598,10 +598,13 @@ const ROUTES: Record<string, Route> = {
   '/api/modular': () => reply(200, snapshot.modular ? modularParts(snapshot.modular) : {}),
   '/api/part-search': post(partSearchRoute),
   '/api/shards': () => reply(200, SHARD_BONUSES),
-  // The frame-mods field only counts Ability Strength, so only those mods are worth suggesting.
+  // The frame-mods field counts Ability Strength mods, and auras that buff the weapon (build.ts
+  // addAuraSources: Elemental Focus, Worthy Comradery). `strength`: the mod sets Ability Strength.
   '/api/frame-mods': () => reply(200, Object.values(snapshot.mods)
-    .filter((mod) => mod.effects.some((effect) => effect.target === 'abilityStrength'))
-    .map((mod) => mod.name).sort((a, b) => (a < b ? -1 : Number(a > b)))),
+    .map((mod) => ({ name: mod.name, strength: mod.effects.some((effect) => effect.target === 'abilityStrength'), aura: mod.classes.includes('Aura') && mod.effects.length > 0 }))
+    .filter((mod) => mod.strength || mod.aura)
+    .map(({ name, strength }) => ({ name, strength }))
+    .sort((a, b) => (a.name < b.name ? -1 : Number(a.name > b.name)))),
   '/api/riven-stats': () => reply(200, RIVEN_ATTRIBUTES.map(({ id, label }) => ({ id, label }))),
   '/api/snipers': () => reply(200, Object.fromEntries(Object.entries(snapshot.snipers ?? {}).map(([name, data]) => [name, {
     minimumCombo: data.minimumCombo,

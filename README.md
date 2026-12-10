@@ -58,9 +58,9 @@ and in-game calibration. On top of it this fork adds:
 - **GitHub Pages version** (<https://damarxrider.github.io/wfcalc/>): the same UI with the API in
   a Web Worker instead of a server, published from `main` on every push (see
   [In the browser](#in-the-browser-no-install-github-pages)).
-- **DE Public Export**: `npm run public-export` downloads `ExportWeapons` from DE's official
-  endpoint (with a built-in LZMA decoder for the index) and checks or updates every weapon's stat
-  block against it.
+- **DE Public Export**: `node tools/fetch.ts --export` downloads DE's official export (with a
+  built-in LZMA decoder for the index), and `npm run public-export` checks or updates every
+  weapon's stat block against the saved copy.
 - Formula fixes found while checking wfcalc against the wiki (see `docs/formulas.md`): elemental
   combination order (innate elements last; a repeated element keeps its first slot), 1/32 damage
   quantization, Eximus base health/shield increase, Techrot and Anarch scaling curves, and
