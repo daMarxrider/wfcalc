@@ -37,6 +37,8 @@ export const CHANNELS = [
   'heavyAttackSpeed',
   // The share of type:impact/puncture/slash from mods and the riven, the part a Tau mod pairs with (build.ts pairTau).
   'physicalMod:impact', 'physicalMod:puncture', 'physicalMod:slash',
+  // Mods (count) and the riven (1) that can lead the Tau pairing with that type (build.ts physicalLeads).
+  'tauLead:impact', 'tauLead:puncture', 'tauLead:slash', 'tauLeadRiven:impact', 'tauLeadRiven:puncture', 'tauLeadRiven:slash',
 ];
 export const CH = Object.fromEntries(CHANNELS.map((name, index) => [name, index]));
 const NC = CHANNELS.length;
@@ -92,7 +94,7 @@ export const P = (() => {
   field('ammoEfficiency'); field('ammoScale'); field('plainAmmoScale'); field('killBuffs');
   field('ammoBuffs', AMMO_SLOTS * AMMO_FIELDS); field('beamStart'); field('encumber'); field('debilitate'); field('boss'); field('continuity'); field('vitality');
   field('quantize'); field('spoolSum'); field('shieldTakes', NT); field('kills'); field('buildUp', UP_SLOTS * UP_FIELDS); field('upPrune');
-  field('reload', RELOAD_SLOTS * RELOAD_FIELDS);
+  field('reload', RELOAD_SLOTS * RELOAD_FIELDS); field('tauRivenFirst');
   layout.size = at;
   return layout;
 })();
@@ -244,7 +246,7 @@ function composition(params, S, db, order) {
   // Tau pairing (build.ts pairTau): the mods' Tau and the pair's mod share of its physical type.
   if (order.pair !== NO_TAU_PAIR) {
     const tau = baseTotal * S[4 + T.tau] * db;
-    const moved = stats[order.pair] * S[CH['physicalMod:impact'] + order.pair] * db;
+    const moved = Math.min(Math.max(0, damage[order.pair]), stats[order.pair] * S[CH['physicalMod:impact'] + order.pair] * db);
     if (tau > 0 && moved > 0) {
       damage[order.pair] -= moved;
       damage[T.tau] -= tau;
@@ -306,13 +308,17 @@ export function proxyScore(model, combo) {
 }
 
 /**
- * Physical types a Tau mod may pair with (build.ts pairTau takes the first physical mod in slot
- * order, and the brute force tries each as first): those the mods add on a weapon with that base
- * type. NO_TAU_PAIR alone when there is no Tau mod or nothing to pair. Mirrored in WGSL bestScore.
+ * Physical types a Tau mod may pair with, as the exact pass reaches them (build.ts pairTau takes
+ * the first lead in slot order; the brute force puts each mod's lead first, bruteforce.ts
+ * tauPairings): the mods' leads; the riven's only when no mod leads or it sits in the first slot.
+ * NO_TAU_PAIR alone when there is no Tau mod or nothing to pair. Mirrored in WGSL bestScore.
  */
 function tauPairs(params, A, B) {
   if (A[4 + T.tau] + B[4 + T.tau] <= 0) return [NO_TAU_PAIR];
-  const pairs = [0, 1, 2].filter((p) => A[CH['physicalMod:impact'] + p] + B[CH['physicalMod:impact'] + p] > 0 && params[P.stats + p] > 0);
+  const leads = (channel) => [0, 1, 2].filter((p) => A[CH[channel] + p] + B[CH[channel] + p] > 0);
+  const mods = leads('tauLead:impact');
+  const riven = leads('tauLeadRiven:impact');
+  const pairs = riven.length && (params[P.tauRivenFirst] > 0 || !mods.length) ? riven : mods;
   return pairs.length ? pairs : [NO_TAU_PAIR];
 }
 
@@ -939,7 +945,7 @@ fn compose(db: f32, orderIn: array<u32, 4>, len: u32) {
   for (var t = 7u; t < NT; t++) { dmg[t] = params[${P.stats}u + t] * db + baseTotal * S[4u + t] * db; }
   if (tauPair != ${NO_TAU_PAIR}u) {
     let tauAdd = baseTotal * S[${4 + T.tau}u] * db;
-    let moved = params[${P.stats}u + tauPair] * S[${CH['physicalMod:impact']}u + tauPair] * db;
+    let moved = min(max(0.0, dmg[tauPair]), params[${P.stats}u + tauPair] * S[${CH['physicalMod:impact']}u + tauPair] * db);
     if (tauAdd > 0.0 && moved > 0.0) {
       dmg[tauPair] -= moved;
       dmg[${T.tau}u] -= tauAdd;
@@ -1672,9 +1678,14 @@ fn bestScore(mask: u32) -> f32 {
   for (var e = 0u; e < 4u; e++) { if ((mask & (1u << e)) != 0u) { items[n] = e; n++; } }
   var pairs = 0u;
   if (A[${4 + T.tau}u] + B[${4 + T.tau}u] > 0.0) {
+    var mods = 0u;
+    var riven = 0u;
     for (var q = 0u; q < 3u; q++) {
-      if (A[${CH['physicalMod:impact']}u + q] + B[${CH['physicalMod:impact']}u + q] > 0.0 && params[${P.stats}u + q] > 0.0) { pairs |= 1u << q; }
+      if (A[${CH['tauLead:impact']}u + q] + B[${CH['tauLead:impact']}u + q] > 0.0) { mods |= 1u << q; }
+      if (A[${CH['tauLeadRiven:impact']}u + q] + B[${CH['tauLeadRiven:impact']}u + q] > 0.0) { riven |= 1u << q; }
     }
+    pairs = mods;
+    if (riven != 0u && (params[${P.tauRivenFirst}u] > 0.0 || mods == 0u)) { pairs = riven; }
   }
   if (pairs == 0u) { pairs = 1u << ${NO_TAU_PAIR}u; }
   // One scoreOrder call site: the compiler copies a function per call site.

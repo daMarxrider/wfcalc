@@ -97,6 +97,7 @@ function channelsOf(snapshot: Snapshot, resolved: Resolved, mods: BuildMod[], fa
   out[CH['impactProc:slash']] = totals['impactProc:slash'] ?? 0;
   out[CH['impactProc:magnetic']] = totals['impactProc:magnetic'] ?? 0;
   out[CH.gladiator] = setCount(snapshot, mods, SETS.gladiator);
+  for (const lead of resolved.physicalLeads) out[CH[`${lead.kind === 'riven' ? 'tauLeadRiven' : 'tauLead'}:${lead.type}`]] += 1;
   return out;
 }
 
@@ -279,6 +280,8 @@ function targetParams({ enemy, zero, scaled, params }: ParamSource): void {
 function statusParams({ snapshot, plan, params }: ParamSource): void {
   params[P.fixedStatusTypes] = plan.base.conditions?.statusTypes !== undefined ? Number(plan.base.conditions.statusTypes) : -1;
   params[P.extraStatusTypes] = Math.max(0, plan.base.extraStatusTypes ?? 0);
+  // The riven in the first slot leads the Tau pairing whatever the mods' order (gpu-search.js tauPairs).
+  params[P.tauRivenFirst] = plan.base.rivenSlot === 0 ? 1 : 0;
   params[P.requireMask] = plan.requireStatus.reduce((mask, type) => mask | (1 << DAMAGE_TYPES.indexOf(type)), 0);
   params[P.fixedElementMask] = plan.fixed.reduce((mask, mod) => {
     const element = modElement(snapshot.mods[mod.name]);

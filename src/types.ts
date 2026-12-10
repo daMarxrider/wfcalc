@@ -45,9 +45,9 @@ export const ELEMENT_COMBINATIONS: Record<string, [BaseElement, BaseElement]> = 
 
 /**
  * Update 45 (patch notes 45.0, "Tau Damage Expansion"): a mod's Tau and a mod's physical damage
- * combine. Which physical type each combined type takes.
+ * combine. The combined type each physical type makes.
  */
-export const TAU_COMBINATIONS = { bind: 'impact', marrow: 'puncture', rend: 'slash' } as const satisfies Record<string, PhysicalType>;
+export const TAU_COMBINATIONS = { impact: 'bind', puncture: 'marrow', slash: 'rend' } as const satisfies Record<PhysicalType, DamageType>;
 
 /** Stats where a negative value helps (less recoil): a drawback there is a positive value. */
 export const LOWER_IS_BETTER = new Set(['recoil', 'spread']);

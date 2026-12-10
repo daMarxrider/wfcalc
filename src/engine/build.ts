@@ -297,6 +297,8 @@ export interface ResolvedBuild {
   baseStats: WeaponStats;
   /** Every summed bonus by target ("baseDamage", "critChance", "element:viral"...), for the GPU search's mod vectors. */
   bonusTotals: Record<string, number>;
+  /** Mods and the riven that can pair with Tau, in slot order (Collected.physicalLeads): the GPU model's pairings. */
+  physicalLeads: PhysicalLead[];
   /** Chance a critical hit gains one more tier (Vigilante Set: 5% per piece), 0 when none. */
   critTierBonus: number;
   /** Extra damage on non-critical hits (Cull the Weak: +2.4), 0 when none. */
@@ -433,13 +435,19 @@ function rankScale(mod: ModData, rank: number | undefined): number {
   return Math.max(0, Math.min(1, (rank + 1) / (mod.maxRank + 1)));
 }
 
+/** A mod or the riven adding physical damage the attack has: the type a Tau mod would pair with if it came first. */
+export interface PhysicalLead { source: string; kind: 'mod' | 'riven'; type: PhysicalType }
+
 export type TimedBuff = NonNullable<Effect['timed']> & { name: string; off?: ResolvedBuild };
 
 interface Collected {
   byTarget: Map<string, number>;
   elementBonuses: { element: BaseElement; amount: number }[];
-  /** Physical types a mod or the riven adds, in slot order: which one a Tau mod pairs with (pairTau). */
-  physicalModOrder: PhysicalType[];
+  /**
+   * Each mod and the riven that adds physical damage, in slot order, with the first type it adds
+   * that the attack has as base damage: the first one is what a Tau mod pairs with (pairTau).
+   */
+  physicalLeads: PhysicalLead[];
   faction: Map<string, number>;
   elementMultipliers: Map<DamageType, number>;
   forcedProcs: { type: DamageType; chance: number; requiresCrit: boolean }[];
@@ -830,7 +838,7 @@ function useHeavyAttack(r: Resolving, throwing: boolean): string | null {
 
 function emptyCollected(): Collected {
   return {
-    byTarget: new Map(), elementBonuses: [], physicalModOrder: [], faction: new Map(), elementMultipliers: new Map(), forcedProcs: [], ammoBuffs: [],
+    byTarget: new Map(), elementBonuses: [], physicalLeads: [], faction: new Map(), elementMultipliers: new Map(), forcedProcs: [], ammoBuffs: [],
     ammoMultipliers: [], timed: null, conversions: [], baseAdds: [], inactive: [], unsupported: [], modsThatDoNotFit: [], warnings: [],
   };
 }
@@ -1448,7 +1456,7 @@ function routeEffect(r: Resolving, source: Source, effect: Effect, value: number
       break;
     default:
       routeAdd(collected, effect, value);
-      notePhysicalMod(collected, source, effect, value);
+      notePhysicalMod(r, source, effect, value);
   }
 }
 
@@ -1458,12 +1466,16 @@ function routeEffect(r: Resolving, source: Source, effect: Effect, value: number
  * base physical damage never do (patch notes 45.0).
  * Assumption (#181, not measured): a riven's physical stat counts as a mod, like its elements do.
  */
-function notePhysicalMod(collected: Collected, source: Source, effect: Effect, value: number): void {
+function notePhysicalMod(r: Resolving, source: Source, effect: Effect, value: number): void {
   const type = effect.element as PhysicalType | undefined;
   if (effect.target !== 'element' || !type || !(PHYSICAL_TYPES as readonly string[]).includes(type) || value <= 0) return;
   if (source.kind !== 'mod' && source.kind !== 'riven') return;
+  const { collected } = r;
   addTo(collected.byTarget, `physicalMod:${type}`, value);
-  if (!collected.physicalModOrder.includes(type)) collected.physicalModOrder.push(type);
+  const kind = source.kind;
+  if ((lookup(r.stats, type) ?? 0) > 0 && !collected.physicalLeads.some((lead) => lead.source === source.name && lead.kind === kind)) {
+    collected.physicalLeads.push({ source: source.name, kind, type });
+  }
 }
 
 /** Every effect of every source into the bonus pools; the conditional sources and whether the status-type count matters. */
@@ -1667,19 +1679,23 @@ function addInnateCombined(damage: Damage, r: Resolving, bonus: Bonus, scale: Da
  * Assumptions (#181, Simulacrum checks listed there), read from the element rules (combineElements):
  * - Tau pairs once, with the physical type of the first such mod in slot order; later mods of that
  *   type merge into it, other physical mods stay physical (like an element pairs with one other).
+ * - A mod with two physical types leads with its first that the weapon has (Rending Strike: Slash).
  * - Tau never combines with elements: the notes name Impact, Puncture and Slash only.
  * Faction modifiers of the combined types: none in the data, so neutral (wiki has them commented out).
  * Returns the line for the build's trait list, or null when nothing combined.
  */
 function pairTau(damage: Damage, r: Resolving, bonus: Bonus, scale: DamageScale): string | null {
   const tau = scale.baseTotal * bonus('element:tau') * scale.damageBonus;
-  const physical = r.collected.physicalModOrder.find((type) => (lookup(r.stats, type) ?? 0) > 0);
+  const physical = r.collected.physicalLeads.at(0)?.type;
   if (!isPositive(tau) || !physical) return null;
-  const moved = (lookup(r.stats, physical) ?? 0) * bonus(`physicalMod:${physical}`) * scale.damageBonus;
-  const combined = (Object.keys(TAU_COMBINATIONS) as (keyof typeof TAU_COMBINATIONS)[]).find((key) => TAU_COMBINATIONS[key] === physical);
-  if (!combined) throw new Error(`no Tau combination for ${physical}`);
+  // Only positive physical mods are noted, so a riven's negative stat on that type can leave less
+  // damage than their sum: no more than the type has moves (never below zero).
+  const moved = Math.min(Math.max(0, damage[physical] ?? 0), (lookup(r.stats, physical) ?? 0) * bonus(`physicalMod:${physical}`) * scale.damageBonus);
+  const combined = TAU_COMBINATIONS[physical];
   damage[physical] = (damage[physical] ?? 0) - moved;
-  damage.tau = (damage.tau ?? 0) - tau;
+  const ownTau = (damage.tau ?? 0) - tau;
+  if (ownTau > 0) damage.tau = ownTau;
+  else delete damage.tau;
   damage[combined] = (damage[combined] ?? 0) + moved + tau;
   return `Tau + ${physical[0].toUpperCase()}${physical.slice(1)} mod = ${combined[0].toUpperCase()}${combined.slice(1)} (its status adds nothing to kill speed)`;
 }
@@ -2180,6 +2196,7 @@ function resolveOnce(snapshot: Snapshot, build: Build): ResolvedBuild {
     critTierBonus: shot.vigilante,
     nonCritBonus: shot.nonCritBonus,
     bonusTotals: Object.fromEntries(collected.byTarget),
+    physicalLeads: collected.physicalLeads,
     baseStats: r.stats,
     windUp: r.windUp,
     overguardDamageMultiplier: bonus('overguardDamage') || 1,

@@ -307,19 +307,38 @@ void test('reload buffs: without reloadTiming the GPU model has no reload slots'
 });
 
 // #181: a Sensate mod's Tau pairs with a physical mod into Bind / Marrow / Rend (build.ts pairTau).
-// The Sensate mods are not in the snapshot yet, so a synthetic one joins a copy of it.
-void test('GPU pre-filter matches the exact score with a Tau mod paired with physical mods', () => {
-  const withSensate = { ...snapshot, mods: { ...snapshot.mods, 'Sensate Rounds': mod('Sensate Rounds', 5, ['+90% Tau'], { category: 'Rifle' }) } };
-  for (const simulate of [false, true]) {
-    const request = { weapon: 'Soma Prime', enemy: 'Bombard', level: 150, pool: 60, limit: 1, workers: 1, simulate, kills: 1, fixed: ['Sensate Rounds'] };
-    const model = gpuModel(withSensate, request, 5);
-    // One physical mod; two (the pairing the score likes best); none (Tau stays Tau).
-    for (const mods of [['Serration', 'Piercing Hit'], ['Sawtooth Clip', 'Rupture', 'Split Chamber'], ['Serration', 'Hellfire']]) {
-      const combo = mods.map((name) => model.candidates.indexOf(name)).sort((a, b) => a - b);
-      assert.ok(combo.every((i) => i >= 0), `${mods.join(', ')} not in ${model.candidates.join(', ')}`);
-      const exact = defined(scoreCombinations(withSensate, gpuPlan(withSensate, request), [mods], 1).top[0]).score;
-      const ratio = proxyScore(model, combo) / exact;
-      assert.ok(Math.abs(ratio - 1) < (simulate ? 0.01 : 1e-3), `${mods.join(', ')}${simulate ? ', simulated' : ''}: proxy/exact ${String(ratio)}`);
+// The Sensate mods are not in the snapshot yet, so synthetic ones join a copy of it. The proxy may
+// only offer the pairings the exact pass can reach: a dual-physical mod leads with its first type
+// (Rending Strike: Slash), and a riven after the mods never leads while a mod adds physical damage.
+const withSensate = {
+  ...snapshot,
+  mods: {
+    ...snapshot.mods,
+    'Sensate Rounds': mod('Sensate Rounds', 5, ['+90% Tau'], { category: 'Rifle' }),
+    'Sensate Strike': mod('Sensate Strike', 5, ['+90% Tau'], { category: 'Melee', classes: ['Melee'] }),
+  },
+};
+const rivenImpact = { stats: ['impact', 'multishot'], values: { impact: 120, multishot: 50 } };
+const tauCases: [string, Partial<Parameters<typeof gpuModel>[1]>, string[][]][] = [
+  // One physical mod; two (the pairing the score likes best); none (Tau stays Tau).
+  ['Soma Prime', { fixed: ['Sensate Rounds'] }, [['Serration', 'Piercing Hit'], ['Sawtooth Clip', 'Rupture', 'Split Chamber'], ['Serration', 'Hellfire']]],
+  ['Skana Prime, Rending Strike', { weapon: 'Skana Prime', fixed: ['Sensate Strike'] }, [['Rending Strike', 'Jagged Edge'], ['Rending Strike', 'Primed Pressure Point'], ['Rending Strike', 'Primed Heavy Trauma']]],
+  ['Soma Prime, riven Impact after the mods', { fixed: ['Sensate Rounds'], base: { riven: rivenImpact } }, [['Sawtooth Clip', 'Serration'], ['Piercing Hit', 'Serration'], ['Serration', 'Split Chamber']]],
+  ['Soma Prime, riven Impact in the first slot', { fixed: ['Sensate Rounds'], base: { riven: rivenImpact, rivenSlot: 0 } }, [['Sawtooth Clip', 'Serration'], ['Piercing Hit', 'Rupture']]],
+];
+for (const [name, extra, builds] of tauCases) {
+  void test(`GPU pre-filter matches the exact score with a Tau mod: ${name}`, () => {
+    for (const simulate of [false, true]) {
+      const request = { weapon: 'Soma Prime', enemy: 'Bombard', level: 150, pool: 60, limit: 1, workers: 1, simulate, kills: 1, ...extra };
+      const model = gpuModel(withSensate, request, 5);
+      for (const mods of builds) {
+        const combo = mods.map((entry) => model.candidates.indexOf(entry)).sort((a, b) => a - b);
+        assert.ok(combo.every((i) => i >= 0), `${mods.join(', ')} not in ${model.candidates.join(', ')}`);
+        const exact = defined(scoreCombinations(withSensate, gpuPlan(withSensate, request), [mods], 1).top[0]).score;
+        const ratio = proxyScore(model, combo) / exact;
+        assert.ok(Math.abs(ratio - 1) < (simulate ? 0.01 : 1e-3), `${mods.join(', ')}${simulate ? ', simulated' : ''}: proxy/exact ${String(ratio)}`);
+      }
     }
-  }
-});
+  });
+}
+

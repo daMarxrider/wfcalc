@@ -61,12 +61,21 @@ combined = base_physical × physical_mod_bonus × damage_bonus + base_total × t
 | Puncture mod + Tau mod | Marrow | redirects damage the player takes (#183) |
 | Slash mod + Tau mod | Rend | health / energy orbs (#184); no Slash bleed |
 
-Assumptions until checked in the Simulacrum (#181): Tau pairs once, with the physical type of
-the first physical mod in slot order (other physical mods stay physical, like an element pairs
-with one other; the brute force tries each physical type first); a riven's physical stat counts as
-a mod; Tau never combines with elements. Bind, Marrow and Rend are neutral to every faction (the
-wiki's `Module:DamageTypes` has them commented out); a Tau entry in the modifier table is read like
-any other type.
+Assumptions until checked in the Simulacrum (#181):
+
+- Tau pairs once, with the physical type of the first physical mod in slot order whose type the
+  weapon has as base damage (a mod adds nothing of a type the weapon lacks, so it cannot pair).
+  Later mods of that type merge into it, other physical mods stay physical, like an element pairs
+  with one other. The brute force tries each such mod type first.
+- A mod with two physical types (Rending Strike: +Slash, +Puncture) pairs with its first listed
+  type, Slash; its Puncture stays Puncture. Open: the game may pair the Puncture too, or pick by
+  amount.
+- A riven's physical stat counts as a mod. The riven sits after the mods unless its slot is set,
+  so it only pairs when no mod adds physical damage (or it is in the first slot).
+- A riven's negative physical stat lowers the type, and no more than is left moves.
+- Tau never combines with elements.
+- Bind, Marrow and Rend are neutral to every faction (the wiki's `Module:DamageTypes` has them
+  commented out); a Tau entry in the modifier table is read like any other type.
 
 ### Crit (`Damage/Calculation → Average Shot`)
 

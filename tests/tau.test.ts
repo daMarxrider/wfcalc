@@ -76,6 +76,44 @@ void test('a riven Impact stat pairs with Tau like an Impact mod', () => {
   close(damage.impact ?? 0, 10);
 });
 
+// Only positive physical mods are summed, so a riven's negative Impact can leave less Impact than
+// they add: no more than is there moves, and Impact never goes below zero.
+void test('a negative riven Impact caps what moves into Bind', () => {
+  const heavyRupture = mod('Heavy Rupture', 5, ['+150% Impact']);
+  const snap = snapshot([weapon({ impact: 10, puncture: 20, slash: 70 })], [sensate, heavyRupture]);
+  const riven = { stats: ['damage', 'multishot'], malus: 'impact', values: { damage: 100, multishot: 10, impact: -120 } };
+  const damage = resolveBuild(snap, { weapon: 'Test Weapon', mods: ['Sensate Rounds', 'Heavy Rupture'], riven }).damage.perProjectile;
+  // Impact 10 x (1 + 150% - 120%) x 2 = 26 is all there is; Tau 100 x 90% x 2 = 180.
+  close(damage.impact ?? 0, 0);
+  close(damage.bind ?? 0, 26 + 180);
+});
+
+void test('Coda Motovore\'s x6 physical mods move x6 into Bind', () => {
+  const snap = snapshot([weapon({ impact: 10, puncture: 20, slash: 70 }, { id: 'Coda Motovore', name: 'Coda Motovore' })], mods);
+  const damage = resolveBuild(snap, { weapon: 'Coda Motovore', mods: ['Sensate Rounds', 'Rupture'] }).damage.perProjectile;
+  // A Coda weapon also gets its 60% Heat bonus element: the base is 160, so Tau is 144.
+  close(damage.bind ?? 0, 10 * 0.3 * 6 + 160 * 0.9);
+  close(damage.impact ?? 0, 10);
+});
+
+void test('quantization rounds the combined type like any other, and no zero Tau is left', () => {
+  const snap = snapshot([weapon({ impact: 10, puncture: 20, slash: 70 })], mods);
+  const damage = resolveQuantized(snap, { weapon: 'Test Weapon', mods: ['Sensate Rounds', 'Rupture'] }).damage.perProjectile;
+  // Each type to the nearest 1/32 of 100: Bind 93 -> 93.75, Impact 10 -> 9.375.
+  close(damage.bind ?? 0, 93.75);
+  close(damage.impact ?? 0, 9.375);
+  assert.equal('tau' in damage, false);
+});
+
+void test('a weapon\'s own Tau stays Tau next to a Sensate + Slash mod pair', () => {
+  const bleed = mod('Bleed', 5, ['+150% Slash']);
+  const snap = snapshot([weapon({ slash: 50, tau: 50 })], [sensate, bleed]);
+  const damage = resolveBuild(snap, { weapon: 'Test Weapon', mods: ['Sensate Rounds', 'Bleed'] }).damage.perProjectile;
+  close(damage.tau ?? 0, 50);
+  close(damage.rend ?? 0, 50 * 1.5 + 100 * 0.9);
+  close(damage.slash ?? 0, 50);
+});
+
 const slashTarget: EnemyData = {
   id: 'Armoured', name: 'Armoured', faction: 'Grineer', healthClass: 'Grineer', kind: null, baseLevel: 1,
   health: 3000, shield: 0, armor: 500, pools: [{ type: 'Cloned Flesh', category: 'health', amount: 3000 }, { type: 'Alloy Armor', category: 'armor', amount: 500 }],
