@@ -71,7 +71,12 @@ Assumptions until checked in the Simulacrum (#181):
   type, Slash; its Puncture stays Puncture. Open: the game may pair the Puncture too, or pick by
   amount.
 - A riven's physical stat counts as a mod. The riven sits after the mods unless its slot is set,
-  so it only pairs when no mod adds physical damage (or it is in the first slot).
+  so it only pairs when no mod adds physical damage (or it is in the first slot). In a later slot
+  (`rivenSlot` 1 or more, API only) it leads when no physical mod sits before it. The exact pass
+  follows the slot order; the GPU pre-filter does not know it, so it offers both leads and may
+  rank such a build higher than the exact pass, never lower.
+- With a lead but nothing left to move (a negative riven stat ate the type), the mod Tau still
+  becomes the combined type.
 - A riven's negative physical stat lowers the type, and no more than is left moves.
 - Tau never combines with elements.
 - Bind, Marrow and Rend are neutral to every faction (the wiki's `Module:DamageTypes` has them
