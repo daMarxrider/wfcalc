@@ -167,6 +167,16 @@ void test('a Corecracker-shaped alt-fire (one lone AoE burst) stays selectable a
   close(resolveBuild(snap, { weapon: 'Test Weapon', mods: [], mode: 'Fan the Hammer' }).damage.projectileTotal, 400);
 });
 
+void test('a lone "Alt-Fire Explosion" is an attack of its own, not part of the primary', () => {
+  const gun = weapon({ impact: 50 });
+  gun.modes = [
+    { name: 'Normal Attack', stats: stats({ impact: 50 }), trigger: 'Projectile' },
+    { name: 'Alt-Fire Explosion', stats: stats({ blast: 400 }), trigger: 'AoE', falloff: { start: 0, end: 4, reduction: 0.5 } },
+  ];
+  assert.deepEqual(fireModeChoices(gun), [undefined, 'Alt-Fire Explosion']);
+  close(resolveBuild(snapshot([gun], []), { weapon: 'Test Weapon', mods: [], mode: 'Normal Attack' }).damage.projectileTotal, 50);
+});
+
 void test('a blast named only "Radial Attack" goes off with the hit before it (Kuva Bramma)', () => {
   const real = loadSnapshot();
   close(resolveBuild(real, { weapon: 'Kuva Bramma', mods: [], mode: 'Charged Shot', elementBonus: { type: 'heat', value: 0 } }).damage.projectileTotal, 187 + 839, 0.01);

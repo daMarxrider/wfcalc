@@ -2060,6 +2060,8 @@ async function runFind() {
   const base = buildPayload({ contributions: false });
   // The search chooses the mods (and, if asked, the evolutions): do not pin them here.
   delete base.mods;
+  // The Build tab's fire mode belongs to its weapon, not to another one searched here.
+  if (weapon !== state.weapon) delete base.mode;
   base.incarnon = (chooseIncarnon ? [] : await incarnonPicksFor(weapon)).filter((entry) => !sameName(entry, 'form'));
   if (findForm() === 'incarnon') base.incarnon.push('form');
   const names = (text) => text.split(',').map((name) => name.trim()).filter(Boolean);
@@ -2124,6 +2126,7 @@ async function runBruteForce(weapon) {
   delete base.mods;
   delete base.level;
   delete base.steelPath;
+  if (weapon !== state.weapon) delete base.mode; // the Build tab's mode is its own weapon's
   base.incarnon = await incarnonPicksFor(weapon);
   const payload = {
     form: findForm(),
