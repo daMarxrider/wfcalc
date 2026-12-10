@@ -16,7 +16,7 @@ import { hitProfile, weakPointBase } from './hit.ts';
 import { rivenAsMod, type RivenSpec } from './riven.ts';
 import { beamStart } from './simulate.ts';
 import { spoolSeconds } from './traits.ts';
-import { BASE_ELEMENTS, DAMAGE_TYPES, type EnemyData, type Snapshot, type WeaponData } from '../types.ts';
+import { BASE_ELEMENTS, DAMAGE_TYPES, type BaseElement, type EnemyData, type Snapshot, type WeaponData } from '../types.ts';
 import { AMMO_FIELDS, AMMO_SLOTS, CH, CHANNELS, P, RELOAD_FIELDS, RELOAD_FOREVER, RELOAD_SLOTS, SET_VECTOR, STRIDE, UP, UP_FIELDS, UP_SLOTS, binomial } from '../web/gpu-search.js';
 import { lookup } from '../lookup.ts';
 
@@ -247,6 +247,7 @@ function ammoParams({ zero, params }: ParamSource): void {
 function extraParams({ enemy, zero, params }: ParamSource): void {
   params[P.cryogenic] = zero.cryogenicStacks;
   params[P.encumber] = zero.encumberChance;
+  params[P.scourge] = zero.scourgeProcs;
   params[P.boss] = enemy.boss ? 1 : 0;
   params[P.debilitate] = zero.debilitateChance;
   params[P.continuity] = zero.archonContinuity ? 1 : 0;
@@ -281,7 +282,7 @@ function targetParams({ enemy, zero, scaled, params }: ParamSource): void {
 }
 
 /** Status-type counts, required types, the fixed mods' elements and the set bonus tables. */
-function statusParams({ snapshot, plan, params }: ParamSource): void {
+function statusParams({ snapshot, plan, zero, params }: ParamSource): void {
   params[P.fixedStatusTypes] = plan.base.conditions?.statusTypes !== undefined ? Number(plan.base.conditions.statusTypes) : -1;
   params[P.extraStatusTypes] = Math.max(0, plan.base.extraStatusTypes ?? 0);
   // Where the riven sits decides when it leads the Tau pairing (gpu-search.js tauPairs); -1: after the mods.
@@ -291,6 +292,13 @@ function statusParams({ snapshot, plan, params }: ParamSource): void {
     const element = modElement(snapshot.mods[mod.name]);
     return element ? mask | (1 << BASE_ELEMENTS.indexOf(element)) : mask;
   }, 0);
+  // Base elements of the fixed part's arcanes and buffs (Arcane Thermodynamic: Cold, then Heat), paired after
+  // every mod's in source order (build.ts combineElements): base-5 digits of element index + 1, first lowest.
+  // elementBonuses keeps first-appearance order (build.ts elementBonusTotals), the fixed mods' first.
+  params[P.tailElements] = (Object.entries(zero.elementBonuses) as [BaseElement, number][])
+    .map(([element, amount]) => (amount > 0 ? BASE_ELEMENTS.indexOf(element) : -1))
+    .filter((e) => e >= 0 && !(params[P.fixedElementMask] & (1 << e)))
+    .reduceRight((code, e) => code * 5 + e + 1, 0);
   for (const [key, set] of Object.entries(SETS)) {
     const table = lookup(snapshot.setBonuses, set)?.table ?? {};
     for (let count = 0; count < 8; count++) {

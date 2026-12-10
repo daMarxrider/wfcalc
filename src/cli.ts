@@ -409,7 +409,7 @@ function calcBriefLine(
     ...(hit.multiTargetDps !== null ? [`${String(hit.multiTargetTargets)} targets = ${num(hit.multiTargetDps)} dps`] : []),
     ...(fit?.mods.length ? [`${String(fit.capacityUsed)}/${String(fit.capacity)} cap${fit.fits ? '' : ' OVER'}`, `${String(fit.formaNeeded)}F`] : []),
     ...(arcanes?.length ? [`arcane ${arcanes.map((arcane) => arcane.name).join(' + ')}`] : []),
-    ...(resolved.usesStatusTypes ? [`statusTypes ${String(resolved.statusTypes)}`] : []),
+    ...(resolved.usesStatusTypes ? [`statusTypes ${num(resolved.statusTypes, 2)}`] : []),
   ];
   const warnings = resolved.warnings.length + hit.warnings.length + resolved.unsupportedMods.length;
   if (warnings) parts.push(`${String(warnings)} warning(s)`);
@@ -570,7 +570,7 @@ function report(snapshot: Snapshot, args: Args, mods: BuildMod[], label: string)
     console.log(`  capacity     ${String(fit.capacityUsed)}/${String(fit.capacity)}${fit.fits ? '' : ' over'}${fit.formaNeeded ? `   ${String(fit.formaNeeded)} forma` : ''}`);
   }
   if (resolved.usesStatusTypes) {
-    console.log(`  status types ${String(resolved.statusTypes)}${build.conditions?.statusTypes === undefined ? ' (the build\'s own + extra)' : ''}`);
+    console.log(`  status types ${num(resolved.statusTypes, 2)}${build.conditions?.statusTypes === undefined ? ' (the build\'s own + extra)' : ''}`);
   }
   console.log(
     `  target       hp ${num(scaled.health)}  shields ${num(scaled.shield)}  armor ${num(hit.armor)}` +
