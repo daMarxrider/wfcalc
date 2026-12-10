@@ -1,7 +1,7 @@
 /**
  * Brysko (Update 45, #189): Corecracker's strength rule, its arcane slot, Fan the Hammer, the
  * oversphere bonus in a group, Blood Gambit's multishot and Laika's Stena-Zix. Numbers from
- * data/curated-weapons.json (DE Public Export + wiki Corecracker page); assumed ones are listed in #189.
+ * data/curated-weapons.json (DE Public Export + wiki Corecracker page); assumed ones are listed in #202.
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -14,7 +14,8 @@ import { search } from '../src/engine/search.ts';
 import { bruteForce, gpuPlan, scoreCombinations } from '../src/engine/bruteforce.ts';
 import { gpuModel } from '../src/engine/gpu-model.ts';
 import { proxyScore } from '../src/web/gpu-search.js';
-import type { EnemyData } from '../src/types.ts';
+import type { EnemyData, WarframeData } from '../src/types.ts';
+import { addWikiOnlyWarframes } from '../tools/lib/wiki-warframes.ts';
 import { close, defined } from './builders.ts';
 
 const real = loadSnapshot();
@@ -133,4 +134,42 @@ void test('GPU pre-filter scores a Corecracker build like the exact ranking, Abi
     const ratio = proxyScore(model, combo) / exact.score;
     assert.ok(Math.abs(ratio - 1) < 1e-3, `${String(mode)}: proxy/exact ${String(ratio)}`);
   }
+});
+
+void test('every Corecracker build says its Strength rule is unverified', () => {
+  const lines = shot({}).traitLines;
+  assert.ok(lines.some((line) => line.startsWith('Strength rule unverified: the wiki says multiplicative')), lines.join('; '));
+  assert.ok(!resolveBuild(real, { weapon: 'Regulators', mods: [] }).traitLines.some((line) => line.startsWith('Strength rule unverified')));
+});
+
+void test('Blood Gambit: a frame name with stray spaces still counts as Brysko', () => {
+  close(shot({ buffs: ['blood-gambit'], abilityStrength: 100, frame: ' Brysko ' }).multishot, 2.5);
+});
+
+void test('Warframes the wiki module has and WFCD lacks are added; Shadows, hidden, unreleased and WFCD rows are not', () => {
+  const abilities = ["Deadman's Hand", 'Takedown', 'Blood Gambit', 'Corecracker'];
+  const row = (name: string, internal: string, extra: Record<string, unknown> = {}) => ({
+    Name: name, Type: 'Warframe', InternalName: internal, Introduced: '45.0', Health: 675, Shield: 200, Armor: 600, Energy: 175, Sprint: 1.1, Abilities: abilities, ...extra,
+  });
+  const module = { Warframes: {
+    Brysko: row('Brysko', '/Lotus/Powersuits/Brysko/Brysko'),
+    Ash: row('Ash', '/Lotus/Powersuits/Ninja/Ninja'),
+    Renamed: row('Ash (wiki name)', '/Lotus/Powersuits/Ninja/Ninja'),
+    Shadow: row("Sevagoth's Shadow", '/Lotus/Powersuits/Wraith/Reaper', { _IgnoreEntry: true }),
+    Hidden: row('Excalibur Umbra Prime', '/Lotus/Powersuits/Excalibur/DarkExcalibur', { CodexSecret: true }),
+    Empty: row('Kullervo Prime', '/Lotus/Powersuits/PaxDuviricus/KullervoPrime', { Health: undefined }),
+    Unreleased: row('Stalker', '/Lotus/Powersuits/Stalker/Stalker', { Introduced: undefined }),
+    Mech: row('Voidrig', '/Lotus/Powersuits/EntratiMech/ThanoTech', { Type: 'Necramech' }),
+  } };
+  const ash: WarframeData = { id: 'Ash', name: 'Ash', health: 455, shield: 270, armor: 105, energy: 100, sprintSpeed: 1.15, abilities: [] };
+  const out: Record<string, WarframeData> = { Ash: ash };
+  assert.deepEqual(addWikiOnlyWarframes(out, module, new Set(['/Lotus/Powersuits/Ninja/Ninja'])), ['Brysko']);
+  assert.deepEqual(Object.keys(out), ['Ash', 'Brysko']);
+  assert.deepEqual(out.Brysko, { id: 'Brysko', name: 'Brysko', health: 675, shield: 200, armor: 600, energy: 175, sprintSpeed: 1.1, abilities });
+  assert.equal(out.Ash, ash);
+});
+
+void test('the snapshot gains Brysko and no other wiki-only frame', () => {
+  assert.equal(Object.keys(real.warframes).length, 124);
+  assert.deepEqual(defined(real.warframes.Brysko).abilities, ["Deadman's Hand", 'Takedown', 'Blood Gambit', 'Corecracker']);
 });

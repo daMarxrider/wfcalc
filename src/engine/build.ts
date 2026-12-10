@@ -1311,8 +1311,8 @@ function addBuffSources(r: Resolving, abilityStrength: number): string[] {
     warnNotSubsumable(r, definition);
     const amp = r.weapon.category === 'amp';
     // The build's frame when it names one (an empty field from the UI counts as none), else the weapon's own.
-    const named = build.frame?.trim() ? build.frame : undefined;
-    const exaltedFrame = r.weapon.exalted ? named ?? lookup(EXALTED, r.weapon.exalted.family)?.frame : undefined;
+    const ownFrame = r.weapon.exalted ? lookup(EXALTED, r.weapon.exalted.family)?.frame : undefined;
+    const exaltedFrame = r.weapon.exalted ? [build.frame?.trim(), ownFrame].find(Boolean) : undefined;
     const context = { conditions: r.conditions, headshot: build.headshot, amp, exaltedFrame };
     const effects = buffEffects(r.snapshot, definition, abilityStrength, context);
     if (!effects.length) {
