@@ -542,10 +542,10 @@ const leadingWordsShared = (a: string, b: string): number => {
 /**
  * The attack an AoE mode hangs off, fired by the same trigger pull (Stahlta "Alt-Fire AoE" ->
  * "Alt-Fire", Corinth "Air Burst Explosion" -> "Air Burst Projectile"): the wiki's parent when the
- * data names it, else the earlier non-AoE mode sharing the most leading words, else the mode right
- * before it. Melee slams, Incarnon modes (incarnonFormExtra) and headshot-only explosions stand alone.
- * Checked against the wiki's AttackParentIndex: it agrees on every gun where the wiki sets one,
- * except Battacor, Lenz's Bubble Collapse and Zymos (which `parent` fixes once the data has it).
+ * data names it, else the earlier non-AoE mode sharing the most leading words, else (for an
+ * AFTERMATH name: explosion, cloud, radial...) the mode right before it. Any other AoE mode is an
+ * attack of its own. Melee slams, Incarnon modes (incarnonFormExtra) and headshot-only explosions
+ * stand alone. Without the wiki parent a few are misread (Lenz's blasts, Battacor); `parent` fixes them.
  */
 function attackParent(weapon: WeaponData, index: number): WeaponMode | null {
   const mode = lookup(weapon.modes, index);
@@ -559,23 +559,28 @@ function attackParent(weapon: WeaponData, index: number): WeaponMode | null {
     const shared = leadingWordsShared(candidate.name, mode.name);
     if (shared > 0 && shared >= most) [parent, most] = [candidate, shared];
   }
+  // An aftermath right after a hit is that hit's (Astilla's Glass Explosion, Pox's Poison Cloud);
+  // any other lone AoE mode is an attack of its own (Glory, Balefire Charger, Neutralizer's grenade).
   const previous = lookup(weapon.modes, index - 1);
-  return parent ?? (previous && earlier.includes(previous) ? previous : null);
+  return parent ?? (previous && earlier.includes(previous) && AFTERMATH.test(mode.name) ? previous : null);
 }
+
+/** AoE names that are the result of a hit, not a way to fire: never an attack of their own. */
+const AFTERMATH = /explosion|detonation|cloud|radial|blast|field|aoe|collapse|appendage|embed/i;
 
 /** The attacks a player picks from: every mode but the AoE parts that go off with another attack. */
 export const attackModes = (weapon: WeaponData): WeaponMode[] => weapon.modes.filter((_, index) => !attackParent(weapon, index));
 
 /**
- * Modes that are not a way to fire the gun: an explosion alone, a DoT tick, a headshot-only or
+ * Modes that are not a way to fire the gun: an explosion or cloud on its own (AFTERMATH), a DoT tick, a headshot-only or
  * reload-triggered hit, a turret, beacon, embedded charge or expiry, the cube the player shoots
  * (Quanta), a step of a fixed attack sequence (Arbucep's 1st..6th, Deconstructor's Third Attack),
  * and Incarnon modes (the form switch decides those).
  */
-const NOT_A_FIRE_MODE = /incarnon|headshot|reload|expir|shot by player|turret|beacon|embedded/i;
+const NOT_A_FIRE_MODE = /incarnon|headshot|reload|expir|shot by player|turret|beacon|embedded|damage over time/i;
 const SEQUENCE_STEP = /\b(?:\d+(?:st|nd|rd|th)|second|third|fourth|fifth|sixth) attack\b/i;
 const isFireMode = (mode: WeaponMode): boolean =>
-  mode.trigger !== 'AoE' && mode.trigger !== 'DoT' && !NOT_A_FIRE_MODE.test(mode.name) && !SEQUENCE_STEP.test(mode.name);
+  mode.trigger !== 'DoT' && !(mode.trigger === 'AoE' && AFTERMATH.test(mode.name)) && !NOT_A_FIRE_MODE.test(mode.name) && !SEQUENCE_STEP.test(mode.name);
 
 /**
  * The attacks a "best fire mode" search tries: the arsenal profile (undefined), then every other

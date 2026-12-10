@@ -2520,6 +2520,7 @@ function renderFind(result) {
       const innate = weaponData.get(weapon)?.polarities ?? [];
       const slotPolarities = build.mods.map((mod, index) =>
         mod.halvedByPolarity && innate[index] !== mod.polarity ? mod.polarity : null);
+      const keptMode = weapon === state.weapon ? state.mode : '';
       state = {
         ...state,
         weapon,
@@ -2540,8 +2541,8 @@ function renderFind(result) {
         incarnon: build.incarnon ? [...build.incarnon] : state.incarnon,
         // An arcane the search picked (modular parts) comes along.
         arcanes: build.arcanes?.length ? build.arcanes.map(({ name, rank }) => ({ name, rank })) : state.arcanes,
-        // The attack a best-fire-mode search chose ('' = arsenal).
-        ...(result.mode !== undefined ? { mode: result.mode ?? '' } : {}),
+        // The attack a best-fire-mode search chose ('' = arsenal); another weapon's mode is dropped.
+        mode: result.mode === undefined ? keptMode : (result.mode ?? ''),
       };
       renderModularBuilder();
       await loadModsForWeapon();
@@ -2924,6 +2925,8 @@ function bindEvents() {
     if (name === state.weapon) return;
     await ensureWeaponMeta(name);
     state.weapon = name;
+    // The old weapon's fire mode means nothing here (a saved URL sets weapon and mode without this handler).
+    state.mode = '';
     renderModularBuilder();
     renderExalted();
     state.mods = [];

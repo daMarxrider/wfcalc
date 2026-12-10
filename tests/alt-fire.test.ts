@@ -48,11 +48,11 @@ void test('the attack list hides explosions that go off with another attack', ()
   assert.deepEqual(attackModes(grenadeRifle().weapons['Test Weapon']).map((mode) => mode.name), ['Auto', 'Grenade Impact']);
 });
 
-void test('the data\'s parent attack wins over the name rule (Lenz: both blasts go off with the charged shot)', () => {
+void test('the data\'s parent attack pairs what the name rule cannot (Lenz: both blasts go off with the charged shot)', () => {
   const lenz = weapon({ impact: 50 });
   lenz.modes = [
     { name: 'Charged Shot', stats: stats({ impact: 50 }), trigger: 'Projectile' },
-    { name: 'Initial Blast', stats: stats({ cold: 10 }), trigger: 'AoE', falloff: { start: 0, end: 5, reduction: 0.5 } },
+    { name: 'Initial Blast', stats: stats({ cold: 10 }), trigger: 'AoE', falloff: { start: 0, end: 5, reduction: 0.5 }, parent: 'Charged Shot' },
     { name: 'Bubble Collapse', stats: stats({ blast: 660 }), trigger: 'AoE', falloff: { start: 0, end: 5, reduction: 0.5 }, parent: 'Charged Shot' },
   ];
   assert.deepEqual(attackModes(lenz).map((mode) => mode.name), ['Charged Shot']);
@@ -136,10 +136,40 @@ void test('best fire mode skips what is not a way to fire the gun', () => {
   gun.modes = [
     mode('Normal Attack', 'Projectile'), mode('Headshot Explosion', 'AoE'), mode('Reload From Empty Impact', 'Projectile'),
     mode('Turret Expiry', 'AoE'), mode('Cube (shot by player)', null), mode('Beacon', 'Projectile'), mode('Embedded Detonation', 'Projectile'),
-    mode('2nd Attack', 'Projectile'), mode('Third Attack', 'Projectile'), mode('Radial Field', 'AoE'), mode('Alt-Fire', 'Projectile'),
+    mode('2nd Attack', 'Projectile'), mode('Third Attack', 'Projectile'), mode('Alt-Fire Damage over Time', null),
+    mode('Alt-Fire', 'Projectile'),
   ];
-  // Radial Field pairs with Third Attack (the mode before it); Alt-Fire is the only other way to fire.
   assert.deepEqual(fireModeChoices(gun), [undefined, 'Alt-Fire']);
+});
+
+void test('a lone AoE attack is a fire mode of its own (Glory, Balefire Charger)', () => {
+  const real = loadSnapshot();
+  assert.deepEqual(fireModeChoices(real.weapons.Glory), [undefined, 'Alternate Fire']);
+  assert.deepEqual(fireModeChoices(real.weapons['Balefire Charger']), [undefined, 'Charged Shot', 'Alt Fire Shot']);
+});
+
+void test('an explosion or cloud right after a hit goes off with it, even with no shared name (Astilla, Pox)', () => {
+  const real = loadSnapshot();
+  assert.deepEqual(attackModes(real.weapons.Astilla).map((mode) => mode.name), ['Slug Impact']);
+  assert.deepEqual(attackModes(real.weapons.Pox).map((mode) => mode.name), ['Spore Impact']);
+  assert.deepEqual(fireModeChoices(real.weapons.Astilla), [undefined]);
+});
+
+void test('a Corecracker-shaped alt-fire (one lone AoE burst) stays selectable and leaves the primary alone', () => {
+  const pistol = weapon({ impact: 50 }, { category: 'secondary', type: 'Pistol', modClasses: ['Pistol'] });
+  pistol.modes = [
+    { name: 'Normal Attack', stats: stats({ impact: 50 }), trigger: 'Projectile' },
+    { name: 'Fan the Hammer', stats: stats({ blast: 400 }), trigger: 'AoE', falloff: { start: 0, end: 4, reduction: 0.5 } },
+  ];
+  assert.deepEqual(fireModeChoices(pistol), [undefined, 'Fan the Hammer']);
+  const snap = snapshot([pistol], []);
+  close(resolveBuild(snap, { weapon: 'Test Weapon', mods: [], mode: 'Normal Attack' }).damage.projectileTotal, 50);
+  close(resolveBuild(snap, { weapon: 'Test Weapon', mods: [], mode: 'Fan the Hammer' }).damage.projectileTotal, 400);
+});
+
+void test('a blast named only "Radial Attack" goes off with the hit before it (Kuva Bramma)', () => {
+  const real = loadSnapshot();
+  close(resolveBuild(real, { weapon: 'Kuva Bramma', mods: [], mode: 'Charged Shot', elementBonus: { type: 'heat', value: 0 } }).damage.projectileTotal, 187 + 839, 0.01);
 });
 
 void test('best fire mode keeps the Incarnon form and an all-rounder on one attack', async () => {
