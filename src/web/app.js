@@ -2205,7 +2205,7 @@ async function runBruteForce(weapon) {
   };
   try {
     // An all-rounder keeps one attack (bruteforce.ts bruteForceSet); a single enemy may try them all.
-    const modes = payload.enemies ? [payload.base.mode] : fireModesFor(weapon, payload.base.mode, $('find-best-mode').checked);
+    const modes = payload.enemies || payload.form === 'incarnon' ? [payload.base.mode] : fireModesFor(weapon, payload.base.mode, $('find-best-mode').checked);
     const result = await bestFireMode(modes, (mode) => runSearch({ ...payload, base: { ...payload.base, mode } }));
     if (!result || result.error) {
       $('find-out').innerHTML = `<p class="error">${escapeHtml(result?.error ?? 'the search ended without a result')}</p>`;
@@ -2274,12 +2274,12 @@ function resultScore(result) {
 
 /**
  * The attacks a best-fire-mode search tries (build.ts fireModeChoices): the arsenal profile
- * (undefined) and the weapon's other attacks; just the picked one when Build names a mode, the
- * Incarnon form is on, or the switch is off.
+ * (undefined) and the weapon's other attacks; just the picked one when Build names a mode or the
+ * switch is off. Callers keep one attack for the Incarnon form.
  */
 function fireModesFor(weapon, picked, wanted) {
   const others = weaponData.get(weapon)?.fireModes ?? [];
-  if (picked || !wanted || !others.length || findForm() === 'incarnon') return [picked || undefined];
+  if (picked || !wanted || !others.length) return [picked || undefined];
   return [undefined, ...others];
 }
 

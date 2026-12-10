@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
 import { loadSnapshot } from '../src/data.ts';
 import { parseRivenStats } from '../tools/lib/riven-stats.ts';
+import { attackFactsFrom } from '../tools/lib/attack-facts.ts';
 import { compareSnapshots } from '../tools/guard-snapshot.ts';
 import { lookup } from '../src/lookup.ts';
 
@@ -30,4 +31,14 @@ void test('the snapshot guard blocks empty or shrunk sections and allows small c
   assert.equal(compareSnapshots(previous, { ...previous, mods: { a: { effects: [] }, b: { effects: [1] } } }).bad, true);
   assert.equal(compareSnapshots(previous, { ...previous, rivenStats: { rifle: { x: 1 } } }).bad, true);
   assert.equal(compareSnapshots(previous, { ...previous, enemies: {} }).bad, false);
+});
+
+void test('attack facts: ammo per shot and the parent attack from the wiki module (#188)', () => {
+  const module = { Weapons: { Stahlta: { Attacks: {
+    1: { AttackIndex: 1, AttackName: 'Auto', AmmoCost: 1 },
+    2: { AttackIndex: 2, AttackName: 'Alt-Fire', AmmoCost: 20 },
+    3: { AttackIndex: 3, AttackParentIndex: 2, AttackName: 'Alt-Fire AoE' },
+  } } } };
+  const facts = attackFactsFrom([module]).get('Stahlta');
+  assert.deepEqual(facts && Object.fromEntries(facts), { 'Alt-Fire': { ammoCost: 20 }, 'Alt-Fire AoE': { parent: 'Alt-Fire' } });
 });

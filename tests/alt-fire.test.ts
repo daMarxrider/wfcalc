@@ -46,6 +46,26 @@ void test('the attack list hides explosions that go off with another attack', ()
   assert.deepEqual(attackModes(grenadeRifle().weapons['Test Weapon']).map((mode) => mode.name), ['Auto', 'Grenade Impact']);
 });
 
+void test('the data\'s parent attack wins over the name rule (Lenz: both blasts go off with the charged shot)', () => {
+  const lenz = weapon({ impact: 50 });
+  lenz.modes = [
+    { name: 'Charged Shot', stats: stats({ impact: 50 }), trigger: 'Projectile' },
+    { name: 'Initial Blast', stats: stats({ cold: 10 }), trigger: 'AoE', falloff: { start: 0, end: 5, reduction: 0.5 } },
+    { name: 'Bubble Collapse', stats: stats({ blast: 660 }), trigger: 'AoE', falloff: { start: 0, end: 5, reduction: 0.5 }, parent: 'Charged Shot' },
+  ];
+  assert.deepEqual(attackModes(lenz).map((mode) => mode.name), ['Charged Shot']);
+  close(resolveBuild(snapshot([lenz], []), { weapon: 'Test Weapon', mods: [], mode: 'Charged Shot' }).damage.projectileTotal, 720);
+});
+
+void test('an attack that spends several rounds a shot holds fewer shots (wiki AmmoCost)', () => {
+  const snap = grenadeRifle();
+  const rifle = snap.weapons['Test Weapon'];
+  rifle.modes[1] = { ...rifle.modes[1], ammoCost: 5 };
+  // 10 rounds, 5 a grenade: 2 shots before the reload; the auto fire keeps its 10.
+  close(resolveBuild(snap, { weapon: 'Test Weapon', mods: [], mode: 'Grenade Impact' }).magazineSize, 2);
+  close(resolveBuild(snap, { weapon: 'Test Weapon', mods: [], mode: 'Auto' }).magazineSize, 10);
+});
+
 void test('melee slams stay their own attack', () => {
   const sword = weapon({ slash: 100 }, { category: 'melee', type: 'Sword', modClasses: ['Melee'] });
   sword.modes = [

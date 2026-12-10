@@ -143,6 +143,8 @@ export interface WeaponMode {
   aoeDamage?: number;
   /** The attack this AoE hangs off (wiki AttackParentIndex): fired by the same trigger pull. */
   parent?: string;
+  /** Rounds one shot of this attack spends, when not 1 (wiki AmmoCost: Stahlta's alt-fire 20). */
+  ammoCost?: number;
 }
 
 export interface WeaponData {

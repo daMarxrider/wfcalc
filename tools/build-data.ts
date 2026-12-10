@@ -18,6 +18,7 @@ import { join } from 'node:path';
 import { parseLuaModule } from './parse-lua.ts';
 import { parseRivenStats } from './lib/riven-stats.ts';
 import { heavyAttacksFrom } from './lib/heavy-attacks.ts';
+import { attackFactsFrom, type AttackFacts } from './lib/attack-facts.ts';
 import { cleanStatText, parseModEffects } from '../src/mods/parse.ts';
 import {
   DAMAGE_TYPES,
@@ -367,7 +368,7 @@ function baseStats(weapon: Loose): WeaponStats {
  * separate, selectable modes and never add them up, because the arsenal total
  * already includes the parts of the main shot.
  */
-function buildModes(weapon: Loose, base: WeaponStats): WeaponMode[] {
+function buildModes(weapon: Loose, base: WeaponStats, facts: Map<string, AttackFacts> | undefined): WeaponMode[] {
   const attacks: Loose[] = Array.isArray(weapon.attacks) ? weapon.attacks : [];
   const modes: WeaponMode[] = [];
   for (const attack of attacks) {
@@ -385,11 +386,14 @@ function buildModes(weapon: Loose, base: WeaponStats): WeaponMode[] {
           reduction: Number(attack.falloff.reduction ?? 0),
         }
       : undefined;
+    const name = String(attack.name ?? 'Attack');
     modes.push({
-      name: String(attack.name ?? 'Attack'),
+      name,
       stats,
       trigger: typeof attack.shot_type === 'string' ? attack.shot_type : null,
       ...(falloff && falloff.end > 0 ? { falloff } : {}),
+      // Ammo per shot and the parent attack, from the wiki module (#188).
+      ...facts?.get(name),
     });
   }
   return modes;
@@ -579,6 +583,7 @@ function buildWeapons(): Record<string, WeaponData> {
   const weaponTags = readWeaponTags();
   // Heavy attack totals, wind-ups and notes (#175), overrides applied.
   const heavyAttacks = heavyAttacksFrom(readLua('module-weapons-melee.lua'), overrides);
+  const attackFacts = attackFactsFrom(['module-weapons-primary.lua', 'module-weapons-secondary.lua', 'module-weapons-melee.lua'].map((file) => readLua(file) as Record<string, unknown>));
   const wikiPrimaryTypes = readWikiPrimaryTypes();
   for (const [file, category] of CATEGORY_FILES) {
     for (const weapon of readJson(file)) {
@@ -599,7 +604,7 @@ function buildWeapons(): Record<string, WeaponData> {
           if (typeof value === 'number' && field in stats) (stats as any)[field] = value;
         }
       }
-      const modes = buildModes(weapon, stats);
+      const modes = buildModes(weapon, stats, attackFacts.get(name));
       // Per-mode corrections: fire modes can differ in stats the top-level block does not
       // model (the Phantasma's beam has multishot 6 while its alt-fire fires 1 projectile).
       const modeOverrides = (override?.modes ?? {}) as Record<string, Record<string, number>>;

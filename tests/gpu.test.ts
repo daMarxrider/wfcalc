@@ -5,6 +5,7 @@ import { bruteForce, bruteForceFromCombinations, gpuPlan, scoreCombinations } fr
 import { gpuModel } from '../src/engine/gpu-model.ts';
 import { P, cpuSearch, proxyScore } from '../src/web/gpu-search.js';
 import { defined } from './builders.ts';
+import { byCodeUnit } from '../src/sort.ts';
 
 const snapshot = loadSnapshot();
 
@@ -167,6 +168,21 @@ for (const [name, extra] of mirrored) {
     });
   });
 }
+
+void test('GPU pre-filter scores like the exact ranking: an alt-fire that spends 20 rounds a shot (#188)', () => {
+  // The snapshot gets AmmoCost on its next rebuild; until then the Stahlta's is set here.
+  const stahlta = defined(snapshot.weapons.Stahlta);
+  const withCost = { ...snapshot, weapons: { ...snapshot.weapons, Stahlta: { ...stahlta, modes: stahlta.modes.map((mode) => (mode.name === 'Alt-Fire' ? { ...mode, ammoCost: 20 } : mode)) } } };
+  const request = { weapon: 'Stahlta', enemy: 'Heavy Gunner', level: 150, pool: 16, limit: 1, workers: 1, simulate: true, kills: 1, base: { mode: 'Alt-Fire' } };
+  const model = gpuModel(withCost, request, 20);
+  const top = cpuSearch(model, 20);
+  const names = top.map(({ combo }) => combo.map((i: number) => model.candidates[i]));
+  const exact = new Map(scoreCombinations(withCost, gpuPlan(withCost, request), names, 20).top.map((build) => [build.mods.map((mod) => mod.name).sort(byCodeUnit).join(), build.score]));
+  top.forEach(({ score }, i) => {
+    const ratio = score / defined(exact.get([...names[i]].sort(byCodeUnit).join()));
+    assert.ok(ratio > 0.99 && ratio < 1.01, `proxy/exact ${String(ratio)}: ${names[i].join(', ')}`);
+  });
+});
 
 void test('GPU pre-filter scores nothing where the exact ranking deals no damage: -Damage riven without a damage mod', () => {
   // A pistol riven's worst negative Damage is -217.4% (wiki: Riven Mods): below -100% the hit deals nothing.
