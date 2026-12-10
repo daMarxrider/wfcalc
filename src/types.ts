@@ -17,6 +17,10 @@ export const DAMAGE_TYPES = [
   'true',
   'void',
   'tau',
+  // Update 45: a Tau mod (Sensate) and an Impact / Puncture / Slash mod combine (build.ts pairTau).
+  'bind',
+  'marrow',
+  'rend',
 ] as const;
 
 export type DamageType = (typeof DAMAGE_TYPES)[number];
@@ -38,6 +42,12 @@ export const ELEMENT_COMBINATIONS: Record<string, [BaseElement, BaseElement]> = 
   radiation: ['heat', 'electricity'],
   viral: ['cold', 'toxin'],
 };
+
+/**
+ * Update 45 (patch notes 45.0, "Tau Damage Expansion"): a mod's Tau and a mod's physical damage
+ * combine. Which physical type each combined type takes.
+ */
+export const TAU_COMBINATIONS = { bind: 'impact', marrow: 'puncture', rend: 'slash' } as const satisfies Record<string, PhysicalType>;
 
 /** Stats where a negative value helps (less recoil): a drawback there is a positive value. */
 export const LOWER_IS_BETTER = new Set(['recoil', 'spread']);
@@ -110,6 +120,10 @@ export interface WeaponStats {
   true: number;
   void: number;
   tau: number;
+  /** Combined Tau types: no weapon has them as base damage yet (DE's export has the slots, #180). */
+  bind?: number;
+  marrow?: number;
+  rend?: number;
   critChance: number;
   critMultiplier: number;
   statusChance: number;
