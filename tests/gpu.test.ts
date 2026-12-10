@@ -81,7 +81,8 @@ void test('exact passes started together each get their own builds', async () =>
 });
 
 void test('GPU pre-filter reloads shell by shell like the exact ranking (Strun with Primed Ammo Stock)', () => {
-  const request = { weapon: 'Strun', enemy: 'Bombard', level: 150, pool: 30, limit: 1, workers: 1, simulate: false, objective: 'kpm' as const };
+  // Pool 40: Update 45's new shotgun mods (Overkill, Caustic Ravage, Sensate Shell) pushed Primed Ammo Stock out of the top 30.
+  const request = { weapon: 'Strun', enemy: 'Bombard', level: 150, pool: 40, limit: 1, workers: 1, simulate: false, objective: 'kpm' as const };
   const model = gpuModel(snapshot, request, 150);
   const mods = ['Primed Ammo Stock', 'Primed Tactical Pump', 'Primed Point Blank', "Hell's Chamber", 'Blaze', 'Toxic Barrage', 'Incendiary Coat', 'Shell Shock'];
   const combo = mods.map((name) => model.candidates.indexOf(name)).sort((a, b) => a - b);
@@ -92,7 +93,8 @@ void test('GPU pre-filter reloads shell by shell like the exact ranking (Strun w
 });
 
 void test('GPU pre-filter holds a Pax Charge recharge delay at 0.5 s like the exact ranking (#26)', () => {
-  const request = { weapon: 'Tombfinger / Gibber / Zip', enemy: 'Bombard', level: 150, pool: 30, limit: 1, workers: 1, simulate: false, objective: 'kpm' as const, fixed: ['Quickdraw'], base: { arcanes: ['Pax Charge'] } };
+  // Pool 40: Update 45's Kinbound and Caustic pistol mods pushed Galvanized Shot out of the top 30.
+  const request = { weapon: 'Tombfinger / Gibber / Zip', enemy: 'Bombard', level: 150, pool: 40, limit: 1, workers: 1, simulate: false, objective: 'kpm' as const, fixed: ['Quickdraw'], base: { arcanes: ['Pax Charge'] } };
   const model = gpuModel(snapshot, request, 150);
   const combo = ['Galvanized Shot', 'Hornet Strike', 'Lethal Torrent', 'Barrel Diffusion'].map((name) => model.candidates.indexOf(name)).sort((a, b) => a - b);
   assert.ok(!combo.includes(-1), 'all mods are candidates');
@@ -102,7 +104,8 @@ void test('GPU pre-filter holds a Pax Charge recharge delay at 0.5 s like the ex
 });
 
 void test('GPU pre-filter refills a Pax Charge battery like the exact ranking: per round, not sped up by reload mods (#26)', () => {
-  const request = { weapon: 'Catchmoon / Gibber / Bashrack', enemy: 'Bombard', level: 150, pool: 30, limit: 1, workers: 1, simulate: false, objective: 'kpm' as const, base: { arcanes: ['Pax Charge'] } };
+  // Pool 40 since Update 45's new pistol mods crowd the top 30.
+  const request = { weapon: 'Catchmoon / Gibber / Bashrack', enemy: 'Bombard', level: 150, pool: 40, limit: 1, workers: 1, simulate: false, objective: 'kpm' as const, base: { arcanes: ['Pax Charge'] } };
   const model = gpuModel(snapshot, request, 150);
   const mods = ['Hornet Strike', 'Lethal Torrent', 'Barrel Diffusion', 'Slip Magazine', 'Quickdraw', 'Hollow Point'];
   const combo = mods.map((name) => model.candidates.indexOf(name)).filter((i) => i >= 0).sort((a, b) => a - b);

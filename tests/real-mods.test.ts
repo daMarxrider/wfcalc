@@ -80,9 +80,10 @@ const CARDS: [string, string[]][] = [
   ['Thermite Rounds', ['element:heat +0.6', 'statusChance +0.6']],
   ['Toxic Barrage', ['element:toxin +0.6', 'statusChance +0.6']],
   ['Blaze', ['baseDamage +0.6', 'element:heat +0.6']],
-  ['Rupture', ['element:impact +0.9']],
-  ['Crash Course', ['element:impact +1.2']],
-  ['Fanged Fusillade', ['element:slash +1.2']],
+  // Update 45 reworked the Impact/Puncture/Slash mods (DE's Public Export): 90% -> 150%, 120% -> 180% plus a second stat.
+  ['Rupture', ['element:impact +1.5']],
+  ['Crash Course', ['element:impact +1.8', 'baseDamage +0.6']],
+  ['Fanged Fusillade', ['element:slash +1.8', 'statusDuration +0.45']],
   ['Primed Bane of Grineer', ['factionDamage:grineer +0.55']],
   ['Sacrificial Steel', ['critChance +2.2', 'factionDamage:sentient +0.33']],
   // Fire rate and flat stats.

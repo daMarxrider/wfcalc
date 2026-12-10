@@ -124,7 +124,10 @@ function withExport(wfcdRows: Loose[], de: Map<string, ExportRow>): Map<string, 
   for (const row of wfcdRows) {
     if (typeof row.uniqueName !== 'string') continue;
     const fresh = de.get(row.uniqueName)?.levelStats;
-    if (Array.isArray(fresh) && fresh.length && rankText(fresh) !== rankText(row.levelStats)) row.levelStats = ranks(fresh);
+    if (Array.isArray(fresh) && fresh.length && rankText(fresh) !== rankText(row.levelStats)) {
+      row.levelStats = ranks(fresh);
+      row.statsFromExport = true;
+    }
     index.set(row.uniqueName, row);
   }
   for (const [uniqueName, row] of de) if (!index.has(uniqueName)) index.set(uniqueName, { ...row, levelStats: ranks(row.levelStats), fromExport: true });
@@ -275,7 +278,10 @@ function buildMods(unmatchedReport: string[]): Record<string, ModData> {
 
     // Per-rank stat strings: WFCD if we have them, else the wiki's max-rank description.
     const wfcdRanks = Array.isArray(source?.levelStats) && source.levelStats.length > 0;
-    const description = String(entry.Description ?? '');
+    // When DE's numbers replaced WFCD's, the wiki's card text is the old one too: DE's max rank is the card.
+    const description = source?.statsFromExport
+      ? (source.levelStats as { stats: string[] }[]).at(-1)?.stats.join('\n') ?? ''
+      : String(entry.Description ?? '');
     // WFCD drops a card's leading condition header (Measured Burst: "When Aiming:"), which made the effects unconditional.
     const header = /^((?:On|When|While)\b[^:\n]{0,40}:)\n/i.exec(cleanStatText(description))?.[1];
     const ranks: string[][] = wfcdRanks
@@ -313,7 +319,7 @@ function buildMods(unmatchedReport: string[]): Record<string, ModData> {
       baseDrain: Number(entry.BaseDrain ?? 0),
       // With WFCD's per-rank table, its fusionLimit: the wiki module says 5 for some rank-3 mods (Charged Chamber, Reach; their pages say 3).
       maxRank: Number((wfcdRanks ? source.fusionLimit : undefined) ?? entry.MaxRank ?? 0),
-      description: String(entry.Description ?? '').replace(/\r\n?/g, '\n').trim(),
+      description: description.replace(/\r\n?/g, '\n').trim(),
       levels: ranks.map((rank) => cleanRankLines(rank.length ? rank : [String(entry.Description ?? '')])),
       effects: parsed.effects,
       cardImage: typeof entry.Image === 'string' ? entry.Image : null,
