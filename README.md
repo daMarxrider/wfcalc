@@ -58,9 +58,9 @@ and in-game calibration. On top of it this fork adds:
 - **GitHub Pages version** (<https://damarxrider.github.io/wfcalc/>): the same UI with the API in
   a Web Worker instead of a server, published from `main` on every push (see
   [In the browser](#in-the-browser-no-install-github-pages)).
-- **DE Public Export**: `npm run public-export` downloads `ExportWeapons` from DE's official
-  endpoint (with a built-in LZMA decoder for the index) and checks or updates every weapon's stat
-  block against it.
+- **DE Public Export**: `node tools/fetch.ts --export` downloads DE's official export (with a
+  built-in LZMA decoder for the index), and `npm run public-export` checks or updates every
+  weapon's stat block against the saved copy.
 - Formula fixes found while checking wfcalc against the wiki (see `docs/formulas.md`): elemental
   combination order (innate elements last; a repeated element keeps its first slot), 1/32 damage
   quantization, Eximus base health/shield increase, Techrot and Anarch scaling curves, and
@@ -399,7 +399,11 @@ Everything comes from two upstreams, rebuilt into `data/snapshot.json` (1.7 MB):
 - **DE Public Export** (`origin.warframe.com/PublicExport`, the game's official data API):
   weapon stat blocks, checked and applied by `npm run public-export`. Corrections in
   `data/weapon-overrides.json` win over it, and riven dispositions are kept from WFCD because
-  the export now carries a placeholder (1.2) for every weapon.
+  the export now carries a placeholder (1.2) for every weapon. It lands on patch day, days
+  before WFCD and the wiki, so the rebuild also takes from it: per-rank mod and arcane stats
+  where they differ from WFCD's, mods and arcanes WFCD lacks, riven base values (its riven
+  cards), and a short list of new weapons neither WFCD nor the wiki has yet (`EXPORT_ONLY` in
+  `tools/public-export.ts`).
 
 `wfcalc update` refreshes all three. Raw files land in `data/raw/`, the digest in
 `data/snapshot.json`. Nothing talks to the network at calculation time.

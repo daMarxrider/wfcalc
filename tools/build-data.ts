@@ -6,6 +6,9 @@
  *    damage-type modifier matrix, warframe stats.
  *  - WFCD/warframe-items JSON (game export): per-rank mod stats, weapon stat
  *    blocks, enemy health pools, arcanes.
+ *  - DE's Public Export (data/raw/Export*_en.json, which WFCD is built from):
+ *    per-rank mod and arcane stats where they differ from WFCD's copy, and the
+ *    mods and arcanes WFCD has not exported yet. It lands on patch day, WFCD days later.
  *
  * The wiki is the master for anything that has an `InternalName`, because WFCD
  * contains duplicate entries (flawed/spectre variants share a name) and a few
@@ -16,8 +19,10 @@
 import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { parseLuaModule } from './parse-lua.ts';
-import { parseRivenStats } from './lib/riven-stats.ts';
+import { mergeRivenStats, parseRivenStats, rivenStatsFromExport } from './lib/riven-stats.ts';
 import { heavyAttacksFrom } from './lib/heavy-attacks.ts';
+import { PUBLIC_EXPORT_FILES, PUBLIC_EXPORT_INDEX, readExportList, rowsByName, type ExportRow } from './lib/public-export.ts';
+import { weaponFromWiki } from './build-exalted.ts';
 import { attackFactsFrom, type AttackFacts } from './lib/attack-facts.ts';
 import { cleanStatText, parseModEffects } from '../src/mods/parse.ts';
 import {
@@ -98,14 +103,44 @@ function buildDamageTypes(): { modifiers: Record<string, Record<string, number>>
 
 // --------------------------------------------------------------------- mods
 
-/** WFCD mod rows indexed by their internal name, which is what the wiki stores too. */
-function indexWfcdMods(): Map<string, Loose> {
+/** DE's Public Export rows by internal name; empty when fetch.ts has not saved the file. */
+function exportRows(file: string, key: string): Map<string, ExportRow> {
+  return new Map(readExportList(join(RAW, file), key).map((row) => [row.uniqueName, row]));
+}
+
+/** Rank lines as text with one kind of line break: WFCD writes a literal backslash + n, DE writes CRLF. */
+const rankText = (levelStats: unknown): string => JSON.stringify(levelStats ?? null).replace(/\\\\n|\\r\\n|\\n/g, '|');
+
+/**
+ * WFCD rows by internal name, with DE's Public Export laid over them: DE's per-rank stats replace
+ * WFCD's where they differ (Update 45's Impact/Puncture/Slash mod rework reached the export
+ * first), and rows WFCD lacks are added in DE's shape (levelStats, fusionLimit).
+ */
+function withExport(wfcdRows: Loose[], de: Map<string, ExportRow>): Map<string, Loose> {
   const index = new Map<string, Loose>();
-  for (const mod of readJson('wfcd-Mods.json')) {
-    if (typeof mod.uniqueName !== 'string') continue;
+  // DE's CRLF as the plain line break WFCD-shaped text uses everywhere else.
+  const ranks = (levelStats: unknown): unknown => (Array.isArray(levelStats)
+    ? levelStats.map((rank: Loose) => ({ ...rank, stats: Array.isArray(rank.stats) ? rank.stats.map((line: unknown) => String(line).replace(/\r\n?/g, '\n')) : rank.stats }))
+    : levelStats);
+  for (const row of wfcdRows) {
+    if (typeof row.uniqueName !== 'string') continue;
+    const fresh = de.get(row.uniqueName)?.levelStats;
+    if (Array.isArray(fresh) && fresh.length && rankText(fresh) !== rankText(row.levelStats)) {
+      row.levelStats = ranks(fresh);
+      row.statsFromExport = true;
+    }
+    index.set(row.uniqueName, row);
+  }
+  for (const [uniqueName, row] of de) if (!index.has(uniqueName)) index.set(uniqueName, { ...row, levelStats: ranks(row.levelStats), fromExport: true });
+  return index;
+}
+
+/** WFCD mod rows indexed by their internal name, which is what the wiki stores too. */
+function indexWfcdMods(de: Map<string, ExportRow>): Map<string, Loose> {
+  const index = withExport(readJson('wfcd-Mods.json'), de);
+  for (const mod of index.values()) {
     // Plexus mods carry extra lines past the last rank (wiki stat tables stop at fusionLimit).
     if (Array.isArray(mod.levelStats) && typeof mod.fusionLimit === 'number') mod.levelStats = mod.levelStats.slice(0, mod.fusionLimit + 1);
-    index.set(mod.uniqueName, mod);
   }
   return index;
 }
@@ -173,27 +208,78 @@ function addWfcdOnlyMods(mods: Record<string, Loose>, wfcd: Map<string, Loose>):
   }
 }
 
+/** DE's polarity codes, as the wiki and WFCD name them. */
+const EXPORT_POLARITY: Record<string, string> = {
+  AP_ATTACK: 'Madurai', AP_DEFENSE: 'Vazarin', AP_TACTIC: 'Naramon', AP_POWER: 'Zenurik', AP_WARD: 'Unairu',
+  AP_UMBRA: 'Umbra', AP_PRECEPT: 'Penjaga', AP_ANY: 'Any', AP_UNIVERSAL: 'Universal',
+};
+
+/** "RARE" -> "Rare", "WARFRAME" -> "Warframe"; mixed case ("Archgun", "Jade") stays. */
+const exportWord = (word: unknown): string => {
+  const text = typeof word === 'string' ? word : '';
+  return text === text.toUpperCase() ? text.charAt(0) + text.slice(1).toLowerCase() : text;
+};
+
+/**
+ * Mods only DE's Public Export has (neither the wiki module nor WFCD yet; Update 45's Kinbound,
+ * mercy-kill and weak-point mods on patch day), turned into wiki-shaped entries. Their per-rank
+ * stats are already in the index under their internal name.
+ */
+function addExportOnlyMods(mods: Record<string, Loose>, index: Map<string, Loose>): void {
+  const known = new Set(Object.keys(mods).map((name) => name.toLowerCase()));
+  const internals = new Set(Object.values<Loose>(mods).map((entry): unknown => entry.InternalName));
+  const isNew = (row: Loose): boolean => Boolean(row.fromExport) && !internals.has(row.uniqueName) && !known.has(String(row.name).toLowerCase())
+    && !/\/PvPMods\/|\/(?:Beginner|Intermediate|Expert)\//.test(String(row.uniqueName)) && Array.isArray(row.levelStats) && row.levelStats.length > 0;
+  for (const row of index.values()) {
+    if (!isNew(row)) continue;
+    const name = String(row.name);
+    const ranks = row.levelStats as { stats: string[] }[];
+    known.add(name.toLowerCase());
+    mods[name] = {
+      Name: name,
+      InternalName: row.uniqueName as string,
+      Type: exportWord(row.compatName),
+      Polarity: lookup(EXPORT_POLARITY, String(row.polarity)) ?? null,
+      Rarity: exportWord(row.rarity),
+      BaseDrain: row.baseDrain as number,
+      MaxRank: row.fusionLimit as number,
+      Description: ranks[ranks.length - 1].stats.join('\r\n'),
+    };
+    console.log(`mods: ${name} taken from the Public Export (not in the wiki module or WFCD)`);
+  }
+}
+
 function buildMods(unmatchedReport: string[]): Record<string, ModData> {
   const module = readLua('module-mods.lua');
   const setOf = new Map<string, string>();
-  const wfcd = indexWfcdMods();
+  const wfcd = indexWfcdMods(exportRows('ExportUpgrades_en.json', 'ExportUpgrades'));
   const out: Record<string, ModData> = {};
   addWfcdOnlyMods((module.Mods ??= {}), wfcd);
+  addExportOnlyMods(module.Mods, wfcd);
 
   // Set membership comes from each mod's own `Set` field; module.Sets holds the set cards.
   for (const [modName, entry] of Object.entries<Loose>(module.Mods ?? {})) {
     if (typeof entry.Set === 'string' && entry.Set) setOf.set(modName, entry.Set);
   }
 
+  // New wiki entries can come without an InternalName (Update 45's Sensate mods): the row by name,
+  // when exactly one card carries it.
+  const exportNames = rowsByName(wfcd.values() as Iterable<Loose & { name: unknown; uniqueName: string }>);
+
   let partialCount = 0;
   const exilusNames = exilusModNames();
   for (const [name, entry] of Object.entries<Loose>(module.Mods ?? {})) {
     const internal = typeof entry.InternalName === 'string' ? entry.InternalName : '';
-    const source = internal ? wfcd.get(internal) : undefined;
+    const byName = internal ? undefined : exportNames.get(name.toLowerCase());
+    if (byName === null) console.log(`mods: ${name} has no InternalName and its name fits several cards: no per-rank stats`);
+    const source = internal ? wfcd.get(internal) : (byName ?? undefined);
 
     // Per-rank stat strings: WFCD if we have them, else the wiki's max-rank description.
     const wfcdRanks = Array.isArray(source?.levelStats) && source.levelStats.length > 0;
-    const description = String(entry.Description ?? '');
+    // When DE's numbers replaced WFCD's, the wiki's card text is the old one too: DE's max rank is the card.
+    const description = source?.statsFromExport
+      ? (source.levelStats as { stats: string[] }[]).at(-1)?.stats.join('\n') ?? ''
+      : String(entry.Description ?? '');
     // WFCD drops a card's leading condition header (Measured Burst: "When Aiming:"), which made the effects unconditional.
     const header = /^((?:On|When|While)\b[^:\n]{0,40}:)\n/i.exec(cleanStatText(description))?.[1];
     const ranks: string[][] = wfcdRanks
@@ -231,7 +317,7 @@ function buildMods(unmatchedReport: string[]): Record<string, ModData> {
       baseDrain: Number(entry.BaseDrain ?? 0),
       // With WFCD's per-rank table, its fusionLimit: the wiki module says 5 for some rank-3 mods (Charged Chamber, Reach; their pages say 3).
       maxRank: Number((wfcdRanks ? source.fusionLimit : undefined) ?? entry.MaxRank ?? 0),
-      description: String(entry.Description ?? '').replace(/\r\n?/g, '\n').trim(),
+      description: description.replace(/\r\n?/g, '\n').trim(),
       levels: ranks.map((rank) => cleanRankLines(rank.length ? rank : [String(entry.Description ?? '')])),
       effects: parsed.effects,
       cardImage: typeof entry.Image === 'string' ? entry.Image : null,
@@ -572,6 +658,45 @@ function incarnonFormStats(raw: RawIncarnonForm, base: WeaponStats): WeaponStats
   return stats;
 }
 
+/**
+ * Weapons the wiki's weapon modules have and WFCD has not exported yet (Update 45's Rauta Prime
+ * and Vitrica Prime on patch day). Matched by internal name, so WFCD's own copy takes over once
+ * it has one. Left out: exalted and other ability weapons (/Powersuits/, Garuda Talons), and rows
+ * that are a form of a weapon WFCD has (Link "Dark Split-Sword" for its Dual Swords and Heavy Blade
+ * rows). Disposition is retired: every weapon is 1.2.
+ */
+function addWikiOnlyWeapons(out: Record<string, WeaponData>, wfcdInternals: Set<string>, heavyAttacks: ReturnType<typeof heavyAttacksFrom>,
+  attackFacts: Map<string, Map<string, AttackFacts>>): void {
+  const isNew = (name: string, entry: Loose): boolean => typeof entry.InternalName === 'string' && !wfcdInternals.has(entry.InternalName)
+    && !entry.InternalName.includes('/Powersuits/') && !lookup(out, name) && !(typeof entry.Link === 'string' && lookup(out, entry.Link));
+  const typeOf: Record<string, (entry: Loose) => string> = {
+    primary: (entry) => lookup(WIKI_CLASS_TYPES, String(entry.Class)) ?? 'Rifle',
+    secondary: () => 'Pistol',
+    melee: () => 'Melee',
+  };
+  for (const [file, category] of [['module-weapons-primary.lua', 'primary'], ['module-weapons-secondary.lua', 'secondary'], ['module-weapons-melee.lua', 'melee']]) {
+    const module = readLua(file) as Loose;
+    for (const [name, entry] of Object.entries<Loose>(module.Weapons ?? module)) {
+      const weapon = isNew(name, entry) ? weaponFromWiki(name, entry, category) : null;
+      if (!weapon) continue;
+      const type = typeOf[category](entry);
+      out[name] = {
+        ...weapon,
+        modes: weapon.modes.map((mode) => ({ ...mode, ...attackFacts.get(name)?.get(mode.name) })),
+        type,
+        masteryRank: Number(entry.Mastery ?? 0),
+        disposition: 4,
+        dispositionMultiplier: 1.2,
+        exilusPolarity: typeof entry.ExilusPolarity === 'string' ? entry.ExilusPolarity.toLowerCase() : null,
+        modClasses: modClassesFor(category, type),
+        hasRivenSlot: true,
+        ...(category === 'melee' ? heavyAttacks.get(name.toLowerCase()) : {}),
+      };
+      console.log(`weapons: ${name} taken from the wiki module (not in WFCD)`);
+    }
+  }
+}
+
 function buildWeapons(): Record<string, WeaponData> {
   const out: Record<string, WeaponData> = {};
   const overrides = loadWeaponOverrides();
@@ -654,6 +779,8 @@ function buildWeapons(): Record<string, WeaponData> {
       };
     }
   }
+  const wfcdInternals = new Set(CATEGORY_FILES.flatMap(([file]) => readJson(file).map((weapon) => String(weapon.uniqueName))));
+  addWikiOnlyWeapons(out, wfcdInternals, heavyAttacks, attackFacts);
   console.log(`weapons: ${String(Object.keys(out).length)}`);
   return out;
 }
@@ -869,9 +996,31 @@ function arcaneSlot(category: string): string | null {
 /** Arcanes that add critical chance as a flat amount instead of scaling the base stat. */
 const FLAT_CRIT_ARCANES = new Set(['Arcane Avenger']);
 
+/**
+ * An arcane's category for one only DE's Public Export has (it carries none): from the name's
+ * prefix, the way the game names them (Primary Darkshot, Magus Phase, Arcane Thermodynamic).
+ */
+function exportArcaneType(name: string): string {
+  const prefix = /^(Primary|Secondary|Melee|Shotgun|Bow|Kitgun|Zaw|Amp|Operator)\b/.exec(name)?.[1];
+  if (prefix) return `${prefix} Arcane`;
+  const family = /^(Magus|Virtuos|Exodia|Arcane)\b/.exec(name)?.[1];
+  return ({ Magus: 'Operator Arcane', Virtuos: 'Amp Arcane', Exodia: 'Zaw Arcane', Arcane: 'Warframe Arcane' } as Record<string, string>)[family ?? ''] ?? 'Arcane';
+}
+
+/** WFCD's arcanes with DE's Public Export laid over them (see withExport), plus the ones only DE has. */
+function arcaneRows(): Loose[] {
+  const de = new Map([...exportRows('ExportRelicArcane_en.json', 'ExportRelicArcane')]
+    .filter(([uniqueName, row]) => uniqueName.includes('/CosmeticEnhancers/') && Array.isArray(row.levelStats) && row.levelStats.length));
+  return [...withExport(readJson('wfcd-Arcanes.json'), de).values()].map((row) => {
+    if (!row.fromExport) return row;
+    console.log(`arcanes: ${String(row.name)} taken from the Public Export (not in WFCD)`);
+    return { ...row, type: exportArcaneType(String(row.name)), rarity: exportWord(row.rarity) };
+  });
+}
+
 function buildArcanes(): Record<string, ArcaneData> {
   const out: Record<string, ArcaneData> = {};
-  for (const arcane of readJson('wfcd-Arcanes.json')) {
+  for (const arcane of arcaneRows()) {
     const name = String(arcane.name ?? '').trim();
     if (!name || lookup(out, name)) continue;
     const ranks: string[][] = Array.isArray(arcane.levelStats)
@@ -922,8 +1071,12 @@ function buildWarframes(): Record<string, WarframeData> {
 /** Riven base values per weapon class: rifle, shotgun, pistol, archgun, melee. */
 function buildRivenStats(): Record<string, Record<string, number>> {
   // The page's per-class "Attribute Ranges" tabs (tools/lib/riven-stats.ts); the same parser as
-  // tools/fetch-riven-stats.ts, so a rebuild keeps the disposition-1.2 tables.
-  const table = parseRivenStats(readFileSync(join(RAW, 'wiki-riven-mods.wiki'), 'utf8'));
+  // tools/fetch-riven-stats.ts, so a rebuild keeps the disposition-1.2 tables. DE's Public Export
+  // values win where it has them (Update 45's Impact/Puncture/Slash x1.5 and archgun table).
+  const table = mergeRivenStats(
+    parseRivenStats(readFileSync(join(RAW, 'wiki-riven-mods.wiki'), 'utf8')),
+    rivenStatsFromExport(readExportList(join(RAW, 'ExportUpgrades_en.json'), 'ExportUpgrades')),
+  );
   if (!Object.keys(table.rifle ?? {}).length) throw new Error('riven stats: no attribute table parsed from wiki-riven-mods.wiki');
   console.log(`riven stats: ${String(Object.keys(table.rifle).length)} attributes x ${String(Object.keys(table).length)} classes`);
   return table;
@@ -1077,6 +1230,10 @@ function buildAbilities(): Record<string, AbilityData> {
 // --------------------------------------------------------------------- main
 
 function main(): void {
+  // Checked before anything is built: public-export.ts in the patch step reads the same copies, and
+  // failing there would come after this run has already replaced the snapshot.
+  const exportCopies = [...PUBLIC_EXPORT_FILES.map((name) => `${name}_en.json`), PUBLIC_EXPORT_INDEX].filter((file) => !existsSync(join(RAW, file)));
+  if (exportCopies.length) throw new Error(`data/raw is missing ${exportCopies.join(', ')}: run node tools/fetch.ts --export`);
   const unmatched: string[] = [];
   const { modifiers, healthTypes } = buildDamageTypes();
 

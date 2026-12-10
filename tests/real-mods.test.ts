@@ -80,9 +80,10 @@ const CARDS: [string, string[]][] = [
   ['Thermite Rounds', ['element:heat +0.6', 'statusChance +0.6']],
   ['Toxic Barrage', ['element:toxin +0.6', 'statusChance +0.6']],
   ['Blaze', ['baseDamage +0.6', 'element:heat +0.6']],
-  ['Rupture', ['element:impact +0.9']],
-  ['Crash Course', ['element:impact +1.2']],
-  ['Fanged Fusillade', ['element:slash +1.2']],
+  // Update 45 reworked the Impact/Puncture/Slash mods (DE's Public Export): 90% -> 150%, 120% -> 180% plus a second stat.
+  ['Rupture', ['element:impact +1.5']],
+  ['Crash Course', ['element:impact +1.8', 'baseDamage +0.6']],
+  ['Fanged Fusillade', ['element:slash +1.8', 'statusDuration +0.45']],
   ['Primed Bane of Grineer', ['factionDamage:grineer +0.55']],
   ['Sacrificial Steel', ['critChance +2.2', 'factionDamage:sentient +0.33']],
   // Fire rate and flat stats.
@@ -500,4 +501,15 @@ void test('Arcane Fury on Dark Split-Sword (0% crit): no damage in max mode, lis
 
 void test('Arcane Fury on Skana (crits): +180% damage in max mode', () => {
   assert.equal(resolve({ weapon: 'Skana', mods: [], warframeArcanes: ['Arcane Fury'], stackMode: 'max' }).bonusTotals.baseDamage, 1.8);
+});
+
+void test('Sensate Rounds + Rupture on Soma Prime: the Tau and Rupture\'s Impact share become Bind (#181)', () => {
+  const tauOnly = resolveBuild(snap, { weapon: 'Soma Prime', mods: ['Sensate Rounds'], quantize: false }).damage.perProjectile;
+  const paired = resolveBuild(snap, { weapon: 'Soma Prime', mods: ['Sensate Rounds', 'Rupture'], quantize: false });
+  const damage = paired.damage.perProjectile;
+  const impact = snap.weapons['Soma Prime'].stats.impact;
+  close(damage.bind ?? 0, defined(tauOnly.tau) + impact * 1.5);
+  close(damage.impact ?? 0, impact);
+  assert.equal(damage.tau ?? 0, 0);
+  assert.ok(paired.traitLines.some((line) => line.includes('Bind')), paired.traitLines.join('; '));
 });

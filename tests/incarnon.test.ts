@@ -190,6 +190,8 @@ void test('Incarnon sentences: gates written after the stat, formulas and doubli
   assert.equal(readSentence('Increase Damage by +200% if enemy has less than half health')?.condition, 'enemyBelowHalfHealth');
   assert.equal(readSentence('Increase Base Critical Chance by +40% on undamaged enemies')?.condition, 'onUndamagedEnemy');
   assert.equal(readSentence('+3 Multishot on last shot in magazine')?.condition, 'lastShotInMagazine');
+  // "by 1.0x" without the "+" (Ballistica's page since December 2026) still adds 1.0 to the multiplier.
+  assert.equal(readSentence('Increase Base Critical Damage Multiplier by 1.0x.')?.value, 1);
   // "25% of current Status Chance" is a formula the engine does not model: no fake +25%.
   assert.equal(readSentence('Increase Base Critical Chance by 25% of current Status Chance, up to 35%'), null);
   const onKill = readSentence('On Kill: +30% Multishot for 8s. Stacks up to 4x');

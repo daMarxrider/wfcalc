@@ -250,7 +250,8 @@ previously parsed broke (`npm test` covers the important cases).
 
 ## Refresh order
 
-`npm run update` runs, in order: the fetchers (`fetch.ts` for WFCD + wiki pages,
+`npm run update` runs, in order: the fetchers (`fetch.ts` for WFCD, wiki pages and DE's Public
+Export mod, arcane and weapon files,
 `fetch-abilities.ts`, `fetch-damage-abilities.ts`, `fetch-incarnon.ts`, `fetch-sets.ts`), then
 `npm run rebuild`: `build-data.ts` (snapshot from `data/raw/`) followed by `npm run patch`, the
 tools that write what build-data does not build: `public-export.ts` (DE's weapon stats),
@@ -267,7 +268,29 @@ entries, or validation failed. `npm run rebuild -- --force` keeps the rebuild an
 `build-data.ts` reads `data/raw/ability-stats.json` and `data/raw/set-bonuses.json`, so running it
 alone after a fresh checkout fails (or loses the set bonuses) until those fetchers ran once. The
 riven tables come from the wiki's per-class tabs through `tools/lib/riven-stats.ts`, the same
-parser `npm run riven-stats` uses; Helminth flags come from Module:Warframes/data (`Subsumed`).
+parser `npm run riven-stats` uses, with DE's riven cards (ExportUpgrades) laid over them: per-level
+value x 90 is the wiki's base value, and DE had Update 45's Impact/Puncture/Slash x1.5 and the
+archgun table first. Helminth flags come from Module:Warframes/data (`Subsumed`).
+
+Where WFCD lags the game, build-data takes from the Public Export copies fetch.ts saved
+(`data/raw/Export*_en.json`): DE's per-rank mod and arcane lines replace WFCD's when they differ,
+mods and arcanes neither WFCD nor the wiki module has are added (a wiki entry without an
+InternalName finds DE's card by name), and weapons the wiki weapon modules have but WFCD lacks are
+built from the module. The console says `taken from the Public Export` / `taken from the wiki
+module` for each; once WFCD catches up those lines disappear on their own. The riven values are
+the exception: where DE's card lists a stat, DE's value always wins over the wiki's.
+
+fetch.ts is the only tool that downloads these three export files (check-warframes.ts and
+fetch-recipes.ts download other ones for their own checks). It saves them together with the
+index they came from (`data/raw/PublicExport-index_en.txt`, which names each file's version), and
+build-data and `public-export.ts` both read those copies, so one rebuild never mixes two export
+versions. The index is written last, after all three files, so a failed download is retried by
+the next run. A missing copy stops the rebuild before build-data writes anything, instead of
+reading as empty: without it the rebuild would drop every mod, arcane and riven value only DE
+has. Unlike the other raw files, fetch.ts
+checks the export index on every run and downloads all three again when a version changed, so
+`npm run update` always builds from the current export; `node tools/fetch.ts --export` runs just
+that step. `npm run rebuild` downloads nothing and uses the copies as they are.
 
 After a game update, `node tools/survey-weapon-traits.ts --force --new` re-reads every weapon page
 and lists only the weapons whose trait text is new or changed since the last review

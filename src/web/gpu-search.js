@@ -235,7 +235,8 @@ function composition(params, S, db, order) {
   const stats = params.slice(P.stats, P.stats + NT);
   const baseTotal = stats.reduce((sum, value) => sum + value, 0);
   const damage = new Array(NT).fill(0);
-  for (let t = 0; t < 3; t++) damage[t] = stats[t] * (1 + S[4 + t]) * db;
+  // A physical malus never takes a type below 0 (build.ts physicalDamage).
+  for (let t = 0; t < 3; t++) damage[t] = Math.max(0, stats[t] * (1 + S[4 + t]) * db);
   // Madurai Phoenix Talons (build.ts): a share of the whole base, split by the modded physical weights.
   const physical = damage[0] + damage[1] + damage[2];
   if (params[P.madurai] > 0 && physical > 0) {
@@ -941,7 +942,7 @@ fn compose(db: f32, orderIn: array<u32, 4>, len: u32) {
   var order = orderIn;
   var baseTotal = 0.0;
   for (var t = 0u; t < NT; t++) { baseTotal += params[${P.stats}u + t]; dmg[t] = 0.0; }
-  for (var t = 0u; t < 3u; t++) { dmg[t] = params[${P.stats}u + t] * (1.0 + S[4u + t]) * db; }
+  for (var t = 0u; t < 3u; t++) { dmg[t] = max(0.0, params[${P.stats}u + t] * (1.0 + S[4u + t]) * db); }
   let physical = dmg[0] + dmg[1] + dmg[2];
   if (params[${P.madurai}u] > 0.0 && physical > 0.0) {
     let added = baseTotal * params[${P.madurai}u] * db;

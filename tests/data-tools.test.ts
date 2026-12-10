@@ -1,18 +1,23 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { loadSnapshot } from '../src/data.ts';
-import { parseRivenStats } from '../tools/lib/riven-stats.ts';
+import { mergeRivenStats, parseRivenStats, rivenStatsFromExport } from '../tools/lib/riven-stats.ts';
+import { PUBLIC_EXPORT_FILES, PUBLIC_EXPORT_INDEX, readExportList, rowsByName, saveExportFiles } from '../tools/lib/public-export.ts';
 import { attackFactsFrom } from '../tools/lib/attack-facts.ts';
 import { compareSnapshots } from '../tools/guard-snapshot.ts';
 import { lookup } from '../src/lookup.ts';
 
 const RAW = new URL('../data/raw/wiki-riven-mods.wiki', import.meta.url).pathname;
+const EXPORT_UPGRADES = new URL('../data/raw/ExportUpgrades_en.json', import.meta.url).pathname;
 
-// A rebuild (tools/build-data.ts) parses the riven tables with this parser: it has to give back
-// exactly what the snapshot holds, or `npm run update` silently changes every riven.
-void test('the riven parser reproduces the snapshot\'s riven tables', { skip: !existsSync(RAW) && 'data/raw is not downloaded' }, () => {
-  const parsed = parseRivenStats(readFileSync(RAW, 'utf8'));
+// A rebuild (tools/build-data.ts) parses the riven tables with this parser and lays DE's export
+// over them: it has to give back exactly what the snapshot holds, or `npm run update` silently
+// changes every riven.
+void test('the riven parser reproduces the snapshot\'s riven tables', { skip: !(existsSync(RAW) && existsSync(EXPORT_UPGRADES)) && 'data/raw is not downloaded' }, () => {
+  const parsed = mergeRivenStats(parseRivenStats(readFileSync(RAW, 'utf8')), rivenStatsFromExport(readExportList(EXPORT_UPGRADES, 'ExportUpgrades')));
   const stored = loadSnapshot().rivenStats;
   for (const klass of Object.keys(stored)) {
     for (const [label, value] of Object.entries(stored[klass])) {
@@ -33,6 +38,29 @@ void test('the snapshot guard blocks empty or shrunk sections and allows small c
   assert.equal(compareSnapshots(previous, { ...previous, enemies: {} }).bad, false);
 });
 
+// The 2026-12-10 page edit put damage-type icons into two labels; the Impact/Puncture/Slash one is Physical Damage.
+void test('riven table labels with damage-type icons parse like plain ones', () => {
+  const row = (label: string, high: string): string => `| style="text-align: left | ${label}|| 1% — ${high} || x || x || x || -1% — -1% || x || `;
+  const page = ['|-|Rifle Attribute Ranges=',
+    row('Elemental Damage{{D|Cold|ㅤ}}{{D|Heat|ㅤ}}', '111.4%'),
+    row('Elemental Damage {{D|Impact|ㅤ}} {{D|Puncture|ㅤ}} {{D|Slash|ㅤ}}', '148.5%')].join('\n');
+  const rifle = parseRivenStats(page).rifle;
+  assert.equal(rifle['Cold Damage'], 0.900202);
+  assert.equal(rifle['Impact Damage'], 1.2);
+});
+
+// DE's riven cards hold a per-level value; x90 is the wiki's base value (Rifle Critical Chance 150%).
+void test('riven base values from the Public Export override the wiki where DE lists them', () => {
+  const card = (uniqueName: string, tag: string, value: number) => ({ uniqueName, upgradeEntries: [{ tag, upgradeValues: [{ value }] }] });
+  const de = rivenStatsFromExport([
+    card('/Lotus/Upgrades/Mods/Randomized/LotusRifleRandomModRare', 'WeaponCritChanceMod', 0.016666),
+    card('/Lotus/Upgrades/Mods/Randomized/PlayerMeleeWeaponRandomModRare', 'WeaponMeleeComboPointsOnHitMod', -0.01165),
+  ]);
+  assert.deepEqual(de, { rifle: { 'Critical Chance': 1.49994 }, melee: { 'Chance to Gain Combo Count': 1.0485 } });
+  const merged = mergeRivenStats({ rifle: { 'Critical Chance': 1.5, 'Damage vs. Murmur': 0.45 } }, de);
+  assert.deepEqual(merged, { rifle: { 'Critical Chance': 1.49994, 'Damage vs. Murmur': 0.45 } });
+});
+
 void test('attack facts: ammo per shot and the parent attack from the wiki module (#188)', () => {
   const module = { Weapons: { Stahlta: { Attacks: {
     1: { AttackIndex: 1, AttackName: 'Auto', AmmoCost: 1 },
@@ -41,4 +69,41 @@ void test('attack facts: ammo per shot and the parent attack from the wiki modul
   } } } };
   const facts = attackFactsFrom([module]).get('Stahlta');
   assert.deepEqual(facts && Object.fromEntries(facts), { 'Alt-Fire': { ammoCost: 20 }, 'Alt-Fire AoE': { parent: 'Alt-Fire' } });
+});
+
+// Without the saved export a rebuild would drop every mod, arcane and riven value only DE has.
+void test('a missing Public Export file stops the rebuild instead of reading as empty', () => {
+  assert.throws(() => readExportList('/nonexistent/ExportUpgrades_en.json', 'ExportUpgrades'), /tools\/fetch\.ts/);
+});
+
+void test('wiki mods without an InternalName find their card by name, WFCD rows included', () => {
+  const rows = [
+    { uniqueName: '/Lotus/Upgrades/Mods/Rifle/SensateRounds', name: 'Sensate Rounds' },
+    { uniqueName: '/Lotus/Upgrades/Mods/PvPMods/Rifle/SensateRounds', name: 'Sensate Rounds' },
+    { uniqueName: '/Lotus/Upgrades/Mods/A/Twin', name: 'Twin' },
+    { uniqueName: '/Lotus/Upgrades/Mods/B/Twin', name: 'Twin', fromExport: true },
+  ];
+  const byName = rowsByName(rows);
+  // A WFCD row (no fromExport) still matches, and the Conclave card does not make the name ambiguous.
+  assert.equal(byName.get('sensate rounds'), rows[0]);
+  assert.equal(byName.get('twin'), null);
+});
+
+// fetch.ts saves the index last: a failed download must leave the old copies and the old index,
+// or the next run would take the half-written set as current.
+void test('a failed export download keeps the old copies and the old index', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'wfcalc-export-'));
+  try {
+    for (const name of PUBLIC_EXPORT_FILES) writeFileSync(join(dir, `${name}_en.json`), 'old');
+    writeFileSync(join(dir, PUBLIC_EXPORT_INDEX), 'old index');
+    const failing = (name: string): Promise<string> => (name === 'ExportRelicArcane' ? Promise.reject(new Error('503')) : Promise.resolve('new'));
+    await assert.rejects(saveExportFiles(dir, 'new index', failing), /503/);
+    assert.equal(readFileSync(join(dir, PUBLIC_EXPORT_INDEX), 'utf8'), 'old index');
+    for (const name of PUBLIC_EXPORT_FILES) assert.equal(readFileSync(join(dir, `${name}_en.json`), 'utf8'), 'old');
+    await saveExportFiles(dir, 'new index', () => Promise.resolve('new'));
+    assert.equal(readFileSync(join(dir, PUBLIC_EXPORT_INDEX), 'utf8'), 'new index');
+    assert.deepEqual(readdirSync(dir).filter((file) => file.endsWith('.part')), []);
+  } finally {
+    rmSync(dir, { recursive: true });
+  }
 });

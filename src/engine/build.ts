@@ -1761,7 +1761,8 @@ function physicalDamage(r: Resolving, bonus: Bonus, scale: DamageScale): Damage 
   for (const type of PHYSICAL_TYPES) {
     const base = lookup(r.stats, type) ?? 0;
     if (base <= 0) continue;
-    damage[type] = base * (1 + bonus(type)) * scale.damageBonus;
+    // A malus (a -Impact riven) never takes a type below 0 (assumed, like the crit tiers of #136).
+    damage[type] = Math.max(0, base * (1 + bonus(type)) * scale.damageBonus);
   }
   // Madurai Phoenix Talons (wiki: Focus/Madurai): 30% of the whole base damage, elements included,
   // added after physical mods and split over the physical types by their modded weight.

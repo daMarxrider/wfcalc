@@ -29,8 +29,11 @@ const GOLDEN = {
   // not from the elemental damage on top, which made the old 4.21s too optimistic.
   // 2026-11-02: Bleed ticks from 1 s after the proc (wiki: Damage over Time), which costs the
   // Hunter Munitions build most in a 7 s fight (6.75s -> 6.98s); Hammer Shot now edges it out.
-  somaSearchTtk: '9.15s',
-  somaSearchDps: '12,941.7 dps',
+  // 2026-12-10, Update 45: the new Caustic Trigger (+60% Corrosive, +40% Fire Rate) takes a slot;
+  // Corrosive strips the Bombard's armour and Grineer take +50% from it (9.15s -> 6.23s). With
+  // Caustic Trigger excluded the old 9.15s build comes back unchanged.
+  somaSearchTtk: '6.23s',
+  somaSearchDps: '19,015.4 dps',
   // Kuva weapons carry their bonus element: with none picked, the in-game maximum of 60% Heat.
   // Base crit multiplier in 32/4095 steps and DoT timing (2026-11-02) moved these by under 0.1%.
   brammaTotal: 'total 784.8 dps with status',

@@ -8,7 +8,8 @@
  * for the riven at hand). Attributes that only roll negative (Chance to Gain Combo Count) come from
  * the malus column, whose layout factor is 0.75. Percentages become fractions, "x1.56" faction
  * multipliers their bonus (0.56), seconds and metres stay as they are. A class without an attribute
- * stores 0.
+ * stores 0. DE's Public Export (ExportUpgrades' riven cards) overrides every value it lists: it
+ * carried Update 45 on patch day, the page did not.
  *
  *   node tools/fetch-riven-stats.ts            fetch the page, write snapshot.rivenStats
  *   node tools/fetch-riven-stats.ts --offline  use data/raw/wiki-riven-mods.wiki as it is
@@ -17,7 +18,8 @@
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Snapshot } from '../src/types.ts';
-import { parseRivenStats, RIVEN_CLASSES as CLASSES } from './lib/riven-stats.ts';
+import { mergeRivenStats, parseRivenStats, rivenStatsFromExport, RIVEN_CLASSES as CLASSES } from './lib/riven-stats.ts';
+import { readExportList } from './lib/public-export.ts';
 import { lookup } from '../src/lookup.ts';
 
 const ROOT = new URL('..', import.meta.url).pathname;
@@ -35,7 +37,8 @@ else {
   text = await response.text();
   writeFileSync(RAW, text);
 }
-const parsed = parseRivenStats(text);
+// DE's Public Export values win where it has them (see mergeRivenStats); data/raw/ExportUpgrades_en.json is fetch.ts's copy.
+const parsed = mergeRivenStats(parseRivenStats(text), rivenStatsFromExport(readExportList(join(ROOT, 'data/raw/ExportUpgrades_en.json'), 'ExportUpgrades')));
 const snapshot = JSON.parse(readFileSync(SNAPSHOT, 'utf8')) as Snapshot;
 let differences = 0;
 for (const klass of CLASSES) {
