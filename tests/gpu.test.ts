@@ -143,6 +143,10 @@ const mirrored: [string, Record<string, unknown>][] = [
   // Radial damage gets no headshot bonus (#22): a launcher's head shot is a headshot on the direct share only.
   ['launcher head shot, direct share only (Kuva Bramma)', { weapon: 'Kuva Bramma', enemy: 'Heavy Gunner', base: { hit: 'head' } }],
   ['launcher head shot, direct share only (Ogris)', { weapon: 'Ogris', enemy: 'Bombard', base: { hit: 'head' } }],
+  // An alt-fire with its own explosion (#188): one profile, the explosion's share a body hit.
+  ['alt-fire with its AoE (Stahlta)', { weapon: 'Stahlta', enemy: 'Heavy Gunner', base: { mode: 'Alt-Fire', hit: 'head' } }],
+  ['air burst with its explosion (Corinth Prime)', { weapon: 'Corinth Prime', enemy: 'Bombard', base: { mode: 'Air Burst Projectile' } }],
+  ['grenade with its AoE (Tenet Tetra)', { weapon: 'Tenet Tetra', enemy: 'Heavy Gunner', base: { mode: 'Grenade Impact' } }],
   ['Madurai Phoenix Talons', { weapon: 'Hek', enemy: 'Corpus Tech', base: { buffs: ['phoenix-talons'] } }],
   ['Focus Void Strike + Void Fuel', { weapon: 'Hek', enemy: 'Corpus Tech', base: { buffs: ['void-strike', 'void-fuel'] } }],
   ['Infinite Ammo on hit (Chamber Cascade)', { weapon: 'Magnus Prime', enemy: 'Heavy Gunner', base: { stackMode: 'max' } }],

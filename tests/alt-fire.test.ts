@@ -4,10 +4,13 @@
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { attackModes, resolveBuild as resolveQuantized, type Build } from '../src/engine/build.ts';
+import { attackModes, fireModeChoices, resolveBuild as resolveQuantized, type Build } from '../src/engine/build.ts';
+import { search } from '../src/engine/search.ts';
+import { bruteForce } from '../src/engine/bruteforce.ts';
+import { rivenPicker } from '../src/engine/riven-picker.ts';
 import { loadSnapshot } from '../src/data.ts';
-import type { Snapshot } from '../src/types.ts';
-import { close, snapshot, stats, weapon } from './builders.ts';
+import type { EnemyData, Snapshot } from '../src/types.ts';
+import { close, mod, snapshot, stats, weapon } from './builders.ts';
 
 const resolveBuild = (snap: Snapshot, build: Build) => resolveQuantized(snap, { quantize: false, ...build });
 
@@ -61,4 +64,49 @@ void test('Stahlta alt-fire is its projectile plus its AoE', () => {
   close(resolveBuild(real, { weapon: 'Stahlta', mods: [], mode: 'Alt-Fire AoE' }).damage.projectileTotal, 1200);
   assert.deepEqual(attackModes(real.weapons.Stahlta).map((mode) => mode.name), ['Auto', 'Alt-Fire']);
   assert.deepEqual(attackModes(real.weapons['Corinth Prime']).map((mode) => mode.name), ['Buckshot', 'Air Burst Projectile']);
+});
+
+const dummy: EnemyData = {
+  id: 'Dummy', name: 'Dummy', faction: 'grineer', healthClass: 'Grineer', kind: 'Grineer', baseLevel: 1,
+  health: 50_000, shield: 0, armor: 0,
+  pools: [{ type: 'Neutral Flesh', category: 'health', amount: 50_000 }],
+  toxinBypassesShields: true,
+};
+const serration = mod('Serration', 10, ['+165% Damage']);
+const hellfire = mod('Hellfire', 5, ['+90% Heat']);
+
+/** The grenade rifle with mods and a target: its alt-fire out-damages the auto fire 400 to 40 per second. */
+function grenadeRange(): Snapshot {
+  const snap = grenadeRifle();
+  snap.mods = { Serration: serration, Hellfire: hellfire };
+  snap.enemies = { Dummy: dummy };
+  return snap;
+}
+
+void test('best fire mode tries the arsenal profile and every other gun attack, not a picked one', () => {
+  const rifle = grenadeRifle().weapons['Test Weapon'];
+  assert.deepEqual(fireModeChoices(rifle), [undefined, 'Grenade Impact']);
+  assert.deepEqual(fireModeChoices(rifle, { mode: 'Auto' }), ['Auto']);
+});
+
+void test('quick search with best fire mode picks the alt-fire and says so', () => {
+  const request = { weapon: 'Test Weapon', enemy: 'Dummy', level: 1, objective: 'dps' as const, base: {} };
+  const plain = search(grenadeRange(), request);
+  const best = search(grenadeRange(), { ...request, bestMode: true });
+  assert.equal(best.mode, 'Grenade Impact');
+  assert.ok(best.builds[0].totalDps > plain.builds[0].totalDps);
+  assert.match(best.notes[0], /Best fire mode: Grenade Impact \(tried arsenal, Grenade Impact\)/);
+  assert.equal(plain.mode, undefined);
+});
+
+void test('brute force with best fire mode picks the alt-fire', async () => {
+  const result = await bruteForce(grenadeRange(), { weapon: 'Test Weapon', enemy: 'Dummy', level: 1, objective: 'dps', simulate: false, bestMode: true });
+  assert.equal(result.mode, 'Grenade Impact');
+  close(result.builds[0].damagePerShot, resolveBuild(grenadeRange(), { weapon: 'Test Weapon', mods: result.builds[0].mods.map((entry) => entry.name), mode: 'Grenade Impact' }).averageShotDamage, 0.02);
+});
+
+void test('riven finder with best fire mode picks the alt-fire', async () => {
+  const result = await rivenPicker(grenadeRange(), { weapon: 'Test Weapon', mods: [{ name: 'Serration' }, { name: 'Hellfire' }], enemy: 'Dummy', level: 1, objective: 'dps', bestMode: true });
+  assert.equal(result.mode, 'Grenade Impact');
+  assert.match(result.assumptions[0], /Best fire mode: Grenade Impact/);
 });

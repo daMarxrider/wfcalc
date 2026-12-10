@@ -767,18 +767,24 @@ async function runRivenPicker() {
   const post = async (path, data) => (await fetch(path, {
     method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(data),
   })).json();
-  try {
+  const runOne = async (request) => {
     let result = null;
     let gpuFailure = '';
     if (await gpuWanted()) {
       try {
-        result = await gpuRivenPicker(payload, post);
+        result = await gpuRivenPicker(request, post);
       } catch (error) {
         gpuFailure = String(error.message ?? error);
       }
     }
-    if (!result) result = await post('/api/riven-picker', payload);
+    if (!result) result = await post('/api/riven-picker', request);
     if (gpuFailure && !result.error) result.assumptions = [await gpuFailed(gpuFailure), ...(result.assumptions ?? [])];
+    return result;
+  };
+  const topPick = (result) => Math.max(result.picks?.[0]?.score ?? -Infinity, result.picks?.[0]?.swap?.score ?? -Infinity);
+  try {
+    const modes = form === 'incarnon' ? [payload.mode || undefined] : fireModesFor(state.weapon, payload.mode, $('riven-best-mode').checked);
+    const result = await bestFireMode(modes, (mode) => runOne({ ...payload, mode }), topPick);
     if (result.error) {
       $('riven-out').innerHTML = `<p class="error">${escapeHtml(result.error)}</p>`;
       return;
@@ -832,6 +838,8 @@ function applyRiven(pick) {
   state.mods[at] = { name: RIVEN, rank: 0 };
   // the picker scores rank 8 at the best roll, so the card gets the same numbers
   Object.assign(state, { riven: { stats: pick.stats, malus: pick.malus }, rivenRoll: 1.1, rivenRank: 8 });
+  // The attack a best-fire-mode pick was scored on ('' = arsenal).
+  if (shownMode !== undefined) state.mode = shownMode ?? '';
   rivenLines = [];
   $('riven-input').value = rivenText(state.riven);
   $('riven-roll').value = '1.1';
@@ -844,8 +852,11 @@ function applyRiven(pick) {
   return true;
 }
 
+let shownMode;
+
 function renderRivenResult(result) {
   shownPicks = result.picks;
+  shownMode = result.mode;
   const ttk = result.objective === 'ttk';
   const value = (score, kill) => (ttk ? (kill === null ? '—' : `${fmt(kill, 2)}s`) : result.objective === 'kpm' ? `${fmt(score, 1)} kills/min` : `${fmt(score, 0)} dps`);
   const total = Object.values(result.replacedCounts).reduce((sum, count) => sum + count, 0) || 1;
@@ -2063,6 +2074,7 @@ async function runFind() {
     exclude: names($('find-exclude').value),
     factionMods: $('find-faction-mods').checked,
     chooseIncarnon,
+    bestMode: $('find-best-mode').checked,
     simulate: state.simulate !== false,
     base,
   };
@@ -2176,21 +2188,25 @@ async function runBruteForce(weapon) {
     }
     return result;
   };
-  try {
-    let result = null;
+  const runSearch = async (request) => {
     const search = { runOne, signal: stopper.signal, started };
-    if ($('find-arcane-auto').checked && payload.enemies) {
-      const stages = (payload.enemies.length + 1) * ARCANE_SET_TRIES;
+    if ($('find-arcane-auto').checked && request.enemies) {
+      const stages = (request.enemies.length + 1) * ARCANE_SET_TRIES;
       let stage = 0;
       search.step = () => { const at = stage++; return (done, total) => showProgress(at * total + done, stages * total); };
-      result = await allRounderArcanes(payload, search);
-    } else if ($('find-arcane-auto').checked) {
+      return allRounderArcanes(request, search);
+    }
+    if ($('find-arcane-auto').checked) {
       let stage = 0;
       search.step = () => { const at = stage++; return (done, total) => showProgress(at * total + done, ARCANE_SET_TRIES * total); };
-      result = await arcaneBruteForce(payload, search);
-    } else {
-      result = await runOne(payload, showProgress);
+      return arcaneBruteForce(request, search);
     }
+    return runOne(request, showProgress);
+  };
+  try {
+    // An all-rounder keeps one attack (bruteforce.ts bruteForceSet); a single enemy may try them all.
+    const modes = payload.enemies ? [payload.base.mode] : fireModesFor(weapon, payload.base.mode, $('find-best-mode').checked);
+    const result = await bestFireMode(modes, (mode) => runSearch({ ...payload, base: { ...payload.base, mode } }));
     if (!result || result.error) {
       $('find-out').innerHTML = `<p class="error">${escapeHtml(result?.error ?? 'the search ended without a result')}</p>`;
       return;
@@ -2247,16 +2263,47 @@ async function allRounderArcanes(payload, search) {
   return bestSetResult(results, performance.now() - search.started);
 }
 
+/** A search result's best build on its objective, higher is better (search.ts objectiveScore). */
+function resultScore(result) {
+  const build = result.builds?.[0];
+  if (!build) return -Infinity;
+  if (result.objective === 'kpm') return build.killsPerMinute || -Infinity;
+  if (result.objective === 'group') return build.groupTimeToKill ? -build.groupTimeToKill : -Infinity;
+  return result.objective === 'dps' ? build.totalDps : (build.timeToKill === null ? -Infinity : -build.timeToKill);
+}
+
+/**
+ * The attacks a best-fire-mode search tries (build.ts fireModeChoices): the arsenal profile
+ * (undefined) and the weapon's other attacks; just the picked one when Build names a mode, the
+ * Incarnon form is on, or the switch is off.
+ */
+function fireModesFor(weapon, picked, wanted) {
+  const others = weaponData.get(weapon)?.fireModes ?? [];
+  if (picked || !wanted || !others.length || findForm() === 'incarnon') return [picked || undefined];
+  return [undefined, ...others];
+}
+
+/**
+ * Runs `run(mode)` per fire mode and keeps the best (search.ts pickFireMode); `score` defaults to
+ * the best build's. The result names the mode (null: arsenal) and says what was tried.
+ */
+async function bestFireMode(modes, run, score = resultScore) {
+  const tries = [];
+  for (const mode of modes) {
+    const result = await run(mode);
+    if (!result || result.error || modes.length === 1) return result;
+    tries.push({ mode, result });
+  }
+  const best = tries.reduce((a, b) => (score(b.result) > score(a.result) + 1e-9 ? b : a), tries[0]);
+  const label = (mode) => mode ?? 'arsenal';
+  const note = `Best fire mode: ${label(best.mode)} (tried ${tries.map((entry) => label(entry.mode)).join(', ')}).`;
+  const { result } = best;
+  return { ...result, mode: best.mode ?? null, ...(result.notes ? { notes: [note, ...result.notes] } : { assumptions: [note, ...(result.assumptions ?? [])] }) };
+}
+
 /** Same pick as bruteforce.ts bestArcaneSet: the best of one brute force per arcane set. */
 function bestArcaneSet(results, elapsedMs) {
-  const score = (result) => {
-    const build = result.builds?.[0];
-    if (!build) return -Infinity;
-    if (result.objective === 'kpm') return build.killsPerMinute || -Infinity;
-    if (result.objective === 'group') return build.groupTimeToKill ? -build.groupTimeToKill : -Infinity;
-    return result.objective === 'dps' ? build.totalDps : (build.timeToKill === null ? -Infinity : -build.timeToKill);
-  };
-  const best = results.reduce((a, b) => (score(b) > score(a) + 1e-9 ? b : a));
+  const best = results.reduce((a, b) => (resultScore(b) > resultScore(a) + 1e-9 ? b : a));
   const label = (result) => result.builds?.[0]?.arcanes?.map((arcane) => arcane.name).join(' + ') || 'no arcane';
   return {
     ...best,
@@ -2491,6 +2538,8 @@ function renderFind(result) {
         incarnon: build.incarnon ? [...build.incarnon] : state.incarnon,
         // An arcane the search picked (modular parts) comes along.
         arcanes: build.arcanes?.length ? build.arcanes.map(({ name, rank }) => ({ name, rank })) : state.arcanes,
+        // The attack a best-fire-mode search chose ('' = arsenal).
+        ...(result.mode !== undefined ? { mode: result.mode ?? '' } : {}),
       };
       renderModularBuilder();
       await loadModsForWeapon();

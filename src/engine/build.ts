@@ -566,6 +566,16 @@ function attackParent(weapon: WeaponData, index: number): WeaponMode | null {
 /** The attacks a player picks from: every mode but the AoE parts that go off with another attack. */
 export const attackModes = (weapon: WeaponData): WeaponMode[] => weapon.modes.filter((_, index) => !attackParent(weapon, index));
 
+/**
+ * The attacks a "best fire mode" search tries: the arsenal profile (undefined), then every other
+ * attack. A mode the player picked stays, and so does the Incarnon form; melee (slams, throws) and
+ * Incarnon modes (the form switch decides those) are not tried.
+ */
+export function fireModeChoices(weapon: WeaponData | undefined, base: Pick<Build, 'mode' | 'incarnon'> = {}): (string | undefined)[] {
+  if (base.mode || !weapon || weapon.category.includes('melee') || incarnonFormOn(weapon, { incarnon: base.incarnon })) return [base.mode];
+  return [undefined, ...attackModes(weapon).slice(1).filter((mode) => !/incarnon/i.test(mode.name)).map((mode) => mode.name)];
+}
+
 /** The AoE modes fired with `direct`. */
 const radialChildren = (weapon: WeaponData, direct: WeaponMode): WeaponMode[] => weapon.modes.filter((_, index) => attackParent(weapon, index) === direct);
 
