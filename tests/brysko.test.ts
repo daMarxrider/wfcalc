@@ -120,6 +120,19 @@ void test('the Find tab optimises Corecracker: quick search and brute force with
   assert.ok(quick.builds[0].totalDps > 0);
   const brute = await bruteForce(real, { ...request, pool: 12, limit: 1, workers: 1, simulate: false, chooseArcane: true, base: { abilityStrength: 200 } });
   assert.ok(brute.builds[0].arcanes.length === 1, JSON.stringify(brute.builds[0].arcanes));
+  const picked = defined(real.arcanes[brute.builds[0].arcanes[0].name]);
+  assert.equal(picked.slot, 'secondary', picked.name);
+});
+
+void test('an aura without Ability Strength keeps a typed 200% Strength on Corecracker', () => {
+  const resolved = shot({ abilityStrength: 200, frameMods: ['Elemental Focus'] });
+  assert.equal(resolved.abilityStrength, 200);
+  close(resolved.shotDamage, 1375);
+});
+
+void test('Arcane Rapport buffs Stena-Zix after a Blast ability', () => {
+  const claws = (warframeArcanes: string[]) => resolveBuild(real, { weapon: 'Stena-Zix', mods: [], quantize: false, warframeArcanes, stackMode: 'max' });
+  close(claws(['Arcane Rapport']).shotDamage, claws([]).shotDamage * 4);
 });
 
 void test('GPU pre-filter scores a Corecracker build like the exact ranking, Ability Strength and Blood Gambit included', () => {
