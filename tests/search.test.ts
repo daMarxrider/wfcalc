@@ -211,6 +211,12 @@ void test('the time-to-kill search is never beaten on time to kill by the kills-
   assert.ok(defined(most.timeToKill) >= defined(fastest.timeToKill), `kpm ${String(most.timeToKill)}s beats ttk ${String(fastest.timeToKill)}s`);
 });
 
+void test('the local-search restarts respect the evaluation budget (#200)', () => {
+  // The steps after the mod search (alternatives, element order) still score a few dozen builds past it.
+  const { evaluated } = search(snapshot, { weapon: 'Lex Prime', enemy: 'Heavy Gunner', level: 100, budget: 200 });
+  assert.ok(evaluated <= 300, `${String(evaluated)} evaluations for a budget of 200`);
+});
+
 void test('quick search keeps the riven slot and pays its drain (#5)', () => {
   const request = { weapon: 'Soma Prime', objective: 'dps' as const, enemy: 'Bombard', level: 150, maxForma: 0, capacity: 60 };
   const plain = search(snapshot, request);

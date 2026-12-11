@@ -68,6 +68,8 @@ const DAMAGE_SETS = new Set(['Vigilante Set', 'Gladiator Set']);
 
 /** Slots the search fills: the eight standard ones, not the Exilus or stance slot. */
 const SEARCH_SLOTS = 8;
+/** Local search restarts from the best builds one swap away (#200): 2 costs +1.6-1.8x evaluations (1.4-1.5x time); 4 finds more at 2.2-2.5x. */
+const RESTARTS = 2;
 
 export interface SearchRequest {
   weapon: string;
@@ -620,8 +622,8 @@ class ModSearch {
   optimizeMods(seed: string[]): string[] {
     let best = this.localSearch(this.greedyFill(seed));
     // Time to kill moves in reload-sized steps, so two swaps can win where each alone loses
-    // (#200): the local search runs again from the best two builds one swap away.
-    for (const start of this.neighbours(best.names).slice(0, 2)) {
+    // (#200): the local search runs again from the best few builds one swap away.
+    for (const start of this.neighbours(best.names).slice(0, RESTARTS)) {
       if (this.overBudget()) break;
       const found = this.localSearch(start);
       if (found.score > best.score + 1e-9) best = found;
@@ -635,6 +637,7 @@ class ModSearch {
     for (let slot = 0; slot < this.setup.slots; slot++) {
       if (this.setup.mustInclude.includes(names[slot] ?? '')) continue;
       for (const { mod } of this.candidates) {
+        if (this.overBudget()) break;
         const trial = this.replaced(names, slot, mod.name);
         if (trial) found.set(modNamesKey(trial), { names: trial, score: this.evaluateOrder(trial, true) });
       }
