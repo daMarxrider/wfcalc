@@ -114,6 +114,18 @@ void test('Laika\'s Stena-Zix claws take Melee mods (wiki: like other Hound weap
   assert.ok(pressure.shotDamage > plain.shotDamage, `${String(pressure.shotDamage)} vs ${String(plain.shotDamage)}`);
 });
 
+void test('Hound weapons take Melee mods but no combo or companion mods, and attack speed does nothing (#203)', () => {
+  for (const name of ['Akaten', 'Batoten', 'Lacerten', 'Stena-Zix']) {
+    const hound = defined(real.weapons[name]);
+    const mods = new Set(modsForWeapon(real, hound).map((mod) => mod.name));
+    assert.ok(mods.has('Pressure Point') && mods.has('Organ Shatter'), name);
+    for (const blocked of ['Blood Rush', 'Killing Blow', 'Gladiator Might', 'Pack Leader', 'Synth Deconstruct', "Discipline's Merit"]) assert.ok(!mods.has(blocked), `${name}: ${blocked}`);
+    const plain = resolveBuild(real, { weapon: name, mods: [], quantize: false });
+    const fury = resolveBuild(real, { weapon: name, mods: [{ name: 'Fury' }], quantize: false });
+    close(fury.fireRate, plain.fireRate);
+  }
+});
+
 void test('the Find tab optimises Corecracker: quick search and brute force with best fire mode and arcanes', async () => {
   const request = { weapon: 'Corecracker', enemy: 'Heavy Gunner', level: 100, objective: 'dps' as const };
   const quick = search(real, { ...request, base: { abilityStrength: 200 }, bestMode: true });

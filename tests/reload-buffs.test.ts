@@ -4,6 +4,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { findEnemy, loadSnapshot } from '../src/data.ts';
 import { reloadUptimeIn } from '../src/engine/arcanes.ts';
+import { BATTERY } from '../src/engine/traits.ts';
 import { resolveBuild, type Build } from '../src/engine/build.ts';
 import { hitEnemy, type HitOptions } from '../src/engine/damage.ts';
 import { scaleEnemy } from '../src/engine/enemy.ts';
@@ -49,4 +50,37 @@ void test('the estimate follows the simulation on a reload buff, short fight and
     assert.ok(Math.abs(ratio - 1) < 0.03, `level ${String(level)}: estimate / simulation ${String(ratio)}`);
   }
   assert.ok(timeToKill(braton([...MODS, 'Spring-Loaded Chamber']), 'Heavy Gunner', 30, { simulate: true }) > 1.1);
+});
+
+const resolved = (weapon: string, build: Partial<Build> = {}) => resolveBuild(snapshot, { weapon, mods: [], stackMode: 'max', conditions: { aiming: 1 }, ...build });
+
+// Wiki Fulmin: "Does not receive benefit from reload-triggered mods such as Spring-Loaded Chamber".
+void test('every built-in battery weapon ignores its class on-reload mod, other guns do not (#205)', () => {
+  const reloadMod: Record<string, string> = { Rifle: 'Spring-Loaded Chamber', Shotgun: 'Repeater Clip', Pistol: 'Pressurized Magazine' };
+  for (const weapon of BATTERY) {
+    const mod = defined(reloadMod[defined(snapshot.weapons[weapon], weapon).type ?? ''], weapon);
+    const on = resolved(weapon, { mods: [mod] });
+    assert.deepEqual(on.modsThatDoNotFit, [], weapon);
+    assert.equal(on.fireRate, resolved(weapon).fireRate, weapon);
+    assert.deepEqual(on.reloadBuffSeconds, [], weapon);
+    assert.ok(on.inactiveConditions.some((line) => line.includes('never reloads')), weapon);
+  }
+  assert.ok(resolved('Braton Prime', { mods: ['Spring-Loaded Chamber'] }).fireRate > resolved('Braton Prime').fireRate);
+  // shortcut in batteryCycle: the recharge delay stays the listed reload time.
+  assert.equal(resolved('Fulmin').reloadTime, 3);
+});
+
+// Wiki Arcane Awakening: a battery "cannot activate the buff. However, they can benefit from it once
+// it has been activated by reloading a different weapon."
+void test('a battery gets Arcane Awakening only when the build says another weapon reloaded (#205)', () => {
+  const awakening = { warframeArcanes: ['Arcane Awakening'] };
+  for (const weapon of ['Cycron', 'Plinx']) {
+    const plain = resolved(weapon).averageShotDamage;
+    const off = resolved(weapon, awakening);
+    assert.equal(off.averageShotDamage, plain, weapon);
+    assert.deepEqual(off.reloadBuffSeconds, [], weapon);
+    assert.ok(off.inactiveConditions.some((line) => line.includes('reload another weapon')), weapon);
+    assert.ok(resolved(weapon, { ...awakening, reloadedAgo: 0 }).averageShotDamage > plain * 2, weapon);
+  }
+  assert.ok(resolved('Lex Prime', awakening).averageShotDamage > resolved('Lex Prime').averageShotDamage * 2);
 });

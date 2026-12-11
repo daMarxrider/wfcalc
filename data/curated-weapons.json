@@ -71,6 +71,7 @@
     "note": "Hound claws: Melee mods (wiki). Overframe is the only source for the numbers.",
     "entry": {
       "Name": "Stena-Zix",
+      "CompatibilityTags": ["HOUND_WEAPON"],
       "Attacks": [
         {
           "AttackIndex": 1,
