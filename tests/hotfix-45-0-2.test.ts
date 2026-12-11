@@ -39,6 +39,7 @@ void test('the search gives no slot or drain to a riven the weapon cannot take',
   const plain = search(real, request).builds[0];
   const withRiven = search(real, { ...request, base: { riven } }).builds[0];
   assert.deepEqual([withRiven.mods.length, withRiven.capacityUsed], [plain.mods.length, plain.capacityUsed]);
+  assert.ok(search(real, { ...request, base: { riven } }).assumptions.some((line) => line.includes('no riven slot')));
 });
 
 void test('the search takes old mod names in mustInclude and exclude', () => {

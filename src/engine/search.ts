@@ -340,6 +340,8 @@ interface SearchSetup {
   mustInclude: string[];
   /** A melee search assumes a 12x combo when the request left it open. */
   assumedCombo: boolean;
+  /** The request gave a riven the weapon has no slot for. */
+  rivenIgnored: boolean;
   base: Partial<Build>;
   /** A riven takes one of the eight slots and its card drain, as in brute force. */
   rivenMod: ModData | null;
@@ -401,7 +403,7 @@ function searchSetup(snapshot: Snapshot, request: SearchRequest): SearchSetup {
     if (mod) pool.set(name, mod);
   }
   const factionNote = factionModsAssumption(snapshot, weapon, request.factionMods);
-  return { weapon, factionNote, ...defaults, assumedCombo, base, rivenMod, slots, pool, ...searchTarget(snapshot, request, defaults.level) };
+  return { weapon, factionNote, ...defaults, assumedCombo, rivenIgnored: Boolean(request.base?.riven) && !hasRivenSlot(weapon), base, rivenMod, slots, pool, ...searchTarget(snapshot, request, defaults.level) };
 }
 
 /** The objective's score for one hit, higher is better. */
@@ -808,6 +810,7 @@ function buildAssumptions(setup: SearchSetup): string[] {
     assumptions.push(`Conditions: ${conditions}`);
   }
   if (setup.assumedCombo) assumptions.push('Melee combo assumed at 12x (220 hits)');
+  if (setup.rivenIgnored) assumptions.push(`${setup.weapon.name} has no riven slot; riven ignored`);
   if (base.arcanes?.length) {
     assumptions.push(`Arcane: ${arcaneLabels(base.arcanes)}`);
     if (needsAiming(base)) assumptions.push(COMPRESSION_NOT_AIMING);
