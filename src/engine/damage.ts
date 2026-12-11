@@ -208,7 +208,7 @@ const healthModifier = (snapshot: Snapshot, type: DamageType, healthType: string
 export function hitEnemy(snapshot: Snapshot, build: ResolvedBuild, scaled: ScaledEnemy, options: HitOptions = {}): EnemyHit {
   const on = builtUpHit(snapshot, build, scaled, options);
   const timed = build.timedBuff;
-  if (!timed?.off || on.timeToKill === null) return on;
+  if (!timed?.off || on.timeToKill === null) return withMarrowNote(build, on);
   // shortcut: arcane build-up runs in the buffed state only; the off state keeps its counted stacks.
   const off = ammoHit(snapshot, timed.off, scaled, { ...options, input: undefined });
   const interval = timed.trigger === 'weakPointKill'
@@ -217,7 +217,13 @@ export function hitEnemy(snapshot: Snapshot, build: ResolvedBuild, scaled: Scale
   const uptime = ammoBuffUptime({ chance: 1, seconds: timed.seconds, refresh: timed.refresh }, interval);
   const refresh = timed.refresh ? '' : ' (no refresh)';
   const blended = blendedHit({ ...on, timeToKill: on.timeToKill }, off, uptime);
-  return { ...blended, warnings: [...on.warnings, `${timed.name}: ${String(timed.seconds)}s buff up ${(uptime * 100).toFixed(0)}% of the fight${refresh}`] };
+  return withMarrowNote(build, { ...blended, warnings: [...on.warnings, `${timed.name}: ${String(timed.seconds)}s buff up ${(uptime * 100).toFixed(0)}% of the fight${refresh}`] });
+}
+
+/** The Marrow line (marrow.ts) for the kill time the hit finally reports. */
+function withMarrowNote(build: ResolvedBuild, hit: EnemyHit): EnemyHit {
+  if (!isPositive(build.damage.perProjectile.marrow ?? 0)) return hit;
+  return { ...hit, warnings: [...hit.warnings, marrowNote(steadyProcRate(build, sustainedPulls(build))('marrow'), hit.timeToKill)] };
 }
 
 /**
@@ -1133,7 +1139,6 @@ function hitOnce(snapshot: Snapshot, input: ResolvedBuild, scaled: ScaledEnemy, 
   const layerDps = layerRates(context, shot, dotRates(context, dot, beam), { pullsPerSecond, firePulls, attenuation });
   const kill = killOf(context, layerDps, pullsPerSecond, attenuation);
   const { timeToKill, shotsToKill } = kill;
-  if (isPositive(build.damage.perProjectile.marrow ?? 0)) context.warnings.push(marrowNote(steadyProcRate(build, pullsPerSecond)('marrow'), timeToKill));
 
   // Against this target: the rate that actually removes its pools, Overguard and shields
   // included. With no Overguard or shields this is the old health rate, so the documented

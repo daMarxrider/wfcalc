@@ -10,6 +10,7 @@ import { elementalOrders, type TauRole } from '../src/engine/bruteforce.ts';
 import { hitEnemy, statusProcs } from '../src/engine/damage.ts';
 import { scaleEnemy } from '../src/engine/enemy.ts';
 import { marrowNote } from '../src/engine/marrow.ts';
+import { procRates, sustainedPulls } from '../src/engine/dot.ts';
 import type { EnemyData } from '../src/types.ts';
 import { close, mod, snapshot, weapon } from './builders.ts';
 
@@ -173,6 +174,15 @@ void test('a Marrow build reports its redirection at the stacks one enemy collec
   assert.equal(marrowLine(200, ['Sensate Rounds']), undefined);   // Tau alone stays Tau: no Marrow
   assert.match(marrowLine(200, ['Piercing Hit', 'Sensate Rounds']) ?? '', /^Marrow: 50% damage redirection at 8 stacks/);
   assert.match(marrowLine(1, ['Piercing Hit', 'Sensate Rounds']) ?? '', /^Marrow: 30% damage redirection at 4 stacks/);   // 15% + 3 x 5%
+  // Steady estimate: the stacks belong to the kill time the hit reports, not an earlier pass.
+  const build = resolveBuild(snap, { weapon: 'Test Weapon', mods: ['Piercing Hit', 'Sensate Rounds'] });
+  const rates = procRates(build, sustainedPulls(build), 0)('marrow');
+  for (const level of [1, 3, 10]) {
+    const steady = hitEnemy(snap, build, scaleEnemy(snap, slashTarget, level), { steadyStatus: true });
+    const stacks = Math.min(8, Math.floor((rates.natural + rates.forced) * (steady.timeToKill ?? Infinity)));
+    assert.ok(steady.warnings.includes(marrowNote(rates.natural + rates.forced, steady.timeToKill)), `level ${String(level)}: ${steady.warnings.join('; ')}`);
+    assert.ok(steady.warnings.some((line) => line.includes(`at ${String(stacks)} stack`)));
+  }
   assert.match(marrowNote(0, 10), /no proc expected/);
   assert.match(marrowNote(0.5, null), /50% damage redirection at 8 stacks/);   // never kills: the cap
 });

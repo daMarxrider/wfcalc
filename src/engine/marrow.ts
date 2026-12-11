@@ -4,7 +4,9 @@
  * the kill changes, so the hit only gets a line saying what the slot buys: the stacks one enemy
  * collects before it dies, from its Marrow procs per second and the time to kill.
  * shortcut: neither the wiki nor the patch notes give a stack duration, so every proc in the kill
- * counts (a never-ending fight counts 8); add a life like Tau's once one is published.
+ * counts (a never-ending fight counts 8); add a life like Tau's once one is published. The rate is
+ * the build's own status chance (no Tau vulnerability boost), and the line shows even when Overguard
+ * takes no Marrow procs.
  */
 export function marrowNote(procsPerSecond: number, timeToKill: number | null): string {
   const stacks = Math.min(8, Math.floor(procsPerSecond > 0 ? procsPerSecond * (timeToKill ?? Infinity) : 0));
