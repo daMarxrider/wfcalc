@@ -82,7 +82,7 @@ void test('exact passes started together each get their own builds', async () =>
 });
 
 void test('GPU pre-filter reloads shell by shell like the exact ranking (Strun with Primed Ammo Stock)', () => {
-  // Pool 40: Update 45's new shotgun mods (Overkill, Caustic Ravage, Sensate Shell) pushed Primed Ammo Stock out of the top 30.
+  // Pool 40: Update 45's new shotgun mods (Overkill, Caustic Ruinate, Sensate Shell) pushed Primed Ammo Stock out of the top 30.
   const request = { weapon: 'Strun', enemy: 'Bombard', level: 150, pool: 40, limit: 1, workers: 1, simulate: false, objective: 'kpm' as const };
   const model = gpuModel(snapshot, request, 150);
   const mods = ['Primed Ammo Stock', 'Primed Tactical Pump', 'Primed Point Blank', "Hell's Chamber", 'Blaze', 'Toxic Barrage', 'Incendiary Coat', 'Shell Shock'];

@@ -31,7 +31,7 @@ import { join } from 'node:path';
 import { PUBLIC_EXPORT_INDEX, indexEntry, readExportList, type ExportRow } from './lib/public-export.ts';
 import { parseModEffects } from '../src/mods/parse.ts';
 import { lookup } from '../src/lookup.ts';
-import { DAMAGE_TYPES, type DamageType, type Snapshot, type WeaponData } from '../src/types.ts';
+import { DAMAGE_TYPES, type DamageType, type Effect, type Snapshot, type WeaponData } from '../src/types.ts';
 
 const ROOT = new URL('..', import.meta.url).pathname;
 const SNAPSHOT = join(ROOT, 'data/snapshot.json');
@@ -147,6 +147,57 @@ function readExportText(file: string): string {
 const close = (a: number, b: number): boolean => Math.abs(a - b) <= 1e-4 * Math.max(1, Math.abs(a), Math.abs(b));
 const total = (stats: Partial<Record<DamageType, number>>): number => DAMAGE_TYPES.reduce((sum, type) => sum + (stats[type] ?? 0), 0);
 
+type UpgradeRow = ExportRow & { baseDrain?: number; fusionLimit?: number; rarity?: string; polarity?: string; levelStats?: { stats: string[] }[] };
+interface FieldChange { weapon: string; field: string; from: number; to: number }
+
+/**
+ * Several cards share a name (Flawed = /Beginner/, /Intermediate/, /Expert/, Tau variants): "Flawed X" is the
+ * /Beginner/ card named X, the rest never are.
+ */
+function rowsByCardName(upgrades: UpgradeRow[]): Map<string, UpgradeRow[]> {
+  const rows = new Map<string, UpgradeRow[]>();
+  for (const row of upgrades) {
+    const key = `${row.uniqueName.includes('/Beginner/') ? 'flawed ' : ''}${row.name.toLowerCase()}`;
+    rows.set(key, [...(rows.get(key) ?? []), row]);
+  }
+  return rows;
+}
+
+const cardFields = (row: UpgradeRow): Record<string, unknown> => ({ baseDrain: row.baseDrain, rarity: row.rarity && capitalised(row.rarity), polarity: row.polarity && POLARITY[row.polarity] });
+
+/** The one export card for a snapshot mod: same name and max rank, and every such card agrees; riven cards never (placeholder rarity). */
+function exportCard(rows: Map<string, UpgradeRow[]>, mod: Record<string, unknown>): UpgradeRow | undefined {
+  if (String(mod.name).endsWith(' Riven Mod')) return undefined;
+  const candidates = (rows.get(String(mod.name).toLowerCase()) ?? []).filter((row) => row.fusionLimit === mod.maxRank);
+  return new Set(candidates.map((row) => JSON.stringify(cardFields(row)))).size === 1 ? candidates[0] : undefined;
+}
+
+/** Mod card fields from ExportUpgrades: the wiki module's BaseDrain is the Flawed card's on ~40 mods, and it copied Sensate Rounds onto Sensate Barrel/Edge/Claws. */
+function modCardChanges(snapshot: Snapshot, upgrades: UpgradeRow[]): FieldChange[] {
+  const changes: FieldChange[] = [];
+  const rows = rowsByCardName(upgrades);
+  for (const mod of Object.values(snapshot.mods) as unknown as Record<string, unknown>[]) {
+    const de = exportCard(rows, mod);
+    if (!de) continue;
+    const want = cardFields(de);
+    // card text: DE's max-rank text wins when only it reads as the stored effects (Sensate Barrel/Edge "+90%")
+    const text = de.levelStats?.at(-1)?.stats.join('\n');
+    const stored = effectsKey(mod.effects as Effect[]);
+    if (text && effectsKey(parseModEffects([[String(mod.description)]]).effects) !== stored && effectsKey(parseModEffects([[text]]).effects) === stored) want.description = text;
+    for (const [field, value] of Object.entries(want)) {
+      if (value === undefined || mod[field] === undefined || mod[field] === value) continue;
+      changes.push({ weapon: String(mod.name), field, from: mod[field] as number, to: value as number });
+      mod[field] = value;
+    }
+  }
+  return changes;
+}
+
+const POLARITY: Record<string, string> = { AP_ATTACK: 'madurai', AP_DEFENSE: 'vazarin', AP_TACTIC: 'naramon', AP_POWER: 'zenurik', AP_WARD: 'unairu', AP_UMBRA: 'umbra', AP_PRECEPT: 'penjaga', AP_ANY: 'any' };
+/** Effects without their source text, to compare what two card texts mean. */
+const effectsKey = (effects: Effect[]): string => JSON.stringify(effects.map((effect) => ({ ...effect, raw: undefined })));
+const capitalised = (text: string): string => text.charAt(0) + text.slice(1).toLowerCase();
+
 function main(): void {
   // The saved index names the version (`ExportWeapons_en.json!<hash>`) for the report and the snapshot.
   const entry = indexEntry(readExportText(PUBLIC_EXPORT_INDEX), 'ExportWeapons');
@@ -240,6 +291,8 @@ function main(): void {
       }
     }
   }
+  changes.push(...modCardChanges(snapshot, upgrades));
+
   for (const change of stackChanges) console.log(`  ${change.item}: ${change.effect} stacks ${String(change.from ?? 'none')} -> ${String(change.to)}`);
   console.log(`stack caps: ${String(stackChanges.length)} set from DE text, ${String(stackUnconfirmed.length)} not stated by DE (kept)`);
   changes.push(...stackChanges.map((change) => ({ weapon: change.item, field: 'maxStacks', from: change.from ?? 0, to: change.to })));

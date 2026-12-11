@@ -34,7 +34,7 @@ import {
 import { byExactName, findWarframe, modFitter, normalizeName } from '../data.ts';
 import { abilityStrengthFromMods, buffById, buffEffects, ownAbilityWeapon, type BuffContext, type BuffDefinition } from './buffs.ts';
 import { shardEffects, type ShardSpec } from './shards.ts';
-import { rivenEffects, type RivenSpec } from './riven.ts';
+import { hasRivenSlot, rivenEffects, type RivenSpec } from './riven.ts';
 import { arcaneEffectsAt, arcaneScopeMiss, GATED_OFF, energyDepletedUptime, enervateCritChance, enervateHitsPerShot, isDualPistols, reloadBuffSeconds, reloadConditionUptime, reloadUptimeIn, RESIDUAL_ARCANE_ELEMENT, type ResidualElement } from './arcanes.ts';
 import { ammoCost, incarnonAmmoEffects, modAmmoEffects, weaponAmmoEffects, type AmmoBuff } from './ammo.ts';
 import { COMBO, isBatteryWeapon, NEXT_SHOT, necrophagicVigor, shellReload, spoolSeconds, weaponTraitEffects } from './traits.ts';
@@ -1232,8 +1232,8 @@ function addIncarnonSources(r: Resolving): void {
 function addRivenSource(r: Resolving, modSourceCount: number): string[] {
   const { build, weapon, collected } = r;
   if (!build.riven) return [];
-  if (weapon.exalted) {
-    collected.warnings.push(`${weapon.name} is an exalted weapon and has no riven slot; riven ignored`);
+  if (!hasRivenSlot(weapon)) {
+    collected.warnings.push(`${weapon.name} ${weapon.exalted ? 'is an exalted weapon and ' : ''}has no riven slot; riven ignored`);
     return [];
   }
   const riven = rivenEffects(r.snapshot, weapon, build.riven);
