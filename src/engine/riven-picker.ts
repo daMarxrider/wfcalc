@@ -354,6 +354,7 @@ async function scoreShards(snapshot: Snapshot, { request, rivens, workers }: { r
 function pickerSetup(snapshot: Snapshot, request: RivenPickerRequest) {
   const weapon = lookup(snapshot.weapons, request.weapon);
   if (!weapon) throw new InputError(`unknown weapon: ${request.weapon}`, 'unknown_weapon');
+  if (weapon.exalted || weapon.hasRivenSlot === false) throw new InputError(`${weapon.name} has no riven slot`, 'invalid_argument');
   const enemyName = request.enemy ?? 'Bombard';
   const enemy = lookup(snapshot.enemies, enemyName);
   if (!enemy) throw new InputError(`unknown enemy: ${enemyName}`, 'unknown_enemy');
@@ -447,6 +448,7 @@ export interface RivenGpuModel extends GpuModel {
 export function rivenGpuModel(snapshot: Snapshot, request: RivenPickerRequest): RivenGpuModel {
   const weapon = lookup(snapshot.weapons, request.weapon);
   if (!weapon) throw new InputError(`unknown weapon: ${request.weapon}`, 'unknown_weapon');
+  if (weapon.exalted || weapon.hasRivenSlot === false) throw new InputError(`${weapon.name} has no riven slot`, 'invalid_argument');
   const enemyName = request.enemy ?? 'Bombard';
   if (!lookup(snapshot.enemies, enemyName)) throw new InputError(`unknown enemy: ${enemyName}`, 'unknown_enemy');
   const { mods, fixed } = splitMods(snapshot, request);

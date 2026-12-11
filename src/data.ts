@@ -11,6 +11,7 @@ import { addModularWeapons } from './engine/modular.ts';
 import { necrophagicVigor } from './engine/traits.ts';
 import type { EnemyData, ModData, Snapshot, WarframeData, WeaponData } from './types.ts';
 import { lookup } from './lookup.ts';
+import { RENAMED_MODS } from './web/renamed-mods.js';
 
 const DEFAULT_PATH = new URL('../data/snapshot.json', import.meta.url).pathname;
 
@@ -46,6 +47,8 @@ interface LookupOptions {
 /** The exact or normalised name only, no partial match: for builds, where a typo must not pick another item. */
 export function byExactName<T extends { name: string }>(items: Record<string, T>, name: string): T | undefined {
   if (lookup(items, name)) return items[name];
+  const renamed = lookup(RENAMED_MODS, name);
+  if (renamed && lookup(items, renamed)) return items[renamed];
   const wanted = normalizeName(name);
   return wanted ? Object.values(items).find((item) => normalizeName(item.name) === wanted) : undefined;
 }

@@ -9,6 +9,7 @@
 import { gpuAdapter, adapterName, gpuSearch, gpuRivenSearch } from './gpu-search.js';
 import { initDropsTab, showDropsTab, showRecipe } from './drops.js';
 import { showPrimesTab } from './primes.js';
+import { RENAMED_MODS } from './renamed-mods.js';
 import { ARCANE_SET_TRIES, arcaneCandidates, bestSetResult } from './all-rounder.js';
 
 /** Artwork: the server caches it under img/ and card/; the GitHub Pages build ships the same folders (tools/build-pages.ts). */
@@ -960,9 +961,10 @@ function dedupeMods() {
   const seen = new Set();
   state.mods = state.mods.map((mod) => {
     if (!mod?.name) return { name: '', rank: undefined };
-    if (seen.has(mod.name)) return { name: '', rank: undefined };
-    seen.add(mod.name);
-    return mod;
+    const name = RENAMED_MODS[mod.name] ?? mod.name;
+    if (seen.has(name)) return { name: '', rank: undefined };
+    seen.add(name);
+    return name === mod.name ? mod : { ...mod, name };
   });
 }
 

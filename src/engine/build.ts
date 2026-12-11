@@ -1232,8 +1232,8 @@ function addIncarnonSources(r: Resolving): void {
 function addRivenSource(r: Resolving, modSourceCount: number): string[] {
   const { build, weapon, collected } = r;
   if (!build.riven) return [];
-  if (weapon.exalted) {
-    collected.warnings.push(`${weapon.name} is an exalted weapon and has no riven slot; riven ignored`);
+  if (weapon.exalted || weapon.hasRivenSlot === false) {
+    collected.warnings.push(`${weapon.name} ${weapon.exalted ? 'is an exalted weapon and ' : ''}has no riven slot; riven ignored`);
     return [];
   }
   const riven = rivenEffects(r.snapshot, weapon, build.riven);
