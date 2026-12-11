@@ -764,7 +764,8 @@ function buildWeapons(): Record<string, WeaponData> {
         description: String(weapon.description ?? '').replace(/\r\n?/g, ' ').replace(/\s+/g, ' ').trim(),
         stats,
         modes,
-        hasRivenSlot: category !== 'sentinel',
+        // Robotic/companion weapons take Companion Weapon rivens (wiki Riven Mods); Stena-Zix is curated without.
+        hasRivenSlot: true,
         ...(shotgunSidearms.has(name) ? { shotgunSidearm: true } : {}),
         ...(weaponTags.has(name.toLowerCase()) ? { tags: weaponTags.get(name.toLowerCase()) } : {}),
         ...(category === 'melee' ? heavyAttacks.get(name.toLowerCase()) : {}),

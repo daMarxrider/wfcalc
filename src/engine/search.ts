@@ -18,8 +18,8 @@ import { scaleEnemy, type ScaledEnemy } from './enemy.ts';
 import { automaticAttenuation, resolveAttenuation, type AttenuationProfile, type ResolvedAttenuation } from './attenuation.ts';
 import type { ModData, Snapshot, WeaponData } from '../types.ts';
 import { LOWER_IS_BETTER } from '../types.ts';
-import { byExactName, modsForWeapon } from '../data.ts';
-import { rivenAsMod } from './riven.ts';
+import { byExactName, currentModName, modsForWeapon } from '../data.ts';
+import { hasRivenSlot, rivenAsMod } from './riven.ts';
 import { InputError } from '../errors.ts';
 import { lookup } from '../lookup.ts';
 import { byCodeUnit } from '../sort.ts';
@@ -361,7 +361,7 @@ function searchDefaults(request: SearchRequest): Pick<SearchSetup, 'objective' |
     maxForma: request.maxForma ?? null,
     limit: request.limit ?? 3,
     budget: request.budget ?? 12000,
-    mustInclude: (request.mustInclude ?? []).filter(Boolean),
+    mustInclude: (request.mustInclude ?? []).filter(Boolean).map(currentModName),
   };
 }
 
@@ -385,10 +385,11 @@ function searchSetup(snapshot: Snapshot, request: SearchRequest): SearchSetup {
   if (!weapon) throw new Error(`weapon not found: ${request.weapon}`);
   const defaults = searchDefaults(request);
   const { mustInclude } = defaults;
-  const excluded = new Set((request.exclude ?? []).map((n) => n.toLowerCase()));
+  const excluded = new Set((request.exclude ?? []).map((n) => currentModName(n).toLowerCase()));
   // Melee without a stated combo: assumed at 12x (220 hits).
   const assumedCombo = weapon.category === 'melee' && request.base?.comboHits === undefined;
-  const base = assumedCombo ? { ...request.base, comboHits: 220 } : request.base ?? {};
+  const given = hasRivenSlot(weapon) ? request.base ?? {} : { ...request.base, riven: undefined };
+  const base = assumedCombo ? { ...given, comboHits: 220 } : given;
   const fitsWeapon = searchableMods(snapshot, weapon, excluded, { factionMods: request.factionMods });
   const rivenMod = base.riven ? rivenAsMod(base.riven) : null;
   const rivenSlots = rivenMod ? 1 : 0;

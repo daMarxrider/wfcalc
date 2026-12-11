@@ -45,6 +45,9 @@ interface LookupOptions {
 }
 
 /** The exact or normalised name only, no partial match: for builds, where a typo must not pick another item. */
+/** A mod's current name: DE renamed some (RENAMED_MODS); saved builds may carry the old one. */
+export const currentModName = (name: string): string => lookup(RENAMED_MODS, name) ?? name;
+
 export function byExactName<T extends { name: string }>(items: Record<string, T>, name: string): T | undefined {
   if (lookup(items, name)) return items[name];
   const renamed = lookup(RENAMED_MODS, name);

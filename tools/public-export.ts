@@ -31,7 +31,7 @@ import { join } from 'node:path';
 import { PUBLIC_EXPORT_INDEX, indexEntry, readExportList, type ExportRow } from './lib/public-export.ts';
 import { parseModEffects } from '../src/mods/parse.ts';
 import { lookup } from '../src/lookup.ts';
-import { DAMAGE_TYPES, type DamageType, type Snapshot, type WeaponData } from '../src/types.ts';
+import { DAMAGE_TYPES, type DamageType, type Effect, type Snapshot, type WeaponData } from '../src/types.ts';
 
 const ROOT = new URL('..', import.meta.url).pathname;
 const SNAPSHOT = join(ROOT, 'data/snapshot.json');
@@ -147,20 +147,43 @@ function readExportText(file: string): string {
 const close = (a: number, b: number): boolean => Math.abs(a - b) <= 1e-4 * Math.max(1, Math.abs(a), Math.abs(b));
 const total = (stats: Partial<Record<DamageType, number>>): number => DAMAGE_TYPES.reduce((sum, type) => sum + (stats[type] ?? 0), 0);
 
-/** Mod card fields from ExportUpgrades: the wiki module copied Sensate Rounds' rarity/drain onto Sensate Barrel/Edge/Claws (Update 45). */
-function modCardChanges(snapshot: Snapshot, upgrades: (ExportRow & { baseDrain?: number; fusionLimit?: number; rarity?: string; polarity?: string; levelStats?: { stats: string[] }[] })[]): { weapon: string; field: string; from: number; to: number }[] {
-  const changes: { weapon: string; field: string; from: number; to: number }[] = [];
-  // Flawed (/Beginner/) and /Expert/ cards share the name; the max rank must match too.
-  const upgradeByName = new Map(upgrades.filter((item) => !/\/(Beginner|Expert)\//.test(item.uniqueName)).map((item) => [item.name.toLowerCase(), item]));
+type UpgradeRow = ExportRow & { baseDrain?: number; fusionLimit?: number; rarity?: string; polarity?: string; levelStats?: { stats: string[] }[] };
+interface FieldChange { weapon: string; field: string; from: number; to: number }
+
+/**
+ * Several cards share a name (Flawed = /Beginner/, /Intermediate/, /Expert/, Tau variants): "Flawed X" is the
+ * /Beginner/ card named X, the rest never are.
+ */
+function rowsByCardName(upgrades: UpgradeRow[]): Map<string, UpgradeRow[]> {
+  const rows = new Map<string, UpgradeRow[]>();
+  for (const row of upgrades) {
+    const key = `${row.uniqueName.includes('/Beginner/') ? 'flawed ' : ''}${row.name.toLowerCase()}`;
+    rows.set(key, [...(rows.get(key) ?? []), row]);
+  }
+  return rows;
+}
+
+const cardFields = (row: UpgradeRow): Record<string, unknown> => ({ baseDrain: row.baseDrain, rarity: row.rarity && capitalised(row.rarity), polarity: row.polarity && POLARITY[row.polarity] });
+
+/** The one export card for a snapshot mod: same name and max rank, and every such card agrees; riven cards never (placeholder rarity). */
+function exportCard(rows: Map<string, UpgradeRow[]>, mod: Record<string, unknown>): UpgradeRow | undefined {
+  if (String(mod.name).endsWith(' Riven Mod')) return undefined;
+  const candidates = (rows.get(String(mod.name).toLowerCase()) ?? []).filter((row) => row.fusionLimit === mod.maxRank);
+  return new Set(candidates.map((row) => JSON.stringify(cardFields(row)))).size === 1 ? candidates[0] : undefined;
+}
+
+/** Mod card fields from ExportUpgrades: the wiki module's BaseDrain is the Flawed card's on ~40 mods, and it copied Sensate Rounds onto Sensate Barrel/Edge/Claws. */
+function modCardChanges(snapshot: Snapshot, upgrades: UpgradeRow[]): FieldChange[] {
+  const changes: FieldChange[] = [];
+  const rows = rowsByCardName(upgrades);
   for (const mod of Object.values(snapshot.mods) as unknown as Record<string, unknown>[]) {
-    const de = upgradeByName.get(String(mod.name).toLowerCase());
-    // riven cards: the export's rarity is a placeholder
-    if (!de || de.fusionLimit !== mod.maxRank || String(mod.name).endsWith(' Riven Mod')) continue;
-    const want: Record<string, unknown> = { baseDrain: de.baseDrain, rarity: de.rarity && capitalised(de.rarity), polarity: de.polarity && POLARITY[de.polarity] };
-    // card text: the wiki copied Sensate Rounds' "+90%" onto Sensate Barrel/Edge; DE's max-rank text wins when only it reads as the stored effects
+    const de = exportCard(rows, mod);
+    if (!de) continue;
+    const want = cardFields(de);
+    // card text: DE's max-rank text wins when only it reads as the stored effects (Sensate Barrel/Edge "+90%")
     const text = de.levelStats?.at(-1)?.stats.join('\n');
-    const stored = JSON.stringify((mod.effects as { raw: string }[]).map(({ raw: _raw, ...rest }) => rest));
-    if (text && readsAs(String(mod.description)) !== stored && readsAs(text) === stored) want.description = text;
+    const stored = effectsKey(mod.effects as Effect[]);
+    if (text && effectsKey(parseModEffects([[String(mod.description)]]).effects) !== stored && effectsKey(parseModEffects([[text]]).effects) === stored) want.description = text;
     for (const [field, value] of Object.entries(want)) {
       if (value === undefined || mod[field] === undefined || mod[field] === value) continue;
       changes.push({ weapon: String(mod.name), field, from: mod[field] as number, to: value as number });
@@ -171,7 +194,8 @@ function modCardChanges(snapshot: Snapshot, upgrades: (ExportRow & { baseDrain?:
 }
 
 const POLARITY: Record<string, string> = { AP_ATTACK: 'madurai', AP_DEFENSE: 'vazarin', AP_TACTIC: 'naramon', AP_POWER: 'zenurik', AP_WARD: 'unairu', AP_UMBRA: 'umbra', AP_PRECEPT: 'penjaga', AP_ANY: 'any' };
-const readsAs = (text: string): string => JSON.stringify(parseModEffects([[text]]).effects.map(({ raw: _raw, ...rest }) => rest));
+/** Effects without their source text, to compare what two card texts mean. */
+const effectsKey = (effects: Effect[]): string => JSON.stringify(effects.map((effect) => ({ ...effect, raw: undefined })));
 const capitalised = (text: string): string => text.charAt(0) + text.slice(1).toLowerCase();
 
 function main(): void {

@@ -20,13 +20,13 @@ import { fireModeChoices, type Build, type BuildMod } from './build.ts';
 import { elementalOrders, modElement, makeScorer, scaleTarget, runOnPool } from './bruteforce.ts';
 import type { ScaledEnemy } from './enemy.ts';
 import { DEFAULT_KILLS } from './damage.ts';
-import { rivenClass, rivenEffects, RIVEN_ATTRIBUTES, type RivenSpec } from './riven.ts';
+import { hasRivenSlot, rivenClass, rivenEffects, RIVEN_ATTRIBUTES, type RivenSpec } from './riven.ts';
 import { pickFireMode, searchableMods } from './search.ts';
 import { BASE_ELEMENTS, ELEMENT_COMBINATIONS, type BaseElement, type Snapshot } from '../types.ts';
 import { vectorModel, type GpuModel, type ModelItem, type ModelPlan } from './gpu-model.ts';
 import { InputError } from '../errors.ts';
 import { availableParallelism } from 'node:os';
-import { loadSnapshot } from '../data.ts';
+import { currentModName, loadSnapshot } from '../data.ts';
 import { lookup } from '../lookup.ts';
 
 export interface RivenPickerRequest {
@@ -102,10 +102,11 @@ export interface RivenPickerResult {
 /** The request's mods split into the slots a riven can take and the ones it cannot (Exilus, stance). */
 function splitMods(snapshot: Snapshot, request: RivenPickerRequest): { mods: BuildMod[]; fixed: BuildMod[] } {
   const known = (mod: BuildMod): boolean => Boolean(mod.name && snapshot.mods[mod.name]);
-  const all = request.mods.filter(known);
+  const current = (mods: BuildMod[]): BuildMod[] => mods.map((mod) => ({ ...mod, name: currentModName(mod.name) }));
+  const all = current(request.mods).filter(known);
   const mods = all.filter((mod) => !snapshot.mods[mod.name].isExilus);
   if (!mods.length) throw new InputError('the build has no mods to replace', 'invalid_argument');
-  return { mods, fixed: [...(request.fixed ?? []).filter(known), ...all.filter((mod) => snapshot.mods[mod.name].isExilus)] };
+  return { mods, fixed: [...current(request.fixed ?? []).filter(known), ...all.filter((mod) => snapshot.mods[mod.name].isExilus)] };
 }
 
 /** Placeholder for the riven while elemental orders are tried. */
@@ -354,7 +355,7 @@ async function scoreShards(snapshot: Snapshot, { request, rivens, workers }: { r
 function pickerSetup(snapshot: Snapshot, request: RivenPickerRequest) {
   const weapon = lookup(snapshot.weapons, request.weapon);
   if (!weapon) throw new InputError(`unknown weapon: ${request.weapon}`, 'unknown_weapon');
-  if (weapon.exalted || weapon.hasRivenSlot === false) throw new InputError(`${weapon.name} has no riven slot`, 'invalid_argument');
+  if (!hasRivenSlot(weapon)) throw new InputError(`${weapon.name} has no riven slot`, 'invalid_argument');
   const enemyName = request.enemy ?? 'Bombard';
   const enemy = lookup(snapshot.enemies, enemyName);
   if (!enemy) throw new InputError(`unknown enemy: ${enemyName}`, 'unknown_enemy');
@@ -448,7 +449,7 @@ export interface RivenGpuModel extends GpuModel {
 export function rivenGpuModel(snapshot: Snapshot, request: RivenPickerRequest): RivenGpuModel {
   const weapon = lookup(snapshot.weapons, request.weapon);
   if (!weapon) throw new InputError(`unknown weapon: ${request.weapon}`, 'unknown_weapon');
-  if (weapon.exalted || weapon.hasRivenSlot === false) throw new InputError(`${weapon.name} has no riven slot`, 'invalid_argument');
+  if (!hasRivenSlot(weapon)) throw new InputError(`${weapon.name} has no riven slot`, 'invalid_argument');
   const enemyName = request.enemy ?? 'Bombard';
   if (!lookup(snapshot.enemies, enemyName)) throw new InputError(`unknown enemy: ${enemyName}`, 'unknown_enemy');
   const { mods, fixed } = splitMods(snapshot, request);

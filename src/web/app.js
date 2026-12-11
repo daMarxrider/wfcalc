@@ -1963,7 +1963,8 @@ function setCompareB(label, snapshot) {
   const copy = JSON.parse(JSON.stringify(snapshot));
   const seen = new Set();
   // one copy of each mod, like dedupeMods does for A
-  copy.mods = (copy.mods ?? []).map((mod) => (!mod?.name || seen.has(mod.name) ? { name: '' } : (seen.add(mod.name), mod)));
+  copy.mods = (copy.mods ?? []).map((mod) => (mod?.name ? { ...mod, name: RENAMED_MODS[mod.name] ?? mod.name } : mod))
+    .map((mod) => (!mod?.name || seen.has(mod.name) ? { name: '' } : (seen.add(mod.name), mod)));
   compareB = { label, state: { ...emptyState(), ...copy } };
   persistCompareB();
 }
