@@ -78,8 +78,11 @@ void test('attack facts: charge time and bursts from the wiki module (#196)', ()
     Burston: { Attacks: [{ AttackIndex: 1, AttackName: 'Normal Attack', BurstCount: 3, BurstDelay: 0.061, FireRate: 5 }] },
     // A magazine burst fires every round the magazine holds.
     Cyanex: { Magazine: 11, Attacks: [{ AttackIndex: 1, AttackName: 'Burst Mode', BurstDelay: 0.08, Trigger: 'Mag Burst', FireRate: 4.67 }] },
-    // No shot delay after the charge: WFCD's 1/s already is one charge a second.
-    Lanka: { Attacks: [{ AttackIndex: 1, AttackName: 'Charged Shot', ChargeTime: 1, FireRate: Infinity }] },
+    // No shot delay after the charge (the wiki module's shape): WFCD's 1/s already is one charge a second.
+    Lanka: { CalcIgnoresFireRate: true, Magazine: 10, Attacks: [
+      { AttackIndex: 1, AttackName: 'Partially Charged Shot', ChargeTime: 0.33, FireRate: 1 },
+      { AttackIndex: 2, AttackName: 'Charged Shot', ChargeTime: 1, FireRate: 1 },
+    ] },
   } };
   const facts = attackFactsFrom([module]);
   assert.deepEqual(facts.get('Tenora')?.get('Charged Attack'), { chargeTime: 0.8 });

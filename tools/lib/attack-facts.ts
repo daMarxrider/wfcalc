@@ -4,8 +4,9 @@
  * - `ammoCost`: rounds one shot spends, when above 1 (Stahlta's alt-fire 20, Tenet Tetra's grenade 80);
  *   a beam's 0.5 a tick is left out: it would double the magazine only when the mode is named.
  * - `parent`: the attack an explosion hangs off (AttackParentIndex), fired by the same trigger pull.
- * - `chargeTime`: seconds a charged shot charges (ChargeTime). shortcut: left out where the wiki's
- *   FireRate is infinite (Lanka: no shot delay, so WFCD's 1/s is already one charge a second).
+ * - `chargeTime`: seconds a charged shot charges (ChargeTime). shortcut: left out where the wiki sets
+ *   CalcIgnoresFireRate (Lanka: no shot delay, so WFCD's 1/s is already one full charge a second;
+ *   the partial charge keeps that rate too).
  * - `burstCount`, `burstDelay`: shots per burst and seconds between them (BurstCount, BurstDelay);
  *   a "Mag Burst" fires the whole magazine (Cyanex, Nagantaka). shortcut: the base magazine, so
  *   magazine mods do not lengthen that burst.
@@ -15,7 +16,7 @@ interface Attack {
   AttackIndex?: number | string; AttackParentIndex?: number | string; AttackName?: string; AmmoCost?: number;
   ChargeTime?: number; FireRate?: number; BurstCount?: number; BurstDelay?: number; Trigger?: string;
 }
-interface Entry { Attacks?: unknown; Magazine?: number }
+interface Entry { Attacks?: unknown; Magazine?: number; CalcIgnoresFireRate?: boolean }
 
 const attacksOf = (entry: Entry | undefined): Attack[] =>
   (Array.isArray(entry?.Attacks) ? entry.Attacks : Object.values(entry?.Attacks ?? {})) as Attack[];
@@ -38,7 +39,7 @@ function weaponFacts(entry: Entry | undefined): Map<string, AttackFacts> {
     const fact: AttackFacts = {
       ...(cost > 1 ? { ammoCost: cost } : {}),
       ...(parent ? { parent } : {}),
-      ...(charge > 0 && attack.FireRate !== Infinity ? { chargeTime: charge } : {}),
+      ...(charge > 0 && entry?.CalcIgnoresFireRate !== true ? { chargeTime: charge } : {}),
       ...burstOf(attack, Number(entry?.Magazine) || 0),
     };
     if (attack.AttackName && Object.keys(fact).length) facts.set(attack.AttackName, fact);

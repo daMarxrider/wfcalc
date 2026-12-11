@@ -37,7 +37,7 @@ import { shardEffects, type ShardSpec } from './shards.ts';
 import { rivenEffects, type RivenSpec } from './riven.ts';
 import { arcaneEffectsAt, arcaneScopeMiss, GATED_OFF, energyDepletedUptime, enervateCritChance, enervateHitsPerShot, isDualPistols, reloadBuffSeconds, reloadConditionUptime, reloadUptimeIn, RESIDUAL_ARCANE_ELEMENT, type ResidualElement } from './arcanes.ts';
 import { ammoCost, incarnonAmmoEffects, modAmmoEffects, weaponAmmoEffects, type AmmoBuff } from './ammo.ts';
-import { COMBO, isBatteryWeapon, NEXT_SHOT, necrophagicVigor, shellReload, spoolSeconds, weaponTraitEffects } from './traits.ts';
+import { COMBO, GATED_MODES, isBatteryWeapon, NEXT_SHOT, necrophagicVigor, shellReload, spoolSeconds, weaponTraitEffects } from './traits.ts';
 import { arcaneProcRates, ENCUMBER_TYPES, procRates, sustainedPulls } from './dot.ts';
 import { critTierAverage, hitProfile } from './hit.ts';
 import { InputError } from '../errors.ts';
@@ -610,13 +610,13 @@ export const attackModes = (weapon: WeaponData): WeaponMode[] => weapon.modes.fi
  * Modes that are not a way to fire the gun: an explosion or cloud on its own (AFTERMATH), a DoT tick, a headshot-only or
  * reload-triggered hit, a turret, beacon, embedded charge or expiry, the cube the player shoots
  * (Quanta), a step of a fixed attack sequence (Arbucep's 1st..6th, Deconstructor's Third Attack),
- * a Tome's Active Attack (Grimoire, Noctua: it spends a meter, wiki Tome, so it cannot be fired
- * steadily) and Incarnon modes (the form switch decides those).
+ * an attack that cannot be fired steadily (GATED_MODES: a kill gauge, charges, a meter) and
+ * Incarnon modes (the form switch decides those).
  */
-const NOT_A_FIRE_MODE = /incarnon|headshot|reload|expir|shot by player|turret|beacon|embedded|damage over time|^active attack/i;
+const NOT_A_FIRE_MODE = /incarnon|headshot|reload|expir|shot by player|turret|beacon|embedded|damage over time/i;
 const SEQUENCE_STEP = /\b(?:\d+(?:st|nd|rd|th)|second|third|fourth|fifth|sixth) attack\b/i;
-const isFireMode = (mode: WeaponMode): boolean =>
-  mode.trigger !== 'DoT' && !isAftermath(mode) && !NOT_A_FIRE_MODE.test(mode.name) && !SEQUENCE_STEP.test(mode.name);
+const isFireMode = (weapon: WeaponData, mode: WeaponMode): boolean => mode.trigger !== 'DoT' && !isAftermath(mode)
+  && !NOT_A_FIRE_MODE.test(mode.name) && !SEQUENCE_STEP.test(mode.name) && !lookup(lookup(GATED_MODES, weapon.name) ?? {}, mode.name);
 
 /**
  * The attacks a "best fire mode" search tries: the arsenal profile (undefined), then every other
@@ -625,7 +625,7 @@ const isFireMode = (mode: WeaponMode): boolean =>
  */
 export function fireModeChoices(weapon: WeaponData | undefined, base: Pick<Build, 'mode' | 'incarnon'> = {}): (string | undefined)[] {
   if (base.mode || !weapon || weapon.category.includes('melee') || incarnonFormOn(weapon, { incarnon: base.incarnon })) return [base.mode];
-  return [undefined, ...attackModes(weapon).slice(1).filter(isFireMode).map((mode) => mode.name)];
+  return [undefined, ...attackModes(weapon).slice(1).filter((mode) => isFireMode(weapon, mode)).map((mode) => mode.name)];
 }
 
 /** The AoE modes fired with `direct`. */
@@ -682,40 +682,49 @@ function shotsPerMagazine(stats: WeaponStats, mode: WeaponMode): WeaponStats {
 }
 
 /**
- * Shots per second with the attack's charge and bursts (wiki Fire Rate): a charged shot fires after
- * its charge time plus the shot delay (1 / fire rate), except on bows and the Epitaph, which reload
- * instead of that delay; a burst of N takes the shot delay plus (N - 1) burst delays. Fire rate
- * bonuses shorten every part alike, so the rate stays linear in them downstream (firingOf, GPU proxy).
- * A melee rate is attack speed and a throw's charge its heavy wind-up, so melee is left as it is.
+ * Shots per second with the attack's charge and bursts. A charged shot fires after its charge time
+ * plus the shot delay (1 / fire rate; wiki Fire Rate). Bows and the Epitaph reload instead of that
+ * delay, charged or not; an uncharged arrow is held to the semi-auto cap of 10 a second (wiki).
+ * A burst of N takes N / (1 / fire rate + N x burst delay): DE's own arsenal rate, which this
+ * reproduces for some 25 weapons (Burston 7.83, Hema 6.00, Paracyst 11.11), so a mode picked by
+ * name fires as fast as the arsenal shows. Fire rate bonuses shorten every part alike, so the rate
+ * stays linear in them downstream (firingOf, GPU proxy). A melee rate is attack speed and a throw's
+ * charge its heavy wind-up, so melee is left as it is.
  * shortcut: a net fire rate malus also slows the burst delay and does not stop at 10x the charge
  * time (the game: neither); only malus builds differ, model it if one is ever searched for.
  */
 function firedRate(weapon: WeaponData, stats: WeaponStats, { chargeTime = 0, burstCount = 1, burstDelay = 0 }: Pick<WeaponMode, 'chargeTime' | 'burstCount' | 'burstDelay'>): WeaponStats {
-  if ((chargeTime <= 0 && burstCount <= 1) || weapon.category.includes('melee')) return stats;
-  const reloadsInstead = weapon.type === 'Bow' || /^Epitaph\b/.test(weapon.name);
+  if (weapon.category.includes('melee')) return stats;
+  // Only where the data has charge times: a wiki-built bow (Artemis Bow) already fires once per charge.
+  const reloadsInstead = (weapon.type === 'Bow' || /^Epitaph\b/.test(weapon.name)) && weapon.modes.some((mode) => mode.chargeTime);
+  if (!reloadsInstead && chargeTime <= 0 && burstCount <= 1) return stats;
   const shotDelay = reloadsInstead || stats.fireRate <= 0 ? 0 : 1 / stats.fireRate;
-  const cycle = chargeTime + shotDelay + (burstCount - 1) * burstDelay;
+  const cycle = Math.max(reloadsInstead ? 0.1 : 0, chargeTime + shotDelay + burstCount * burstDelay);
   return cycle > 0 ? { ...stats, fireRate: burstCount / cycle } : stats;
 }
 
-const arsenalCharges = new WeakMap<WeaponData, number>();
+const arsenalAttacks = new WeakMap<WeaponData, WeaponMode | null>();
 /**
- * The charge time of the attack the arsenal block shows: same rate, and damage from the direct hit
- * alone up to it with all its explosions (Opticor's Charged Shot, Lenz's arrow and one of its two
- * blasts). The rate check keeps Phantasma's beam (15 damage at 12/s) off the 15-damage plasma bomb.
- * WFCD's arsenal rate leaves the charge out; its bursts are already in (Burston 7.83, not 5).
+ * The charged attack the arsenal block shows: same rate, and damage from the direct hit alone up
+ * to it with all its explosions (Opticor's Charged Shot, Lenz's arrow and one of its two blasts).
+ * The rate check keeps Phantasma's beam (15 damage at 12/s) off the 15-damage plasma bomb. WFCD's
+ * arsenal rate leaves the charge out; its bursts are already in (Burston 7.83, not 5).
  */
-function arsenalChargeTime(weapon: WeaponData): number {
-  let charge = arsenalCharges.get(weapon);
-  if (charge === undefined) {
+function arsenalAttack(weapon: WeaponData): WeaponMode | null {
+  let shown = arsenalAttacks.get(weapon);
+  if (shown === undefined) {
     const [total, rate] = [baseSum(weapon.stats), weapon.stats.fireRate];
     const shows = (mode: WeaponMode): boolean => Math.abs(mode.stats.fireRate - rate) <= 0.01 * rate
       && baseSum(mode.stats) <= total * 1.01 && total <= baseSum(withRadial(mode, radialOf(weapon, mode))) * 1.01;
-    const shown = attackModes(weapon).find((mode) => mode.chargeTime && shows(mode));
-    charge = shown?.chargeTime ?? 0;
-    arsenalCharges.set(weapon, charge);
+    shown = attackModes(weapon).find((mode) => mode.chargeTime && shows(mode)) ?? null;
+    arsenalAttacks.set(weapon, shown);
   }
-  return charge;
+  return shown;
+}
+
+/** The Incarnon form's rate with the Incarnon mode's charge or bursts (Ballistica, Paris, Sybaris, Vasto). */
+function incarnonFormRate(weapon: WeaponData, form: WeaponStats): WeaponStats {
+  return firedRate(weapon, form, weapon.modes.find((mode) => /^incarnon form/i.test(mode.name) && mode.trigger !== 'AoE') ?? {});
 }
 
 /** A named attack's stats (its explosion included) and the mode; the arsenal block when none is named or found. */
@@ -725,7 +734,10 @@ export function statsForMode(weapon: WeaponData, modeName?: string): { stats: We
     const mode = weapon.modes.find((m) => normalizeName(m.name) === wanted) ?? weapon.modes.find((m) => normalizeName(m.name).includes(wanted));
     if (mode) return { stats: shotsPerMagazine(firedRate(weapon, withRadial(mode, radialOf(weapon, mode)), mode), mode), mode };
   }
-  return { stats: firedRate(weapon, weapon.stats, { chargeTime: arsenalChargeTime(weapon) }), mode: null };
+  // The arsenal's charged attack also brings its ammo per shot (Staticor's 5).
+  const shown = arsenalAttack(weapon);
+  const stats = firedRate(weapon, weapon.stats, { chargeTime: shown?.chargeTime });
+  return { stats: shown ? shotsPerMagazine(stats, shown) : stats, mode: null };
 }
 
 /** Where an Incarnon "Increase Base X" bonus lands in the weapon's stats. */
@@ -937,7 +949,7 @@ function addIncarnonExtra(stats: WeaponStats, extra: NonNullable<WeaponData['inc
 function useIncarnonProfile(r: Resolving): void {
   const { weapon } = r;
   if (!r.incarnonFormActive || !weapon.incarnonForm) return;
-  const stats = { ...weapon.incarnonForm };
+  const stats = { ...incarnonFormRate(weapon, weapon.incarnonForm) };
   r.incarnonLines.push('Incarnon form profile');
   if (stats.reloadTime === 0) {
     r.incarnonLines.push(`fires its ${String(stats.magazineSize)} charges without reloading; magazine and reload mods do not apply (wiki)`);

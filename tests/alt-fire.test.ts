@@ -144,7 +144,9 @@ void test('best fire mode skips what is not a way to fire the gun', () => {
 
 void test('a lone AoE attack is a fire mode of its own (Glory, Balefire Charger)', () => {
   const real = loadSnapshot();
-  assert.deepEqual(fireModeChoices(real.weapons.Glory), [undefined, 'Alternate Fire']);
+  // Glory's is an attack of its own, but gated by Judgments and energy, so best fire mode skips it.
+  assert.deepEqual(attackModes(real.weapons.Glory).map((mode) => mode.name), ['Normal Attack', 'Alternate Fire']);
+  assert.deepEqual(fireModeChoices(real.weapons.Glory), [undefined]);
   assert.deepEqual(fireModeChoices(real.weapons['Balefire Charger']), [undefined, 'Charged Shot', 'Alt Fire Shot']);
 });
 
@@ -247,31 +249,47 @@ void test('a charged shot waits its charge time plus the shot delay, and fire ra
   close(rate(timedRifle(), { mode: 'Auto' }), 2);
 });
 
-void test('a bow reloads instead of the shot delay: one arrow per charge time', () => {
+void test('a bow reloads instead of the shot delay: one arrow per charge time, an uncharged one at the semi-auto cap', () => {
   close(rate(timedRifle('Bow'), { mode: 'Charged Shot' }), 1);
+  // Uncharged: no shot delay either, held to 10 a second (wiki Fire Rate); the reload sets the pace.
+  close(rate(timedRifle('Bow'), { mode: 'Auto' }), 10);
 });
 
-void test('a burst fires its shots in one shot delay plus the delays between them', () => {
-  // 3 shots in 1/5 + 2 x 0.1 s.
-  close(rate(timedRifle(), { mode: 'Burst' }), 3 / 0.4);
-  close(rate(timedRifle(), { mode: 'Burst', mods: ['Speed Trigger'] }), (1.6 * 3) / 0.4);
+void test('a burst fires N shots in the shot delay plus N burst delays, DE\'s arsenal rate (Burston 7.83)', () => {
+  // 3 shots in 1/5 + 3 x 0.1 s.
+  close(rate(timedRifle(), { mode: 'Burst' }), 3 / 0.5);
+  close(rate(timedRifle(), { mode: 'Burst', mods: ['Speed Trigger'] }), (1.6 * 3) / 0.5);
+  const real = loadSnapshot();
+  close(resolveBuild(real, { weapon: 'Burston', mods: [], mode: 'Normal Attack' }).fireRate, real.weapons.Burston.stats.fireRate, 1e-3);
 });
 
-void test('the arsenal block takes the charge of the attack it shows, at that attack\'s rate', () => {
+void test('the arsenal block takes the charge and ammo cost of the attack it shows, at that attack\'s rate', () => {
   const charged = timedRifle();
   charged.weapons['Test Weapon'].stats = stats({ impact: 200 });
+  charged.weapons['Test Weapon'].modes[1].ammoCost = 5;
   close(rate(charged, {}), 1 / 1.5);
+  // Staticor: 5 rounds a charged shot, so 10 rounds hold 2.
+  close(resolveBuild(charged, { weapon: 'Test Weapon', mods: [] }).magazineSize, 2);
   // Same damage at another rate (Phantasma's beam and its plasma bomb): not that attack.
   const beam = timedRifle();
   beam.weapons['Test Weapon'].stats = stats({ impact: 200, fireRate: 12 });
   close(rate(beam, {}), 12);
 });
 
-void test('a Tome\'s meter-bound Active Attack is not a fire mode to rank', () => {
-  const tome = weapon({ electricity: 150 }, { type: 'Pistol' });
-  tome.modes = [
-    { name: 'Normal Attack', stats: stats({ electricity: 100 }), trigger: 'Projectile' },
-    { name: 'Active Attack', stats: stats({ electricity: 350 }), trigger: 'Projectile' },
-  ];
-  assert.deepEqual(fireModeChoices(tome), [undefined]);
+void test('the Incarnon form fires with its own charge (Ballistica: 1 / (0.4 + 1 / 3.33))', () => {
+  const snap = timedRifle();
+  const rifle = snap.weapons['Test Weapon'];
+  rifle.incarnonForm = stats({ impact: 300, fireRate: 2 });
+  rifle.modes.push({ name: 'Incarnon Form', stats: stats({ impact: 300 }), trigger: 'Hit-Scan', chargeTime: 1 });
+  close(rate(snap, { incarnon: ['form'] }), 1 / 1.5);
+});
+
+void test('gated attacks (a kill gauge, charges, a meter) are not ranked by best fire mode, but stay selectable', () => {
+  const real = loadSnapshot();
+  for (const [name, gated] of [['Trumna', 'Grenade Impact'], ['Sepulcrum', 'Lock-On Mode'], ['Grimoire', 'Active Attack'], ['Nunchasa', 'Alt-Fire']]) {
+    assert.ok(!fireModeChoices(real.weapons[name]).includes(gated), `${name} ${gated}`);
+    assert.equal(resolveBuild(real, { weapon: name, mods: [], mode: gated }).mode?.name, gated);
+  }
+  // A steady alt-fire is still tried.
+  assert.ok(fireModeChoices(real.weapons.Stahlta).includes('Alt-Fire'));
 });
