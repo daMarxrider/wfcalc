@@ -200,9 +200,9 @@ export function shellReload(weaponName: string, reload: number, magazine: number
  * (build.ts). Arch-guns are left out: in atmosphere, where the calculator uses them, they reload
  * normally.
  */
-const BATTERY = new Set([
+export const BATTERY = new Set([
   'Basmu', 'Bubonico', 'Coda Bubonico', 'Flux Rifle', 'Fulmin', 'Fulmin Prime', 'Haalvu', 'Shedu',
-  'Cycron', 'Tenet Cycron', 'Plinx', 'Tenet Plinx',
+  'Cycron', 'Tenet Cycron', 'Plinx', 'Tenet Plinx', 'Dex Pixia', 'Dex Pixia Prime',
 ]);
 export const isBatteryWeapon = (weaponName: string): boolean => BATTERY.has(weaponName);
 
