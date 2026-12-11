@@ -199,14 +199,14 @@ function tigrisObjectives(exclude: string[]) {
 void test('kills per minute is its own objective: Tigris Prime trades a slower first kill for more kills', () => {
   // With the fight simulated, as the CLI and UI run it: the first kill fires a full magazine.
   // One kill at a time: over a run of kills the reload is shared and the two objectives agree.
-  // Caustic Ravage (Update 45) left out: with it the time-to-kill search misses its optimum (#200).
+  // Caustic Ravage (Update 45) left out: the pool before Update 45. The next test keeps it.
   const { fastest, most } = tigrisObjectives(['Caustic Ravage']);
   assert.ok(most.killsPerMinute > fastest.killsPerMinute, `${String(most.killsPerMinute)} <= ${String(fastest.killsPerMinute)}`);
   assert.ok(defined(most.timeToKill) >= defined(fastest.timeToKill));
 });
 
-// #200: with Caustic Ravage the ttk search returns 2.77s (1 Forma) while the kpm search finds 2.75s (2 Forma).
-void test('the time-to-kill search is never beaten on time to kill by the kills-per-minute one (Tigris Prime + Caustic Ravage)', { todo: '#200' }, () => {
+// #200: with Caustic Ravage the ttk search stopped at 2.77s, two swaps short of the kpm search's 2.75s.
+void test('the time-to-kill search is never beaten on time to kill by the kills-per-minute one (Tigris Prime + Caustic Ravage)', () => {
   const { fastest, most } = tigrisObjectives([]);
   assert.ok(defined(most.timeToKill) >= defined(fastest.timeToKill), `kpm ${String(most.timeToKill)}s beats ttk ${String(fastest.timeToKill)}s`);
 });

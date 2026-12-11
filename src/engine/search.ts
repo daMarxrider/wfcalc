@@ -618,7 +618,28 @@ class ModSearch {
 
   /** Greedy fill plus local search for the current Incarnon selection. */
   optimizeMods(seed: string[]): string[] {
-    return this.localSearch(this.greedyFill(seed)).names;
+    let best = this.localSearch(this.greedyFill(seed));
+    // Time to kill moves in reload-sized steps, so two swaps can win where each alone loses
+    // (#200): the local search runs again from the best two builds one swap away.
+    for (const start of this.neighbours(best.names).slice(0, 2)) {
+      if (this.overBudget()) break;
+      const found = this.localSearch(start);
+      if (found.score > best.score + 1e-9) best = found;
+    }
+    return best.names;
+  }
+
+  /** The builds one swap away from `names`, best first. */
+  neighbours(names: string[]): Best[] {
+    const found = new Map<string, Best>();
+    for (let slot = 0; slot < this.setup.slots; slot++) {
+      if (this.setup.mustInclude.includes(names[slot] ?? '')) continue;
+      for (const { mod } of this.candidates) {
+        const trial = this.replaced(names, slot, mod.name);
+        if (trial) found.set(modNamesKey(trial), { names: trial, score: this.evaluateOrder(trial, true) });
+      }
+    }
+    return [...found.values()].sort((a, b) => b.score - a.score);
   }
 
   /**
