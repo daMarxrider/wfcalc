@@ -1250,7 +1250,6 @@ type ExaltedSetup = NonNullable<ReturnType<typeof exaltedSetup>>;
 function useExalted(r: Resolving, exalted: ExaltedSetup): void {
   r.collected.warnings.push(...exalted.warnings);
   for (const source of exalted.sources) r.sources.push({ ...source, maxRank: 0, partial: false, incompatible: [], kind: 'buff' });
-  if (r.weapon.exalted?.fixedRate) r.sources.push(plainSource(r.weapon.name, [{ target: 'fireRateLock', op: 'add', value: 1, raw: 'Attack speed cannot be modified' }], 'weapon'));
   if (exalted.scale !== 1) r.stats = { ...r.stats, ...Object.fromEntries(DAMAGE_TYPES.map((type) => [type, (lookup(r.stats, type) ?? 0) * exalted.scale])) };
   if (exalted.element) {
     const physical = PHYSICAL_TYPES.reduce((sum, type) => sum + (lookup(r.stats, type) ?? 0), 0);
@@ -1285,6 +1284,8 @@ function addStrengthSources(r: Resolving): { abilityStrength: number; strengthFr
     modeName: r.mode?.name ?? weapon.modes[0]?.name, chromaticElement: build.chromaticElement, stackMode: build.stackMode,
   });
   if (exalted) useExalted(r, exalted);
+  // Exalted weapons with NO_ATTACK_SPEED and Hound weapons (wiki Akaten: "Attack speed mods have no effect").
+  if (weapon.exalted?.fixedRate || weapon.tags?.includes('HOUND_WEAPON')) r.sources.push(plainSource(weapon.name, [{ target: 'fireRateLock', op: 'add', value: 1, raw: 'Attack speed cannot be modified' }], 'weapon'));
   if (shards.effects.length) r.sources.push(plainSource('Archon Shards', shards.effects, 'shard'));
   return { abilityStrength, strengthFromFrame, shards, exalted };
 }
