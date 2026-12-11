@@ -77,6 +77,15 @@ void test('Rubble Heap adds to Ability Strength for Landslide only', () => {
   close(shot({ weapon: 'Exalted Blade', mods: [], abilityStrength: 100, augments: [{ name: 'Rubble Heap' }] }).shotDamage, 250);
 });
 
+void test('ability combo (#207): Landslide Fists and Shadow Clones take x1 per combo tier on every hit, Exalted Blade does not', () => {
+  // Wiki (Landslide, Blade Storm): 1.0x per combo tier up to 12x; 350 Impact and 1500 Finisher at 100% strength.
+  close(shot({ weapon: 'Landslide Fists', mods: [], comboHits: 0 }).shotDamage, 350);
+  close(shot({ weapon: 'Landslide Fists', mods: [], comboHits: 60 }).shotDamage, 350 * 4);
+  close(shot({ weapon: 'Shadow Clones', mods: [], comboHits: 220 }).shotDamage, 1500 * 12);
+  close(shot({ weapon: 'Shadow Clones', mods: [], comboHits: 500 }).shotDamage, 1500 * 12);
+  close(shot({ weapon: 'Exalted Blade', mods: [], comboHits: 220 }).shotDamage, 250);
+});
+
 void test('the UI gets each exalted weapon\'s frame and its augments', () => {
   const info = exaltedInfo(snapshot.weapons['Exalted Umbra Blade']);
   assert.equal(info?.frame, 'Excalibur');

@@ -17,7 +17,7 @@ import { lookup } from '../lookup.ts';
 type StrengthRule = 'linear' | { perStrength: number; offset: number };
 
 /** Weapon family (the wiki's `Family`) -> its ability, the frame that casts it, and its rule. */
-export const EXALTED: Record<string, { ability: string; frame: string; strength: StrengthRule; arcanes?: boolean; note?: string }> = {
+export const EXALTED: Record<string, { ability: string; frame: string; strength: StrengthRule; arcanes?: boolean; abilityCombo?: boolean; note?: string }> = {
   'Artemis Bow': { ability: 'Artemis Bow', frame: 'Ivara', strength: 'linear' },
   Lizzie: { ability: 'Exalted Solo', frame: 'Temple', strength: { perStrength: 1.25, offset: -1 } },
   Neutralizer: { ability: 'Neutralize', frame: 'Cyte-09', strength: { perStrength: 1.25, offset: -1 } },
@@ -39,9 +39,11 @@ export const EXALTED: Record<string, { ability: string; frame: string; strength:
   Diwata: { ability: 'Razorwing', frame: 'Titania', strength: 'linear' },
   'Exalted Blade': { ability: 'Exalted Blade', frame: 'Excalibur', strength: 'linear' },
   'Iron Staff': { ability: 'Primal Fury', frame: 'Wukong', strength: 'linear' },
-  'Landslide Fists': { ability: 'Landslide', frame: 'Atlas', strength: 'linear' },
+  // abilityCombo (wiki: Landslide, Blade Storm): the pseudo-exalted "Ability Combo" multiplies every hit,
+  // 1.0x per combo tier up to 12x, on the melee combo's 20-hit tiers.
+  'Landslide Fists': { ability: 'Landslide', frame: 'Atlas', strength: 'linear', abilityCombo: true },
   'Shadow Claws': { ability: 'Exalted Shadow', frame: 'Sevagoth', strength: 'linear' },
-  'Shadow Clones': { ability: 'Blade Storm', frame: 'Ash', strength: 'linear' },
+  'Shadow Clones': { ability: 'Blade Storm', frame: 'Ash', strength: 'linear', abilityCombo: true },
   'Shattered Lash': { ability: 'Shattered Lash', frame: 'Gara', strength: 'linear' },
   'Valkyr Talons': { ability: 'Hysteria', frame: 'Valkyr', strength: 'linear' },
   Whipclaw: { ability: 'Whipclaw', frame: 'Khora', strength: 'linear' },
@@ -98,6 +100,9 @@ export const peacemakerRateShare = (seconds: number): number =>
  */
 export const OVERSPHERE = { tau: 7500, beams: 3 };
 export const spawnsOverspheres = (weapon: WeaponData): boolean => weapon.exalted?.family === 'Corecracker';
+
+/** The combo multiplier scales every hit of this weapon, not only heavy attacks. */
+export const hasAbilityCombo = (weapon: WeaponData): boolean => Boolean(weapon.exalted && lookup(EXALTED, weapon.exalted.family)?.abilityCombo);
 
 export const CHROMATIC_ELEMENTS = ['heat', 'cold', 'electricity', 'toxin'] as const;
 export type ChromaticElement = (typeof CHROMATIC_ELEMENTS)[number];
