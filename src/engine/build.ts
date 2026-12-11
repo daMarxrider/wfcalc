@@ -1445,11 +1445,12 @@ export const BATTERY_MIN_DELAY = 0.5;
 
 const RELOAD_CONDITION = /\bonReload(Empty)?\b/;
 
-/** reloadConditionUptime, 0 with Pax Charge: a battery never reloads, so reload-triggered mods and arcanes never fire (wiki). */
+/** reloadConditionUptime, 0 on a battery: it never reloads, so reload-triggered mods and arcanes never fire (wiki Pax Charge, Fulmin). */
 const reloadUptime = (r: Resolving, seconds: number): number => (hasBattery(r) ? 0 : reloadConditionUptime(r.stats, seconds));
 
-/** Pax Charge on a kitgun. Read off the build, not the bonus pools: reload effects are gated before the arcanes are collected. */
-const hasBattery = (r: Resolving): boolean => Boolean(r.weapon.modular?.kind.startsWith('kitgun')) && weaponArcaneNames(r.build).includes(normalizeName('Pax Charge'));
+/** A built-in battery weapon (traits.ts), or Pax Charge on a kitgun. Read off the build, not the bonus pools: reload effects are gated before the arcanes are collected. */
+const hasBattery = (r: Resolving): boolean => isBatteryWeapon(r.weapon.name)
+  || (Boolean(r.weapon.modular?.kind.startsWith('kitgun')) && weaponArcaneNames(r.build).includes(normalizeName('Pax Charge')));
 
 /** The build's weapon arcane names, normalized: arcane lookup ignores case. */
 const weaponArcaneNames = (build: Build): string[] => (build.arcanes ?? []).map((entry) => normalizeName(typeof entry === 'string' ? entry : entry.name));
@@ -1815,7 +1816,8 @@ function firingOf(r: Resolving, bonus: Bonus): Firing {
 /**
  * Pax Charge (arcanes.ts): the reload time is the recharge delay, at least 0.5 s (wiki Reload:
  * "Recharge Delay for battery weapons cannot go below 0.5s"); then the battery refills at the
- * chamber's own rate, which mods do not change.
+ * chamber's own rate, which mods do not change. Built-in batteries have no rechargeRate in the
+ * data, so they keep the listed reload time.
  */
 function batteryCycle(r: Resolving, reloadTime: number, magazineSize: number): number {
   const rate = r.stats.rechargeRate ?? 0;

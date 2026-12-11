@@ -50,3 +50,22 @@ void test('the estimate follows the simulation on a reload buff, short fight and
   }
   assert.ok(timeToKill(braton([...MODS, 'Spring-Loaded Chamber']), 'Heavy Gunner', 30, { simulate: true }) > 1.1);
 });
+
+// Wiki Fulmin: "Does not receive benefit from reload-triggered mods such as Spring-Loaded Chamber".
+void test('built-in battery weapons never get on-reload effects, other guns do (#205)', () => {
+  const resolved = (weapon: string, build: Partial<Build> = {}) => resolveBuild(snapshot, { weapon, mods: [], stackMode: 'max', conditions: { aiming: 1 }, ...build });
+  const awakening = { warframeArcanes: ['Arcane Awakening'] };
+  for (const weapon of ['Cycron', 'Plinx']) {
+    const on = resolved(weapon, awakening);
+    assert.equal(on.averageShotDamage, resolved(weapon).averageShotDamage, weapon);
+    // No reload buff seconds: the simulation and the GPU proxy have nothing to time either.
+    assert.deepEqual(on.reloadBuffSeconds, [], weapon);
+    assert.ok(on.inactiveConditions.some((line) => line.includes('never reloads')), weapon);
+  }
+  assert.ok(resolved('Lex Prime', awakening).averageShotDamage > resolved('Lex Prime').averageShotDamage * 2);
+  const spring = { mods: ['Spring-Loaded Chamber'] };
+  assert.equal(resolved('Fulmin', spring).fireRate, resolved('Fulmin').fireRate);
+  assert.ok(resolved('Braton Prime', spring).fireRate > resolved('Braton Prime').fireRate);
+  // The recharge delay stays the listed reload time: built-ins have no recharge rate in the data.
+  assert.equal(resolved('Fulmin').reloadTime, 3);
+});
