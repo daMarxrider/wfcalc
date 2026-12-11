@@ -24,7 +24,7 @@ import { heavyAttacksFrom } from './lib/heavy-attacks.ts';
 import { PUBLIC_EXPORT_FILES, PUBLIC_EXPORT_INDEX, readExportList, rowsByName, type ExportRow } from './lib/public-export.ts';
 import { addAssumedModifiers, proxyEnemies } from './lib/new-factions.ts';
 import { weaponFromWiki } from './build-exalted.ts';
-import { attackFactsFrom, type AttackFacts } from './lib/attack-facts.ts';
+import { attackFactsFrom, wikiBuiltFacts, type AttackFacts } from './lib/attack-facts.ts';
 import { addWikiOnlyWarframes } from './lib/wiki-warframes.ts';
 import { cleanStatText, parseModEffects } from '../src/mods/parse.ts';
 import {
@@ -688,7 +688,7 @@ function addWikiOnlyWeapons(out: Record<string, WeaponData>, wfcdInternals: Set<
       const type = typeOf[category](entry);
       out[name] = {
         ...weapon,
-        modes: weapon.modes.map((mode) => ({ ...mode, ...attackFacts.get(name)?.get(mode.name) })),
+        modes: weapon.modes.map((mode) => ({ ...mode, ...wikiBuiltFacts(attackFacts.get(name)?.get(mode.name)) })),
         type,
         masteryRank: Number(entry.Mastery ?? 0),
         disposition: 4,
@@ -714,7 +714,7 @@ function buildWeapons(): Record<string, WeaponData> {
   const weaponTags = readWeaponTags();
   // Heavy attack totals, wind-ups and notes (#175), overrides applied.
   const heavyAttacks = heavyAttacksFrom(readLua('module-weapons-melee.lua'), overrides);
-  const attackFacts = attackFactsFrom(['module-weapons-primary.lua', 'module-weapons-secondary.lua', 'module-weapons-melee.lua'].map((file) => readLua(file) as Record<string, unknown>));
+  const attackFacts = attackFactsFrom(['module-weapons-primary.lua', 'module-weapons-secondary.lua', 'module-weapons-melee.lua', 'module-weapons-archwing.lua'].map((file) => readLua(file) as Record<string, unknown>));
   const wikiPrimaryTypes = readWikiPrimaryTypes();
   for (const [file, category] of CATEGORY_FILES) {
     for (const weapon of readJson(file)) {

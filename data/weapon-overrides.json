@@ -13,9 +13,15 @@
     "magazineSize": 80
   },
   "Grimoire": {
-    "note": "Export has no magazineSize and a 2s reloadTime; Overframe reports 10 rounds and a negligible reload.",
+    "note": "Export has no magazineSize and a 2s reloadTime; Overframe reports 10 rounds and a negligible reload. Its arsenal block (17.5 Impact + 7.5 Puncture, 8% crit) matches no attack: the Normal Attack is 100 Electricity plus a 50 Electricity radial, 20% crit x2, 26% status (wiki Module:Weapons/data, the same values as WFCD's own attack list; #196).",
     "magazineSize": 10,
-    "reloadTime": 0.01
+    "reloadTime": 0.01,
+    "impact": 0,
+    "puncture": 0,
+    "electricity": 150,
+    "critChance": 0.2,
+    "critMultiplier": 2,
+    "statusChance": 0.26
   },
   "Phantasma Prime": {
     "_note": "The beam fires 6 iterations; the alt-fire (plasma bomb + cluster bombs) fires a single projectile. Verified in game by the user: secondary multishot = 1.",

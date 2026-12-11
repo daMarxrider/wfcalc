@@ -72,6 +72,22 @@ void test('attack facts: ammo per shot and the parent attack from the wiki modul
   assert.deepEqual(facts && Object.fromEntries(facts), { 'Alt-Fire': { ammoCost: 20 }, 'Alt-Fire AoE': { parent: 'Alt-Fire' } });
 });
 
+void test('attack facts: charge time and bursts from the wiki module (#196)', () => {
+  const module = { Weapons: {
+    Tenora: { Attacks: [{ AttackIndex: 1, AttackName: 'Charged Attack', ChargeTime: 0.8, FireRate: 10 }] },
+    Burston: { Attacks: [{ AttackIndex: 1, AttackName: 'Normal Attack', BurstCount: 3, BurstDelay: 0.061, FireRate: 5 }] },
+    // A magazine burst fires every round the magazine holds.
+    Cyanex: { Magazine: 11, Attacks: [{ AttackIndex: 1, AttackName: 'Burst Mode', BurstDelay: 0.08, Trigger: 'Mag Burst', FireRate: 4.67 }] },
+    // No shot delay after the charge: WFCD's 1/s already is one charge a second.
+    Lanka: { Attacks: [{ AttackIndex: 1, AttackName: 'Charged Shot', ChargeTime: 1, FireRate: Infinity }] },
+  } };
+  const facts = attackFactsFrom([module]);
+  assert.deepEqual(facts.get('Tenora')?.get('Charged Attack'), { chargeTime: 0.8 });
+  assert.deepEqual(facts.get('Burston')?.get('Normal Attack'), { burstCount: 3, burstDelay: 0.061 });
+  assert.deepEqual(facts.get('Cyanex')?.get('Burst Mode'), { burstCount: 11, burstDelay: 0.08 });
+  assert.equal(facts.get('Lanka'), undefined);
+});
+
 // Without the saved export a rebuild would drop every mod, arcane and riven value only DE has.
 void test('a missing Public Export file stops the rebuild instead of reading as empty', () => {
   assert.throws(() => readExportList('/nonexistent/ExportUpgrades_en.json', 'ExportUpgrades'), /tools\/fetch\.ts/);

@@ -227,3 +227,51 @@ void test('riven finder with best fire mode picks the alt-fire', async () => {
   assert.equal(result.mode, 'Grenade Impact');
   assert.match(result.assumptions[0], /Best fire mode: Grenade Impact/);
 });
+
+/** A rifle firing 2/s whose alt-fire charges 1 s and whose other mode fires 3-round bursts (#196). */
+function timedRifle(type = 'Rifle') {
+  const rifle = weapon({ impact: 20 }, { type });
+  rifle.modes = [
+    { name: 'Auto', stats: stats({ impact: 20 }), trigger: 'Hit-Scan' },
+    { name: 'Charged Shot', stats: stats({ impact: 200 }), trigger: 'Hit-Scan', chargeTime: 1 },
+    { name: 'Burst', stats: stats({ impact: 20, fireRate: 5 }), trigger: 'Hit-Scan', burstCount: 3, burstDelay: 0.1 },
+  ];
+  return snapshot([rifle], [mod('Speed Trigger', 5, ['+60% Fire Rate'])]);
+}
+const rate = (snap: Snapshot, build: Partial<Build>) => resolveBuild(snap, { weapon: 'Test Weapon', mods: [], ...build }).fireRate;
+
+void test('a charged shot waits its charge time plus the shot delay, and fire rate mods shorten both (wiki Fire Rate)', () => {
+  // 1 s charge + 1 / 2 s shot delay.
+  close(rate(timedRifle(), { mode: 'Charged Shot' }), 1 / 1.5);
+  close(rate(timedRifle(), { mode: 'Charged Shot', mods: ['Speed Trigger'] }), 1.6 / 1.5);
+  close(rate(timedRifle(), { mode: 'Auto' }), 2);
+});
+
+void test('a bow reloads instead of the shot delay: one arrow per charge time', () => {
+  close(rate(timedRifle('Bow'), { mode: 'Charged Shot' }), 1);
+});
+
+void test('a burst fires its shots in one shot delay plus the delays between them', () => {
+  // 3 shots in 1/5 + 2 x 0.1 s.
+  close(rate(timedRifle(), { mode: 'Burst' }), 3 / 0.4);
+  close(rate(timedRifle(), { mode: 'Burst', mods: ['Speed Trigger'] }), (1.6 * 3) / 0.4);
+});
+
+void test('the arsenal block takes the charge of the attack it shows, at that attack\'s rate', () => {
+  const charged = timedRifle();
+  charged.weapons['Test Weapon'].stats = stats({ impact: 200 });
+  close(rate(charged, {}), 1 / 1.5);
+  // Same damage at another rate (Phantasma's beam and its plasma bomb): not that attack.
+  const beam = timedRifle();
+  beam.weapons['Test Weapon'].stats = stats({ impact: 200, fireRate: 12 });
+  close(rate(beam, {}), 12);
+});
+
+void test('a Tome\'s meter-bound Active Attack is not a fire mode to rank', () => {
+  const tome = weapon({ electricity: 150 }, { type: 'Pistol' });
+  tome.modes = [
+    { name: 'Normal Attack', stats: stats({ electricity: 100 }), trigger: 'Projectile' },
+    { name: 'Active Attack', stats: stats({ electricity: 350 }), trigger: 'Projectile' },
+  ];
+  assert.deepEqual(fireModeChoices(tome), [undefined]);
+});
