@@ -378,6 +378,19 @@ void test('real weapon: the brute force is never worse than the greedy search it
     `brute ${String(brute.builds[0].totalDps)} < greedy ${String(greedy.builds[0].totalDps)}`);
 });
 
+void test('the shortlist keeps mods that only pay off together (#220: Boltor Prime slash build)', () => {
+  // The quick search started from Hunter Munitions finds a 24.6 s slash build; started empty it
+  // stops at 51.7 s, and in that company Continuous Misery, Critical Delay and Rifle Elementalist
+  // ranked 30th-41st of 45, so the brute force (26 candidates) reported 48.8 s.
+  const request = { weapon: 'Boltor Prime', enemy: 'Corrupted Heavy Gunner', level: 150, objective: 'ttk' as const, simulate: false };
+  const slash = search(snapshot, { ...request, mustInclude: ['Hunter Munitions'], limit: 1 }).builds[0];
+  const plan = planBruteForce(snapshot, request);
+  assert.ok(!plan.exhaustive);
+  const missing = slash.mods.map((mod) => mod.name).filter((name) => !plan.candidates.includes(name));
+  assert.deepEqual(missing, [], `left out of the shortlist: ${missing.join(', ')}`);
+  assert.ok(defined(slash.timeToKill) < 30, `slash build ${String(slash.timeToKill)}s`);
+});
+
 void test('real weapon: Steel Path makes the same target take longer to kill', async () => {
   const request = { weapon: 'Soma Prime', enemy: 'Bombard', level: 200, kills: 1, fixed: ['Serration', 'Split Chamber', 'Point Strike', 'Vital Sense', 'Hammer Shot', 'Primed Bane of Grineer'] };
   const normal = await bruteForce(snapshot, { ...request, limit: 1 });

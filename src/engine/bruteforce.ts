@@ -530,26 +530,51 @@ function searchCandidates(context: PlanContext, excluded: Set<string>, fixedName
   return all;
 }
 
-/** The greedy search's best builds, without the fixed mods: the company candidates are ranked in. */
-function greedySeeds(context: PlanContext, excluded: Set<string>, fixedNames: Set<string>): string[][] {
+/** Anchored greedy builds kept as seeds per target, best first (#220). */
+const ANCHORED_SEEDS = 3;
+
+/**
+ * The greedy search's best builds, without the fixed mods: the company candidates are ranked in,
+ * and every mod of them stays on the shortlist. Scored as the brute force scores (steady
+ * estimate or plain), so the brute force never loses to the quick search run the same way.
+ *
+ * With `anchors` (only when the shortlist cuts), the greedy search also runs once with each of
+ * them forced in, and the best few of those builds are returned as `anchored`: mods that only pay
+ * off together (a slash build's Hunter Munitions, Critical Delay, Continuous Misery) are worth
+ * little in the plain seeds' company and were ranked out, so the brute force missed builds the
+ * quick search finds from another start (#220).
+ */
+function greedySeeds(context: PlanContext, excluded: Set<string>, fixedNames: Set<string>, anchors: string[]): { plain: string[][]; anchored: string[][] } {
   const { snapshot, request, weapon, objective, capacity, maxForma, base, exilus, freeSlots } = context;
   // An all-rounder set ranks the candidates in the company of every enemy's best greedy builds.
   const targets = context.set?.enemies ?? [{ enemy: context.enemy.name, level: context.level, steelPath: Boolean(request.steelPath) }];
-  const seeds = new Map<string, string[]>();
+  const pinned = [...fixedNames].filter((name) => name !== exilus?.name);
+  // The greedy seed already leaves the riven's slot free; the trim drops the fixed mods' share.
+  const modsOf = (build: { mods: { name: string }[] }): string[] => build.mods.map((mod) => mod.name).filter((name) => !fixedNames.has(name)).slice(0, freeSlots);
+  const keyOf = (set: string[]): string => [...set].sort(byCodeUnit).join('|');
+  const plain = new Map<string, string[]>();
+  const anchored = new Map<string, string[]>();
   for (const target of targets) {
-    const seed = search(snapshot, {
+    const run = (mustInclude: string[], limit: number) => search(snapshot, {
       weapon: weapon.name, objective, enemy: target.enemy, level: target.level, capacity, maxForma,
-      exclude: [...excluded], mustInclude: [...fixedNames].filter((name) => name !== exilus?.name),
-      eximus: request.eximus, overguard: request.overguard, steelPath: target.steelPath,
-      attenuation: request.attenuation, base, limit: 3, factionMods: request.factionMods,
-    });
-    // The greedy seed already leaves the riven's slot free; the trim drops the fixed mods' share.
-    for (const build of seed.builds) {
-      const set = build.mods.map((mod) => mod.name).filter((name) => !fixedNames.has(name)).slice(0, freeSlots);
-      seeds.set([...set].sort(byCodeUnit).join('|'), set);
+      exclude: [...excluded], mustInclude, eximus: request.eximus, overguard: request.overguard, steelPath: target.steelPath,
+      attenuation: request.attenuation, base, limit, factionMods: request.factionMods,
+      simulate: request.simulate !== false, kills: request.kills ?? DEFAULT_KILLS,
+    }).builds;
+    const builds = run(pinned, 3);
+    builds.forEach((build) => plain.set(keyOf(modsOf(build)), modsOf(build)));
+    const seeded = new Set(builds.flatMap(modsOf));
+    const found = anchors.filter((name) => !seeded.has(name)).flatMap((name) => run([...pinned, name], 1));
+    found.sort((a, b) => objectiveScore(b, objective) - objectiveScore(a, objective));
+    let kept = 0;
+    for (const set of found.map(modsOf)) {
+      if (kept >= ANCHORED_SEEDS) break;
+      if (plain.has(keyOf(set)) || anchored.has(keyOf(set))) continue;
+      anchored.set(keyOf(set), set);
+      kept++;
     }
   }
-  return [...seeds.values()];
+  return { plain: [...plain.values()], anchored: [...anchored.values()] };
 }
 
 type ModScorer = (mods: BuildMod[], exilus: BuildMod | null) => number;
@@ -771,11 +796,14 @@ export function planBruteForce(snapshot: Snapshot, request: BruteForceRequest): 
 
   // Rank the candidates in the company of the greedy search's best builds.
   const scoreOf = planningScorer(context);
-  const seedSets = greedySeeds(context, excluded, fixedNames);
+  const cuts = request.pool !== undefined || combinationBound(all.length, context.freeSlots) > maxEvaluations;
+  const seeds = greedySeeds(context, excluded, fixedNames, cuts ? all.map((mod) => mod.name) : []);
+  // The Exilus is picked on the plain seeds only, as the GPU plan (never cut, so never anchored) does.
   if (!context.exilus) {
-    context.exilus = pickExilus(context, seedSets, scoreOf, excluded);
+    context.exilus = pickExilus(context, seeds.plain, scoreOf, excluded);
     context.exilusPicked = context.exilus !== null;
   }
+  const seedSets = [...seeds.plain, ...seeds.anchored];
   const ranked = rankInSeeds(context, all, seedSets, scoreOf);
   const { candidates, exhaustive } = shortlist(context, ranked, seedSets, maxEvaluations);
   addTwins(candidates, all);
