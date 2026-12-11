@@ -17,7 +17,7 @@ import { lookup } from '../lookup.ts';
 type StrengthRule = 'linear' | { perStrength: number; offset: number };
 
 /** Weapon family (the wiki's `Family`) -> its ability, the frame that casts it, and its rule. */
-export const EXALTED: Record<string, { ability: string; frame: string; strength: StrengthRule; arcanes?: boolean; abilityCombo?: boolean; note?: string }> = {
+export const EXALTED: Record<string, { ability: string; frame: string; strength: StrengthRule; arcanes?: boolean; abilityCombo?: boolean; fixedRate?: boolean; note?: string }> = {
   'Artemis Bow': { ability: 'Artemis Bow', frame: 'Ivara', strength: 'linear' },
   Lizzie: { ability: 'Exalted Solo', frame: 'Temple', strength: { perStrength: 1.25, offset: -1 } },
   Neutralizer: { ability: 'Neutralize', frame: 'Cyte-09', strength: { perStrength: 1.25, offset: -1 } },
@@ -43,7 +43,8 @@ export const EXALTED: Record<string, { ability: string; frame: string; strength:
   // 1.0x per combo tier up to 12x, on the melee combo's 20-hit tiers.
   'Landslide Fists': { ability: 'Landslide', frame: 'Atlas', strength: 'linear', abilityCombo: true },
   'Shadow Claws': { ability: 'Exalted Shadow', frame: 'Sevagoth', strength: 'linear' },
-  'Shadow Clones': { ability: 'Blade Storm', frame: 'Ash', strength: 'linear', abilityCombo: true },
+  // fixedRate: 2 clone attacks per second whatever the attack speed (wiki: Blade Storm); the data has no NO_ATTACK_SPEED tag.
+  'Shadow Clones': { ability: 'Blade Storm', frame: 'Ash', strength: 'linear', abilityCombo: true, fixedRate: true },
   'Shattered Lash': { ability: 'Shattered Lash', frame: 'Gara', strength: 'linear' },
   'Valkyr Talons': { ability: 'Hysteria', frame: 'Valkyr', strength: 'linear' },
   Whipclaw: { ability: 'Whipclaw', frame: 'Khora', strength: 'linear' },
@@ -103,6 +104,8 @@ export const spawnsOverspheres = (weapon: WeaponData): boolean => weapon.exalted
 
 /** The combo multiplier scales every hit of this weapon, not only heavy attacks. */
 export const hasAbilityCombo = (weapon: WeaponData): boolean => Boolean(weapon.exalted && lookup(EXALTED, weapon.exalted.family)?.abilityCombo);
+/** Attack speed mods do nothing: the data's NO_ATTACK_SPEED tag, or the rule's own flag. */
+export const hasFixedRate = (weapon: WeaponData): boolean => Boolean(weapon.exalted && (weapon.exalted.fixedRate || lookup(EXALTED, weapon.exalted.family)?.fixedRate));
 
 export const CHROMATIC_ELEMENTS = ['heat', 'cold', 'electricity', 'toxin'] as const;
 export type ChromaticElement = (typeof CHROMATIC_ELEMENTS)[number];
@@ -236,7 +239,7 @@ function addRuleLines(setup: ExaltedSetup, weapon: WeaponData, rule: ExaltedRule
     setup.warnings.push(`${weapon.name} belongs to ${rule.frame}'s ${rule.ability}, not ${String(options.frame)}`);
   }
   setup.lines.push(`Exalted: ${rule.frame}'s ${rule.ability}, max rank, ${options.strength.toFixed(0)}% Ability Strength`);
-  if (weapon.exalted?.fixedRate) setup.lines.push('Ability cast: attack speed mods do nothing (wiki)');
+  if (hasFixedRate(weapon)) setup.lines.push('Ability cast: attack speed mods do nothing (wiki)');
   if (rule.note) setup.lines.push(rule.note);
 }
 

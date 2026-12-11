@@ -42,7 +42,7 @@ import { arcaneProcRates, ENCUMBER_TYPES, procRates, sustainedPulls } from './do
 import { critTierAverage, hitProfile } from './hit.ts';
 import { InputError } from '../errors.ts';
 import { overloadMultiplies } from './overload.ts';
-import { EXALTED, exaltedDefaultMode, exaltedSetup, hasAbilityCombo, type ChromaticElement } from './exalted.ts';
+import { EXALTED, exaltedDefaultMode, exaltedSetup, hasAbilityCombo, hasFixedRate, type ChromaticElement } from './exalted.ts';
 import { lookup } from '../lookup.ts';
 import { isPositive } from '../numbers.ts';
 
@@ -1252,7 +1252,7 @@ type ExaltedSetup = NonNullable<ReturnType<typeof exaltedSetup>>;
 function useExalted(r: Resolving, exalted: ExaltedSetup): void {
   r.collected.warnings.push(...exalted.warnings);
   for (const source of exalted.sources) r.sources.push({ ...source, maxRank: 0, partial: false, incompatible: [], kind: 'buff' });
-  if (r.weapon.exalted?.fixedRate) r.sources.push(plainSource(r.weapon.name, [{ target: 'fireRateLock', op: 'add', value: 1, raw: 'Attack speed cannot be modified' }], 'weapon'));
+  if (hasFixedRate(r.weapon)) r.sources.push(plainSource(r.weapon.name, [{ target: 'fireRateLock', op: 'add', value: 1, raw: 'Attack speed cannot be modified' }], 'weapon'));
   if (exalted.scale !== 1) r.stats = { ...r.stats, ...Object.fromEntries(DAMAGE_TYPES.map((type) => [type, (lookup(r.stats, type) ?? 0) * exalted.scale])) };
   if (exalted.element) {
     const physical = PHYSICAL_TYPES.reduce((sum, type) => sum + (lookup(r.stats, type) ?? 0), 0);
@@ -2324,7 +2324,12 @@ function resolveOnce(snapshot: Snapshot, build: Build): ResolvedBuild {
   const weapon = lookup(snapshot.weapons, build.weapon);
   if (!weapon) throw new InputError(`unknown weapon: ${build.weapon}`, 'unknown_weapon');
   checkDuplicateMods(snapshot, build);
-  const { r, innateProcs, elementBonus } = startResolving(snapshot, build, weapon);
+  // Landslide Fists, Shadow Clones (wiki): no heavy attack; the ability combo multiplies every hit instead.
+  const abilityCombo = hasAbilityCombo(weapon);
+  const noHeavy = abilityCombo && build.heavyAttack;
+  const { r, innateProcs, elementBonus } = startResolving(snapshot, noHeavy ? { ...build, heavyAttack: false } : build, weapon);
+  if (noHeavy) r.collected.warnings.push(`${weapon.name} cannot heavy attack; "heavy attack" ignored`);
+  if (abilityCombo && !build.comboHits) r.collected.warnings.push('combo not set: the ability combo multiplies every hit, up to 12x at 220 hits');
   const { weaponTraits, compressionRank, rivenLines, activeBuffs, strength, sniper } = gatherSources(r);
   const { abilityStrength, strengthFromFrame, shards, exalted } = strength;
   r.setPieces = setPiecesOf(r.sources);

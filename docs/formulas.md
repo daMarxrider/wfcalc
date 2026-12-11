@@ -379,7 +379,9 @@ hits >= 20       -> min(12, 2 + floor((hits - 20) / 20))     (2x at 20, 12x at 2
 ```
 
 The wiki is explicit: **the combo multiplier does not scale normal melee attacks**. It
-scales heavy attacks (which spend the counter) and combo-scaling effects:
+scales heavy attacks (which spend the counter) and combo-scaling effects. The exception is the
+pseudo-exalted "ability combo" of Landslide Fists and Shadow Clones: there the multiplier scales
+every hit (1.0x per tier, up to 12x), and those two cannot heavy attack. Combo-scaling effects:
 
 - Blood Rush: `+40% critical chance × (multiplier − 1)` — at 12x that is +440%.
 - Weeping Wounds: same shape for status chance.
