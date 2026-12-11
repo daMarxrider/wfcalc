@@ -123,6 +123,8 @@ export function modFitter(weapon: WeaponData): (mod: ModData) => boolean {
   // Exalted weapon, but Blood Rush and the rest still list POWER_WEAPON as blocking.
   tags.delete('POWER_WEAPON');
   if (weapon.type === 'Launcher') tags.add('LAUNCHER_AMMO');
+  // Hound weapons have no heavy attack: Tennokai mods carry NO_HEAVY_ATTACK, not HOUND_WEAPON (wiki Akaten, Update 36.0).
+  if (tags.has('HOUND_WEAPON')) tags.add('NO_HEAVY_ATTACK');
   // Hound weapons are sentinel-slot but take Melee mods only (wiki: Akaten, Brysko passive).
   const extra = tags.has('HOUND_WEAPON') ? [] : categoryWildcards[weapon.category] ?? [];
   const isAmmo = (tag: string): boolean => tag.endsWith('_AMMO');

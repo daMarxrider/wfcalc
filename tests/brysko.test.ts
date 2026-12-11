@@ -119,7 +119,7 @@ void test('Hound weapons take Melee mods but no combo or companion mods, and att
     const hound = defined(real.weapons[name]);
     const mods = new Set(modsForWeapon(real, hound).map((mod) => mod.name));
     assert.ok(mods.has('Pressure Point') && mods.has('Organ Shatter'), name);
-    for (const blocked of ['Blood Rush', 'Killing Blow', 'Gladiator Might', 'Pack Leader', 'Synth Deconstruct']) assert.ok(!mods.has(blocked), `${name}: ${blocked}`);
+    for (const blocked of ['Blood Rush', 'Killing Blow', 'Gladiator Might', 'Pack Leader', 'Synth Deconstruct', "Discipline's Merit"]) assert.ok(!mods.has(blocked), `${name}: ${blocked}`);
     const plain = resolveBuild(real, { weapon: name, mods: [], quantize: false });
     const fury = resolveBuild(real, { weapon: name, mods: [{ name: 'Fury' }], quantize: false });
     close(fury.fireRate, plain.fireRate);
