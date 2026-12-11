@@ -9,6 +9,7 @@ import { resolveBuild as resolveQuantized, type Build } from '../src/engine/buil
 import { elementalOrders, type TauRole } from '../src/engine/bruteforce.ts';
 import { hitEnemy, statusProcs } from '../src/engine/damage.ts';
 import { scaleEnemy } from '../src/engine/enemy.ts';
+import { marrowNote } from '../src/engine/marrow.ts';
 import type { EnemyData } from '../src/types.ts';
 import { close, mod, snapshot, weapon } from './builders.ts';
 
@@ -162,4 +163,16 @@ void test('brute force tries each physical mod as the one a Tau mod pairs with',
   // No Tau mod, or one physical type: nothing to choose.
   assert.equal(leaders(['Piercing Hit', 'Rupture']).length, 1);
   assert.equal(leaders(['Sensate Rounds', 'Rupture']).length, 1);
+});
+
+// #183: Marrow redirects damage taken, nothing in the kill: the hit only reports what the slot buys.
+void test('a Marrow build reports its redirection at the stacks one enemy collects before the kill', () => {
+  const snap = snapshot([weapon({ impact: 10, puncture: 20, slash: 70, statusChance: 0.6, fireRate: 5, magazineSize: 100 })], mods, [slashTarget]);
+  const marrowLine = (level: number, modList: string[]) => hitEnemy(snap, resolveBuild(snap, { weapon: 'Test Weapon', mods: modList }), scaleEnemy(snap, slashTarget, level))
+    .warnings.find((line) => line.startsWith('Marrow:'));
+  assert.equal(marrowLine(200, ['Sensate Rounds']), undefined);   // Tau alone stays Tau: no Marrow
+  assert.match(marrowLine(200, ['Piercing Hit', 'Sensate Rounds']) ?? '', /^Marrow: 50% damage redirection at 8 stacks/);
+  assert.match(marrowLine(1, ['Piercing Hit', 'Sensate Rounds']) ?? '', /^Marrow: 30% damage redirection at 4 stacks/);   // 15% + 3 x 5%
+  assert.match(marrowNote(0, 10), /no proc expected/);
+  assert.match(marrowNote(0.5, null), /50% damage redirection at 8 stacks/);   // never kills: the cap
 });

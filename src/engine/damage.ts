@@ -19,6 +19,7 @@ import { hitProfile, type HitProfile } from './hit.ts';
 import { AMMO_EFFICIENCY_CAP, ammoBuffUptime, expectedAmmoCost } from './ammo.ts';
 import { BEAM_DECAY_DELAY, BEAM_DECAY_TIME, BEAM_RAMP_TIME, beamStart, simulateKill, type SimulationOptions, type SimulationResult } from './simulate.ts';
 import { OVERSPHERE, spawnsOverspheres } from './exalted.ts';
+import { marrowNote } from './marrow.ts';
 import { lookup } from '../lookup.ts';
 import { exceeds, isPositive } from '../numbers.ts';
 
@@ -1132,6 +1133,7 @@ function hitOnce(snapshot: Snapshot, input: ResolvedBuild, scaled: ScaledEnemy, 
   const layerDps = layerRates(context, shot, dotRates(context, dot, beam), { pullsPerSecond, firePulls, attenuation });
   const kill = killOf(context, layerDps, pullsPerSecond, attenuation);
   const { timeToKill, shotsToKill } = kill;
+  if (isPositive(build.damage.perProjectile.marrow ?? 0)) context.warnings.push(marrowNote(steadyProcRate(build, pullsPerSecond)('marrow'), timeToKill));
 
   // Against this target: the rate that actually removes its pools, Overguard and shields
   // included. With no Overguard or shields this is the old health rate, so the documented
