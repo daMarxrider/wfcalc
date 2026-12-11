@@ -1285,6 +1285,7 @@ function addStrengthSources(r: Resolving): { abilityStrength: number; strengthFr
     modeName: r.mode?.name ?? weapon.modes[0]?.name, chromaticElement: build.chromaticElement, stackMode: build.stackMode,
   });
   if (exalted) useExalted(r, exalted);
+  if (weapon.tags?.includes('HOUND_WEAPON')) r.sources.push(plainSource(weapon.name, [{ target: 'fireRateLock', op: 'add', value: 1, raw: 'Attack speed mods have no effect (wiki: Akaten)' }], 'weapon'));
   if (shards.effects.length) r.sources.push(plainSource('Archon Shards', shards.effects, 'shard'));
   return { abilityStrength, strengthFromFrame, shards, exalted };
 }
