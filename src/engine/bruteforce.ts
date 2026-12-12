@@ -42,6 +42,7 @@ import { BASE_ELEMENTS, DAMAGE_TYPES, type BaseElement, type DamageType, type Mo
 import { lookup } from '../lookup.ts';
 import { elementalOrders, innateElements, modElement, tauRoles } from './element-orders.ts';
 import { byCodeUnit } from '../sort.ts';
+import { simulateUntilSafe, unprovenNote, type Kept } from './rerank.ts';
 import { isPositive } from '../numbers.ts';
 
 /** The eight standard mod slots. */
@@ -99,7 +100,7 @@ export interface BruteForceRequest {
    * by shot for the final order. Default true; false counts only the player's own stacks throughout.
    */
   simulate?: boolean;
-  /** How many of the best combinations to simulate (default: 40 x limit, at least 200). */
+  /** How many of the best combinations to simulate first (default: 40 x limit, at least 200). A simulated search then goes on, a chunk this size at a time, while a build left out could still enter the best `limit` (#230). */
   rerank?: number;
   /** Shortlist size: this many candidate mods (never fewer than the seed builds' mods); nothing is added past it. Omitted: the budget sizes it, and builds that beat every seed may add mods. */
   pool?: number;
@@ -1349,7 +1350,27 @@ function workersCanLoad(snapshot: Snapshot, request: BruteForceRequest): boolean
  * are then simulated shot by shot, because the stacks a fight actually reaches can reorder close builds.
  */
 function rerankPool(plan: BruteForcePlan, request: BruteForceRequest, limit: number): number {
-  return plan.simulate ? Math.max(request.rerank ?? limit * 40, 200, limit) : limit;
+  if (!plan.simulate) return limit;
+  return Math.max(request.rerank ?? Math.max(limit * 40, 200), limit);
+}
+
+/**
+ * The kept builds and their simulated forms. A single-enemy simulated search simulates the first
+ * `pool`, then goes on while a build left out could still enter the best `limit` (rerank.ts, #230);
+ * the others keep and simulate exactly `pool`.
+ */
+async function rerankedOrder(
+  snapshot: Snapshot, plan: BruteForcePlan, request: BruteForceRequest,
+  run: { pool: number; limit: number; walk: (keep: number) => Promise<Kept> },
+): Promise<{ ranked: ScoredCombination[]; ordered: ScoredCombination[] | null; unproven?: string }> {
+  const { pool, limit, walk } = run;
+  if (!plan.simulate || plan.set) {
+    const { top } = await walk(pool);
+    return { ranked: top, ordered: await orderInWorkers(snapshot, plan, top, request) };
+  }
+  const simulate = async (slice: ScoredCombination[]): Promise<ScoredCombination[]> => (await orderInWorkers(snapshot, plan, slice, request)) ?? orderSimulated(snapshot, plan, slice);
+  const result = await simulateUntilSafe({ chunk: pool, limit, walk, simulate, signal: request.signal });
+  return { ranked: result.ranked, ordered: result.ordered, unproven: result.proven ? undefined : unprovenNote(result.ranked.length, result.kept) };
 }
 
 async function bruteForceOnce(snapshot: Snapshot, request: BruteForceRequest): Promise<Reported> {
@@ -1362,23 +1383,31 @@ async function bruteForceOnce(snapshot: Snapshot, request: BruteForceRequest): P
   const { onProgress } = request;
   const progress = onProgress && ((done: number) => { onProgress(Math.min(done, plan.plannedCombinations), plan.plannedCombinations); });
   const pool = rerankPool(plan, request, limit);
-  const shards = workers === 1
-    ? [runShard(snapshot, plan, { limit: pool, onProgress: progress })]
-    : await queued(() => {
-      // Stopped while waiting its turn: no threads to start.
-      request.signal?.throwIfAborted();
-      return runInWorkers(plan, { snapshotPath: request.snapshotPath, workers, limit: pool, onProgress: progress, signal: request.signal });
-    });
-  // An in-thread walk cannot be interrupted (it is small: under 2,000 leaves), so check after it.
-  request.signal?.throwIfAborted();
-  const top = mergeTop(shards, pool);
-  const ordered = await orderInWorkers(snapshot, plan, top, request);
+  let first: ShardResult[] | undefined;
+  // Walks the tree keeping this many by estimate; the first walk's counts are the search's.
+  const walk = async (keep: number): Promise<Kept> => {
+    const shards = workers === 1
+      ? [runShard(snapshot, plan, { limit: keep, onProgress: first ? undefined : progress })]
+      : await queued(() => {
+        // Stopped while waiting its turn: no threads to start.
+        request.signal?.throwIfAborted();
+        return runInWorkers(plan, { snapshotPath: request.snapshotPath, workers, limit: keep, onProgress: first ? undefined : progress, signal: request.signal });
+      });
+    // An in-thread walk cannot be interrupted (it is small: under 2,000 leaves), so check after it.
+    request.signal?.throwIfAborted();
+    first ??= shards;
+    return { top: mergeTop(shards, keep), complete: shards.reduce((sum, shard) => sum + shard.top.length, 0) < keep };
+  };
+  const { ranked, ordered, unproven } = await rerankedOrder(snapshot, plan, request, { pool, limit, walk });
+  const shards = first ?? [];
   // Every worker counts every leaf it walks, so one shard's count is the tree's.
-  return report(snapshot, plan, top, {
-    limit, pool, workers, started, ordered,
+  const reported = report(snapshot, plan, ranked, {
+    limit, workers, started, ordered,
     combinations: shards[0]?.combinations ?? 0,
     evaluated: shards.reduce((sum, shard) => sum + shard.evaluated, 0),
   });
+  if (unproven) reported.result.notes.push(unproven);
+  return reported;
 }
 
 /**
@@ -1410,15 +1439,20 @@ export async function bruteForceFromCombinations(
   checkCombinations(plan, usable);
   // About 35 µs a build: below a few thousand combinations a thread's start-up costs more than it saves.
   const workers = workersCanLoad(snapshot, request) ? Math.max(1, Math.min(request.workers ?? availableParallelism(), 64, Math.ceil(usable.length / 1500))) : 1;
-  const parts = workers === 1
-    ? [scoreCombinations(snapshot, plan, usable, pool)]
-    : await scoreInWorkers(plan, { snapshotPath: request.snapshotPath, workers, limit: pool, signal: request.signal }, usable);
-  const top = mergeTop(parts.map((part) => ({ ...part, combinations: 0 })), pool);
-  const ordered = await orderInWorkers(snapshot, plan, top, request);
-  const { result } = report(snapshot, plan, top, {
-    limit, pool, workers, started, ordered, combinations: gpu.combinations,
-    evaluated: parts.reduce((sum, part) => sum + part.evaluated, 0),
+  let first: { evaluated: number }[] | undefined;
+  const walk = async (keep: number): Promise<Kept> => {
+    const parts = workers === 1
+      ? [scoreCombinations(snapshot, plan, usable, keep)]
+      : await scoreInWorkers(plan, { snapshotPath: request.snapshotPath, workers, limit: keep, signal: request.signal }, usable);
+    first ??= parts;
+    return { top: mergeTop(parts.map((part) => ({ ...part, combinations: 0 })), keep), complete: parts.reduce((sum, part) => sum + part.top.length, 0) < keep };
+  };
+  const { ranked, ordered, unproven } = await rerankedOrder(snapshot, plan, request, { pool, limit, walk });
+  const { result } = report(snapshot, plan, ranked, {
+    limit, workers, started, ordered, combinations: gpu.combinations,
+    evaluated: (first ?? []).reduce((sum, part) => sum + part.evaluated, 0),
   });
+  if (unproven) result.notes.push(unproven);
   result.device = gpu.adapter ? `GPU: ${gpu.adapter}` : 'GPU';
   result.notes.unshift(gpuNote(plan, gpu, { sent: combinations.length, scored: usable.length }));
   if (gpu.drift !== undefined && gpu.drift > 1e-3) {
@@ -1618,15 +1652,15 @@ function report(
   snapshot: Snapshot,
   plan: BruteForcePlan,
   ranked: ScoredCombination[],
-  run: { limit: number; pool: number; workers: number; started: number; combinations: number; evaluated: number; ordered: ScoredCombination[] | null },
+  run: { limit: number; workers: number; started: number; combinations: number; evaluated: number; ordered: ScoredCombination[] | null },
 ): Reported {
-  const { limit, pool, workers, started, combinations, evaluated } = run;
+  const { limit, workers, started, combinations, evaluated } = run;
   const scaled = scaleTarget(snapshot, plan, snapshot.enemies[plan.enemy], plan.level);
   const { winners: ordered, set, notes } = finalOrder(snapshot, plan, ranked, run.ordered);
   let winners = ordered;
   const best = ranked.length && winners.length ? { ranking: ranked[0].score, final: winners[0].score } : null;
   winners = winners.slice(0, limit);
-  if (plan.simulate) notes.push(`Ranked with a fast estimate of the status build-up; the best ${String(pool)} were simulated over the fight for the final order.`);
+  if (plan.simulate) notes.push(`Ranked with a fast estimate of the status build-up; the best ${String(ranked.length)} were simulated over the fight for the final order, going on until no build left out was likely to beat them (the margin is learned from the builds simulated so far).`);
   if (!winners.length) {
     notes.push(plan.requireStatus.length
       ? `No combination of the candidates fits the capacity and Forma limits and carries ${plan.requireStatus.join(', ')}.`
