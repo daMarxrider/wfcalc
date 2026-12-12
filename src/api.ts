@@ -449,14 +449,14 @@ const gpuRunOf = (body: JsonBody) => {
 };
 
 async function gpuFinishRoute(api: ApiRequest): Promise<ApiReply> {
-  const { body } = api;
+  const { body, io } = api;
   if (!isCombinationList(body.combinations)) {
     return reply(400, { error: 'combinations: a list of up to 100,000 lists of mod names', code: 'invalid_argument' });
   }
   const request = bruteForceRequestFrom(body);
   if ('error' in request) return reply(404, request);
   const { gpu, elapsedMs, adapter } = gpuRunOf(body);
-  return reply(200, await bruteForceFromCombinations(snapshot, request, body.combinations, {
+  return reply(200, await bruteForceFromCombinations(snapshot, { ...request, signal: io.signal }, body.combinations, {
     combinations: Number(gpu.combinations) || 0,
     elapsedMs,
     adapter,
@@ -472,7 +472,7 @@ const rivensFrom = (list: unknown[]) => list.map(asBody).map((riven) => ({
 
 /** Riven tab: which build mod each possible riven should replace. The GPU variant fetches a model,
  * scores every riven in the browser, and sends the best back for the exact pass. */
-async function rivenPickerRoute({ url, body }: ApiRequest): Promise<ApiReply> {
+async function rivenPickerRoute({ url, body, io }: ApiRequest): Promise<ApiReply> {
   const request = rivenRequestFrom(body);
   if ('error' in request) return reply(404, request);
   if (url.pathname === '/api/riven-picker/gpu-model') {
@@ -487,6 +487,7 @@ async function rivenPickerRoute({ url, body }: ApiRequest): Promise<ApiReply> {
     const { gpu, elapsedMs, adapter } = gpuRunOf(body);
     return reply(200, await rivenPicker(snapshot, {
       ...request,
+      signal: io.signal,
       bestMode: false,
       rivens: rivensFrom(body.rivens),
       gpu: {
@@ -498,7 +499,7 @@ async function rivenPickerRoute({ url, body }: ApiRequest): Promise<ApiReply> {
     }));
   }
   if (url.pathname !== '/api/riven-picker') return reply(404, { error: 'not found' });
-  return reply(200, await rivenPicker(snapshot, request));
+  return reply(200, await rivenPicker(snapshot, { ...request, signal: io.signal }));
 }
 
 /** Brute force progress for `stream: true`: at most every 200 ms, and the final count once. */

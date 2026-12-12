@@ -1412,7 +1412,7 @@ export async function bruteForceFromCombinations(
   const workers = workersCanLoad(snapshot, request) ? Math.max(1, Math.min(request.workers ?? availableParallelism(), 64, Math.ceil(usable.length / 1500))) : 1;
   const parts = workers === 1
     ? [scoreCombinations(snapshot, plan, usable, pool)]
-    : await scoreInWorkers(plan, { snapshotPath: request.snapshotPath, workers, limit: pool }, usable);
+    : await scoreInWorkers(plan, { snapshotPath: request.snapshotPath, workers, limit: pool, signal: request.signal }, usable);
   const top = mergeTop(parts.map((part) => ({ ...part, combinations: 0 })), pool);
   const ordered = await orderInWorkers(snapshot, plan, top, request);
   const { result } = report(snapshot, plan, top, {
@@ -1469,10 +1469,10 @@ export { runOnPool, warmExactPool };
 
 /** scoreCombinations split across warm worker threads, one slice of the list each. */
 function scoreInWorkers(plan: BruteForcePlan, run: WorkerRun, combinations: string[][]) {
-  const { snapshotPath, workers, limit } = run;
+  const { snapshotPath, workers, limit, signal } = run;
   const size = Math.ceil(combinations.length / workers);
   return runOnPool<{ top: ScoredCombination[]; evaluated: number }>(snapshotPath, Array.from({ length: workers }, (_, shard) => (
-    { kind: 'combinations', plan, limit, combinations: combinations.slice(shard * size, (shard + 1) * size) })));
+    { kind: 'combinations', plan, limit, combinations: combinations.slice(shard * size, (shard + 1) * size) })), signal);
 }
 
 /** The plan a GPU search runs on: every candidate (no shortlist), at most 64 of them (two 32-bit masks). */
