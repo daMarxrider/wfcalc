@@ -41,7 +41,7 @@ import { byExactName, currentModName, loadSnapshot, modsForWeapon } from '../dat
 import { BASE_ELEMENTS, DAMAGE_TYPES, type BaseElement, type DamageType, type ModData, type Snapshot, type WeaponData } from '../types.ts';
 import { lookup } from '../lookup.ts';
 import { elementalOrders, innateElements, modElement, tauRoles } from './element-orders.ts';
-import { byCodeUnit } from '../sort.ts';
+import { byCodeUnit, byScore } from '../sort.ts';
 import { simulateUntilSafe, unprovenNote, type Kept } from './rerank.ts';
 import { isPositive } from '../numbers.ts';
 
@@ -948,6 +948,20 @@ function makeValuer(snapshot: Snapshot, weapon: string, base: Partial<Build>, ta
   };
 }
 
+/** Adds a build to a best-first list of at most `limit`, in `byScore` order, so ties do not depend on the order builds arrive in. */
+export function keepTop(top: ScoredCombination[], candidate: ScoredCombination, limit: number): void {
+  if (top.length >= limit && byScore(candidate, top[top.length - 1]) >= 0) return;
+  let low = 0;
+  let high = top.length;
+  while (low < high) {
+    const mid = (low + high) >> 1;
+    if (byScore(candidate, top[mid]) < 0) high = mid;
+    else low = mid + 1;
+  }
+  top.splice(low, 0, candidate);
+  if (top.length > limit) top.pop();
+}
+
 /**
  * Walks the combination tree and scores this shard's share of the leaves.
  *
@@ -960,12 +974,7 @@ export function runShard(snapshot: Snapshot, plan: BruteForcePlan, options: Shar
   const { shard = 0, shards = 1, limit = 5, onProgress } = options;
   const { mods, clashes, fits, scoreSet, twinsOk } = leafScorer(snapshot, plan);
   const top: ScoredCombination[] = [];
-  const keep = (candidate: ScoredCombination): void => {
-    if (top.length >= limit && candidate.score <= top[top.length - 1].score) return;
-    top.push(candidate);
-    top.sort((a, b) => b.score - a.score);
-    if (top.length > limit) top.pop();
-  };
+  const keep = (candidate: ScoredCombination): void => { keepTop(top, candidate, limit); };
 
   let leaf = 0;
   let evaluated = 0;
@@ -1171,8 +1180,8 @@ function describe(snapshot: Snapshot, plan: BruteForcePlan, target: { scaled: Sc
   };
 }
 
-function mergeTop(results: ShardResult[], limit: number): ScoredCombination[] {
-  return results.flatMap((result) => result.top).sort((a, b) => b.score - a.score).slice(0, limit);
+export function mergeTop(results: ShardResult[], limit: number): ScoredCombination[] {
+  return results.flatMap((result) => result.top).sort(byScore).slice(0, limit);
 }
 
 /** Where worker threads load the snapshot from, how many run, and how the caller follows or stops them. */
@@ -1495,7 +1504,7 @@ export function scoreCombinations(snapshot: Snapshot, plan: BruteForcePlan, comb
     evaluated += orders;
     if (best && Number.isFinite(best.score)) top.push(best);
   }
-  top.sort((a, b) => b.score - a.score);
+  top.sort(byScore);
   return { top: top.slice(0, limit), evaluated };
 }
 
