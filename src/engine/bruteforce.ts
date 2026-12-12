@@ -25,6 +25,7 @@
  */
 import { availableParallelism } from 'node:os';
 import { Worker } from 'node:worker_threads';
+import { abortReason, queued, runOnPool, warmExactPool } from './bruteforce-pool.ts';
 import type { Build, BuildMod } from './build.ts';
 import { COMPRESSION_NOT_AIMING, fireModeChoices, needsAiming, resolveBuild } from './build.ts';
 import { DEFAULT_KILLS, GROUP_SIZE, hitEnemy } from './damage.ts';
@@ -1182,12 +1183,6 @@ interface WorkerRun {
   signal?: AbortSignal;
 }
 
-/** An aborted signal's reason as an Error (an AbortSignal's default reason already is one). */
-function abortReason(signal: AbortSignal): Error {
-  const reason: unknown = signal.reason;
-  return reason instanceof Error ? reason : new Error(String(reason));
-}
-
 function runInWorkers(plan: BruteForcePlan, run: WorkerRun): Promise<ShardResult[]> {
   const { snapshotPath, workers, limit, onProgress, signal } = run;
   const progress = new Array<number>(workers).fill(0);
@@ -1470,69 +1465,7 @@ export function scoreCombinations(snapshot: Snapshot, plan: BruteForcePlan, comb
   return { top: top.slice(0, limit), evaluated };
 }
 
-/**
- * Warm workers for the exact pass, per snapshot path: a thread spends ~0.4 s loading the snapshot,
- * longer than its share of a 20,000-build shortlist takes, so they are kept between requests.
- * Unref'd, so they never keep the process alive.
- */
-const exactPool = new Map<string, Worker[]>();
-
-/** Starts (or tops up) the exact-pass workers, e.g. while the GPU is still busy. */
-export function warmExactPool(snapshotPath?: string, workers = availableParallelism()): Worker[] {
-  const key = snapshotPath ?? '';
-  const pool = exactPool.get(key) ?? [];
-  exactPool.set(key, pool);
-  while (pool.length < Math.min(workers, 64)) {
-    const worker = new Worker(new URL('./bruteforce-worker.ts', import.meta.url), { workerData: { snapshotPath, persistent: true } });
-    worker.unref();
-    // A dead worker leaves the pool; the next request starts a fresh one.
-    worker.on('exit', () => pool.splice(pool.indexOf(worker) >>> 0, 1));
-    pool.push(worker);
-  }
-  return pool;
-}
-
-/**
- * Searches that use worker threads run one at a time, in arrival order. Two requests on the warm
- * pool would both listen for the first answer and take each other's results; two tree walks
- * would only fight over the cores.
- */
-let searchQueue: Promise<unknown> = Promise.resolve();
-function queued<T>(work: () => Promise<T>): Promise<T> {
-  const run = searchQueue.then(work);
-  // A failed search must not stall the ones behind it.
-  searchQueue = run.catch(() => undefined);
-  return run;
-}
-
-/** Runs one job per warm worker (see bruteforce-worker.ts for the job kinds) and collects the results. */
-export function runOnPool<T>(snapshotPath: string | undefined, jobs: object[]): Promise<T[]> {
-  return queued(() => runJobs<T>(snapshotPath, jobs));
-}
-
-async function runJobs<T>(snapshotPath: string | undefined, jobs: object[]): Promise<T[]> {
-  const pool = warmExactPool(snapshotPath, jobs.length);
-  // Every job settles before the first failure is thrown: a worker still busy with a failed search's slice
-  // would otherwise answer the next search's listener with the old result.
-  const settled = await Promise.allSettled(jobs.map((job, shard) => new Promise<T>((resolve, reject) => {
-    const worker = pool[shard];
-    const detach = (): void => { worker.off('message', done); worker.off('error', failed); worker.off('exit', exited); };
-    const done = (message: { type: 'done'; result: T } | { type: 'error'; message: string }): void => {
-      detach();
-      if (message.type === 'done') resolve(message.result);
-      else reject(new Error(message.message));
-    };
-    const failed = (error: Error): void => { detach(); reject(error); };
-    const exited = (): void => { detach(); reject(new Error('worker thread exited during a job')); };
-    worker.once('message', done);
-    worker.once('error', failed);
-    worker.once('exit', exited);
-    worker.postMessage(job);
-  })));
-  const failure = settled.find((outcome): outcome is PromiseRejectedResult => outcome.status === 'rejected');
-  if (failure) throw failure.reason;
-  return settled.map((outcome) => (outcome as PromiseFulfilledResult<T>).value);
-}
+export { runOnPool, warmExactPool };
 
 /** scoreCombinations split across warm worker threads, one slice of the list each. */
 function scoreInWorkers(plan: BruteForcePlan, run: WorkerRun, combinations: string[][]) {
@@ -1645,7 +1578,7 @@ async function orderInWorkers(snapshot: Snapshot, plan: BruteForcePlan, ranked: 
   if (workers === 1) return null;
   const size = Math.ceil(ranked.length / workers);
   const parts = await runOnPool<ScoredCombination[]>(request.snapshotPath, Array.from({ length: workers }, (_, shard) => (
-    { kind: 'order', plan, ranked: ranked.slice(shard * size, (shard + 1) * size) })));
+    { kind: 'order', plan, ranked: ranked.slice(shard * size, (shard + 1) * size) })), request.signal);
   request.signal?.throwIfAborted();
   return parts.flat();
 }
