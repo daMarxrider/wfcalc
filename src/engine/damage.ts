@@ -467,8 +467,8 @@ class SteadyFight {
     const { snapshot, build, scaled, options } = this.input;
     if (this.full.groupTimeToKill === null) return null;
     const chainDamage = this.chain + this.chainRate * Math.max(0, seconds - this.chainAt);
-    // The settled state's Blast stacks: the kill's own early state priced them above the simulation's bursts, which see the armour stripped.
-    return hitOnce(snapshot, build, scaled, { ...options, at: Infinity, fight: { seconds, chainDamage } }).groupTimeToKill;
+    // The Blast stacks at the fight's midpoint (#242): the bursts land through the armour and Viral of the moment, spread over the fight. The settled state (at: Infinity) priced them 1.4-1.5x too strong against Bombard, the end of the fight (at: seconds) 1.25-1.4x.
+    return hitOnce(snapshot, build, scaled, { ...options, at: seconds / 2, fight: { seconds, chainDamage } }).groupTimeToKill;
   }
 
   /**

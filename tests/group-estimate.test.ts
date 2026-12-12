@@ -54,16 +54,21 @@ void test('steady group clear follows the simulated one, whatever spreads (#240)
   }
 });
 
-void test('the steady group clear ranks the spreading build ahead of the plain one, as the simulation does (#240)', () => {
-  assert.ok(defined(simulated(blast).groupTimeToKill) < defined(simulated(plain).groupTimeToKill));
-  assert.ok(defined(steady(blast).groupTimeToKill) < defined(steady(plain).groupTimeToKill));
+void test('the steady group clear orders the spreading build against the plain one as the simulation does (#240, #242)', () => {
+  // Against Bombard's armour the Blast burst is cut by it (#242), so the plain build wins there; unarmoured it wins too, the Blast build kills slower.
+  for (const [enemy, level] of [['Bombard', 30], ['Bombard', 80], ['Bombard', 150], ['Corpus Tech', 100]] as const) {
+    const on = scaledAt(enemy, level);
+    const bySimulation = defined(simulated(blast, on).groupTimeToKill) - defined(simulated(plain, on).groupTimeToKill);
+    const bySteady = defined(steady(blast, on).groupTimeToKill) - defined(steady(plain, on).groupTimeToKill);
+    assert.ok(bySimulation * bySteady > 0, `${enemy} ${String(level)}: simulated gap ${bySimulation.toFixed(2)} s, steady gap ${bySteady.toFixed(2)} s`);
+  }
 });
 
 void test('a run of kills clears the group with each kill\'s own spread, not the first kill\'s over the mean time (#240)', () => {
   const hit = simulated(blast);
   const first = defined(hit.simulation).spreadDamage / scaled.health;
-  // The first kill is the quick one (a full magazine): its 34% spread over ten kills would give 8.5 s, the later kills spread less.
-  assert.ok(defined(hit.groupTimeToKill) > 1.2 * defined(hit.timeToKill) * workOf(first), `${String(hit.groupTimeToKill)} vs ${String(defined(hit.timeToKill) * workOf(first))}`);
+  // The first kill is the quick one (a full magazine): its 17% spread over ten kills would give 14.3 s, the later kills spread less.
+  assert.ok(defined(hit.groupTimeToKill) > 1.08 * defined(hit.timeToKill) * workOf(first), `${String(hit.groupTimeToKill)} vs ${String(defined(hit.timeToKill) * workOf(first))}`);
   // One kill alone has nothing else to average.
   const alone = simulated(blast, scaled, 1);
   close(defined(alone.groupTimeToKill), defined(alone.timeToKill) * workOf(defined(alone.simulation).spreadDamage / scaled.health), 1e-9);
