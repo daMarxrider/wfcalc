@@ -218,7 +218,8 @@ void test('the local-search restarts respect the evaluation budget (#200)', () =
 });
 
 void test('quick search keeps the riven slot and pays its drain (#5)', () => {
-  const request = { weapon: 'Soma Prime', objective: 'dps' as const, enemy: 'Bombard', level: 150, maxForma: 0, capacity: 60 };
+  // Forma allowed: since #209 (real drains from DE's export) eight mods no longer fit Soma Prime unforma'd.
+  const request = { weapon: 'Soma Prime', objective: 'dps' as const, enemy: 'Bombard', level: 150, capacity: 60 };
   const plain = search(snapshot, request);
   const withRiven = search(snapshot, { ...request, base: { riven: { stats: ['critChance', 'multishot'], drain: 18 } } });
   assert.ok(plain.builds[0].mods.length === 8);
