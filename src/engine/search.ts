@@ -700,7 +700,8 @@ class ModSearch {
   preferAccurate(names: string[]): string[] {
     let current = names;
     for (let index = 0; index < current.length; index++) {
-      if (this.hasAccuracyPenalty(current[index])) current = this.lessBurdened(current, index);
+      // A pinned mod (Heavy Caliber the player asked for) is not the search's to swap out.
+      if (this.hasAccuracyPenalty(current[index]) && !this.setup.mustInclude.includes(current[index])) current = this.lessBurdened(current, index);
     }
     return current;
   }

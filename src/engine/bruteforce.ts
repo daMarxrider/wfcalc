@@ -299,7 +299,7 @@ function findMod(snapshot: Snapshot, name: string): ModData {
 }
 
 /** What planning a brute force works from: the request read once, and what it decided so far. */
-interface PlanContext {
+export interface PlanContext {
   snapshot: Snapshot;
   request: BruteForceRequest;
   weapon: WeaponData;
@@ -475,7 +475,13 @@ function greedySeeds(context: PlanContext, excluded: Set<string>, fixedNames: Se
 const ANCHORED_SEEDS = 3;
 
 /** Where planning is: `done` of `total` anchored greedy searches run. */
-export interface PlanStep { done: number; total: number }
+export interface PlanStep {
+  done: number;
+  total: number;
+  /** The anchored search this step finished: the forced mod and the target's enemy (absent on the seed steps). */
+  anchor?: string;
+  enemy?: string;
+}
 
 /**
  * The greedy search run once with each left-out mod forced in, on every target: the distinct
@@ -485,20 +491,25 @@ export interface PlanStep { done: number; total: number }
  * Mods that only pay off together (a slash build's Hunter Munitions, Critical Delay, Continuous
  * Misery) are worth little in the plain seeds' company and get ranked out (#220). A better build
  * of shortlisted mods only is found by the enumeration anyway, so only the left-out mods need an
- * anchor. A drawback twin (Heavy Caliber) is not one: forced in, it would skip its clean mod.
+ * anchor. A drawback twin (Heavy Caliber) is one too, forced in together with its clean mod.
  */
-function* anchoredBuilds(context: PlanContext, excluded: Set<string>, fixedNames: Set<string>, anchors: string[], seeds: string[][]): Generator<PlanStep, string[][]> {
+function* anchoredBuilds(context: PlanContext, excluded: Set<string>, fixedNames: Set<string>, anchors: string[], seeds: string[][], twins: Map<string, string>): Generator<PlanStep, string[][]> {
   const known = new Set(seeds.map(seedKey));
   const found = new Map<string, string[]>();
   const targets = seedTargets(context);
   let done = 0;
-  for (const target of targets) {
-    for (const name of anchors) {
-      for (const build of greedyBuilds(context, excluded, target, [...pinnedOf(context, fixedNames), name], 1)) {
+  // Best anchor first, each on every target before the next: a search that stops early has
+  // covered the most promising mods on all enemies.
+  for (const name of anchors) {
+    const clean = twins.get(name);
+    // A drawback twin is forced in with its clean mod: the walk only allows the pair.
+    const forced = clean ? [name, clean] : [name];
+    for (const target of targets) {
+      for (const build of greedyBuilds(context, excluded, target, [...pinnedOf(context, fixedNames), ...forced], 1)) {
         const set = seedOf(context, fixedNames, build);
         if (!known.has(seedKey(set))) found.set(seedKey(set), set);
       }
-      yield { done: ++done, total: targets.length * anchors.length };
+      yield { done: ++done, total: targets.length * anchors.length, anchor: name, enemy: target.enemy };
     }
   }
   return [...found.values()];
@@ -511,12 +522,16 @@ type ModScorer = (mods: BuildMod[], exilus: BuildMod | null) => number;
  * still fits) takes it, before the ranking, so set pieces in the eight slots are valued with it.
  * shortcut: picked once on the greedy builds, not searched per combination; pin one with --fixed to override.
  */
+/** Whether the mods fit next to the fixed ones and the riven with an Exilus drain of `drain`, within the Forma budget. */
+function setFits(context: PlanContext, set: string[], drain: number): boolean {
+  const { snapshot, weapon, capacity, maxForma } = context;
+  const fit = fitMods(fitEntries(context, set.map((name) => ({ name, rank: snapshot.mods[name].maxRank }))), weapon, capacity - drain);
+  return fit.drain <= capacity - drain && (maxForma === null || fit.formaNeeded <= maxForma);
+}
+
 function pickExilus(context: PlanContext, seedSets: string[][], scoreOf: ModScorer, excluded: Set<string>): BuildMod | null {
-  const { snapshot, weapon, capacity, maxForma, fixed } = context;
-  const fitsWith = (set: string[], drain: number): boolean => {
-    const fit = fitMods(fitEntries(context, set.map((name) => ({ name, rank: snapshot.mods[name].maxRank }))), weapon, capacity - drain);
-    return fit.drain <= capacity - drain && (maxForma === null || fit.formaNeeded <= maxForma);
-  };
+  const { snapshot, weapon, maxForma, fixed } = context;
+  const fitsWith = (set: string[], drain: number): boolean => setFits(context, set, drain);
   const bestWith = (candidate: BuildMod | null): number => Math.max(...seedSets
     .filter((set) => fitsWith(set, exilusCost(snapshot, weapon, candidate, maxForma).drain))
     .map((set) => scoreOf([...fixed, ...set.map((name) => ({ name }))], candidate)));
@@ -578,10 +593,13 @@ function shortlist(context: PlanContext, ranked: string[], seedSets: string[][],
  * steady estimate or plain; the set score for an all-rounder), the best few, best first. A weaker
  * build adds nothing the seeds do not already cover, so it is never admitted.
  */
-function betterAnchored(context: PlanContext, scoreOf: ModScorer, seeds: string[][], anchored: string[][]): string[][] {
+export function betterAnchored(context: PlanContext, scoreOf: ModScorer, seeds: string[][], anchored: string[][]): string[][] {
   const score = (set: string[]): number => scoreOf([...context.fixed, ...set.map((name) => ({ name }))], context.exilus);
-  const bar = Math.max(...seeds.map(score));
-  return anchored.map((set) => ({ set, value: score(set) }))
+  // Only builds that fit with the Exilus mod's drain count, as in the walk; the greedy search ignores it.
+  const drain = exilusCost(context.snapshot, context.weapon, context.exilus, context.maxForma).drain;
+  const fits = (set: string[]): boolean => setFits(context, set, drain);
+  const bar = Math.max(...seeds.filter(fits).map(score));
+  return anchored.filter(fits).map((set) => ({ set, value: score(set) }))
     .filter(({ value }) => value > bar)
     .sort((a, b) => b.value - a.value)
     .slice(0, ANCHORED_SEEDS)
@@ -759,7 +777,7 @@ export async function planBruteForceAsync(snapshot: Snapshot, request: BruteForc
   }
 }
 
-function* planSteps(snapshot: Snapshot, request: BruteForceRequest): Generator<PlanStep, BruteForcePlan> {
+export function* planSteps(snapshot: Snapshot, request: BruteForceRequest): Generator<PlanStep, BruteForcePlan> {
   const maxEvaluations = request.allCombinations ? Infinity : request.maxEvaluations ?? 2_000_000;
   const context = planContext(snapshot, request);
   const { weapon, objective, base, requireStatus } = context;
@@ -793,7 +811,8 @@ function* planSteps(snapshot: Snapshot, request: BruteForceRequest): Generator<P
   // GPU plan, which is never cut.
   if (!exhaustive && request.pool === undefined) {
     const twins = drawbackTwins(all);
-    const anchors = first.room > 0 ? ranked.filter((name) => !candidates.includes(name) && !twins.has(name)) : [];
+    // A twin needs two of the slots (itself and its clean mod).
+    const anchors = first.room > 0 ? ranked.filter((name) => !candidates.includes(name) && (!twins.has(name) || context.freeSlots >= 2)) : [];
     const total = seedTargets(context).length * anchors.length;
     let extra: string[][] = [];
     if (request.simulate !== false) {
@@ -801,7 +820,7 @@ function* planSteps(snapshot: Snapshot, request: BruteForceRequest): Generator<P
       extra = greedySeeds(context, excluded, fixedNames, true);
       yield { done: 0, total };
     }
-    if (anchors.length) extra.push(...yield* anchoredBuilds(context, excluded, fixedNames, anchors, seedSets));
+    if (anchors.length) extra.push(...yield* anchoredBuilds(context, excluded, fixedNames, anchors, seedSets, twins));
     const keep = new Set([...candidates, ...betterAnchored(context, scoreOf, seedSets, extra).flat()]);
     candidates = ranked.filter((name) => keep.has(name));
     exhaustive = candidates.length === ranked.length;
