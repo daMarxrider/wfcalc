@@ -369,6 +369,15 @@ type Route = (request: ApiRequest) => ApiReply | null | Promise<ApiReply | null>
 
 /** A route that only answers POST; other methods fall through to "not an endpoint". */
 const post = (route: Route): Route => (request) => (request.method === 'POST' ? route(request) : null);
+/** A route whose caller may press Stop: the stopped request's error is dropped, nothing is sent (status 0). */
+const stoppable = (route: Route): Route => async (request) => {
+  try {
+    return await route(request);
+  } catch (error) {
+    if (request.io.signal?.aborted) return GONE;
+    throw error;
+  }
+};
 const sortedByName = <T extends { name: string }>(list: T[]): T[] => list.toSorted((a, b) => a.name.localeCompare(b.name));
 const weaponParam = (url: URL) => {
   const name = url.searchParams.get('weapon') ?? '';
@@ -620,7 +629,7 @@ const ROUTES: Record<string, Route> = {
     warmExactPool();
     return reply(200, gpuModel(snapshot, request, body.keep !== undefined ? Math.max(1, Math.min(100_000, Number(body.keep))) : undefined, { reloadTiming: body.reloadTiming === true }));
   }),
-  '/api/bruteforce/gpu-finish': post(gpuFinishRoute),
+  '/api/bruteforce/gpu-finish': post(stoppable(gpuFinishRoute)),
   // The default all-rounder set (#139), for the Find tab's enemy list and its GPU path.
   '/api/bruteforce/all-rounder': () => reply(200, { enemies: ALL_ROUNDER_ENEMIES }),
   '/api/bruteforce': withBruteForce(bruteForceRoute),
@@ -631,7 +640,7 @@ const ROUTES: Record<string, Route> = {
 
 /** The route for a path: an exact match, or the riven picker for anything under /api/riven-picker. */
 function routeFor(pathname: string): Route | null {
-  if (pathname.startsWith('/api/riven-picker')) return post(rivenPickerRoute);
+  if (pathname.startsWith('/api/riven-picker')) return post(stoppable(rivenPickerRoute));
   return Object.hasOwn(ROUTES, pathname) ? ROUTES[pathname] : null;
 }
 

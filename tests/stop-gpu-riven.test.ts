@@ -1,5 +1,5 @@
 /** Stop reaches the two pool users that ignored it: the GPU exact pass and the riven picker (#236). */
-import { test } from 'node:test';
+import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { loadSnapshot } from '../src/data.ts';
 import { bruteForceFromCombinations, gpuPlan, runShard } from '../src/engine/bruteforce.ts';
@@ -8,7 +8,10 @@ import { rivenPicker } from '../src/engine/riven-picker.ts';
 
 const snapshot = loadSnapshot();
 
-void test('stopping the GPU exact pass ends its workers', async () => {
+// A hung worker thread keeps node alive when a test fails on old code: end them all.
+after(() => { for (const worker of [...warmExactPool(undefined, 0)]) void worker.terminate(); });
+
+void test('stopping the GPU exact pass ends its workers', { timeout: 30_000 }, async () => {
   const request = { weapon: 'Hek', enemy: 'Corpus Tech', level: 150, pool: 11, kills: 1, workers: 2 };
   const plan = gpuPlan(snapshot, request);
   const { top } = runShard(snapshot, plan, { limit: 50 });
@@ -23,7 +26,7 @@ void test('stopping the GPU exact pass ends its workers', async () => {
   assert.equal(poolSize(), size - 2, 'the stopped pass workers were terminated and dropped');
 });
 
-void test('stopping the riven picker ends its workers', async () => {
+void test('stopping the riven picker ends its workers', { timeout: 30_000 }, async () => {
   warmExactPool(undefined, 2);
   const size = poolSize();
   const controller = new AbortController();
