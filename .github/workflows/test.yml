@@ -25,7 +25,7 @@ jobs:
         include:
           # Every test file without its own job below, so a new file is never left out.
           - name: unit
-            run: node --test 'tests/!(bruteforce|gpu|gpu-browser|pages-browser).test.ts'
+            run: node --test 'tests/!(bruteforce|gpu|gpu-browser|pages-browser|phone-layout-browser).test.ts'
           - name: bruteforce
             run: node --test tests/bruteforce.test.ts
           - name: gpu
@@ -33,6 +33,8 @@ jobs:
           # One browser test per job: they ran one at a time before because they flaked side by side (#17, #71).
           - name: gpu-browser
             run: node --test tests/gpu-browser.test.ts
+          - name: phone-layout-browser
+            run: node --test tests/phone-layout-browser.test.ts
           - name: pages-browser
             run: node --test tests/pages-browser.test.ts
           # Calibration is local: the pinned battery is not shipped (see README).

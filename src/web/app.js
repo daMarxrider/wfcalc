@@ -593,6 +593,11 @@ function initTheme() {
 }
 
 /** Context strip: what Build holds, shown on every tab. */
+/** The weapon field is an input and cannot wrap: on phones a wrapping copy of its text shows instead (style.css). */
+function syncWeaponTitle(name) {
+  $('weapon-title').textContent = name;
+}
+
 function renderContext() {
   const mods = state.mods.filter((mod) => mod?.name).length;
   $('ctx-weapon').textContent = state.weapon || 'No weapon';
@@ -600,7 +605,7 @@ function renderContext() {
   $('ctx-mods').textContent = `${mods} mod${mods === 1 ? '' : 's'}`;
   // One-line chips end in an ellipsis on a narrow screen: the full text stays in the title.
   for (const id of ['ctx-weapon', 'ctx-target', 'ctx-mods']) $(id).title = $(id).textContent;
-  $('weapon-input').title = state.weapon;
+  syncWeaponTitle(state.weapon);
 }
 
 /** A stage row shows its current value: data-sum="id[:prefix],…" lists the inputs it reads (0 and empty are skipped). */
@@ -2939,6 +2944,7 @@ function bindEvents() {
     if (event.target.list && (!(event instanceof InputEvent) || event.inputType === 'insertReplacementText')) event.target.blur();
   });
 
+  $('weapon-input').addEventListener('input', (event) => { syncWeaponTitle(event.target.value); });
   $('weapon-input').addEventListener('change', async (event) => {
     const name = event.target.value;
     if (name === state.weapon) return;

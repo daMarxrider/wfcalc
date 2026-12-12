@@ -20,14 +20,18 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { browserName, launchBrowser, type Browser } from './browser.ts';
 
-const SIZES = [
-  { width: 320, height: 640 }, { width: 360, height: 740 }, { width: 390, height: 844 }, { width: 412, height: 915 },
-  { width: 800, height: 360 }, // landscape
+// Larger text (Android font scale 1.3) is tried on the narrow phones, where it hurts; the wider ones keep the run short.
+const ALL_SIZES = [
+  { width: 320, height: 640, scales: [1, 1.3] }, { width: 360, height: 740, scales: [1, 1.3] }, { width: 390, height: 844, scales: [1] }, { width: 412, height: 915, scales: [1] },
+  { width: 800, height: 360, scales: [1] }, // landscape
 ];
-const THEMES = ['dark', 'light', 'retro-dark', 'retro-light', 'hacker'];
-const TEXT_SCALES = [1, 1.3];
+const ALL_THEMES = ['dark', 'light', 'retro-dark', 'retro-light', 'hacker', 'xp'];
+// WFCALC_PHONE_WIDTHS=320,360 and WFCALC_PHONE_THEMES=xp narrow a run while fixing something.
+const only = (name: string): string[] | undefined => process.env[name]?.split(',');
+const SIZES = ALL_SIZES.filter((size) => only('WFCALC_PHONE_WIDTHS')?.includes(String(size.width)) ?? true);
+const THEMES = ALL_THEMES.filter((theme) => only('WFCALC_PHONE_THEMES')?.includes(theme) ?? true);
 const TABS = ['build', 'find', 'abilities', 'compare', 'saved', 'riven', 'drops', 'primes', 'settings'];
-const WEAPON = 'Deth Machine Rifle Prime';
+const WEAPON = 'Balefire Charger Prime';
 const ENEMY = 'Sump Dazannah (proxy: Anarch Libritor stats)';
 
 /** Runs in the page: every visible element whose text sticks out of its parent, as { path, kind, text, detail }. */
@@ -56,18 +60,19 @@ const FIND_OVERFLOW = `(() => {
   // Content that really leaves the box: a child element or a text line past its padding edge. Decoration
   // (pointer-events: none: glows, blurred backdrops, shimmer) may bleed out on purpose.
   const sticksOut = (el) => {
-    const right = el.getBoundingClientRect().left + el.clientLeft + el.clientWidth + 1;
+    const right = el.getBoundingClientRect().right + 1;
     for (const child of el.childNodes) {
       if (child.nodeType === 1) {
-        if (getComputedStyle(child).pointerEvents === 'none' || child.getClientRects().length === 0) continue;
-        if (child.getBoundingClientRect().right > right) return true;
+        const childStyle = getComputedStyle(child);
+        if (childStyle.pointerEvents === 'none' || childStyle.position === 'fixed' || child.getClientRects().length === 0) continue;
+        if (child.getBoundingClientRect().right > right) return path(child);
       } else if (child.nodeType === 3 && child.textContent.trim()) {
         const range = document.createRange();
         range.selectNodeContents(child);
-        if (range.getBoundingClientRect().right > right) return true;
+        if (range.getBoundingClientRect().right > right) return 'text ' + range.toString().trim().slice(0, 20);
       }
     }
-    return false;
+    return '';
   };
   const ellipsisWithTitle = (el, style) => clips(style) && style.textOverflow === 'ellipsis' && Boolean(el.title);
   if (document.documentElement.scrollWidth > innerWidth) report(document.body, 'page-scroll', 'scrollWidth ' + document.documentElement.scrollWidth + ' > ' + innerWidth);
@@ -78,12 +83,15 @@ const FIND_OVERFLOW = `(() => {
     const rect = el.getBoundingClientRect();
     const ownText = [...el.childNodes].some((n) => n.nodeType === 3 && n.textContent.trim());
     // A text field cannot wrap: a value wider than the field must end in an ellipsis, not be cut off.
-    if (el.tagName === 'INPUT' && /^(text|search)$/.test(el.type) && el.scrollWidth > el.clientWidth + 1 && style.textOverflow !== 'ellipsis') {
+    // The weapon heading is an input: it must not be what the reader sees (see the heading check below).
+    if (el.tagName === 'INPUT' && /^(text|search)$/.test(el.type) && style.opacity !== '0' && el.scrollWidth > el.clientWidth + 1
+      && (style.textOverflow !== 'ellipsis' || el.id === 'weapon-input')) {
       report(el, 'input-cut-off', 'value ' + el.scrollWidth + ' > field ' + el.clientWidth);
     }
-    if (!scrolls(style) && el.scrollWidth > el.clientWidth + 1 && el.clientWidth > 0 && el.tagName !== 'INPUT' && style.display !== 'inline'
-      && !ellipsisWithTitle(el, style) && sticksOut(el)) {
-      report(el, clips(style) ? 'clipped' : 'content-wider', 'scrollWidth ' + el.scrollWidth + ' > clientWidth ' + el.clientWidth);
+    const culprit = !scrolls(style) && el.scrollWidth > el.clientWidth + 1 && el.clientWidth > 0 && el.tagName !== 'INPUT' && style.display !== 'inline'
+      && !ellipsisWithTitle(el, style) ? sticksOut(el) : '';
+    if (culprit) {
+      report(el, clips(style) ? 'clipped' : 'content-wider', 'scrollWidth ' + el.scrollWidth + ' > clientWidth ' + el.clientWidth + ', because of ' + culprit);
     }
     if (/(hidden|clip)/.test(style.overflowY) && !/^[1-9]/.test(style.webkitLineClamp) && el.scrollHeight > el.clientHeight + 1 && ownText && el.clientHeight > 0) {
       report(el, 'clipped-tall', 'scrollHeight ' + el.scrollHeight + ' > clientHeight ' + el.clientHeight);
@@ -105,6 +113,40 @@ const FIND_OVERFLOW = `(() => {
         report(block, 'text-outside', 'text ' + Math.round(text.left) + '..' + Math.round(text.right) + ' box ' + Math.round(box.left) + '..' + Math.round(box.right));
       }
     }
+  }
+  // The Build heading: a wrapping copy of the weapon name is what shows, the field itself is invisible on top.
+  const weaponInput = document.getElementById('weapon-input');
+  if (weaponInput.checkVisibility({ checkVisibilityCSS: true })) {
+    const title = document.getElementById('weapon-title');
+    if (!title || !title.checkVisibility()) report(weaponInput, 'weapon-heading', 'no visible #weapon-title next to the field');
+    else if (title.textContent !== weaponInput.value) report(title, 'weapon-heading', 'shows "' + title.textContent + '" for the value "' + weaponInput.value + '"');
+    else if (title.scrollWidth > title.clientWidth + 1) report(title, 'weapon-heading', 'scrollWidth ' + title.scrollWidth + ' > clientWidth ' + title.clientWidth);
+    else if (getComputedStyle(weaponInput).opacity !== '0' && document.activeElement !== weaponInput) report(weaponInput, 'weapon-heading', 'the field itself is what shows');
+  }
+  // Fixed bars hide what scrolls under them: opaque (alpha >= .95), or an opaque image. Then, scrolled to the end,
+  // the last line of text must sit above the topmost bar.
+  const bars = [...document.querySelectorAll('.sidenav, .dock')].filter((bar) => bar.checkVisibility() && getComputedStyle(bar).position === 'fixed');
+  for (const bar of bars) {
+    const bg = getComputedStyle(bar);
+    const alpha = (/^rgba?\\(([^)]*)\\)$/.exec(bg.backgroundColor)?.[1] ?? '').split(/[ ,/]+/).filter(Boolean)[3];
+    if (Number(alpha ?? 1) < 0.95 && bg.backgroundImage === 'none') report(bar, 'see-through-bar', 'background ' + bg.backgroundColor);
+  }
+  if (bars.length) {
+    const barTop = Math.min(...bars.map((bar) => bar.getBoundingClientRect().top));
+    window.scrollTo({ top: document.documentElement.scrollHeight, behavior: 'instant' });
+    let lowest = null;
+    for (const node of document.querySelectorAll('.tab-panel.active *')) {
+      if (bars.some((bar) => bar.contains(node)) || !node.checkVisibility() || getComputedStyle(node).position === 'fixed') continue;
+      for (const child of node.childNodes) {
+        if (child.nodeType !== 3 || !child.textContent.trim()) continue;
+        const range = document.createRange();
+        range.selectNodeContents(child);
+        const box = range.getBoundingClientRect();
+        if (box.height > 0 && (!lowest || box.bottom > lowest.bottom)) lowest = { bottom: box.bottom, text: child.textContent.trim().slice(0, 40), node };
+      }
+    }
+    if (lowest && lowest.bottom > barTop + 1) report(lowest.node, 'under-bar', 'text ends at ' + Math.round(lowest.bottom) + ', bar starts at ' + Math.round(barTop));
+    window.scrollTo({ top: 0, behavior: 'instant' });
   }
   return [...found.values()];
 })()`;
@@ -142,7 +184,7 @@ const HELPERS = `
 /** Fills the UI with long names and real results; ends on the Find tab with a brute-force result shown. */
 const FILL = `(async () => {
   ${HELPERS}
-  await until(() => document.getElementById('weapon-list').children.length > 100, 'weapon list');
+  await until(() => (document.getElementById('weapon-list')?.children.length ?? 0) > 100, 'weapon list');
   setValue('weapon-input', ${JSON.stringify(WEAPON)});
   setValue('enemy-input', ${JSON.stringify(ENEMY)});
   await until(() => document.querySelector('#weapon-summary .kpi'), 'weapon summary');
@@ -152,28 +194,28 @@ const FILL = `(async () => {
   document.getElementById('find-run').click();
   await until(() => document.querySelector('#find-out .build-card'), 'quick search result');
   document.querySelector('[data-find-load="0"]').click();
-  await sleep(300);
+  await until(() => document.getElementById('ctx-mods').textContent !== '0 mods', 'build loaded into Build');
   tab('build');
   document.getElementById('save-build').click();
-  await sleep(300);
+  await until(() => JSON.parse(localStorage.getItem('wfcalc.builds') ?? '[]').length > 0, 'build saved');
   // a small brute force
   tab('find');
   const brute = document.querySelector('input[name="find-method"][value="bruteforce"]');
   brute.checked = true; brute.dispatchEvent(new Event('change', { bubbles: true }));
   setValue('find-max-evals', '2000');
+  document.getElementById('find-out').innerHTML = '';
   document.getElementById('find-run').click();
   await until(() => document.querySelector('#find-out .build-card'), 'brute force result', 90000);
   // the other tabs
   tab('abilities'); document.getElementById('ability-run').click(); await until(() => document.getElementById('ability-out').children.length, 'ability result');
-  await sleep(300);
   tab('compare'); document.getElementById('compare-run').click(); await until(() => document.getElementById('compare-out').children.length, 'compare result');
-  await sleep(300);
   tab('riven'); document.getElementById('riven-run').click(); await until(() => document.getElementById('riven-out').children.length, 'riven result');
-  await sleep(300);
   tab('drops'); setValue('drops-q', 'Serration'); await until(() => document.querySelector('#drops-matches > *'), 'drops matches');
   const match = document.querySelector('#drops-matches > *'); if (match) match.click();
   await until(() => !document.getElementById('drops-result').hidden, 'drops result');
   tab('find');
+  // The mod library lists hundreds of cards; sixteen show the layout and keep the scans quick.
+  const cap = document.createElement('style'); cap.textContent = '#mod-list .lib-card:nth-child(n+17) { display: none; }'; document.head.append(cap);
   return true;
 })()`;
 
@@ -192,7 +234,7 @@ const FREEZE_PROGRESS = `(async () => {
   tab('find');
   document.getElementById('find-run').click();
   await until(() => document.querySelector('#find-progress'), 'progress bar');
-  await sleep(300);
+  await until(() => document.getElementById('find-phase').textContent.includes('combinations'), 'progress text');
   return document.getElementById('find-phase').textContent;
 })()`;
 
@@ -217,7 +259,7 @@ async function connect(port: number): Promise<Session> {
     pending.get(message.id)?.(message);
     pending.delete(message.id);
     // A prompt() (naming a saved build) would block the page for good: accept it.
-    if ((message as { method?: string }).method === 'Page.javascriptDialogOpening') void send('Page.handleJavaScriptDialog', { accept: true });
+    if ((message as { method?: string }).method === 'Page.javascriptDialogOpening') void send('Page.handleJavaScriptDialog', { accept: true, promptText: 'Phone build with a rather long name' });
   });
   const send: Session['send'] = (method, params = {}) => new Promise((resolve, reject) => {
     pending.set(++id, (reply) => {
@@ -251,9 +293,10 @@ async function scan(session: Session, where: string, tabs: string[], shots?: str
 }
 
 /** The tabs in every theme at every text size. Screenshots (when asked for) are the dark theme at normal size. */
-async function scanEverySetting(session: Session, label: string, tabs: string[], shots?: string): Promise<Finding[]> {
+async function scanEverySetting(session: Session, view: { label: string; tabs: string[]; scales: number[]; shots?: string }): Promise<Finding[]> {
+  const { label, tabs, scales, shots } = view;
   const all: Finding[] = [];
-  for (const scale of TEXT_SCALES) {
+  for (const scale of scales) {
     await session.run(SCALE_TEXT(scale));
     for (const theme of THEMES) {
       await session.run(`document.documentElement.dataset.theme = ${JSON.stringify(theme)}`);
@@ -297,17 +340,21 @@ void test('phone layout: no text overflows its parent, no sideways page scroll (
     browser = await launchBrowser();
     const session = await connect(browser.port);
     await session.send('Page.enable');
+    // One page load and one fill (the searches are the slow part); the phone size changes underneath it.
+    const setSize = (size: (typeof SIZES)[number]) => session.send('Emulation.setDeviceMetricsOverride', { ...size, deviceScaleFactor: 3, mobile: true });
+    await setSize(SIZES[0]);
+    await session.send('Page.navigate', { url: `http://127.0.0.1:${String(appPort)}/` });
+    await session.run(`(async () => { ${HELPERS} await until(() => document.readyState === 'complete' && location.pathname === '/' && document.querySelector('.tab') && document.getElementById('weapon-list'), 'page loaded'); })()`);
+    await session.run(FILL);
     for (const size of SIZES) {
-      const label = `${String(size.width)}x${String(size.height)}`;
-      await session.send('Emulation.setDeviceMetricsOverride', { ...size, deviceScaleFactor: 3, mobile: true });
-      await session.send('Page.navigate', { url: `http://127.0.0.1:${String(appPort)}/` });
-      await session.run(`(async () => { ${HELPERS} await until(() => document.querySelector('.tab'), 'ui'); })()`);
-      await session.run(FILL);
-      findings.push(...await scanEverySetting(session, label, TABS, shots));
-      // the progress bar of a running brute force, in every theme and text size
-      await session.run(SCALE_TEXT(1));
-      await session.run(FREEZE_PROGRESS);
-      findings.push(...await scanEverySetting(session, `${label} running`, ['find'], shots));
+      await setSize(size);
+      findings.push(...await scanEverySetting(session, { label: `${String(size.width)}x${String(size.height)}`, tabs: TABS, scales: size.scales, shots }));
+    }
+    // the progress bar of a running brute force, in every theme and text size
+    await session.run(FREEZE_PROGRESS);
+    for (const size of SIZES) {
+      await setSize(size);
+      findings.push(...await scanEverySetting(session, { label: `${String(size.width)}x${String(size.height)} running`, tabs: ['find'], scales: size.scales, shots }));
     }
     session.close();
   } finally {

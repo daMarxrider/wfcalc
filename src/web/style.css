@@ -1302,37 +1302,54 @@ table.baro-table .baro-record td { padding: 10px 12px 14px; background: var(--pa
 
 /* ═════════ phones: no text wider than its parent (#235, tests/phone-layout-browser.test.ts) ═════════
    Long names (weapon, enemy, mod) wrap anywhere; grid and flex children may shrink below their content;
-   one-line chips and dock rows end in an ellipsis and carry the full text in their title. */
-.main { overflow-wrap: anywhere; }
-.tab-panel.active { grid-template-columns: minmax(0, 1fr); }
-.tab-panel > *, .panel, .card, .board, .rail, .builder > *, .slot, .build-card, .find-out > * { min-width: 0; }
-.ctx { min-width: 0; }
-.cx { display: block; flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-#ctx-mods { flex: none; }
-.dock .sum div { max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
-.dock .go { flex: none; max-width: 50%; white-space: normal; }
-.summary { grid-template-columns: repeat(auto-fit, minmax(min(104px, 100%), 1fr)); }
-.summary .kpi { min-width: 0; }
-.methods { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-.method { min-width: 0; }
-.method > span:not(.ic) { min-width: 0; }
-.stat-list .k, .stat-list .v { white-space: normal; overflow-wrap: anywhere; text-overflow: clip; }
-.bar-label { white-space: normal; overflow-wrap: anywhere; text-overflow: clip; }
-.mcard-text b { overflow-wrap: anywhere; }
-.slot-top { margin-inline: 0; }
-input { text-overflow: ellipsis; }
-.mcard { container-type: inline-size; }
-.mcard-stars { gap: 0; }
-.mcard-stars .star { padding: 1px 0.5px; font-size: min(9px, 8cqw); }
-.primes-standalone span { white-space: normal; display: inline-block; }
-.lib-card { min-width: 0; }
-.build-head > div { min-width: 0; }
-.build-head > button { flex: none; }
-.actions { flex-wrap: wrap; }
-.actions button { flex: 1 1 auto; }
-.inline-pair { flex-wrap: wrap; }
-.progress { flex-wrap: wrap; }
-.progress-track { min-width: 80px; }
-table.breakdown th, table.breakdown td { overflow-wrap: anywhere; }
-.working::after { transform: none; background-size: 200% 100%; background-position: 100% 0; animation-name: shimmer-slide; }
-@keyframes shimmer-slide { to { background-position: -100% 0; } }
+   one-line chips and dock rows end in an ellipsis and carry the full text in their title. Phone widths
+   only: the desktop layout stays as it was. */
+@media (max-width: 860px) {
+  .main { overflow-wrap: anywhere; }
+  main { padding-bottom: calc(var(--nav-h) + 150px + env(safe-area-inset-bottom)); }
+  .tab-panel.active { grid-template-columns: minmax(0, 1fr); }
+  .tab-panel > *, .panel, .card, .board, .rail, .builder > *, .slot, .build-card, .find-out > * { min-width: 0; }
+  .ctx { min-width: 0; }
+  .cx { display: block; flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #ctx-target { flex-shrink: 3; }
+  #ctx-mods { flex: none; }
+  /* The fixed bars hide what scrolls under them: opaque, not see-through (the dock keeps its blur). */
+  .sidenav { background: rgb(var(--surf)); }
+  .dock { background: rgb(var(--surf) / .97); }
+  .dock::after { content: ''; position: absolute; left: 0; right: 0; top: 100%; height: 10px; background: var(--bg); pointer-events: none; }
+  .dock .sum div { max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+  .dock .go { flex: none; max-width: 50%; white-space: normal; }
+  .summary { grid-template-columns: repeat(auto-fit, minmax(min(104px, 100%), 1fr)); }
+  .summary .kpi { min-width: 0; }
+  .methods { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .method { min-width: 0; }
+  .method > span:not(.ic) { min-width: 0; }
+  .stat-list .k, .stat-list .v { white-space: normal; overflow-wrap: anywhere; text-overflow: clip; }
+  .bar-label { white-space: normal; overflow-wrap: anywhere; text-overflow: clip; }
+  .mcard-text b { overflow-wrap: anywhere; }
+  .slot-top { margin-inline: 0; }
+  input { text-overflow: ellipsis; }
+  .mcard { container-type: inline-size; }
+  .mcard-stars { gap: 0; }
+  .mcard-stars .star { padding: 1px 0.5px; font-size: min(9px, 8cqw); }
+  .primes-standalone span { white-space: normal; display: inline-block; }
+  .lib-card { min-width: 0; }
+  .build-head > div { min-width: 0; }
+  .build-head > button { flex: none; }
+  .actions { flex-wrap: wrap; }
+  .actions button { flex: 1 1 auto; }
+  .inline-pair { flex-wrap: wrap; }
+  .progress { flex-wrap: wrap; }
+  .progress-track { min-width: 80px; }
+  table.breakdown th, table.breakdown td { overflow-wrap: anywhere; }
+  /* The weapon name is an input and cannot wrap: a wrapping copy shows while the field is not focused,
+     the real field sits on top of it, invisible, so a tap still opens the keyboard and the list. */
+  .weapon-pick { position: relative; display: block; }
+  .weapon-title {
+    display: block; min-height: 1.25em; font-size: 24px; font-weight: 700; line-height: 1.25; letter-spacing: -0.01em;
+    color: var(--accent); padding: 0 2px 2px; overflow-wrap: anywhere;
+  }
+  .weapon-title:empty::before { content: attr(data-placeholder); color: var(--muted); font-weight: 400; }
+  .build-header #weapon-input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; }
+  .build-header #weapon-input:focus { opacity: 1; z-index: 1; background: var(--solid, var(--panel-2)); }
+}
