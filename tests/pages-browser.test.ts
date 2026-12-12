@@ -26,6 +26,7 @@ async function nodeApi(path: string, body: object = {}): Promise<any> {
 const CALC = { weapon: 'Soma Prime', mods: ['Serration', 'Split Chamber', 'Point Strike'], enemy: 'Bombard', level: 100 };
 const SEARCH = { weapon: 'Hek', enemy: 'Corpus Tech', level: 150, limit: 1 };
 const BRUTE = { weapon: 'Soma Prime', enemy: 'Bombard', level: 150, pool: 14, simulate: false, limit: 1, form: 'normal' };
+const SIMULATED = { weapon: 'Hek', enemy: 'Corpus Tech', level: 150, pool: 9, simulate: true, limit: 2, form: 'normal' };
 const RIVEN = { weapon: 'Soma Prime', form: 'normal', mods: [{ name: 'Serration' }, { name: 'Split Chamber' }, { name: 'Point Strike' }], enemy: 'Bombard', level: 150, stats: [], limit: 1 };
 const names = (build: { mods: { name: string }[] }) => build.mods.map((mod) => mod.name).sort();
 
@@ -69,6 +70,9 @@ void test('GitHub Pages build answers every API kind from the Web Worker like th
       out.progressLines = got.filter((line) => line.progress !== undefined).length;
       out.brute = got.at(-1).result;
 
+      // Simulated final order: the order job through the Web Worker shim.
+      out.simulated = (await lines(await post('/api/bruteforce', { ...${JSON.stringify(SIMULATED)}, stream: true }))).at(-1).result;
+
       // The stop button: the request rejects, and the next search still runs.
       const stop = new AbortController();
       const stopped = post('/api/bruteforce', { ...${JSON.stringify(BRUTE)}, pool: 18, stream: true }, stop.signal).then((r) => r.text());
@@ -101,6 +105,9 @@ void test('GitHub Pages build answers every API kind from the Web Worker like th
     assert.deepEqual(names(page.brute.builds[0]), names(brute.builds[0]));
     assert.equal(page.brute.builds[0].timeToKill, brute.builds[0].timeToKill);
     assert.ok(page.brute.workers > 1, `CPU brute force on ${String(page.brute.workers)} worker threads`);
+    const simulated = await nodeApi('/api/bruteforce', { ...SIMULATED, workers: 1 });
+    assert.deepEqual(names(page.simulated.builds[0]), names(simulated.builds[0]));
+    assert.equal(page.simulated.builds[0].timeToKill, simulated.builds[0].timeToKill);
     // Before the first progress line the fetch rejects with the AbortError; after it, Chrome turns the
     // errored body stream into "TypeError: Failed to fetch". The UI checks its own signal, not the name.
     assert.ok(['AbortError', 'TypeError'].includes(page.aborted), `stopped request: ${String(page.aborted)}`);

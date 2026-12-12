@@ -8,7 +8,8 @@
 import type { BuildMod } from './build.ts';
 import { quantizeCritBase, resolveBuild, resolveCounted } from './build.ts';
 import { arcaneBuildUp, reloadConditionUptime, type BuildUpSource } from './arcanes.ts';
-import { exilusCost, gpuPlan, modElement, twinRequirements, type BruteForcePlan, type BruteForceRequest } from './bruteforce.ts';
+import { exilusCost, gpuPlan, twinRequirements, type BruteForcePlan, type BruteForceRequest } from './bruteforce.ts';
+import { modElement } from './element-orders.ts';
 import { MAX_KILLS } from './damage.ts';
 import { effectiveArmor, shieldTakes } from './dot.ts';
 import { scaleEnemy, type ScaledEnemy } from './enemy.ts';

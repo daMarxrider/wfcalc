@@ -17,7 +17,8 @@
  * takes a standard slot: the Exilus and stance mods (`fixed`) always stay.
  */
 import { fireModeChoices, type Build, type BuildMod } from './build.ts';
-import { elementalOrders, modElement, makeScorer, scaleTarget, runOnPool } from './bruteforce.ts';
+import { makeScorer, scaleTarget, runOnPool } from './bruteforce.ts';
+import { elementalOrders, modElement } from './element-orders.ts';
 import type { ScaledEnemy } from './enemy.ts';
 import { DEFAULT_KILLS } from './damage.ts';
 import { hasRivenSlot, rivenClass, rivenEffects, RIVEN_ATTRIBUTES, type RivenSpec } from './riven.ts';
