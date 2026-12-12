@@ -1313,7 +1313,7 @@ table.baro-table .baro-record td { padding: 10px 12px 14px; background: var(--pa
   main { padding-bottom: calc(var(--nav-h) + 150px + env(safe-area-inset-bottom)); }
   .tab-panel.active { grid-template-columns: minmax(0, 1fr); }
   .tab-panel > *, .panel, .card, .board, .rail, .builder > *, .slot, .build-card, .find-out > * { min-width: 0; }
-  .ctx { min-width: 0; }
+  .ctx { min-width: 0; background: rgb(var(--surf)); }
   .cx { display: block; flex: 0 1 auto; min-width: 8ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   #ctx-target { flex-shrink: 2; }
   #ctx-mods { flex: none; }

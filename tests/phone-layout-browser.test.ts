@@ -123,10 +123,11 @@ const FIND_OVERFLOW = `(() => {
     else if (title.scrollWidth > title.clientWidth + 1) report(title, 'weapon-heading', 'scrollWidth ' + title.scrollWidth + ' > clientWidth ' + title.clientWidth);
     else if (getComputedStyle(weaponInput).opacity !== '0' && document.activeElement !== weaponInput) report(weaponInput, 'weapon-heading', 'the field itself is what shows');
   }
-  // Fixed bars hide what scrolls under them: opaque (alpha >= .95), or an opaque image. Then, scrolled to the end,
+  // Fixed and sticky bars (tab bar, dock, context strip) hide what scrolls under them: opaque (alpha >= .95), or an opaque image. Then, scrolled to the end,
   // the last line of text must sit above the topmost bar.
   const bars = [...document.querySelectorAll('.sidenav, .dock')].filter((bar) => bar.checkVisibility() && getComputedStyle(bar).position === 'fixed');
-  for (const bar of bars) {
+  const stuck = [...document.querySelectorAll('.sidenav, .dock, .ctx')].filter((bar) => bar.checkVisibility() && /^(fixed|sticky)$/.test(getComputedStyle(bar).position));
+  for (const bar of stuck) {
     const bg = getComputedStyle(bar);
     const alpha = (/^rgba?\\(([^)]*)\\)$/.exec(bg.backgroundColor)?.[1] ?? '').split(/[ ,/]+/).filter(Boolean)[3];
     if (Number(alpha ?? 1) < 0.95 && bg.backgroundImage === 'none') report(bar, 'see-through-bar', 'background ' + bg.backgroundColor);
