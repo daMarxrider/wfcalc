@@ -1,8 +1,8 @@
-/** Anchored search of the brute-force plan (#229): Exilus fit, anchor order, drawback twins. */
+/** Anchored search of the brute-force plan (#229): the Exilus bar, drawback twins as anchors, all-rounder plan. */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { loadSnapshot } from '../src/data.ts';
-import { betterAnchored, planBruteForce, planSteps, type PlanContext, type PlanStep } from '../src/engine/bruteforce.ts';
+import { anchoredBuilds, betterAnchored, planBruteForce, planContext, planSteps, type PlanContext, type PlanStep } from '../src/engine/bruteforce.ts';
 import { fitMods, search } from '../src/engine/search.ts';
 import type { EnemyData, Snapshot } from '../src/types.ts';
 import { mod, snapshot as makeSnapshot, weapon } from './builders.ts';
@@ -15,7 +15,7 @@ const heavy: EnemyData = {
 };
 const tech: EnemyData = { ...heavy, id: 'Tech', name: 'Tech', faction: 'corpus', healthClass: 'Corpus', kind: 'Corpus' };
 
-/** Twenty distinct mods of falling worth, and a weak drawback twin (Mini Damage - accuracy) of a weak clean mod. */
+/** Seventeen distinct mods of falling worth, and a weak drawback twin (Mini Damage Twin) of a weak clean mod (Mini Damage). */
 function bigSnapshot(): Snapshot {
   const filler = ['+150% Critical Chance', '+120% Critical Damage', '+90% Multishot', '+90% Status Chance', '+60% Fire Rate', '+90% Heat', '+90% Cold',
     '+90% Toxin', '+90% Electricity', '+165% Damage', '+80% Damage', '+70% Damage', '+60% Critical Chance', '+50% Critical Damage', '+40% Multishot',
@@ -39,7 +39,8 @@ function walk(snapshot: Snapshot, plan: Parameters<typeof planSteps>[1]): { step
   }
 }
 
-void test('betterAnchored never scores or admits an anchored build that does not fit with the Exilus mod (#229)', () => {
+/** A context holding just what betterAnchored reads; the capacity fits three Big mods exactly, so an Exilus mod's drain squeezes them out. */
+function exilusContext(): { context: PlanContext; wide: string[] } {
   const snapshot = makeSnapshot([weapon()], [
     mod('Big A', 5, ['+100% Damage'], { polarity: null as never }), mod('Big B', 5, ['+100% Damage'], { polarity: null as never }),
     mod('Big C', 5, ['+100% Damage'], { polarity: null as never }),
@@ -47,41 +48,60 @@ void test('betterAnchored never scores or admits an anchored build that does not
   ]);
   const weaponData = snapshot.weapons['Test Weapon'];
   const wide = ['Big A', 'Big B', 'Big C'];
-  const drainOf = (names: string[]): number => fitMods(names.map((name) => ({ mod: snapshot.mods[name], rank: 5 })), weaponData, 1000).drain;
-  // The capacity the wide build fills exactly: with an Exilus mod next to it, it no longer fits.
-  const context = {
-    snapshot, weapon: weaponData, fixed: [], exilus: { name: 'Exilus Mod', rank: 5 }, maxForma: null, capacity: drainOf(wide), rivenMod: null,
-  } as unknown as PlanContext;
-  const scored: string[][] = [];
-  // More mods score higher, so the wide build would win without the fit check.
-  const scoreOf = (mods: { name: string }[]): number => { scored.push(mods.map((entry) => entry.name)); return mods.length; };
-  const chosen = betterAnchored(context, scoreOf, [[]], [wide, ['Big A']]);
-  assert.deepEqual(chosen, [['Big A']]);
-  assert.ok(!scored.some((names) => names.length === wide.length), `the wide build was scored: ${JSON.stringify(scored)}`);
-  // Without the Exilus mod the wide build fits and wins, so the filter is the Exilus drain and nothing else.
-  assert.deepEqual(betterAnchored({ ...context, exilus: null }, scoreOf, [[]], [wide, ['Big A']]), [wide, ['Big A']]);
+  const capacity = fitMods(wide.map((name) => ({ mod: snapshot.mods[name], rank: 5 })), weaponData, 1000).drain;
+  const context = { snapshot, weapon: weaponData, fixed: [], exilus: { name: 'Exilus Mod', rank: 5 }, maxForma: null, capacity, rivenMod: null } as unknown as PlanContext;
+  return { context, wide };
+}
+/** More mods score higher. */
+const scoreByLength = (mods: { name: string }[]): number => mods.length;
+
+void test('betterAnchored admits an anchored build that misses the fit by the Exilus drain: its mods still combine in the walk (#229)', () => {
+  const { context, wide } = exilusContext();
+  // The wide build fits without the Exilus mod and misses by its drain with it; it still beats the seed.
+  assert.deepEqual(betterAnchored(context, scoreByLength, [[]], [wide]), [wide]);
+  assert.deepEqual(betterAnchored({ ...context, exilus: null }, scoreByLength, [[]], [wide]), [wide]);
 });
 
-void test('anchored searches go best anchor first, each on every enemy of the all-rounder set before the next anchor (#229)', () => {
-  const snapshot = bigSnapshot();
-  const enemies = [{ enemy: 'Heavy', best: best(2) }, { enemy: 'Tech', best: best(3) }];
-  const { steps, plan } = walk(snapshot, { ...request, enemies });
-  const anchored = steps.filter((step) => step.anchor !== undefined);
-  assert.ok(anchored.length >= 4, `only ${String(anchored.length)} anchored searches`);
-  const anchors = [...new Set(anchored.map((step) => step.anchor))];
-  // Each anchor's searches are consecutive and cover the set's enemies in order.
-  assert.deepEqual(anchored.map((step) => step.anchor), anchors.flatMap((name) => [name, name]));
-  assert.deepEqual(anchored.map((step) => step.enemy), anchors.flatMap(() => ['Heavy', 'Tech']));
-  // The anchors follow the ranking, which candidates and leftOut both keep: relative order is the same.
-  const inRankOrder = (names: (string | undefined)[], listed: string[]): boolean => {
-    const places = names.filter((name): name is string => name !== undefined && listed.includes(name)).map((name) => listed.indexOf(name));
-    return places.every((place, i) => i === 0 || place > places[i - 1]);
-  };
-  assert.ok(inRankOrder(anchors, plan.leftOut), `left out: ${plan.leftOut.join(', ')} vs anchors ${anchors.join(', ')}`);
-  assert.ok(inRankOrder(anchors, plan.candidates), `candidates: ${plan.candidates.join(', ')} vs anchors ${anchors.join(', ')}`);
+void test('betterAnchored: a seed that does not fit with the Exilus mod does not set the bar (#229)', () => {
+  const { context, wide } = exilusContext();
+  const narrow = ['Big A', 'Big B'];
+  // The wide seed outscores the narrow anchored build but is no build the walk can use; the fitting seed [Big A] is the bar.
+  assert.deepEqual(betterAnchored(context, scoreByLength, [wide, ['Big A']], [narrow]), [narrow]);
+  // Without the Exilus mod the wide seed fits and does set the bar.
+  assert.deepEqual(betterAnchored({ ...context, exilus: null }, scoreByLength, [wide, ['Big A']], [narrow]), []);
 });
 
-void test('all-rounder plan with supplied per-enemy bests: the set, the shortlist and the step count stay consistent (#229)', () => {
+void test('Soma Prime with one Forma: the anchored builds still bring Vile Acceleration and Critical Delay into the shortlist (#229)', () => {
+  const snapshot = loadSnapshot();
+  const plan = planBruteForce(snapshot, { weapon: 'Soma Prime', enemy: 'Corrupted Heavy Gunner', level: 150, objective: 'ttk', simulate: false, maxForma: 1, maxEvaluations: 20000 });
+  assert.ok(plan.added > 0, `added ${String(plan.added)}`);
+  for (const name of ['Vile Acceleration', 'Critical Delay']) assert.ok(plan.candidates.includes(name), `${name} not in ${plan.candidates.join(', ')}`);
+});
+
+/** A plan request on the big snapshot with the first `fixedCount` mods fixed. */
+function planFrom(fixedCount: number): { snapshot: Snapshot; plan: Parameters<typeof planBruteForce>[1] } {
+  return { snapshot: bigSnapshot(), plan: { ...request, enemy: 'Heavy', maxEvaluations: 8, capacity: 400, fixed: Array.from({ length: fixedCount }, (_, i) => `Mod ${String(i)}`) } };
+}
+
+void test('a drawback twin anchor is searched with its clean mod: every greedy build holds both (#229)', () => {
+  const { snapshot, plan } = planFrom(0);
+  const iterator = anchoredBuilds(planContext(snapshot, plan), new Set(), new Set(), ['Mini Damage Twin'], [], new Map([['Mini Damage Twin', 'Mini Damage']]));
+  let next = iterator.next();
+  while (!next.done) next = iterator.next();
+  assert.ok(next.value.length > 0, 'no anchored build');
+  // The clean mod is the weakest there is: with the twin forced in alone, the build leaves it out for stronger mods.
+  for (const set of next.value) assert.ok(set.includes('Mini Damage Twin') && set.includes('Mini Damage'), set.join(', '));
+});
+
+void test('with one free slot a twin is no anchor (it needs two slots): the plan is made, and a twin in it brings its clean mod (#229)', () => {
+  const { snapshot, plan } = planFrom(7);
+  const result = planBruteForce(snapshot, plan);
+  assert.ok(!result.exhaustive, 'the shortlist was not cut: the guard is not exercised');
+  assert.ok(result.leftOut.includes('Mini Damage Twin') || result.candidates.includes('Mini Damage Twin'));
+  if (result.candidates.includes('Mini Damage Twin')) assert.ok(result.candidates.includes('Mini Damage'));
+});
+
+void test('all-rounder plan with supplied per-enemy bests: the set, the shortlist and the progress stay consistent (#229)', () => {
   const snapshot = bigSnapshot();
   const enemies = [{ enemy: 'Heavy', best: best(2) }, { enemy: 'Tech', best: best(3) }];
   const { steps, plan } = walk(snapshot, { ...request, enemies });
@@ -93,25 +113,13 @@ void test('all-rounder plan with supplied per-enemy bests: the set, the shortlis
   // The extension only adds to the first shortlist: a plan with `pool` of that size is a subset.
   const first = planBruteForce(snapshot, { ...request, enemies, pool: plan.candidates.length - plan.added });
   for (const name of first.candidates) assert.ok(plan.candidates.includes(name), name);
-  // One progress step per anchor and enemy, ending at the total.
-  const anchored = steps.filter((step) => step.anchor !== undefined);
-  const total = anchored.length;
-  assert.ok(total > 0, 'no anchored searches ran');
-  assert.equal(total, new Set(anchored.map((step) => step.anchor)).size * enemies.length);
-  assert.deepEqual(anchored.map((step) => step.done), anchored.map((_, i) => i + 1));
-  assert.ok(anchored.every((step) => step.total === total));
+  // One progress step per anchor and enemy, counting up to the total.
+  assert.ok(steps.length > 0 && steps.length % enemies.length === 0, `${String(steps.length)} steps`);
+  assert.deepEqual(steps.map((step) => step.done), steps.map((_, i) => i + 1));
+  assert.ok(steps.every((step) => step.total === steps.length));
 });
 
-void test('a drawback twin left out of the first shortlist is an anchor, forced in together with its clean mod (#229)', () => {
-  const snapshot = bigSnapshot();
-  const { steps, plan } = walk(snapshot, { ...request, enemy: 'Heavy' });
-  const anchors = steps.filter((step) => step.anchor !== undefined).map((step) => step.anchor);
-  assert.ok(anchors.includes('Mini Damage Twin'), `anchors: ${anchors.join(', ')}`);
-  // A twin that ends up in the shortlist brings its clean mod.
-  if (plan.candidates.includes('Mini Damage Twin')) assert.ok(plan.candidates.includes('Mini Damage'));
-});
-
-void test('a Heavy Caliber mustInclude together with Serration is kept and fits: the pair a twin anchor forces in (#229)', () => {
+void test('a Heavy Caliber mustInclude together with Serration is kept and fits; pinned alone it is not swapped out (#229)', () => {
   const snapshot = loadSnapshot();
   const { builds } = search(snapshot, { weapon: 'Braton Prime', enemy: 'Bombard', level: 150, capacity: 60, maxForma: 0, mustInclude: ['Heavy Caliber', 'Serration'], limit: 1 });
   const names = builds[0].mods.map((entry) => entry.name);
