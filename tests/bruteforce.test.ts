@@ -643,7 +643,8 @@ void test('the Exilus slot takes a Forma, and pinned mods are fitted around the 
   const result = await bruteForce(snapshot, { weapon: 'Acceltra Prime', enemy: 'Bombard', level: 150, fixed, limit: 1,
     base: { arcanes: ['Primary Compression'], conditions: { aiming: 1 } } });
   assert.ok(result.builds[0].capacityUsed <= 60);
-  assert.equal(result.builds[0].formaNeeded, 5);
+  // 5 Forma on the seven halved slots (two innate) + 1 on the Exilus; Split Chamber drains 10 + 5 since #209.
+  assert.equal(result.builds[0].formaNeeded, 6);
 });
 
 void test('blast radius mods are searched: they feed Primary Compression', () => {
