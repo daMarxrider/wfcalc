@@ -988,7 +988,7 @@ async function main(): Promise<void> {
         attenuation: attenuationFromArgs(args),
         base: { ...base, mods: [] },
         onProgress: showProgress
-          ? (done, total) => process.stderr.write(`\r  ${num(done, 0)} / ~${num(total, 0)} combinations`)
+          ? (done, total, phase) => process.stderr.write(`\r\x1b[K  ${num(done, 0)} / ~${num(total, 0)} ${phase === 'planning' ? 'greedy searches' : 'combinations'}`)
           : undefined,
       });
       if (showProgress) process.stderr.write('\r\x1b[K');

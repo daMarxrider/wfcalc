@@ -504,16 +504,17 @@ async function rivenPickerRoute({ url, body }: ApiRequest): Promise<ApiReply> {
 /** Brute force progress for `stream: true`: at most every 200 ms, and the final count once. */
 function progressReporter(io: ApiIo) {
   let lastSent = 0;
-  return (done: number, total: number): void => {
+  return (done: number, total: number, phase?: 'planning'): void => {
     const now = Date.now();
-    const finished = done >= total;
+    const finished = done >= total && !phase;
     if (finished ? lastSent === Infinity : now - lastSent < 200) return;
     lastSent = finished ? Infinity : now;
-    io.progress?.({ progress: done, total });
+    io.progress?.(phase ? { progress: done, total, phase } : { progress: done, total });
   };
 }
 
-/** `stream: true`: {"progress","total"} lines through io.progress while the leaves are walked,
+/** `stream: true`: {"progress","total"} lines through io.progress while the leaves are walked (with
+ * "phase": "planning" while the shortlist is planned),
  * then {"result"} or {"error"} as the last line. */
 async function bruteForceRoute(request: BruteForceRequest, { body, io }: ApiRequest): Promise<ApiReply> {
   const stream = body.stream === true;

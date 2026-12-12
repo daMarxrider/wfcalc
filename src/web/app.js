@@ -2167,15 +2167,17 @@ async function runBruteForce(weapon) {
   // Stop: dropping the request makes the server terminate its worker threads.
   const stopper = new AbortController();
   $('find-stop').addEventListener('click', () => stopper.abort());
-  const showProgress = (done, total) => {
+  const showProgress = (done, total, phase) => {
     const share = total > 0 ? Math.min(1, done / total) : 0;
     const percent = share * 100;
     $('find-fill').style.width = `${percent}%`;
     $('find-pct').textContent = `${percent < 10 && percent > 0 ? percent.toFixed(1) : Math.floor(percent)}%`;
     $('find-progress').setAttribute('aria-valuenow', String(Math.floor(percent)));
-    $('find-phase').textContent = share >= 1
-      ? 'Simulating the best builds over the fight…'
-      : `${fmt(done, 0)} of ${fmt(total, 0)} combinations`;
+    $('find-phase').textContent = label(done, total, share, phase);
+  };
+  const label = (done, total, share, phase) => {
+    if (phase === 'planning') return `Ranking the candidate mods: ${fmt(done, 0)} of ${fmt(total, 0)} greedy searches`;
+    return share >= 1 ? 'Simulating the best builds over the fight…' : `${fmt(done, 0)} of ${fmt(total, 0)} combinations`;
   };
   const clock = setInterval(() => {
     const el = $('find-clock');
@@ -2205,12 +2207,12 @@ async function runBruteForce(weapon) {
     if ($('find-arcane-auto').checked && request.enemies) {
       const stages = (request.enemies.length + 1) * ARCANE_SET_TRIES;
       let stage = 0;
-      search.step = () => { const at = stage++; return (done, total) => showProgress(at * total + done, stages * total); };
+      search.step = () => { const at = stage++; return (done, total, phase) => showProgress(at * total + done, stages * total, phase); };
       return allRounderArcanes(request, search);
     }
     if ($('find-arcane-auto').checked) {
       let stage = 0;
-      search.step = () => { const at = stage++; return (done, total) => showProgress(at * total + done, ARCANE_SET_TRIES * total); };
+      search.step = () => { const at = stage++; return (done, total, phase) => showProgress(at * total + done, ARCANE_SET_TRIES * total, phase); };
       return arcaneBruteForce(request, search);
     }
     return runOne(request, showProgress);
@@ -2348,7 +2350,7 @@ async function serverBruteForce(payload, signal, showProgress) {
     buffered = lines.pop();
     for (const line of lines.filter(Boolean)) {
       const message = JSON.parse(line);
-      if (message.progress !== undefined) showProgress(message.progress, message.total);
+      if (message.progress !== undefined) showProgress(message.progress, message.total, message.phase);
       else result = message.result ?? message;
     }
     if (done) break;
