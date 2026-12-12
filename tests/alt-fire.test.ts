@@ -131,7 +131,7 @@ void test('best fire mode tries the arsenal profile and every other gun attack, 
 });
 
 void test('best fire mode skips what is not a way to fire the gun', () => {
-  const gun = weapon({ impact: 20 });
+  const gun = weapon({ impact: 50 });
   const mode = (name: string, trigger: string | null) => ({ name, stats: stats({ impact: 50 }), trigger });
   gun.modes = [
     mode('Normal Attack', 'Projectile'), mode('Headshot Explosion', 'AoE'), mode('Reload From Empty Impact', 'Projectile'),
