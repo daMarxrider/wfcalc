@@ -77,6 +77,10 @@ const FIND_OVERFLOW = `(() => {
     const style = getComputedStyle(el);
     const rect = el.getBoundingClientRect();
     const ownText = [...el.childNodes].some((n) => n.nodeType === 3 && n.textContent.trim());
+    // A text field cannot wrap: a value wider than the field must end in an ellipsis, not be cut off.
+    if (el.tagName === 'INPUT' && /^(text|search)$/.test(el.type) && el.scrollWidth > el.clientWidth + 1 && style.textOverflow !== 'ellipsis') {
+      report(el, 'input-cut-off', 'value ' + el.scrollWidth + ' > field ' + el.clientWidth);
+    }
     if (!scrolls(style) && el.scrollWidth > el.clientWidth + 1 && el.clientWidth > 0 && el.tagName !== 'INPUT' && style.display !== 'inline'
       && !ellipsisWithTitle(el, style) && sticksOut(el)) {
       report(el, clips(style) ? 'clipped' : 'content-wider', 'scrollWidth ' + el.scrollWidth + ' > clientWidth ' + el.clientWidth);
@@ -246,6 +250,32 @@ async function scan(session: Session, where: string, tabs: string[], shots?: str
   return all;
 }
 
+/** The tabs in every theme at every text size. Screenshots (when asked for) are the dark theme at normal size. */
+async function scanEverySetting(session: Session, label: string, tabs: string[], shots?: string): Promise<Finding[]> {
+  const all: Finding[] = [];
+  for (const scale of TEXT_SCALES) {
+    await session.run(SCALE_TEXT(scale));
+    for (const theme of THEMES) {
+      await session.run(`document.documentElement.dataset.theme = ${JSON.stringify(theme)}`);
+      all.push(...await scan(session, `${label} ${theme} x${String(scale)}`, tabs, theme === 'dark' && scale === 1 ? shots : undefined));
+    }
+  }
+  return all;
+}
+
+/** One line per element and kind, with the views it showed up in. */
+function describeFindings(findings: Finding[]): string[] {
+  const grouped = new Map<string, { finding: Finding; views: string[] }>();
+  for (const finding of findings) {
+    const key = `${finding.kind} ${finding.path}`;
+    const entry = grouped.get(key) ?? { finding, views: [] };
+    entry.views.push(finding.where);
+    grouped.set(key, entry);
+  }
+  return [...grouped.values()].map(({ finding, views }) =>
+    `${finding.kind}: ${finding.path} "${finding.text}" (${finding.detail}) in ${String(views.length)} views, e.g. ${views.slice(0, 3).join('; ')}`);
+}
+
 /** Starts a process and resolves once a stdout line matches. */
 function started(child: ChildProcess, ready: RegExp): Promise<void> {
   return new Promise((resolve, reject) => {
@@ -273,38 +303,17 @@ void test('phone layout: no text overflows its parent, no sideways page scroll (
       await session.send('Page.navigate', { url: `http://127.0.0.1:${String(appPort)}/` });
       await session.run(`(async () => { ${HELPERS} await until(() => document.querySelector('.tab'), 'ui'); })()`);
       await session.run(FILL);
-      for (const scale of TEXT_SCALES) {
-        await session.run(SCALE_TEXT(scale));
-        for (const theme of THEMES) {
-          await session.run(`document.documentElement.dataset.theme = ${JSON.stringify(theme)}`);
-          findings.push(...await scan(session, `${label} ${theme} x${String(scale)}`, TABS, shots && theme === 'dark' && scale === 1 ? shots : undefined));
-        }
-      }
+      findings.push(...await scanEverySetting(session, label, TABS, shots));
       // the progress bar of a running brute force, in every theme and text size
       await session.run(SCALE_TEXT(1));
       await session.run(FREEZE_PROGRESS);
-      for (const scale of TEXT_SCALES) {
-        await session.run(SCALE_TEXT(scale));
-        for (const theme of THEMES) {
-          await session.run(`document.documentElement.dataset.theme = ${JSON.stringify(theme)}`);
-          findings.push(...await scan(session, `${label} ${theme} x${String(scale)} running`, ['find'], shots && theme === 'dark' && scale === 1 ? shots : undefined));
-        }
-      }
+      findings.push(...await scanEverySetting(session, `${label} running`, ['find'], shots));
     }
     session.close();
   } finally {
     await browser?.close();
     server.kill();
   }
-  // One line per element and kind, with the views it showed up in.
-  const grouped = new Map<string, { finding: Finding; views: string[] }>();
-  for (const finding of findings) {
-    const key = `${finding.kind} ${finding.path}`;
-    const entry = grouped.get(key) ?? { finding, views: [] };
-    entry.views.push(finding.where);
-    grouped.set(key, entry);
-  }
-  const lines = [...grouped.values()].map(({ finding, views }) =>
-    `${finding.kind}: ${finding.path} "${finding.text}" (${finding.detail}) in ${String(views.length)} views, e.g. ${views.slice(0, 3).join('; ')}`);
+  const lines = describeFindings(findings);
   assert.equal(lines.length, 0, `${String(lines.length)} overflowing elements:\n${lines.join('\n')}`);
 });

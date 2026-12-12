@@ -600,6 +600,7 @@ function renderContext() {
   $('ctx-mods').textContent = `${mods} mod${mods === 1 ? '' : 's'}`;
   // One-line chips end in an ellipsis on a narrow screen: the full text stays in the title.
   for (const id of ['ctx-weapon', 'ctx-target', 'ctx-mods']) $(id).title = $(id).textContent;
+  $('weapon-input').title = state.weapon;
 }
 
 /** A stage row shows its current value: data-sum="id[:prefix],…" lists the inputs it reads (0 and empty are skipped). */

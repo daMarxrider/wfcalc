@@ -1320,6 +1320,7 @@ table.baro-table .baro-record td { padding: 10px 12px 14px; background: var(--pa
 .bar-label { white-space: normal; overflow-wrap: anywhere; text-overflow: clip; }
 .mcard-text b { overflow-wrap: anywhere; }
 .slot-top { margin-inline: 0; }
+input { text-overflow: ellipsis; }
 .mcard { container-type: inline-size; }
 .mcard-stars { gap: 0; }
 .mcard-stars .star { padding: 1px 0.5px; font-size: min(9px, 8cqw); }
