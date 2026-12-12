@@ -12,11 +12,11 @@ const ogris = (...extra: string[]) => resolveBuild(snapshot, { weapon: 'Ogris', 
 const bombard = (level: number) => scaleEnemy(snapshot, defined(findEnemy(snapshot, 'Bombard').item), level, {});
 /** A fine step: the kill lands inside the first volley, and the spread is per shot fired. */
 const simulate = (build = ogris(), on = bombard(11), debuffs = {}) => simulateKill(snapshot, build, on, { factionMultiplier: 1, debuffs, step: 0.001 });
-/** The 300% burst the neighbours take per shot the kill needed (the kill's own volley is a fraction of a shot). */
+/** The 300% burst the neighbours take from the kill: one whole rocket's procs, the kill's own volley being a fraction of a shot (#244). */
 const burstPerShot = (build = ogris(), on = bombard(11), debuffs = {}): number => {
   const result = simulate(build, on, debuffs);
   assert.ok(result.timeToKill !== null && result.shots > 0);
-  return result.spreadDamage / result.shots;
+  return result.spreadDamage;
 };
 
 // #242: the 10-stack and on-death burst is Blast damage to the neighbours; Blast has no armour bypass, and the

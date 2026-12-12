@@ -441,6 +441,9 @@ class KillSimulation {
   impactWeight = 0;
   blastWeight = 0;
   blastProcs = 0;
+  /** The Blast procs (damage-weighted, 30% seed) of the killing step, and of one whole pull of it (#244). */
+  killStepBlast = 0;
+  killPullBlast = 0;
   /** Cascadia Empowered: flat damage of the proc's type, no crit, through resistances and armour. */
   procHealth = 0;
   procShield = 0;
@@ -943,6 +946,21 @@ class KillSimulation {
     this.magneticBreak(overguardBefore, shieldBefore);
   }
 
+  /**
+   * The killing step's Blast procs, which `advance` never sees, and the procs of one whole pull of it. Each kill is a whole
+   * projectile in game: a killing blow with at least one Blast proc sets off the full explosion (wiki, Blast Damage), but a
+   * fractional last shot carries only a fraction of the procs, and after a reload nothing else is pending (#244).
+   */
+  markKillBlast(pulls: number): void {
+    this.killStepBlast = this.blastWeight * this.blastSeed;
+    this.killPullBlast = pulls > 0 ? this.killStepBlast / pulls : 0;
+  }
+
+  /** Blast damage (30% seed units) pending at the kill: the stacks up, plus the killing step's, at least one whole pull's. */
+  pendingBlast(): number {
+    return Math.max(this.blastFresh.total + this.killStepBlast, this.killPullBlast);
+  }
+
   advanceBlast(): void {
     this.blastLine.put(this.step, this.blastWeight * this.blastSeed);
     this.blastStacks.put(this.step, this.blastProcs);
@@ -1035,7 +1053,10 @@ class KillSimulation {
         const { viral, corrosive, strip, armor } = state;
         this.timeline.push({ t: this.t, overguard: this.overguard, shield: this.shield, health: Math.max(0, this.health), viral, corrosive, heatStrip: strip, armor });
       }
-      if (this.killedAt !== null) break;
+      if (this.killedAt !== null) {
+        this.markKillBlast(pulls);
+        break;
+      }
       this.advance(pulls, state.pCrit);
       this.rebuildForNext();
       this.t += this.dt;
@@ -1052,7 +1073,7 @@ class KillSimulation {
     if (bySource[BLAST_SOURCE] > 0) damageBySource.blast = bySource[BLAST_SOURCE];
     const arcaneStacks = this.buildUp.length ? Object.fromEntries(this.buildUp.map((source, i) => [source.name, Math.round(this.upStacks[i] * 100) / 100])) : undefined;
     const spreadDamage = (lookup(damageBySource, 'electricity') ?? 0) + (lookup(damageBySource, 'gas') ?? 0)
-      + (killedAt === null ? 0 : this.blastBurst + this.blastFresh.total * this.blastMod * 10 * this.blastFactor);
+      + (killedAt === null ? 0 : this.blastBurst + this.pendingBlast() * this.blastMod * 10 * this.blastFactor);
     return {
       timeToKill: killedAt, shots: this.shots, damageBySource, atEnd: this.end, timeline: this.timeline, step: this.dt, arcaneStacks,
       trigger: { ammoLeft: this.ammoLeft, waitLeft: this.waitLeft, reloadedAgo: this.t + this.dt - this.reloadedAt }, spreadDamage,
