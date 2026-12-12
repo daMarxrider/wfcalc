@@ -206,6 +206,31 @@ export const BATTERY = new Set([
 ]);
 export const isBatteryWeapon = (weaponName: string): boolean => BATTERY.has(weaponName);
 
+/**
+ * Attacks that cannot be fired steadily, by weapon and mode, each with its wiki line (#196): a gauge,
+ * charges or energy gates them, or the model cannot time them. Best fire mode skips them; they
+ * stay selectable by name.
+ */
+const KILL_GAUGE = 'wiki: "Requires 5 primary fire kills to charge a gauge and cannot fire without a full gauge."';
+const SPEAR_THROW = 'wiki Afentis: "Throwing the spear consumes 1 ammo, then reloads the weapon." "Only one spear can be deployed at a time."';
+export const GATED_MODES: Record<string, Record<string, string>> = {
+  Morgha: { 'Charged Shot': KILL_GAUGE },
+  Mausolon: { 'Charged Shot Laser': 'wiki: "Getting 5 kills with the Mausolon\'s primary fire will unlock an Alternate Fire"' },
+  Trumna: { 'Grenade Impact': KILL_GAUGE },
+  'Trumna Prime': { 'Grenade Impact': KILL_GAUGE },
+  Sepulcrum: { 'Lock-On Mode': 'wiki: "Requires 5 primary fire kills to charge a gauge and cannot toggle without a full gauge."' },
+  Nunchasa: { 'Alt-Fire': 'wiki: "5 charges are needed to fully charge the alt-fire, with direct hits generating half a charge and weak point hits one charge."' },
+  Battacor: { 'Secondary Fire': 'wiki: "Primary fire accumulates up to 3 charges when killing enemies, allowing the Alternate Fire to unleash an Opticor-like beam"' },
+  Zymos: { 'Homing Spore Contact': 'wiki: "On headshots, the spores burrow into the target ... before exploding to release 6 additional spores"' },
+  Glory: { 'Alternate Fire': 'wiki: "Alternate Fire detonates Judgments." "Alternate Fire uses additional energy to activate."' },
+  Afentis: { 'Spear Throw': SPEAR_THROW },
+  'Afentis Prime': { 'Spear Throw': SPEAR_THROW },
+  // Not a gate: the alt-fire charges, but the wiki module gives no ChargeTime, so its rate is unknown.
+  'Efv-8 Mars': { 'Alt-Fire': 'wiki: "Alternate Fire charges to release a grenade" (no ChargeTime in Module:Weapons/data)' },
+  Grimoire: { 'Active Attack': 'wiki: "Alt-Fire requires a fully filled meter beneath the reticle in order to fire. The meter takes 45 seconds to completely recharge."' },
+  Noctua: { 'Active Attack': 'wiki: "Requires a fully filled meter beneath the reticle in order to fire. The meter takes 60 seconds to completely recharge."' },
+};
+
 /** Melee combo rules that differ (wiki): hits per step and the highest multiplier. */
 export const COMBO: Record<string, { hitsPerStep: number; max: number }> = {
   'Venka Prime': { hitsPerStep: 20, max: 13 },

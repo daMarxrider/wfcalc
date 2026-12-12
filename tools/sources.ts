@@ -48,6 +48,8 @@ export const WIKI_PAGE_SOURCES: [page: string, file: string][] = [
   ['Module:Weapons/data/primary', 'module-weapons-primary.lua'],
   ['Module:Weapons/data/secondary', 'module-weapons-secondary.lua'],
   ['Module:Weapons/data/melee', 'module-weapons-melee.lua'],
+  // Arch-guns' charge times, bursts and ammo costs per attack (#196), which WFCD lacks.
+  ['Module:Weapons/data/archwing', 'module-weapons-archwing.lua'],
 ];
 
 /** Wiki categories: the wiki is the only source that says which mods are Exilus-only. */

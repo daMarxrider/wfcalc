@@ -38,8 +38,10 @@ const GOLDEN = {
   somaSearchDps: '19,851 dps',
   // Kuva weapons carry their bonus element: with none picked, the in-game maximum of 60% Heat.
   // Base crit multiplier in 32/4095 steps and DoT timing (2026-11-02) moved these by under 0.1%.
-  brammaTotal: 'total 784.8 dps with status',
-  brammaTtk: 'ttk 150.98s',
+  // 2026-12-11 (#196): a bow fires once per charge time, then reloads (wiki Fire Rate): the Bramma's
+  // 0.4 s charge + 0.6 s reload is one arrow a second, not 1 / 0.667 + 0.6 s (784.8 dps, 150.98s before).
+  brammaTotal: 'total 1,903.8 dps with status',
+  brammaTtk: 'ttk 62.23s',
   somaStrippedTtk: 'ttk 131.83s',
   avalancheCast: '3,000 at 200%',
   ceramicIncarnonHit: 1540,
@@ -239,7 +241,7 @@ const cases: Case[] = [
       check(result.status === 0, `exit ${String(result.status)}: ${result.stderr}`);
       const lines = result.stdout.trim().split('\n').map((line) => JSON.parse(line));
       check(lines.length === 3, `expected 3 lines, got ${String(lines.length)}`);
-      check(lines[0].label === 'bramma' && lines[0].totalDps === 784.8, `bad bramma line: ${JSON.stringify(lines[0])}`);
+      check(lines[0].label === 'bramma' && lines[0].totalDps === 1903.8, `bad bramma line: ${JSON.stringify(lines[0])}`);
       check(lines[1].armor === 2700 && typeof lines[1].timeToKill === 'number', `bad dagger line: ${JSON.stringify(lines[1])}`);
       check(lines[2].ability === 'Avalanche' && lines[2].armorStrip.fraction === 1, `bad ability line: ${JSON.stringify(lines[2])}`);
     },

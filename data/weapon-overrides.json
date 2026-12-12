@@ -13,9 +13,30 @@
     "magazineSize": 80
   },
   "Grimoire": {
-    "note": "Export has no magazineSize and a 2s reloadTime; Overframe reports 10 rounds and a negligible reload.",
+    "note": "Export has no magazineSize and a 2s reloadTime; Overframe reports 10 rounds and a negligible reload. Its arsenal block (17.5 Impact + 7.5 Puncture, 8% crit) matches no attack: the Normal Attack is 100 Electricity plus a 50 Electricity radial, 20% crit x2, 26% status (wiki Module:Weapons/data, the same values as WFCD's own attack list; #196).",
     "magazineSize": 10,
-    "reloadTime": 0.01
+    "reloadTime": 0.01,
+    "impact": 0,
+    "puncture": 0,
+    "electricity": 150,
+    "critChance": 0.2,
+    "critMultiplier": 2,
+    "statusChance": 0.26
+  },
+  "Miter": {
+    "note": "Its arsenal block (12.5 Impact + 12.5 Puncture + 225 Slash, 5% crit, 50% status) is half a charged shot and matches no attack: the wiki module (Module:Weapons/data) and WFCD give the Uncharged Shot 100 damage and the Charged Shot 25 Impact + 25 Puncture + 450 Slash, 10% crit x2, 50% status, after a 0.75 s charge. The block is set to the Charged Shot, so it fires with that charge (#196).",
+    "impact": 25,
+    "puncture": 25,
+    "slash": 450,
+    "critChance": 0.1
+  },
+  "Epitaph": {
+    "note": "Never reloads: it draws from the ammo pool and waits out its 1.5 fire rate between shots; the displayed 0.6 s reload \"has no purpose\" (wiki Epitaph, Notes; the wiki module sets CalcIgnoresReload). Reload 0, so reload speed mods do nothing (#196).",
+    "reloadTime": 0
+  },
+  "Epitaph Prime": {
+    "note": "Never reloads: it draws from the ammo pool and waits out its 1.5 fire rate between shots; the displayed 0.6 s reload \"has no purpose\" (wiki Epitaph, Notes; the wiki module sets CalcIgnoresReload). Reload 0, so reload speed mods do nothing (#196).",
+    "reloadTime": 0
   },
   "Phantasma Prime": {
     "_note": "The beam fires 6 iterations; the alt-fire (plasma bomb + cluster bombs) fires a single projectile. Verified in game by the user: secondary multishot = 1.",

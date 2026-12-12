@@ -9,6 +9,7 @@ import { search } from '../src/engine/search.ts';
 import { bruteForce } from '../src/engine/bruteforce.ts';
 import { rivenPicker } from '../src/engine/riven-picker.ts';
 import { hitEnemy } from '../src/engine/damage.ts';
+import { sustainedPulls } from '../src/engine/dot.ts';
 import { scaleEnemy } from '../src/engine/enemy.ts';
 import { loadSnapshot } from '../src/data.ts';
 import type { EnemyData, Snapshot } from '../src/types.ts';
@@ -131,7 +132,7 @@ void test('best fire mode tries the arsenal profile and every other gun attack, 
 });
 
 void test('best fire mode skips what is not a way to fire the gun', () => {
-  const gun = weapon({ impact: 20 });
+  const gun = weapon({ impact: 50 });
   const mode = (name: string, trigger: string | null) => ({ name, stats: stats({ impact: 50 }), trigger });
   gun.modes = [
     mode('Normal Attack', 'Projectile'), mode('Headshot Explosion', 'AoE'), mode('Reload From Empty Impact', 'Projectile'),
@@ -144,7 +145,9 @@ void test('best fire mode skips what is not a way to fire the gun', () => {
 
 void test('a lone AoE attack is a fire mode of its own (Glory, Balefire Charger)', () => {
   const real = loadSnapshot();
-  assert.deepEqual(fireModeChoices(real.weapons.Glory), [undefined, 'Alternate Fire']);
+  // Glory's is an attack of its own, but gated by Judgments and energy, so best fire mode skips it.
+  assert.deepEqual(attackModes(real.weapons.Glory).map((mode) => mode.name), ['Normal Attack', 'Alternate Fire']);
+  assert.deepEqual(fireModeChoices(real.weapons.Glory), [undefined]);
   assert.deepEqual(fireModeChoices(real.weapons['Balefire Charger']), [undefined, 'Charged Shot', 'Alt Fire Shot']);
 });
 
@@ -226,4 +229,116 @@ void test('riven finder with best fire mode picks the alt-fire', async () => {
   const result = await rivenPicker(grenadeRange(), { weapon: 'Test Weapon', mods: [{ name: 'Serration' }, { name: 'Hellfire' }], enemy: 'Dummy', level: 1, objective: 'dps', bestMode: true });
   assert.equal(result.mode, 'Grenade Impact');
   assert.match(result.assumptions[0], /Best fire mode: Grenade Impact/);
+});
+
+/** A rifle firing 2/s whose alt-fire charges 1 s and whose other mode fires 3-round bursts (#196). */
+function timedRifle(type = 'Rifle') {
+  const rifle = weapon({ impact: 20 }, { type });
+  rifle.modes = [
+    { name: 'Auto', stats: stats({ impact: 20 }), trigger: 'Hit-Scan' },
+    { name: 'Charged Shot', stats: stats({ impact: 200 }), trigger: 'Hit-Scan', chargeTime: 1 },
+    { name: 'Burst', stats: stats({ impact: 20, fireRate: 5 }), trigger: 'Hit-Scan', burstCount: 3, burstDelay: 0.1 },
+  ];
+  return snapshot([rifle], [mod('Speed Trigger', 5, ['+60% Fire Rate'])]);
+}
+const rate = (snap: Snapshot, build: Partial<Build>) => resolveBuild(snap, { weapon: 'Test Weapon', mods: [], ...build }).fireRate;
+
+void test('a charged shot waits its charge time plus the shot delay, and fire rate mods shorten both (wiki Fire Rate)', () => {
+  // 1 s charge + 1 / 2 s shot delay.
+  close(rate(timedRifle(), { mode: 'Charged Shot' }), 1 / 1.5);
+  close(rate(timedRifle(), { mode: 'Charged Shot', mods: ['Speed Trigger'] }), 1.6 / 1.5);
+  close(rate(timedRifle(), { mode: 'Auto' }), 2);
+});
+
+void test('a bow reloads instead of the shot delay: one arrow per charge time, an uncharged one at the semi-auto cap', () => {
+  close(rate(timedRifle('Bow'), { mode: 'Charged Shot' }), 1);
+  // Uncharged: no shot delay either, held to 10 a second (wiki Fire Rate); the reload sets the pace.
+  close(rate(timedRifle('Bow'), { mode: 'Auto' }), 10);
+});
+
+void test('a burst fires N shots in the shot delay plus N burst delays, DE\'s arsenal rate (Burston 7.83)', () => {
+  // 3 shots in 1/5 + 3 x 0.1 s.
+  close(rate(timedRifle(), { mode: 'Burst' }), 3 / 0.5);
+  close(rate(timedRifle(), { mode: 'Burst', mods: ['Speed Trigger'] }), (1.6 * 3) / 0.5);
+  const real = loadSnapshot();
+  close(resolveBuild(real, { weapon: 'Burston', mods: [], mode: 'Normal Attack' }).fireRate, real.weapons.Burston.stats.fireRate, 1e-3);
+});
+
+void test('the arsenal block takes the charge and ammo cost of the attack it shows, at that attack\'s rate', () => {
+  const charged = timedRifle();
+  charged.weapons['Test Weapon'].stats = stats({ impact: 200 });
+  charged.weapons['Test Weapon'].modes[1].ammoCost = 5;
+  close(rate(charged, {}), 1 / 1.5);
+  // Staticor: 5 rounds a charged shot, so 10 rounds hold 2.
+  close(resolveBuild(charged, { weapon: 'Test Weapon', mods: [] }).magazineSize, 2);
+  // Same damage at another rate (Phantasma's beam and its plasma bomb): not that attack.
+  const beam = timedRifle();
+  beam.weapons['Test Weapon'].stats = stats({ impact: 200, fireRate: 12 });
+  close(rate(beam, {}), 12);
+});
+
+void test('the Incarnon form fires with its own charge (Ballistica: 1 / (0.4 + 1 / 3.33))', () => {
+  const snap = timedRifle();
+  const rifle = snap.weapons['Test Weapon'];
+  rifle.incarnonForm = stats({ impact: 300, fireRate: 2 });
+  rifle.modes.push({ name: 'Incarnon Form', stats: stats({ impact: 300 }), trigger: 'Hit-Scan', chargeTime: 1 });
+  close(rate(snap, { incarnon: ['form'] }), 1 / 1.5);
+});
+
+void test('gated attacks (a kill gauge, charges, a meter) are not ranked by best fire mode, but stay selectable', () => {
+  const real = loadSnapshot();
+  for (const [name, gated] of [['Trumna', 'Grenade Impact'], ['Sepulcrum', 'Lock-On Mode'], ['Grimoire', 'Active Attack'], ['Nunchasa', 'Alt-Fire']]) {
+    assert.ok(!fireModeChoices(real.weapons[name]).includes(gated), `${name} ${gated}`);
+    assert.equal(resolveBuild(real, { weapon: name, mods: [], mode: gated }).mode?.name, gated);
+  }
+  // A steady alt-fire is still tried.
+  assert.ok(fireModeChoices(real.weapons.Stahlta).includes('Alt-Fire'));
+});
+
+/** The grenade rifle whose arsenal block shows its charged grenade, not the first attack (Opticor, Staticor, Epitaph). */
+function chargedArsenal(): Snapshot {
+  const snap = grenadeRange();
+  const rifle = snap.weapons['Test Weapon'];
+  rifle.stats = stats({ impact: 100, critChance: 0.1, statusChance: 0.2 });
+  rifle.modes = [
+    { name: 'Uncharged', stats: stats({ impact: 100, blast: 300 }), trigger: 'Projectile' },
+    { name: 'Charged', stats: stats({ impact: 100, critChance: 0.1, statusChance: 0.2 }), trigger: 'Projectile', chargeTime: 2 },
+  ];
+  return snap;
+}
+
+void test('best fire mode tries the first attack when the arsenal block shows another one (#196 review)', () => {
+  assert.deepEqual(fireModeChoices(chargedArsenal().weapons['Test Weapon']), [undefined, 'Uncharged', 'Charged']);
+  const request = { weapon: 'Test Weapon', enemy: 'Dummy', level: 1, objective: 'dps' as const, base: {} };
+  const best = search(chargedArsenal(), { ...request, bestMode: true });
+  assert.equal(best.mode, 'Uncharged');
+  const real = loadSnapshot();
+  for (const [name, first] of [['Staticor', 'Uncharged Projectile'], ['Opticor', 'Charged Shot'], ['Epitaph', 'Charged Shot'], ['Lenz', 'Charged Shot']]) {
+    assert.ok(fireModeChoices(real.weapons[name]).includes(first), `${name} ${first}`);
+  }
+  // A first attack that resolves to the arsenal block itself is not searched twice.
+  assert.ok(!fireModeChoices(real.weapons.Stahlta).includes('Auto'));
+});
+
+void test('shots per magazine divide the wiki magazine by the ammo cost once (Ballistica Prime 32 / 4, Staticor 48 / 5)', () => {
+  const real = loadSnapshot();
+  const magazine = (weapon: string, mode?: string) => resolveBuild(real, { weapon, mods: [], mode }).magazineSize;
+  close(magazine('Ballistica Prime'), 8);
+  close(magazine('Ballistica Prime', 'Normal Shot'), 8);
+  close(magazine('Ballistica Prime', 'Charged Shot'), 8);
+  close(magazine('Staticor', 'Uncharged Projectile'), 48);
+  close(magazine('Staticor', 'Fully Charged Projectile'), 9);
+  // The arsenal block shows the charged attack.
+  close(magazine('Staticor'), 9);
+});
+
+void test('the Epitaph fires once per charge plus its 1.5 fire rate and never reloads (wiki Epitaph)', () => {
+  const real = loadSnapshot();
+  const charged = (mods: string[]) => resolveBuild(real, { weapon: 'Epitaph', mods, mode: 'Charged Shot' });
+  const plain = charged([]);
+  close(plain.fireRate, 1 / (0.36 + 1 / 1.5));
+  close(resolveBuild(real, { weapon: 'Epitaph', mods: [], mode: 'Uncharged Direct Hit' }).fireRate, 1.5);
+  // Reload speed does nothing: the sustained rate is the fire rate.
+  close(sustainedPulls(charged(['Primed Quickdraw'])), sustainedPulls(plain));
+  close(sustainedPulls(plain), plain.fireRate);
 });

@@ -163,6 +163,11 @@ export interface WeaponMode {
   parent?: string;
   /** Rounds one shot of this attack spends, when not 1 (wiki AmmoCost: Stahlta's alt-fire 20). */
   ammoCost?: number;
+  /** Seconds the shot charges before it fires (wiki ChargeTime); `stats.fireRate` leaves it out. */
+  chargeTime?: number;
+  /** Shots per burst and seconds between them (wiki BurstCount, BurstDelay); `stats.fireRate` counts bursts. */
+  burstCount?: number;
+  burstDelay?: number;
 }
 
 export interface WeaponData {
