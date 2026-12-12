@@ -2,7 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { loadSnapshot } from '../src/data.ts';
-import { anchoredBuilds, betterAnchored, planBruteForce, planContext, planSteps, type PlanContext, type PlanStep } from '../src/engine/bruteforce.ts';
+import { anchoredBuilds, betterAnchored, extensionMods, planBruteForce, planContext, planSteps, type PlanContext, type PlanStep } from '../src/engine/bruteforce.ts';
 import { fitMods, search } from '../src/engine/search.ts';
 import type { EnemyData, Snapshot } from '../src/types.ts';
 import { mod, snapshot as makeSnapshot, weapon } from './builders.ts';
@@ -88,9 +88,35 @@ void test('a drawback twin anchor is searched with its clean mod: every greedy b
   const iterator = anchoredBuilds(planContext(snapshot, plan), new Set(), new Set(), ['Mini Damage Twin'], [], new Map([['Mini Damage Twin', 'Mini Damage']]));
   let next = iterator.next();
   while (!next.done) next = iterator.next();
-  assert.ok(next.value.length > 0, 'no anchored build');
+  assert.deepEqual(next.value.plain, []);
+  assert.ok(next.value.twin.length > 0, 'no anchored build');
   // The clean mod is the weakest there is: with the twin forced in alone, the build leaves it out for stronger mods.
-  for (const set of next.value) assert.ok(set.includes('Mini Damage Twin') && set.includes('Mini Damage'), set.join(', '));
+  for (const set of next.value.twin) assert.ok(set.includes('Mini Damage Twin') && set.includes('Mini Damage'), set.join(', '));
+});
+
+void test('a drawback twin is an anchor: its search is one more step, and nothing else about the shortlist changes (#229)', () => {
+  const snapshot = bigSnapshot();
+  const withoutTwin = { exclude: ['Mini Damage Twin'] };
+  const sets = [{ target: { enemy: 'Heavy' }, enemies: 1 }, { target: { enemies: [{ enemy: 'Heavy', best: best(2) }, { enemy: 'Tech', best: best(3) }] }, enemies: 2 }];
+  for (const { target, enemies } of sets) {
+    const normal = walk(snapshot, { ...request, ...target });
+    const excluded = walk(snapshot, { ...request, ...target, ...withoutTwin });
+    // Not vacuous: the twin is left out of both, so the shortlists agree.
+    assert.ok(!normal.plan.candidates.includes('Mini Damage Twin') && !excluded.plan.candidates.includes('Mini Damage Twin'));
+    assert.deepEqual(normal.plan.candidates, excluded.plan.candidates);
+    assert.equal(normal.steps.at(-1)?.total, (excluded.steps.at(-1)?.total ?? NaN) + enemies);
+  }
+});
+
+void test('twin-anchored builds are admitted on top of the plain ones: one that outscores them cannot take a place (#229)', () => {
+  const { context } = exilusContext();
+  const plain = [['P1', 'P2'], ['P3', 'P4'], ['P5', 'P6']];
+  // Three plain builds fill ANCHORED_SEEDS; the twin build scores above all of them.
+  const twin = [['T1', 'T2', 'T3']];
+  const mods = extensionMods(context, scoreByLength, [[]], plain, twin);
+  assert.deepEqual(mods.toSorted(), ['P1', 'P2', 'P3', 'P4', 'P5', 'P6', 'T1', 'T2', 'T3']);
+  // Ranked together the twin build would push the last plain one out.
+  assert.deepEqual(betterAnchored(context, scoreByLength, [[]], [...plain, ...twin]).flat().toSorted(), ['P1', 'P2', 'P3', 'P4', 'T1', 'T2', 'T3']);
 });
 
 void test('with one free slot a twin is no anchor (it needs two slots): the plan is made, and a twin in it brings its clean mod (#229)', () => {

@@ -477,6 +477,9 @@ const ANCHORED_SEEDS = 3;
 /** Where planning is: `done` of `total` anchored greedy searches run. */
 export interface PlanStep { done: number; total: number }
 
+/** What the anchored searches found: from plain anchors, and (only) from drawback twin anchors. */
+export interface AnchoredFound { plain: string[][]; twin: string[][] }
+
 /**
  * The greedy search run once with each left-out mod forced in, on every target: the distinct
  * builds it finds that are not seeds already. A generator, so the caller can yield between
@@ -487,9 +490,10 @@ export interface PlanStep { done: number; total: number }
  * of shortlisted mods only is found by the enumeration anyway, so only the left-out mods need an
  * anchor. A drawback twin (Heavy Caliber) is one too, forced in together with its clean mod.
  */
-export function* anchoredBuilds(context: PlanContext, excluded: Set<string>, fixedNames: Set<string>, anchors: string[], seeds: string[][], twins: Map<string, string>): Generator<PlanStep, string[][]> {
+export function* anchoredBuilds(context: PlanContext, excluded: Set<string>, fixedNames: Set<string>, anchors: string[], seeds: string[][], twins: Map<string, string>): Generator<PlanStep, AnchoredFound> {
   const known = new Set(seeds.map(seedKey));
   const found = new Map<string, string[]>();
+  const foundByTwin = new Map<string, string[]>();
   const targets = seedTargets(context);
   let done = 0;
   for (const target of targets) {
@@ -499,12 +503,12 @@ export function* anchoredBuilds(context: PlanContext, excluded: Set<string>, fix
       const forced = clean ? [name, clean] : [name];
       for (const build of greedyBuilds(context, excluded, target, [...pinnedOf(context, fixedNames), ...forced], 1)) {
         const set = seedOf(context, fixedNames, build);
-        if (!known.has(seedKey(set))) found.set(seedKey(set), set);
+        if (!known.has(seedKey(set))) (clean ? foundByTwin : found).set(seedKey(set), set);
       }
       yield { done: ++done, total: targets.length * anchors.length };
     }
   }
-  return [...found.values()];
+  return { plain: [...found.values()], twin: [...foundByTwin].filter(([key]) => !found.has(key)).map(([, set]) => set) };
 }
 
 type ModScorer = (mods: BuildMod[], exilus: BuildMod | null) => number;
@@ -598,6 +602,16 @@ export function betterAnchored(context: PlanContext, scoreOf: ModScorer, seeds: 
     .sort((a, b) => b.value - a.value)
     .slice(0, ANCHORED_SEEDS)
     .map(({ set }) => set);
+}
+
+/**
+ * The mods the extension adds: the better builds of the plain greedy and anchored searches, as
+ * ever, and on top of them the better builds of the twin anchors. Twin builds are ranked apart,
+ * so one can never take the place of a build the plain searches would have admitted (the
+ * candidate set only grows, #229).
+ */
+export function extensionMods(context: PlanContext, scoreOf: ModScorer, seeds: string[][], plain: string[][], twin: string[][]): string[] {
+  return [...betterAnchored(context, scoreOf, seeds, plain), ...betterAnchored(context, scoreOf, seeds, twin)].flat();
 }
 
 /** A kept drawback twin (Heavy Caliber) is only usable next to its clean mod (Serration): keep both. */
@@ -814,8 +828,13 @@ export function* planSteps(snapshot: Snapshot, request: BruteForceRequest): Gene
       extra = greedySeeds(context, excluded, fixedNames, true);
       yield { done: 0, total };
     }
-    if (anchors.length) extra.push(...yield* anchoredBuilds(context, excluded, fixedNames, anchors, seedSets, twins));
-    const keep = new Set([...candidates, ...betterAnchored(context, scoreOf, seedSets, extra).flat()]);
+    let twinBuilds: string[][] = [];
+    if (anchors.length) {
+      const anchored = yield* anchoredBuilds(context, excluded, fixedNames, anchors, seedSets, twins);
+      extra.push(...anchored.plain);
+      twinBuilds = anchored.twin;
+    }
+    const keep = new Set([...candidates, ...extensionMods(context, scoreOf, seedSets, extra, twinBuilds)]);
     candidates = ranked.filter((name) => keep.has(name));
     exhaustive = candidates.length === ranked.length;
   }
