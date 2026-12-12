@@ -2,8 +2,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { loadSnapshot } from '../src/data.ts';
-import { bruteForceFromCombinations, planBruteForce, runShard, type ScoredCombination } from '../src/engine/bruteforce.ts';
-import { MIN_MARGIN, marginFor, mayBeat, simulateUntilSafe, simulationRatio, type Kept } from '../src/engine/rerank.ts';
+import { bruteForce, bruteForceFromCombinations, planBruteForce, runShard, type ScoredCombination } from '../src/engine/bruteforce.ts';
+import { MAX_KEPT, MIN_MARGIN, marginFor, mayBeat, simulateUntilSafe, simulationRatio, type Kept } from '../src/engine/rerank.ts';
 
 const build = (score: number, name: string): ScoredCombination => ({ mods: [{ name }], score });
 const names = (builds: ScoredCombination[]): string[] => builds.map((b) => b.mods[0].name);
@@ -29,7 +29,7 @@ void test('a build the estimate put outside the first keep, that simulates best,
   // Chunk 2, keep 8, estimates fall 3% a build. b10 (estimate 73.7) simulates to 85, above the 60 of b0 to b9.
   const f = fixture(60, { ...Object.fromEntries(Array.from({ length: 10 }, (_, i) => [`b${String(i)}`, 60])), b10: 85 }, 0.97);
   const result = await simulateUntilSafe({ chunk: 2, limit: 1, walk: f.walk, simulate: f.simulate });
-  assert.deepEqual(f.walks, [8, 32]);
+  assert.deepEqual(f.walks, [8, MAX_KEPT]);
   assert.ok(names(result.ranked).includes('b10'));
   assert.equal(Math.max(...result.ordered.map((b) => b.score)), 85);
   assert.equal(result.proven, true);
@@ -81,6 +81,15 @@ void test('the cap stops the widening and says the order is not proven', async (
   assert.deepEqual(f.walks, [8, 32]);
 });
 
+void test('a list that runs out is widened once, straight to the cap: two walks however far the winner is', async () => {
+  // b40 (estimate 100 x 0.97^40) is far outside the first keep of 8 and simulates best; stepping 8, 32, 128 would take three walks.
+  const f = fixture(200, { ...Object.fromEntries(Array.from({ length: 40 }, (_, i) => [`b${String(i)}`, 30])), b40: 80 }, 0.97);
+  const result = await simulateUntilSafe({ chunk: 2, limit: 1, walk: f.walk, simulate: f.simulate });
+  assert.deepEqual(f.walks, [8, MAX_KEPT]);
+  assert.ok(names(result.ranked).includes('b40'));
+  assert.equal(result.proven, true);
+});
+
 void test('an aborted signal stops between chunks', async () => {
   const f = fixture(40, { b0: 1 });
   const controller = new AbortController();
@@ -125,7 +134,7 @@ void test('a simulated search whose winner is far down the estimate order finds 
   assert.deepEqual(small.builds[0].mods, wide.builds[0].mods);
   assert.ok(simulatedIn(small.notes) > 79, `the note counts the builds really simulated: ${String(simulatedIn(small.notes))}`);
   assert.equal(simulatedIn(small.notes) % 5, 0, 'whole chunks of the first size are simulated');
-  assert.ok(!small.notes.some((note) => note.includes('not proven')));
+  assert.ok(!small.notes.some((note) => note.includes('best guess')));
 });
 
 void test('the first chunk is the pool size: a search proven early simulates whole chunks of it', async () => {
@@ -140,3 +149,12 @@ void test('the first chunk is the pool size: a search proven early simulates who
   assert.ok(count >= 10 && count < 120, `proven before the list ended: ${String(count)}`);
 });
 
+
+void test('the CPU search widens its walk too: a tiny first chunk simulates past its first keep and finds the same winner', async () => {
+  // Hek vs Corpus Tech, ttk of one kill, 9 mods in the pool, walked on the CPU: a first chunk of 5 keeps 20 builds.
+  const request = { ...hek, objective: 'ttk' as const, kills: 1, pool: 9, workers: 1 };
+  const small = await bruteForce(loadSnapshot(), { ...request, rerank: 5 });
+  const wide = await bruteForce(loadSnapshot(), { ...request, rerank: 200 });
+  assert.deepEqual(small.builds[0].mods, wide.builds[0].mods);
+  assert.ok(simulatedIn(small.notes) > 20, `widened past the first keep of 20: ${String(simulatedIn(small.notes))}`);
+});

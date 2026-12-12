@@ -14,12 +14,12 @@ export const MIN_MARGIN = 1.2;
 /** The margin follows the worst ratio seen, with this much on top (group runs up to 1.24 and its estimate is poor). */
 export const MARGIN_HEADROOM = 1.1;
 
-/** The shortlist is first kept this many times the first re-rank chunk, and widened by this factor when it runs out. */
+/** The shortlist is first kept this many times the first re-rank chunk, and is widened to the cap when it runs out. */
 export const RERANK_KEEP_FACTOR = 4;
 
 /**
  * The most builds ever kept. Every worker sends this many to the main thread, and simulating this
- * many takes minutes; past it the order is reported as not proven.
+ * many takes minutes; past it the order is reported as not confirmed.
  */
 export const MAX_KEPT = 12_800;
 
@@ -102,7 +102,7 @@ function open(state: State, limit: number, bound: number): boolean {
 /**
  * Simulates the best builds by estimate, a chunk at a time, until no build left out can beat the
  * `limit`-th best simulation: the next estimate (or, when the kept list ran out, the last one kept)
- * times the margin is below it. A list that runs out is widened by walking again with a larger keep.
+ * times the margin is below it. A list that runs out is widened once, by walking again with the cap as the keep.
  */
 export async function simulateUntilSafe(options: RerankOptions): Promise<Reranked> {
   const { chunk, limit, walk, simulate, signal, cap = MAX_KEPT } = options;
@@ -124,13 +124,14 @@ export async function simulateUntilSafe(options: RerankOptions): Promise<Reranke
     } else if (keep >= cap) {
       return result(false, keep);
     } else {
-      keep = Math.min(cap, keep * RERANK_KEEP_FACTOR);
+      // A walk of a big tree takes minutes: one widening, straight to the cap, not a step at a time.
+      keep = cap;
       kept = await walk(keep);
     }
   }
 }
 
-/** The note for a re-rank the cap cut short: the order past the simulated builds is not proven. */
+/** The note for a re-rank the cap cut short: the order past the simulated builds is a best guess. */
 export function unprovenNote(simulated: number, kept: number): string {
-  return `The order is not proven past the ${String(simulated)} builds simulated: more of the ${String(kept)} kept by estimate could still have simulated better, and the cap on kept builds was reached.`;
+  return `The order past the ${String(simulated)} builds simulated is a best guess: the margin is learned from the builds simulated so far, and more of the ${String(kept)} kept by estimate could still have simulated better, but the cap on kept builds was reached.`;
 }

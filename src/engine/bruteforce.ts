@@ -1660,7 +1660,7 @@ function report(
   let winners = ordered;
   const best = ranked.length && winners.length ? { ranking: ranked[0].score, final: winners[0].score } : null;
   winners = winners.slice(0, limit);
-  if (plan.simulate) notes.push(`Ranked with a fast estimate of the status build-up; the best ${String(ranked.length)} were simulated over the fight for the final order.`);
+  if (plan.simulate) notes.push(`Ranked with a fast estimate of the status build-up; the best ${String(ranked.length)} were simulated over the fight for the final order, going on until no build left out was likely to beat them (the margin is learned from the builds simulated so far).`);
   if (!winners.length) {
     notes.push(plan.requireStatus.length
       ? `No combination of the candidates fits the capacity and Forma limits and carries ${plan.requireStatus.join(', ')}.`
