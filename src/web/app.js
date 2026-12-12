@@ -2167,15 +2167,18 @@ async function runBruteForce(weapon) {
   // Stop: dropping the request makes the server terminate its worker threads.
   const stopper = new AbortController();
   $('find-stop').addEventListener('click', () => stopper.abort());
-  const showProgress = (done, total) => {
+  const showProgress = (done, total, phase) => {
+    // Planning leaves the bar alone: the staged runs scale done and total, and the combinations restart it.
+    if (phase === 'planning') { $('find-phase').textContent = 'Ranking the candidate mods…'; return; }
     const share = total > 0 ? Math.min(1, done / total) : 0;
     const percent = share * 100;
     $('find-fill').style.width = `${percent}%`;
     $('find-pct').textContent = `${percent < 10 && percent > 0 ? percent.toFixed(1) : Math.floor(percent)}%`;
     $('find-progress').setAttribute('aria-valuenow', String(Math.floor(percent)));
-    $('find-phase').textContent = share >= 1
-      ? 'Simulating the best builds over the fight…'
-      : `${fmt(done, 0)} of ${fmt(total, 0)} combinations`;
+    $('find-phase').textContent = label(done, total, share);
+  };
+  const label = (done, total, share) => {
+    return share >= 1 ? 'Simulating the best builds over the fight…' : `${fmt(done, 0)} of ${fmt(total, 0)} combinations`;
   };
   const clock = setInterval(() => {
     const el = $('find-clock');
@@ -2205,12 +2208,12 @@ async function runBruteForce(weapon) {
     if ($('find-arcane-auto').checked && request.enemies) {
       const stages = (request.enemies.length + 1) * ARCANE_SET_TRIES;
       let stage = 0;
-      search.step = () => { const at = stage++; return (done, total) => showProgress(at * total + done, stages * total); };
+      search.step = () => { const at = stage++; return (done, total, phase) => showProgress(at * total + done, stages * total, phase); };
       return allRounderArcanes(request, search);
     }
     if ($('find-arcane-auto').checked) {
       let stage = 0;
-      search.step = () => { const at = stage++; return (done, total) => showProgress(at * total + done, ARCANE_SET_TRIES * total); };
+      search.step = () => { const at = stage++; return (done, total, phase) => showProgress(at * total + done, ARCANE_SET_TRIES * total, phase); };
       return arcaneBruteForce(request, search);
     }
     return runOne(request, showProgress);
@@ -2348,7 +2351,7 @@ async function serverBruteForce(payload, signal, showProgress) {
     buffered = lines.pop();
     for (const line of lines.filter(Boolean)) {
       const message = JSON.parse(line);
-      if (message.progress !== undefined) showProgress(message.progress, message.total);
+      if (message.progress !== undefined) showProgress(message.progress, message.total, message.phase);
       else result = message.result ?? message;
     }
     if (done) break;
@@ -2750,7 +2753,7 @@ const TIPS = {
   'find-forma': 'Most Forma you will spend; empty = as many as needed.',
   'find-must': 'Mods every build keeps (brute force: fixed). Add :R3 for a lower rank.',
   'find-exclude': 'Mods you do not own; they are never used.',
-  'find-max-evals': 'How many combinations the brute force may try. Bigger = more candidate mods, slower.',
+  'find-max-evals': 'How many combinations the brute force may try. Bigger = more candidate mods, slower. It sizes the shortlist; builds that beat every seed may add mods past it.',
   'find-status': 'Only builds that deal these damage types, e.g. Blast for its procs or Viral for the damage bonus. Combined elements come from their mods\' order.',
   'find-all': 'Try every combination of every candidate mod, with no shortlist. Can take a very long time.',
   'find-incarnon': 'Let the quick search also pick Incarnon evolutions.',
