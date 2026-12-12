@@ -2286,8 +2286,9 @@ function resultScore(result) {
 
 /**
  * The attacks a best-fire-mode search tries (build.ts fireModeChoices): the arsenal profile
- * (undefined) and the weapon's other attacks; just the picked one when Build names a mode or the
- * switch is off. Callers keep one attack for the Incarnon form.
+ * (undefined) and the weapon's attacks (the first only where it differs from the arsenal); just
+ * the picked one when Build names a mode or the switch is off. Callers keep one attack for the
+ * Incarnon form.
  */
 function fireModesFor(weapon, picked, wanted) {
   const others = weaponData.get(weapon)?.fireModes ?? [];
