@@ -17,8 +17,9 @@
  *     combination is evaluated once per distinct pairing (at most 3 for four elements), not once
  *     per permutation (24).
  *   - When every candidate fits in the evaluation budget the search is fully exhaustive. When it
- *     does not, it is exhaustive over a shortlist ranked from the greedy search's best builds,
- *     and the result says so and names the mods that were left out.
+ *     does not, it is exhaustive over a shortlist ranked from the greedy search's best builds
+ *     (also those it finds with each left-out mod forced in), and the result says so and names the mods
+ *     that were left out.
  *   - Work is split across worker threads; every worker walks the same tree and evaluates its
  *     own share of the leaves, so the split needs no coordination and is deterministic.
  */
@@ -534,26 +535,76 @@ function searchCandidates(context: PlanContext, excluded: Set<string>, fixedName
   return all;
 }
 
-/** The greedy search's best builds, without the fixed mods: the company candidates are ranked in. */
+/** The greedy search on one target, as the brute force scores (steady estimate or plain). */
+function greedyBuilds(context: PlanContext, excluded: Set<string>, target: { enemy: string; level: number; steelPath?: boolean }, mustInclude: string[], limit: number) {
+  const { snapshot, request, weapon, objective, capacity, maxForma, base } = context;
+  return search(snapshot, {
+    weapon: weapon.name, objective, enemy: target.enemy, level: target.level, capacity, maxForma,
+    exclude: [...excluded], mustInclude, eximus: request.eximus, overguard: request.overguard, steelPath: target.steelPath,
+    attenuation: request.attenuation, base, limit, factionMods: request.factionMods,
+    simulate: request.simulate !== false, kills: request.kills ?? DEFAULT_KILLS,
+  }).builds;
+}
+
+/** An all-rounder set ranks the candidates in the company of every enemy's best greedy builds. */
+function seedTargets(context: PlanContext): { enemy: string; level: number; steelPath?: boolean }[] {
+  return context.set?.enemies ?? [{ enemy: context.enemy.name, level: context.level, steelPath: Boolean(context.request.steelPath) }];
+}
+
+const seedKey = (set: string[]): string => [...set].sort(byCodeUnit).join('|');
+
+/** A greedy build's mods without the fixed ones (the riven's slot is already left free). */
+function seedOf(context: PlanContext, fixedNames: Set<string>, build: { mods: { name: string }[] }): string[] {
+  return build.mods.map((mod) => mod.name).filter((name) => !fixedNames.has(name)).slice(0, context.freeSlots);
+}
+
+/** Mods forced into the greedy search for the build seen as fixed (the Exilus is not one of the eight). */
+function pinnedOf(context: PlanContext, fixedNames: Set<string>): string[] {
+  return [...fixedNames].filter((name) => name !== context.exilus?.name);
+}
+
+/**
+ * The greedy search's best builds, without the fixed mods: the company candidates are ranked in.
+ * Searched as the brute force scores, so the brute force (which keeps every seed mod) never loses
+ * to the quick search run the same way.
+ */
 function greedySeeds(context: PlanContext, excluded: Set<string>, fixedNames: Set<string>): string[][] {
-  const { snapshot, request, weapon, objective, capacity, maxForma, base, exilus, freeSlots } = context;
-  // An all-rounder set ranks the candidates in the company of every enemy's best greedy builds.
-  const targets = context.set?.enemies ?? [{ enemy: context.enemy.name, level: context.level, steelPath: Boolean(request.steelPath) }];
   const seeds = new Map<string, string[]>();
-  for (const target of targets) {
-    const seed = search(snapshot, {
-      weapon: weapon.name, objective, enemy: target.enemy, level: target.level, capacity, maxForma,
-      exclude: [...excluded], mustInclude: [...fixedNames].filter((name) => name !== exilus?.name),
-      eximus: request.eximus, overguard: request.overguard, steelPath: target.steelPath,
-      attenuation: request.attenuation, base, limit: 3, factionMods: request.factionMods,
-    });
-    // The greedy seed already leaves the riven's slot free; the trim drops the fixed mods' share.
-    for (const build of seed.builds) {
-      const set = build.mods.map((mod) => mod.name).filter((name) => !fixedNames.has(name)).slice(0, freeSlots);
-      seeds.set([...set].sort(byCodeUnit).join('|'), set);
+  for (const target of seedTargets(context)) {
+    for (const build of greedyBuilds(context, excluded, target, pinnedOf(context, fixedNames), 3)) {
+      const set = seedOf(context, fixedNames, build);
+      seeds.set(seedKey(set), set);
     }
   }
   return [...seeds.values()];
+}
+
+/** Anchored greedy builds kept as seeds per target, best first (#220). */
+const ANCHORED_SEEDS = 3;
+
+/**
+ * The greedy search run once with each left-out mod forced in; the best few new builds per target.
+ *
+ * Mods that only pay off together (a slash build's Hunter Munitions, Critical Delay, Continuous
+ * Misery) are worth little in the plain seeds' company and get ranked out (#220). A better build
+ * of shortlisted mods only is found by the enumeration anyway, so only the left-out mods need an
+ * anchor: each one starts the search in the company it pays off in.
+ */
+function anchoredSeeds(context: PlanContext, excluded: Set<string>, fixedNames: Set<string>, anchors: string[], seeds: string[][]): string[][] {
+  const known = new Set(seeds.map(seedKey));
+  const anchored = new Map<string, string[]>();
+  for (const target of seedTargets(context)) {
+    const found = anchors.flatMap((name) => greedyBuilds(context, excluded, target, [...pinnedOf(context, fixedNames), name], 1));
+    found.sort((a, b) => objectiveScore(b, context.objective) - objectiveScore(a, context.objective));
+    let kept = 0;
+    for (const set of found.map((build) => seedOf(context, fixedNames, build))) {
+      if (kept >= ANCHORED_SEEDS) break;
+      if (known.has(seedKey(set)) || anchored.has(seedKey(set))) continue;
+      anchored.set(seedKey(set), set);
+      kept++;
+    }
+  }
+  return [...anchored.values()];
 }
 
 type ModScorer = (mods: BuildMod[], exilus: BuildMod | null) => number;
@@ -601,11 +652,12 @@ function rankInSeeds(context: PlanContext, all: ModData[], seedSets: string[][],
 
 /**
  * Every ranked mod when the full set fits the budget; otherwise the best-ranked that do, plus the
- * greedy builds' mods and the two best mods of every base element.
+ * greedy builds' mods and the two best mods of every base element. Anchored builds (best first)
+ * join whole while they fit; `room` is what was left for them and the ranking before they did.
  */
-function shortlist(context: PlanContext, ranked: string[], seedSets: string[][], maxEvaluations: number): { candidates: string[]; exhaustive: boolean } {
+function shortlist(context: PlanContext, ranked: string[], seedSets: string[][], maxEvaluations: number, anchored: string[][] = []): { candidates: string[]; exhaustive: boolean; room: number } {
   const { request, freeSlots, snapshot } = context;
-  if (request.pool === undefined && combinationBound(ranked.length, freeSlots) <= maxEvaluations) return { candidates: ranked, exhaustive: true };
+  if (request.pool === undefined && combinationBound(ranked.length, freeSlots) <= maxEvaluations) return { candidates: ranked, exhaustive: true, room: 0 };
   let size = request.pool ?? freeSlots;
   if (request.pool === undefined) {
     while (size < ranked.length && combinationBound(size + 1, freeSlots) <= maxEvaluations) size++;
@@ -615,12 +667,16 @@ function shortlist(context: PlanContext, ranked: string[], seedSets: string[][],
   for (const element of BASE_ELEMENTS) {
     ranked.filter((name) => modElement(snapshot.mods[name]) === element).slice(0, 2).forEach((name) => keep.add(name));
   }
+  const room = size - keep.size;
+  for (const set of anchored) {
+    if (keep.size + set.filter((name) => !keep.has(name)).length <= size) set.forEach((name) => keep.add(name));
+  }
   for (const name of ranked) {
     if (keep.size >= size) break;
     keep.add(name);
   }
   const candidates = ranked.filter((name) => keep.has(name));
-  return { candidates, exhaustive: candidates.length === ranked.length };
+  return { candidates, exhaustive: candidates.length === ranked.length, room };
 }
 
 /** A kept drawback twin (Heavy Caliber) is only usable next to its clean mod (Serration): keep both. */
@@ -760,7 +816,8 @@ function planningScorer(context: PlanContext): ModScorer {
  * slot. That measures a mod in the company it would actually keep, which a mod-on-its-own score
  * does not (Vital Sense is worthless alone and essential next to Point Strike). The two best mods
  * of every base element are always kept, because the best elemental pairing is the decision a
- * greedy seed is most likely to get wrong.
+ * greedy seed is most likely to get wrong. A cut shortlist also keeps every mod of the best greedy
+ * builds started from each left-out mod (anchoredSeeds), for mods that only pay off together (#220).
  */
 export function planBruteForce(snapshot: Snapshot, request: BruteForceRequest): BruteForcePlan {
   const maxEvaluations = request.allCombinations ? Infinity : request.maxEvaluations ?? 2_000_000;
@@ -780,8 +837,15 @@ export function planBruteForce(snapshot: Snapshot, request: BruteForceRequest): 
     context.exilus = pickExilus(context, seedSets, scoreOf, excluded);
     context.exilusPicked = context.exilus !== null;
   }
-  const ranked = rankInSeeds(context, all, seedSets, scoreOf);
-  const { candidates, exhaustive } = shortlist(context, ranked, seedSets, maxEvaluations);
+  let ranked = rankInSeeds(context, all, seedSets, scoreOf);
+  let { candidates, exhaustive, room } = shortlist(context, ranked, seedSets, maxEvaluations);
+  // A cut shortlist with room to spare: seed from the left-out mods too, then rank and cut again
+  // (#220). The Exilus stays the plain seeds' pick, as in the GPU plan, which is never cut.
+  if (!exhaustive && room > 0) {
+    const anchored = anchoredSeeds(context, excluded, fixedNames, ranked.filter((name) => !candidates.includes(name)), seedSets);
+    ranked = rankInSeeds(context, all, [...seedSets, ...anchored], scoreOf);
+    ({ candidates, exhaustive } = shortlist(context, ranked, seedSets, maxEvaluations, anchored));
+  }
   addTwins(candidates, all);
   const leftOut = ranked.filter((name) => !candidates.includes(name));
 
