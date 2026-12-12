@@ -1,7 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { TopList, justBelow } from '../src/web/gpu-search.js';
+import { TopList, justBelow, raisedThreshold, cpuSearch, proxyScore } from '../src/web/gpu-search.js';
 import { byCodeUnit } from '../src/sort.ts';
+import { loadSnapshot } from '../src/data.ts';
+import { gpuModel } from '../src/engine/gpu-model.ts';
 
 // Candidate names in an order unlike alphabetical, so index order and name order disagree.
 const names = ['Zeta', 'Alpha', 'Mid', 'Beta', 'Omega', 'Gamma'];
@@ -29,15 +31,30 @@ void test('tied combinations are ordered by sorted mod names', () => {
   assert.equal(kept[0], 'Alpha+Omega');
 });
 
-void test('a full list: a candidate tying the last place wins it only by name', () => {
-  const full: Entry[] = [[9, [0, 1]], [5, [2, 3]]]; // Alpha+Zeta; Beta+Mid
-  const lose = feed(2, [...full, [5, [0, 4]]]); // Omega+Zeta sorts after Beta+Mid
-  assert.deepEqual(lose.map(([, combo]) => combo), [[0, 1], [2, 3]]);
-  const win = feed(2, [...full, [5, [1, 5]]]); // Alpha+Gamma sorts before Beta+Mid
-  assert.deepEqual(win.map(([, combo]) => combo), [[0, 1], [1, 5]]);
-  // Same answer when the challenger comes first.
-  assert.deepEqual(feed(2, [[5, [1, 5]], ...full]), win);
-  assert.deepEqual(feed(2, [[5, [0, 4]], ...full]), lose);
+/** A list of two, filled and trimmed so it is full before the challenger arrives. */
+const fullThen = (challenger: Entry): Entry[] => {
+  const top = new TopList(2, names);
+  top.add(9, [0, 1]); // Alpha+Zeta
+  top.add(5, [2, 3]); // Beta+Mid
+  top.trim();
+  top.add(...challenger);
+  return top.result().map(({ score, combo }) => [score, combo]);
+};
+
+void test('a full list: a challenger tying the last place loses when its names sort later', () => {
+  // Omega+Zeta sorts after Beta+Mid
+  assert.deepEqual(fullThen([5, [0, 4]]).map(([, combo]) => combo), [[0, 1], [2, 3]]);
+});
+
+void test('a full list: a challenger tying the last place wins when its names sort earlier', () => {
+  // Alpha+Gamma sorts before Beta+Mid
+  assert.deepEqual(fullThen([5, [1, 5]]).map(([, combo]) => combo), [[0, 1], [1, 5]]);
+});
+
+void test('a full list: the challenger gives the same answer arriving before the others', () => {
+  const full: Entry[] = [[9, [0, 1]], [5, [2, 3]]];
+  assert.deepEqual(feed(2, [[5, [1, 5]], ...full]), fullThen([5, [1, 5]]));
+  assert.deepEqual(feed(2, [[5, [0, 4]], ...full]), fullThen([5, [0, 4]]));
 });
 
 void test('the threshold is the last place score, and a lower score is dropped', () => {
@@ -64,4 +81,41 @@ void test('justBelow is the previous float32, so a strict shader test keeps ties
   assert.ok(below < score);
   assert.equal(Math.fround(below), below);
   assert.equal(justBelow(0), 0);
+  assert.equal(justBelow(1), 1 - 2 ** -24);
+});
+
+void test('raisedThreshold: just below the K-th best when that clears the bar, so its ties stay', () => {
+  const kth = Math.fround(7.5);
+  const raised = raisedThreshold(2, [9, 8, kth, 3, 1], 3);
+  assert.equal(raised, justBelow(kth));
+  assert.ok(raised < kth && raised > 2);
+});
+
+void test('raisedThreshold: the strict K-th best when the float below it does not clear the bar', () => {
+  const bar = justBelow(Math.fround(7.5));
+  const raised = raisedThreshold(bar, [9, 8, Math.fround(7.5), 3], 3);
+  assert.equal(raised, Math.fround(7.5));
+});
+
+void test('raisedThreshold: a small bump when the K-th best is not above the bar, and always above it', () => {
+  assert.equal(raisedThreshold(8, [9, 8, 3], 3) > 8, true);
+  assert.equal(raisedThreshold(8, [9, 8, 3], 3), 8 * 1.0001);
+  for (const bar of [0, 1e-35, 4, 7.5]) assert.ok(raisedThreshold(bar, [7.5, 7.5, 7.5, 7.5], 2) > bar);
+  assert.equal(raisedThreshold(0, [5, 5, 5], 5), justBelow(5), 'fewer hits than keep uses the lowest');
+});
+
+const snapshot = loadSnapshot();
+const rankKey = (combo: number[], model: { candidates: string[] }): string => combo.map((i) => model.candidates[i]).sort(byCodeUnit).join('|');
+
+void test('cpuSearch keeps the name-ordered best when many combinations tie', () => {
+  const model = gpuModel(snapshot, { weapon: 'Kuva Bramma', enemy: 'Charger', level: 150, pool: 14, simulate: false, kills: 1, limit: 1 }, 30);
+  const all: { score: number; key: string }[] = [];
+  const n = model.candidates.length;
+  const pick = (start: number, chosen: number[]): void => {
+    if (chosen.length === model.slots) { all.push({ score: proxyScore(model, chosen), key: rankKey(chosen, model) }); return; }
+    for (let i = start; i < n; i++) pick(i + 1, [...chosen, i]);
+  };
+  pick(0, []);
+  all.sort((a, b) => b.score - a.score || byCodeUnit(a.key, b.key));
+  assert.deepEqual(cpuSearch(model, 9).map(({ combo }) => rankKey(combo, model)), all.slice(0, 9).map(({ key }) => key));
 });

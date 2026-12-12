@@ -935,11 +935,24 @@ export class TopList {
  * which the tie-break must be able to see.
  */
 export function justBelow(score) {
-  if (!(score > 0)) return score;
+  if (score <= 0 || Number.isNaN(score)) return score; // only positive scores are stepped down
   const cell = new Float32Array([score]);
   const bits = new Uint32Array(cell.buffer);
   bits[0] -= 1;
   return cell[0];
+}
+
+/**
+ * The next bar after a dispatch overflowed the hit buffer: always above `threshold`, so the loop
+ * ends. The float32 below the K-th best of the hits (keeps its ties) when that is above the bar,
+ * else the K-th best itself (strict), else a small bump.
+ */
+export function raisedThreshold(threshold, scores, keep) {
+  const sorted = [...scores].sort((a, b) => b - a);
+  const kth = sorted[Math.min(keep, sorted.length) - 1];
+  const inclusive = justBelow(kth);
+  if (inclusive > threshold) return inclusive;
+  return kth > threshold ? kth : Math.max(threshold * 1.0001, threshold + 1e-30);
 }
 
 /** Every combination of `k` of `n` indices, in colex order. */
@@ -2081,12 +2094,7 @@ export async function gpuSearch(model, { onProgress, signal, allowFallback = fal
         // More hits than the buffer holds: the K-th best of the ones we got is a safe higher bar
         // (it cannot exceed the true K-th best), so rerun with it until everything fits.
         while (result.found > capacity) {
-          const sorted = result.entries.map(([score]) => score).sort((a, b) => b - a);
-          const raised = sorted[Math.min(keep, sorted.length) - 1];
-          // Keep ties at the K-th best when that still raises the bar; else the strict K-th best.
-          const inclusive = justBelow(raised);
-          if (inclusive > threshold) threshold = inclusive;
-          else threshold = raised > threshold ? raised : Math.max(threshold * 1.0001, threshold + 1e-30);
+          threshold = raisedThreshold(threshold, result.entries.map(([score]) => score), keep);
           result = await run(topIndex, base, size, threshold);
         }
         for (const [score, rank] of result.entries) top.add(score, unrank(topIndex, rank, k));

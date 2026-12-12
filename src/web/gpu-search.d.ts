@@ -29,3 +29,5 @@ export class TopList {
 }
 /** The float32 just below a positive score. */
 export function justBelow(score: number): number;
+/** The bar for the rerun after a dispatch overflowed the hit buffer; always above `threshold`. */
+export function raisedThreshold(threshold: number, scores: number[], keep: number): number;
