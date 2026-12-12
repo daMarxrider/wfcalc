@@ -60,6 +60,36 @@ function started(child: ChildProcess, ready: RegExp): Promise<void> {
   });
 }
 
+/**
+ * Ties at the TopList's last place (#247): the shader hands back ties at the bar, and the TopList keeps
+ * the name-ordered ones, whatever order the batches arrive in. Float32 scores tie exactly, as in the shader.
+ */
+async function expectTieOrder(browser: Browser, appPort: number): Promise<void> {
+  const requests = [
+    { body: { weapon: 'Kuva Bramma', enemy: 'Charger', level: 150, pool: 14, simulate: false, kills: 1, limit: 1 }, keep: 9 },
+    { body: { weapon: 'Lex Prime', enemy: 'Heavy Gunner', level: 150, pool: 14, simulate: false, kills: 1, limit: 1, form: 'normal' }, keep: 312 },
+  ];
+  for (const { body, keep } of requests) {
+    const ties = await browser.evaluate(`http://127.0.0.1:${String(appPort)}/`, `(async () => {
+      const { gpuSearch, proxyScore } = await import('/gpu-search.js');
+      const post = (path, body) => fetch(path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }).then((r) => r.json());
+      const model = await post('/api/bruteforce/gpu-model', { ...${JSON.stringify(body)}, keep: ${String(keep)} });
+      const found = await gpuSearch({ ...model, keep: ${String(keep)} }, { allowFallback: true });
+      const key = (combo) => combo.map((i) => model.candidates[i]).sort().join('|');
+      const all = [];
+      const combo = [];
+      const walk = (start) => {
+        if (combo.length === model.slots) { all.push({ score: Math.fround(proxyScore(model, combo)), key: key(combo) }); return; }
+        for (let i = start; i < model.candidates.length; i++) { combo.push(i); walk(i + 1); combo.pop(); }
+      };
+      walk(0);
+      all.sort((a, b) => b.score - a.score || (a.key < b.key ? -1 : Number(a.key > b.key)));
+      return { gpu: found.winners.map(({ combo }) => key(combo)), expected: all.slice(0, ${String(keep)}).map(({ key }) => key) };
+    })()`) as { gpu: string[]; expected: string[] };
+    assert.deepEqual(ties.gpu, ties.expected, `${body.weapon}: the ${String(keep)} kept combinations are the name-ordered best`);
+  }
+}
+
 // 15 minutes: 14 requests since Update 45 (#185, #186, the Kinbound Set) pass 10 minutes on CI.
 void test('GPU mode (WGSL in a browser + exact pass) finds the CPU brute force\'s winner', { skip: (!browserName && 'no Chromium-family browser installed'), timeout: 900_000 }, async () => {
   const appPort = 20_000 + Math.floor(Math.random() * 20_000);
@@ -105,6 +135,7 @@ void test('GPU mode (WGSL in a browser + exact pass) finds the CPU brute force\'
     assert.equal(gpuRiven.error, undefined);
     assert.ok(gpuRiven.drift < 1e-4, `riven shader drift ${String(gpuRiven.drift)}`);
     assert.ok(Math.abs(gpuRiven.pick.score - cpuRiven.picks[0].score) < 1e-9 * cpuRiven.picks[0].score, 'GPU riven pick matches the CPU one');
+    await expectTieOrder(browser, appPort);
   } finally {
     server.kill();
     await browser?.close();
