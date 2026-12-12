@@ -593,11 +593,19 @@ function initTheme() {
 }
 
 /** Context strip: what Build holds, shown on every tab. */
+/** The weapon field is an input and cannot wrap: on phones a wrapping copy of its text shows instead (style.css). */
+function syncWeaponTitle(name) {
+  $('weapon-title').textContent = name;
+}
+
 function renderContext() {
   const mods = state.mods.filter((mod) => mod?.name).length;
   $('ctx-weapon').textContent = state.weapon || 'No weapon';
   $('ctx-target').textContent = `${state.enemy || 'No enemy'} L${state.level}${state.steelPath ? ' · SP' : ''}`;
   $('ctx-mods').textContent = `${mods} mod${mods === 1 ? '' : 's'}`;
+  // One-line chips end in an ellipsis on a narrow screen: the full text stays in the title.
+  for (const id of ['ctx-weapon', 'ctx-target', 'ctx-mods']) $(id).title = $(id).textContent;
+  syncWeaponTitle(state.weapon);
 }
 
 /** A stage row shows its current value: data-sum="id[:prefix],…" lists the inputs it reads (0 and empty are skipped). */
@@ -617,7 +625,7 @@ function renderStageSums() {
   const build = `${state.weapon || 'No weapon'} · ${mods} mod${mods === 1 ? '' : 's'} · ${state.enemy || 'No enemy'} L${state.level}`;
   $('cmp-a-sum').textContent = build;
   $('riven-build-sum').textContent = build;
-  const dock = (id, rows) => { $(id).innerHTML = rows.map(([k, v]) => `<div>${k}<b>${escapeHtml(v)}</b></div>`).join(''); };
+  const dock = (id, rows) => { $(id).innerHTML = rows.map(([k, v]) => `<div title="${escapeHtml(k + ': ' + v)}">${k}<b>${escapeHtml(v)}</b></div>`).join(''); };
   const method = { search: 'Quick search', bruteforce: 'Brute force', parts: 'Modular parts' }[findMethod()];
   dock('find-sum', [
     ['Target', `${findMethod() === 'parts' ? text('parts-kind') : $('find-weapon').value.trim() || state.weapon || '—'} · L${$('find-level').value}${$('find-sp').checked ? ' · SP' : ''}`],
@@ -2936,6 +2944,7 @@ function bindEvents() {
     if (event.target.list && (!(event instanceof InputEvent) || event.inputType === 'insertReplacementText')) event.target.blur();
   });
 
+  $('weapon-input').addEventListener('input', (event) => { syncWeaponTitle(event.target.value); });
   $('weapon-input').addEventListener('change', async (event) => {
     const name = event.target.value;
     if (name === state.weapon) return;

@@ -16,6 +16,8 @@ export const browserName = [process.env.WFCALC_BROWSER, 'brave', 'google-chrome-
 
 /** A running browser: run an expression in a page, then close it. */
 export interface Browser {
+  /** The DevTools port, for a test that drives a page itself (device emulation, several steps). */
+  port: number;
   /** Evaluates an async expression in the page at `url` and returns its value. */
   evaluate: (url: string, expression: string) => Promise<unknown>;
   /** Stops the browser and removes its profile. */
@@ -66,7 +68,7 @@ async function launchOnce(): Promise<Browser> {
   try {
     const port = await debugPort(running);
     await waitForPage(running, port);
-    return { evaluate: (url, expression) => evaluate(port, url, expression), close: () => close(running) };
+    return { port, evaluate: (url, expression) => evaluate(port, url, expression), close: () => close(running) };
   } catch (error) {
     await close(running);
     const exit = running.exit ? `, exited with ${running.exit}` : '';
