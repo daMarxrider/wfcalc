@@ -99,7 +99,7 @@ export interface BruteForceRequest {
   simulate?: boolean;
   /** How many of the best combinations to simulate (default: 40 x limit, at least 200). */
   rerank?: number;
-  /** Shortlist size, exactly: nothing is added past it. Omitted: the budget sizes it, and builds that beat every seed may add mods. */
+  /** Shortlist size: this many candidate mods (never fewer than the seed builds' mods); nothing is added past it. Omitted: the budget sizes it, and builds that beat every seed may add mods. */
   pool?: number;
   /** Sizes the first shortlist (the most candidates whose combinations fit it); mods of builds that beat every seed may then push the count past it. */
   maxEvaluations?: number;
@@ -773,7 +773,7 @@ function closingLines(context: PlanContext, shortlisted: { candidates: string[];
     );
     if (added > 0) {
       notes.push(
-        `${String(added)} of them were added past the budget, because builds that beat every plain seed use them: `
+        `${String(added)} ${added === 1 ? 'of them was' : 'of them were'} added past the budget, because builds that beat every plain seed use them: `
         + `${combinationBound(candidates.length, context.freeSlots).toLocaleString('en-US')} combinations in all.`,
       );
     }
@@ -896,6 +896,10 @@ function* planSteps(snapshot: Snapshot, request: BruteForceRequest): Generator<P
   const ranked = rankInSeeds(context, all, seedSets, scoreOf);
   const first = shortlist(context, ranked, seedSets, maxEvaluations);
   let { candidates, exhaustive } = first;
+  // The first shortlist with its drawback twins, to count what the extension adds past it.
+  const withTwins = [...candidates];
+  addTwins(withTwins, all);
+  const firstSize = withTwins.length;
   // A cut shortlist is extended, never changed (#220), so it holds every mod it held before and
   // the result can only get better. It gets the mods of the builds that beat every plain seed:
   // the greedy search's run as the brute force scores (the simulated model ranks differently from
@@ -903,7 +907,6 @@ function* planSteps(snapshot: Snapshot, request: BruteForceRequest): Generator<P
   // anchor), the greedy search's run from each left-out mod. The extension can push the combinations
   // past the budget. An explicit `pool` skips it. The Exilus stays the plain seeds' pick, as in the
   // GPU plan, which is never cut.
-  let added = 0;
   if (!exhaustive && request.pool === undefined) {
     const twins = drawbackTwins(all);
     const anchors = first.room > 0 ? ranked.filter((name) => !candidates.includes(name) && !twins.has(name)) : [];
@@ -917,10 +920,10 @@ function* planSteps(snapshot: Snapshot, request: BruteForceRequest): Generator<P
     if (anchors.length) extra.push(...yield* anchoredBuilds(context, excluded, fixedNames, anchors, seedSets));
     const keep = new Set([...candidates, ...betterAnchored(context, scoreOf, seedSets, extra).flat()]);
     candidates = ranked.filter((name) => keep.has(name));
-    added = candidates.length - first.candidates.length;
     exhaustive = candidates.length === ranked.length;
   }
   addTwins(candidates, all);
+  const added = candidates.length - firstSize;
   const leftOut = ranked.filter((name) => !candidates.includes(name));
 
   context.assumptions.push(...settingAssumptions(context, requireStatus));

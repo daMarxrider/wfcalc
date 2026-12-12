@@ -988,7 +988,7 @@ async function main(): Promise<void> {
         attenuation: attenuationFromArgs(args),
         base: { ...base, mods: [] },
         onProgress: showProgress
-          ? (done, total, phase) => process.stderr.write(`\r\x1b[K  ${num(done, 0)} / ~${num(total, 0)} ${phase === 'planning' ? 'greedy searches' : 'combinations'}`)
+          ? (done, total, phase) => { if (total > 0) process.stderr.write(`\r\x1b[K  ${num(done, 0)} / ~${num(total, 0)} ${phase === 'planning' ? 'greedy searches' : 'combinations'}`); }
           : undefined,
       });
       if (showProgress) process.stderr.write('\r\x1b[K');
@@ -1363,7 +1363,7 @@ buffs, --strength, --incarnon and --arcane are fixed inputs, not searched):
          --max-evals N         combination budget; sizes the shortlist (default 2000000); builds that
                                beat every plain seed may add mods past it
          --all-combinations    no shortlist: every candidate mod, however long it takes
-         --pool N              force a shortlist of exactly N candidate mods
+         --pool N              a shortlist of N candidate mods (never fewer than the seed builds' mods); nothing is added past it
          --workers N           threads (default: every core)
          --enemies "A,B,C"     all-rounder: one build for several enemies (shared --level, --steel-path);
                                each enemy's time to kill is divided by the best any build reaches there

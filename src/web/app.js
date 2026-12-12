@@ -2753,7 +2753,7 @@ const TIPS = {
   'find-forma': 'Most Forma you will spend; empty = as many as needed.',
   'find-must': 'Mods every build keeps (brute force: fixed). Add :R3 for a lower rank.',
   'find-exclude': 'Mods you do not own; they are never used.',
-  'find-max-evals': 'How many combinations the brute force may try. Bigger = more candidate mods, slower.',
+  'find-max-evals': 'How many combinations the brute force may try. Bigger = more candidate mods, slower. It sizes the shortlist; builds that beat every seed may add mods past it.',
   'find-status': 'Only builds that deal these damage types, e.g. Blast for its procs or Viral for the damage bonus. Combined elements come from their mods\' order.',
   'find-all': 'Try every combination of every candidate mod, with no shortlist. Can take a very long time.',
   'find-incarnon': 'Let the quick search also pick Incarnon evolutions.',

@@ -206,7 +206,7 @@ arcanes, riven), plus:
 | `requireStatus` | damage types every build must carry, e.g. `["blast"]`; others are dropped |
 | `fixed` | Mods always equipped: `["Serration", {"name": "Hunter Munitions", "rank": 3}]` |
 | `maxEvaluations` | Combination budget that sizes the shortlist (default 2,000,000); builds that beat every plain seed may add mods, so the count can end above it |
-| `pool` | Force a shortlist of exactly this many candidate mods; nothing is added past it |
+| `pool` | A shortlist of this many candidate mods (never fewer than the seed builds' mods); nothing is added past it |
 | `limit` | Builds to return (default 5) |
 | `factionMods` | `true`: also search faction mods (Bane, Cleanse, Expel). Off by default; `/api/search` takes it too |
 | `enemies` | All-rounder: one build for several enemies, names or `{ "enemy", "level", "steelPath", "weight", "best" }` (level and Steel Path default to the body's). Each enemy's score is divided by the best any build reaches there, found first by a single-enemy brute force per enemy unless `best` (`{ "ranking", "final" }`, from a single-enemy answer's `best`) is given |
