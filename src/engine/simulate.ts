@@ -366,6 +366,8 @@ class KillSimulation {
   readonly blastStacks: Window;
   readonly blastFresh: Window;
   blastBurst = 0;
+  /** Armour and Viral on the target at the latest step: the 300% burst reaches the neighbours through them like the Electricity and Gas spread (#242). */
+  blastFactor = 1;
   readonly heatWindow: Window;
   /** Primary Debilitate: procs of each combined status still on the target, as a stack count. */
   readonly debilitate: number;
@@ -472,9 +474,9 @@ class KillSimulation {
     this.gasWindow = new Window(this.slots(DOT_DURATION));
     this.heatMod = this.modOf('heat');
     this.blastMod = this.modOf('blast');
-    this.blastLine = new Window(Math.round(BLAST_DELAY / dt));
-    this.blastStacks = new Window(Math.round(BLAST_DELAY / dt));
-    this.blastFresh = new Window(Math.round(BLAST_DELAY / dt));
+    this.blastLine = new Window(this.slots(BLAST_DELAY));
+    this.blastStacks = new Window(this.slots(BLAST_DELAY));
+    this.blastFresh = new Window(this.slots(BLAST_DELAY));
     this.heatWindow = new Window(this.slots(HEAT_DURATION));
     this.debilitate = Math.min(1, initial.debilitateChance);
     this.combined = this.debilitate > 0 ? (Object.keys(COMBINED_PARTS) as DamageType[]) : [];
@@ -946,7 +948,7 @@ class KillSimulation {
     this.blastStacks.put(this.step, this.blastProcs);
     this.blastFresh.put(this.step, this.blastWeight * this.blastSeed);
     if (this.blastStacks.total >= 10 - 1e-9) {
-      this.blastBurst += this.blastFresh.total * this.blastMod * 10;
+      this.blastBurst += this.blastFresh.total * this.blastMod * 10 * this.blastFactor;
       this.blastStacks.clear();
       this.blastFresh.clear();
     }
@@ -1021,6 +1023,7 @@ class KillSimulation {
   run(): SimulationResult {
     while (this.t < this.maxSeconds) {
       const state = this.stateNow();
+      this.blastFactor = state.armorFactor * state.viralMultiplier;
       const pulls = this.fire();
       const shot = this.directHit(state);
       const volley = pulls * this.build.multishot * state.averageCrit * this.faction * this.ramp;
@@ -1049,7 +1052,7 @@ class KillSimulation {
     if (bySource[BLAST_SOURCE] > 0) damageBySource.blast = bySource[BLAST_SOURCE];
     const arcaneStacks = this.buildUp.length ? Object.fromEntries(this.buildUp.map((source, i) => [source.name, Math.round(this.upStacks[i] * 100) / 100])) : undefined;
     const spreadDamage = (lookup(damageBySource, 'electricity') ?? 0) + (lookup(damageBySource, 'gas') ?? 0)
-      + (killedAt === null ? 0 : this.blastBurst + this.blastFresh.total * this.blastMod * 10);
+      + (killedAt === null ? 0 : this.blastBurst + this.blastFresh.total * this.blastMod * 10 * this.blastFactor);
     return {
       timeToKill: killedAt, shots: this.shots, damageBySource, atEnd: this.end, timeline: this.timeline, step: this.dt, arcaneStacks,
       trigger: { ammoLeft: this.ammoLeft, waitLeft: this.waitLeft, reloadedAgo: this.t + this.dt - this.reloadedAt }, spreadDamage,

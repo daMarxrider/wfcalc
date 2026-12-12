@@ -54,16 +54,33 @@ void test('steady group clear follows the simulated one, whatever spreads (#240)
   }
 });
 
-void test('the steady group clear ranks the spreading build ahead of the plain one, as the simulation does (#240)', () => {
-  assert.ok(defined(simulated(blast).groupTimeToKill) < defined(simulated(plain).groupTimeToKill));
-  assert.ok(defined(steady(blast).groupTimeToKill) < defined(steady(plain).groupTimeToKill));
+void test('the steady group clear orders the spreading build against the plain one as the simulation does (#240, #242)', () => {
+  // Against Bombard's armour the Blast burst is cut by it (#242), so the plain build wins there; the unarmoured Corpus Tech
+  // is won by plain too, as the Blast build kills slower. Bombard 200 is left out: the estimate and the simulation
+  // disagree there on its own (#249). Crewman 150 is the case Blast wins, in the simulation and the estimate.
+  const cases = [['Bombard', 30], ['Bombard', 80], ['Bombard', 150], ['Corpus Tech', 100], ['Crewman', 150]] as const;
+  const winners = cases.map(([enemy, level]) => {
+    const on = scaledAt(enemy, level);
+    const bySimulation = defined(simulated(blast, on).groupTimeToKill) - defined(simulated(plain, on).groupTimeToKill);
+    const bySteady = defined(steady(blast, on).groupTimeToKill) - defined(steady(plain, on).groupTimeToKill);
+    assert.ok(bySimulation * bySteady > 0, `${enemy} ${String(level)}: simulated gap ${bySimulation.toFixed(2)} s, steady gap ${bySteady.toFixed(2)} s`);
+    return bySimulation < 0;
+  });
+  // Plain wins four of the five, Blast the last: the check is not one-sided.
+  assert.deepEqual(winners, [false, false, false, false, true]);
+});
+
+void test('Corecracker\'s overspheres and the other non-Blast spreads follow the simulation in the group clear (#242)', () => {
+  // groupAt prices the whole group clear at the fight's midpoint, not only the Blast stacks: 1.23 on main, 1.01 here.
+  const corecracker = { weapon: 'Corecracker', mods: ['Heated Charge', 'Hornet Strike'] };
+  within(agreement(corecracker, scaledAt('Bombard', 30)), 0.9, 1.12, 'Corecracker vs Bombard 30');
 });
 
 void test('a run of kills clears the group with each kill\'s own spread, not the first kill\'s over the mean time (#240)', () => {
   const hit = simulated(blast);
   const first = defined(hit.simulation).spreadDamage / scaled.health;
-  // The first kill is the quick one (a full magazine): its 34% spread over ten kills would give 8.5 s, the later kills spread less.
-  assert.ok(defined(hit.groupTimeToKill) > 1.2 * defined(hit.timeToKill) * workOf(first), `${String(hit.groupTimeToKill)} vs ${String(defined(hit.timeToKill) * workOf(first))}`);
+  // The first kill is the quick one (a full magazine): its 17% spread over ten kills would give 14.3 s, the later kills spread less.
+  assert.ok(defined(hit.groupTimeToKill) > 1.08 * defined(hit.timeToKill) * workOf(first), `${String(hit.groupTimeToKill)} vs ${String(defined(hit.timeToKill) * workOf(first))}`);
   // One kill alone has nothing else to average.
   const alone = simulated(blast, scaled, 1);
   close(defined(alone.groupTimeToKill), defined(alone.timeToKill) * workOf(defined(alone.simulation).spreadDamage / scaled.health), 1e-9);
@@ -99,7 +116,7 @@ void test('Electricity damage past the settled point counts in the steady estima
 void test('Blast: the first magazine fires faster than the sustained rate, and the stacks pile up at that rate (#240)', () => {
   // Kills inside the first magazine, in the 10-stack burst branch. Without the pulls' share the estimate was 38-41% slow (0.62, 0.52).
   within(agreement(blast, scaledAt('Bombard', 30), 1), 0.80, 1.15, 'Bombard 30');
-  within(agreement(blast, scaledAt('Bombard', 80), 1), 0.65, 1.15, 'Bombard 80');
+  within(agreement(blast, scaledAt('Bombard', 80), 1), 0.8, 1.15, 'Bombard 80');
   // The sustained mean rate (under the burst's 10 stacks in 1.5 s) lost the bursts: 0.61 over ten kills.
   within(agreement(blast), 0.85, 1.15, 'Bombard 150, ten kills');
 });
