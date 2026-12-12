@@ -35,8 +35,8 @@ import { aggregateRatio, enemyLabel, planSet, setRatios, setScore, type Aggregat
 import type { AttenuationProfile } from './attenuation.ts';
 import { DAMAGE_TARGETS, drawbackTwins, factionModsAssumption, fitMods, isDrawback, objectiveScore, pickFireMode, rankArcaneSets, search, searchableMods } from './search.ts';
 import { InputError } from '../errors.ts';
-import { rivenAsMod } from './riven.ts';
-import { byExactName, loadSnapshot, modsForWeapon } from '../data.ts';
+import { hasRivenSlot, rivenAsMod } from './riven.ts';
+import { byExactName, currentModName, loadSnapshot, modsForWeapon } from '../data.ts';
 import { BASE_ELEMENTS, DAMAGE_TYPES, ELEMENT_COMBINATIONS, PHYSICAL_TYPES, type BaseElement, type DamageType, type ModData, type PhysicalType, type Snapshot, type WeaponData, type WeaponStats } from '../types.ts';
 import { lookup } from '../lookup.ts';
 import { byCodeUnit } from '../sort.ts';
@@ -449,6 +449,10 @@ function planBase(weapon: WeaponData, request: BruteForceRequest, assumptions: s
   const assumedCombo = weapon.category === 'melee' && request.base?.comboHits === undefined;
   const base: Partial<Build> = assumedCombo ? { ...(request.base ?? {}), comboHits: 220 } : { ...(request.base ?? {}) };
   if (assumedCombo) assumptions.push('Melee combo assumed at 12x (220 hits)');
+  if (base.riven && !hasRivenSlot(weapon)) {
+    delete base.riven;
+    assumptions.push(`${weapon.name} has no riven slot; riven ignored`);
+  }
   return base;
 }
 
@@ -822,7 +826,7 @@ export function planBruteForce(snapshot: Snapshot, request: BruteForceRequest): 
   const fixedNames = fixedNamesOf(context);
   checkFixedFit(context);
 
-  const excluded = new Set((request.exclude ?? []).map((name) => name.toLowerCase()));
+  const excluded = new Set((request.exclude ?? []).map((name) => currentModName(name).toLowerCase()));
   const aimingOnly = aimingOnlyMods(snapshot, weapon, base, excluded);
   const all = searchCandidates(context, excluded, fixedNames);
 

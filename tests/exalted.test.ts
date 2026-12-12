@@ -77,6 +77,41 @@ void test('Rubble Heap adds to Ability Strength for Landslide only', () => {
   close(shot({ weapon: 'Exalted Blade', mods: [], abilityStrength: 100, augments: [{ name: 'Rubble Heap' }] }).shotDamage, 250);
 });
 
+void test('ability combo (#207): Landslide Fists and Shadow Clones take x1 per combo tier on every hit, Exalted Blade does not', () => {
+  // Wiki (Landslide, Blade Storm): 1.0x per combo tier up to 12x; 350 Impact and 1500 Finisher at 100% strength.
+  close(shot({ weapon: 'Landslide Fists', mods: [], comboHits: 0 }).shotDamage, 350);
+  close(shot({ weapon: 'Landslide Fists', mods: [], comboHits: 60 }).shotDamage, 350 * 4);
+  close(shot({ weapon: 'Shadow Clones', mods: [], comboHits: 220 }).shotDamage, 1500 * 12);
+  close(shot({ weapon: 'Shadow Clones', mods: [], comboHits: 500 }).shotDamage, 1500 * 12);
+  close(shot({ weapon: 'Exalted Blade', mods: [], comboHits: 220 }).shotDamage, 250);
+});
+
+void test('ability combo: 19 hits is still 1x, 20 hits is 2x; mods and elements are multiplied too', () => {
+  close(shot({ weapon: 'Landslide Fists', mods: [], comboHits: 19 }).shotDamage, 350);
+  close(shot({ weapon: 'Landslide Fists', mods: [], comboHits: 20 }).shotDamage, 700);
+  const mods = [{ name: 'Pressure Point' }, { name: 'North Wind' }];
+  const plain = shot({ weapon: 'Landslide Fists', mods, comboHits: 0 });
+  const combo = shot({ weapon: 'Landslide Fists', mods, comboHits: 220 });
+  assert.ok((plain.damage.perProjectile.cold ?? 0) > 0);
+  close(combo.damage.perProjectile.cold ?? 0, (plain.damage.perProjectile.cold ?? 0) * 12);
+  close(combo.shotDamage, plain.shotDamage * 12);
+});
+
+void test('Landslide Fists and Shadow Clones cannot heavy attack: the flag is ignored with a warning', () => {
+  const plain = shot({ weapon: 'Shadow Clones', mods: [], comboHits: 220 });
+  const heavy = shot({ weapon: 'Shadow Clones', mods: [{ name: 'True Steel' }], comboHits: 220, heavyAttack: true });
+  close(heavy.shotDamage, 1500 * 12);
+  close(heavy.fireRate, plain.fireRate);
+  close(heavy.critChance, shot({ weapon: 'Shadow Clones', mods: [{ name: 'True Steel' }], comboHits: 220 }).critChance);
+  assert.ok(heavy.warnings.some((warning) => /cannot heavy attack/.test(warning)));
+  assert.ok(shot({ weapon: 'Shadow Clones', mods: [] }).warnings.some((warning) => /combo not set/.test(warning)));
+  assert.ok(!plain.warnings.some((warning) => /combo not set/.test(warning)));
+});
+
+void test('Shadow Clones: attack speed mods do nothing (2 clone attacks a second, wiki Blade Storm)', () => {
+  close(shot({ weapon: 'Shadow Clones', mods: [{ name: 'Fury' }] }).fireRate, shot({ weapon: 'Shadow Clones', mods: [] }).fireRate);
+});
+
 void test('the UI gets each exalted weapon\'s frame and its augments', () => {
   const info = exaltedInfo(snapshot.weapons['Exalted Umbra Blade']);
   assert.equal(info?.frame, 'Excalibur');
@@ -131,8 +166,9 @@ void test('reload-triggered buffs: never on a weapon that cannot reload, a share
   // Arquebex never empties its magazine: off even with every condition on.
   close(ratio('Arquebex', 'max'), 1);
   assert.ok(shot({ weapon: 'Arquebex', mods: [buff], stackMode: 'max' }).inactiveConditions.some((line) => line.includes('never reloads')));
-  // Corvas: 12.5 s of fire + 8 s reload = 20.5 s cycle, the +220% lasts 16.5 s of it.
-  close(ratio('Corvas', 'max'), 1 + 2.2 * (16.5 / 20.5));
+  // Corvas: 25 charged shots of 0.5 s charge + 0.5 s shot delay (wiki Fire Rate, #196) = 25 s of
+  // fire + 8 s reload = 33 s cycle, the +220% lasts 16.5 s of it.
+  close(ratio('Corvas', 'max'), 1 + 2.2 * (16.5 / 33));
   // A short cycle keeps the buff up the whole time.
   close(ratio('Cortege', 'max'), 3.2);
 });

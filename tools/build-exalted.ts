@@ -15,7 +15,7 @@ import { parseLuaModule } from './parse-lua.ts';
 import { DAMAGE_TYPES, type DamageType, type Snapshot, type WeaponData, type WeaponMode, type WeaponStats } from '../src/types.ts';
 import { lookup } from '../src/lookup.ts';
 import { heavyAttacksFrom } from './lib/heavy-attacks.ts';
-import { attackFactsFrom } from './lib/attack-facts.ts';
+import { attackFactsFrom, wikiBuiltFacts } from './lib/attack-facts.ts';
 
 const ROOT = new URL('..', import.meta.url).pathname;
 const SNAPSHOT = join(ROOT, 'data/snapshot.json');
@@ -142,7 +142,7 @@ export function curatedWeapons(curated: Record<string, Curated | string>, taken:
       ...weapon,
       ...(item.type ? { type: item.type } : {}),
       ...(item.modClasses ? { modClasses: item.modClasses } : {}),
-      modes: weapon.modes.map((mode) => ({ ...mode, ...facts?.get(mode.name) })),
+      modes: weapon.modes.map((mode) => ({ ...mode, ...wikiBuiltFacts(facts?.get(mode.name)) })),
       curated: item.sources.join(' | '),
     };
   }

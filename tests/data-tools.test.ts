@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { loadSnapshot } from '../src/data.ts';
 import { mergeRivenStats, parseRivenStats, rivenStatsFromExport } from '../tools/lib/riven-stats.ts';
 import { PUBLIC_EXPORT_FILES, PUBLIC_EXPORT_INDEX, readExportList, rowsByName, saveExportFiles } from '../tools/lib/public-export.ts';
-import { attackFactsFrom } from '../tools/lib/attack-facts.ts';
+import { attackFactsFrom, wikiMagazines } from '../tools/lib/attack-facts.ts';
 import { compareSnapshots } from '../tools/guard-snapshot.ts';
 import { addAssumedModifiers } from '../tools/lib/new-factions.ts';
 import { lookup } from '../src/lookup.ts';
@@ -70,6 +70,30 @@ void test('attack facts: ammo per shot and the parent attack from the wiki modul
   } } } };
   const facts = attackFactsFrom([module]).get('Stahlta');
   assert.deepEqual(facts && Object.fromEntries(facts), { 'Alt-Fire': { ammoCost: 20 }, 'Alt-Fire AoE': { parent: 'Alt-Fire' } });
+});
+
+void test('attack facts: charge time and bursts from the wiki module (#196)', () => {
+  const module = { Weapons: {
+    Tenora: { Attacks: [{ AttackIndex: 1, AttackName: 'Charged Attack', ChargeTime: 0.8, FireRate: 10 }] },
+    Burston: { Attacks: [{ AttackIndex: 1, AttackName: 'Normal Attack', BurstCount: 3, BurstDelay: 0.061, FireRate: 5 }] },
+    // A magazine burst fires every round the magazine holds.
+    Cyanex: { Magazine: 11, Attacks: [{ AttackIndex: 1, AttackName: 'Burst Mode', BurstDelay: 0.08, Trigger: 'Mag Burst', FireRate: 4.67 }] },
+    // No shot delay after the charge (the wiki module's shape): WFCD's 1/s already is one charge a second.
+    Lanka: { CalcIgnoresFireRate: true, Magazine: 10, Attacks: [
+      { AttackIndex: 1, AttackName: 'Partially Charged Shot', ChargeTime: 0.33, FireRate: 1 },
+      { AttackIndex: 2, AttackName: 'Charged Shot', ChargeTime: 1, FireRate: 1 },
+    ] },
+  } };
+  const facts = attackFactsFrom([module]);
+  assert.deepEqual(facts.get('Tenora')?.get('Charged Attack'), { chargeTime: 0.8 });
+  assert.deepEqual(facts.get('Burston')?.get('Normal Attack'), { burstCount: 3, burstDelay: 0.061 });
+  assert.deepEqual(facts.get('Cyanex')?.get('Burst Mode'), { burstCount: 11, burstDelay: 0.08 });
+  assert.equal(facts.get('Lanka'), undefined);
+});
+
+void test('wiki magazines are in rounds, for the attacks to divide by their own ammo cost (#196)', () => {
+  const module = { Weapons: { 'Ballistica Prime': { Magazine: 32, Attacks: [] }, Staticor: { Magazine: 48 }, Glaive: { Attacks: [] } } };
+  assert.deepEqual(Object.fromEntries(wikiMagazines([module])), { 'Ballistica Prime': 32, Staticor: 48 });
 });
 
 // Without the saved export a rebuild would drop every mod, arcane and riven value only DE has.

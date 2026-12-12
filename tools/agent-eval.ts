@@ -29,15 +29,19 @@ const GOLDEN = {
   // not from the elemental damage on top, which made the old 4.21s too optimistic.
   // 2026-11-02: Bleed ticks from 1 s after the proc (wiki: Damage over Time), which costs the
   // Hunter Munitions build most in a 7 s fight (6.75s -> 6.98s); Hammer Shot now edges it out.
-  // 2026-12-10, Update 45: the new Caustic Trigger (+60% Corrosive, +40% Fire Rate) takes a slot;
+  // 2026-12-10, Update 45: the new Caustic Induction (+60% Corrosive, +40% Fire Rate) takes a slot;
   // Corrosive strips the Bombard's armour and Grineer take +50% from it (9.15s -> 6.23s). With
-  // Caustic Trigger excluded the old 9.15s build comes back unchanged.
-  somaSearchTtk: '6.23s',
-  somaSearchDps: '19,015.4 dps',
+  // Caustic Induction excluded the old 9.15s build comes back unchanged.
+  // #200: the local search also restarts from the best two builds one swap away and finds a
+  // faster Thermite Rounds / Vile Acceleration build in place of the Hammer Shot one (6.23s -> 5.97s).
+  somaSearchTtk: '5.97s',
+  somaSearchDps: '19,851 dps',
   // Kuva weapons carry their bonus element: with none picked, the in-game maximum of 60% Heat.
   // Base crit multiplier in 32/4095 steps and DoT timing (2026-11-02) moved these by under 0.1%.
-  brammaTotal: 'total 784.8 dps with status',
-  brammaTtk: 'ttk 150.98s',
+  // 2026-12-11 (#196): a bow fires once per charge time, then reloads (wiki Fire Rate): the Bramma's
+  // 0.4 s charge + 0.6 s reload is one arrow a second, not 1 / 0.667 + 0.6 s (784.8 dps, 150.98s before).
+  brammaTotal: 'total 1,903.8 dps with status',
+  brammaTtk: 'ttk 62.23s',
   somaStrippedTtk: 'ttk 131.83s',
   avalancheCast: '3,000 at 200%',
   ceramicIncarnonHit: 1540,
@@ -78,7 +82,7 @@ const cases: Case[] = [
       contains(result.stdout, `1. ${GOLDEN.somaSearchTtk}`);
       contains(result.stdout, GOLDEN.somaSearchDps);
       contains(result.stdout, 'Serration R10');
-      contains(result.stdout, 'Hammer Shot R3');
+      contains(result.stdout, 'Thermite Rounds R3');
       contains(result.stdout, 'assumptions:');
       // The token promise: the whole answer is cheaper than one JSON dump.
       check(result.stdout.length < 1600, `brief search is ${String(result.stdout.length)} chars, expected < 1600`);
@@ -237,7 +241,7 @@ const cases: Case[] = [
       check(result.status === 0, `exit ${String(result.status)}: ${result.stderr}`);
       const lines = result.stdout.trim().split('\n').map((line) => JSON.parse(line));
       check(lines.length === 3, `expected 3 lines, got ${String(lines.length)}`);
-      check(lines[0].label === 'bramma' && lines[0].totalDps === 784.8, `bad bramma line: ${JSON.stringify(lines[0])}`);
+      check(lines[0].label === 'bramma' && lines[0].totalDps === 1903.8, `bad bramma line: ${JSON.stringify(lines[0])}`);
       check(lines[1].armor === 2700 && typeof lines[1].timeToKill === 'number', `bad dagger line: ${JSON.stringify(lines[1])}`);
       check(lines[2].ability === 'Avalanche' && lines[2].armorStrip.fraction === 1, `bad ability line: ${JSON.stringify(lines[2])}`);
     },

@@ -34,7 +34,7 @@ import {
 import { byExactName, findWarframe, modFitter, normalizeName } from '../data.ts';
 import { abilityStrengthFromMods, buffById, buffEffects, ownAbilityWeapon, type BuffContext, type BuffDefinition } from './buffs.ts';
 import { shardEffects, type ShardSpec } from './shards.ts';
-import { rivenEffects, type RivenSpec } from './riven.ts';
+import { hasRivenSlot, rivenEffects, type RivenSpec } from './riven.ts';
 import { arcaneEffectsAt, arcaneScopeMiss, GATED_OFF, energyDepletedUptime, enervateCritChance, enervateHitsPerShot, isDualPistols, reloadBuffSeconds, reloadConditionUptime, reloadUptimeIn, RESIDUAL_ARCANE_ELEMENT, type ResidualElement } from './arcanes.ts';
 import { ammoCost, incarnonAmmoEffects, modAmmoEffects, weaponAmmoEffects, type AmmoBuff } from './ammo.ts';
 import { COMBO, isBatteryWeapon, NEXT_SHOT, necrophagicVigor, shellReload, spoolSeconds, weaponTraitEffects } from './traits.ts';
@@ -42,8 +42,11 @@ import { arcaneProcRates, ENCUMBER_TYPES, procRates, sustainedPulls } from './do
 import { critTierAverage, hitProfile } from './hit.ts';
 import { InputError } from '../errors.ts';
 import { overloadMultiplies } from './overload.ts';
-import { EXALTED, exaltedDefaultMode, exaltedSetup, type ChromaticElement } from './exalted.ts';
+import { EXALTED, exaltedDefaultMode, exaltedSetup, hasAbilityCombo, hasFixedRate, type ChromaticElement } from './exalted.ts';
 import { lookup } from '../lookup.ts';
+import { attackModes, baseSum, incarnonFormRate, isFireMode, radialChildren, radialOf, statsForMode } from './attacks.ts';
+
+export { attackModes, radialOf, statsForMode } from './attacks.ts';
 import { isPositive } from '../numbers.ts';
 
 export interface BuildMod {
@@ -483,20 +486,6 @@ interface Collected {
   warnings: string[];
 }
 
-/**
- * The AoE explosion the arsenal block adds to the direct hit (Kuva Zarr: 50 impact + 673 blast),
- * or null when the block is the direct hit alone (an alt-fire explosion, shotgun falloff).
- */
-function summedRadial(weapon: WeaponData): WeaponMode | null {
-  const direct = lookup(weapon.modes, 0);
-  const radial = weapon.modes.slice(1).find((candidate) => candidate.trigger === 'AoE' && candidate.falloff);
-  if (!direct || !radial || direct.trigger === 'AoE') return null;
-  const total = DAMAGE_TYPES.reduce((sum, type) => sum + (lookup(weapon.stats, type) ?? 0), 0);
-  return DAMAGE_TYPES.every((type) => Math.abs((lookup(weapon.stats, type) ?? 0) - (lookup(direct.stats, type) ?? 0) - (lookup(radial.stats, type) ?? 0)) <= 0.01 * total + 0.01)
-    ? radial
-    : null;
-}
-
 /** Damage multiplier at `distance` metres from the blast centre (wiki: Damage Falloff). */
 export function falloffFactor(falloff: { start: number; end: number; reduction: number }, distance: number): number {
   if (distance <= falloff.start) return 1;
@@ -564,130 +553,27 @@ function arcaneGroupName(weapon: WeaponData, slot: string): string {
   return 'weapon';
 }
 
-const leadingWordsShared = (a: string, b: string): number => {
-  const [x, y] = [a.split(' '), b.split(' ')];
-  let shared = 0;
-  while (shared < x.length && x[shared] === y[shared]) shared++;
-  return shared;
-};
 
 /**
- * The attack an AoE mode hangs off, fired by the same trigger pull (Stahlta "Alt-Fire AoE" ->
- * "Alt-Fire", Corinth "Air Burst Explosion" -> "Air Burst Projectile"): the wiki's parent when the
- * data names it, else the earlier non-AoE mode sharing the most leading words, else (for an
- * AFTERMATH name: explosion, cloud, radial...) the mode right before it. Any other AoE mode, and an
- * "Alt..." one with no shared name, is an attack of its own. Melee slams, Incarnon modes
- * (incarnonFormExtra) and headshot-only explosions stand alone. Without the wiki parent a few are
- * misread (Lenz's Bubble Collapse, Battacor); `parent` fixes them once a data rebuild carries it.
- */
-function attackParent(weapon: WeaponData, index: number): WeaponMode | null {
-  const mode = lookup(weapon.modes, index);
-  // Only a gun's AoE hit folds into another attack: melee slams and DoT ticks stay apart even where the wiki names a parent.
-  if (mode?.trigger !== 'AoE' || weapon.category.includes('melee') || /incarnon|headshot/i.test(mode.name)) return null;
-  if (mode.parent !== undefined) return weapon.modes.find((candidate) => candidate.name === mode.parent) ?? null;
-  const earlier = weapon.modes.slice(0, index).filter((candidate) => candidate.trigger !== 'AoE' && !/incarnon/i.test(candidate.name));
-  let parent: WeaponMode | null = null;
-  let most = 0;
-  for (const candidate of earlier) {
-    const shared = leadingWordsShared(candidate.name, mode.name);
-    if (shared > 0 && shared >= most) [parent, most] = [candidate, shared];
-  }
-  // An aftermath right after a hit is that hit's (Astilla's Glass Explosion, Pox's Poison Cloud);
-  // any other lone AoE mode is an attack of its own (Glory, Balefire Charger, Neutralizer's grenade).
-  const previous = lookup(weapon.modes, index - 1);
-  return parent ?? (previous && earlier.includes(previous) && isAftermath(mode) ? previous : null);
-}
-
-/** AoE names that are the result of a hit, not a way to fire: never an attack of their own. */
-const AFTERMATH = /explosion|detonation|cloud|radial|blast|field|aoe|collapse|appendage|embed/i;
-/** An alt-fire's own blast ("Alt-Fire Explosion") is a way to fire even when named like an aftermath. */
-const isAftermath = (mode: WeaponMode): boolean => mode.trigger === 'AoE' && AFTERMATH.test(mode.name) && !/^alt/i.test(mode.name);
-
-/** The attacks a player picks from: every mode but the AoE parts that go off with another attack. */
-export const attackModes = (weapon: WeaponData): WeaponMode[] => weapon.modes.filter((_, index) => !attackParent(weapon, index));
-
-/**
- * Modes that are not a way to fire the gun: an explosion or cloud on its own (AFTERMATH), a DoT tick, a headshot-only or
- * reload-triggered hit, a turret, beacon, embedded charge or expiry, the cube the player shoots
- * (Quanta), a step of a fixed attack sequence (Arbucep's 1st..6th, Deconstructor's Third Attack),
- * and Incarnon modes (the form switch decides those).
- */
-const NOT_A_FIRE_MODE = /incarnon|headshot|reload|expir|shot by player|turret|beacon|embedded|damage over time/i;
-const SEQUENCE_STEP = /\b(?:\d+(?:st|nd|rd|th)|second|third|fourth|fifth|sixth) attack\b/i;
-const isFireMode = (mode: WeaponMode): boolean =>
-  mode.trigger !== 'DoT' && !isAftermath(mode) && !NOT_A_FIRE_MODE.test(mode.name) && !SEQUENCE_STEP.test(mode.name);
-
-/**
- * The attacks a "best fire mode" search tries: the arsenal profile (undefined), then every other
- * attack that is a way to fire the gun (isFireMode). A mode the player picked stays, and so does
- * the Incarnon form; melee (slams, throws) is not tried.
+ * The attacks a "best fire mode" search tries: the arsenal profile (undefined), then every attack
+ * that is a way to fire the gun (isFireMode). The first attack is left out only when it resolves
+ * to the arsenal's own stats (most guns); the arsenal is often a later charged attack (Opticor,
+ * Staticor, Epitaph) or leaves out the first attack's explosion, so it is no stand-in for it.
+ * A mode the player picked stays, and so does the Incarnon form; melee (slams, throws) is not tried.
  */
 export function fireModeChoices(weapon: WeaponData | undefined, base: Pick<Build, 'mode' | 'incarnon'> = {}): (string | undefined)[] {
   if (base.mode || !weapon || weapon.category.includes('melee') || incarnonFormOn(weapon, { incarnon: base.incarnon })) return [base.mode];
-  return [undefined, ...attackModes(weapon).slice(1).filter(isFireMode).map((mode) => mode.name)];
+  const modes = attackModes(weapon).filter((mode, index) => isFireMode(weapon, mode) && !(index === 0 && sameAsArsenal(weapon, mode)));
+  return [undefined, ...modes.map((mode) => mode.name)];
 }
 
-/** The AoE modes fired with `direct`. */
-const radialChildren = (weapon: WeaponData, direct: WeaponMode): WeaponMode[] => weapon.modes.filter((_, index) => attackParent(weapon, index) === direct);
-
-/**
- * The radial hit of an attack: the arsenal block's summed explosion (no mode), the AoE mode itself,
- * or the explosions a direct mode sets off, as one radial hit.
- * shortcut: several explosions (Lenz) share the biggest one's falloff; split them if distance matters there.
- */
-export function radialOf(weapon: WeaponData, mode: WeaponMode | null): WeaponMode | null {
-  if (!mode) return summedRadial(weapon);
-  if (mode.trigger === 'AoE') return mode;
-  const children = radialChildren(weapon, mode);
-  const first = lookup(children, 0);
-  if (!first || children.length === 1) return first ?? null;
-  const biggest = children.reduce((best, child) => (baseSum(child.stats) > baseSum(best.stats) ? child : best), first);
-  const stats = { ...biggest.stats };
-  for (const type of DAMAGE_TYPES) stats[type] = children.reduce((sum, child) => sum + (lookup(child.stats, type) ?? 0), 0);
-  return { ...biggest, name: children.map((child) => child.name).join(' + '), stats };
-}
-
-/**
- * A direct mode with its explosion: both damages in one profile.
- * shortcut: crit and status are the damage-weighted average of the two parts, so a shot counts one
- * status roll per pellet, as for the arsenal's summed explosion (summedRadial); the game rolls each part.
- * The error is real: Stahlta's alt-fire vs a Heavy Gunner is 3-16% high, as the averaged 44% status
- * lands on the projectile's 300 Slash (the game: 32%) and a shot gets one proc roll instead of two.
- * #193's two-profile work fixes it.
- */
-function withRadial(direct: WeaponMode, radial: WeaponMode | null): WeaponStats {
-  if (!radial || radial === direct) return direct.stats;
-  const [own, blast] = [baseSum(direct.stats), baseSum(radial.stats)];
-  const stats = { ...direct.stats };
-  for (const key of ['critChance', 'critMultiplier', 'statusChance'] as const) {
-    if (own + blast > 0) stats[key] = (direct.stats[key] * own + radial.stats[key] * blast) / (own + blast);
-  }
-  for (const type of DAMAGE_TYPES) {
-    const added = lookup(radial.stats, type) ?? 0;
-    if (added) stats[type] = (lookup(stats, type) ?? 0) + added;
-  }
-  return stats;
-}
-
-/**
- * An attack that spends several rounds a shot (wiki AmmoCost: Stahlta's alt-fire 20, Tenet Tetra's
- * grenade the whole 80) holds fewer shots: its magazine counts shots, so every reload and ammo
- * model downstream (GPU proxy included) sees the shots it really gets.
- * shortcut: the modded magazine is then rounded to whole shots (at least 1, firingOf); the game
- * fires a short remainder or waits for the reload, per weapon.
- */
-function shotsPerMagazine(stats: WeaponStats, mode: WeaponMode): WeaponStats {
-  return mode.ammoCost && mode.ammoCost > 1 ? { ...stats, magazineSize: stats.magazineSize / mode.ammoCost } : stats;
-}
-
-/** A named attack's stats (its explosion included) and the mode; the arsenal block when none is named or found. */
-export function statsForMode(weapon: WeaponData, modeName?: string): { stats: WeaponData['stats']; mode: WeaponMode | null } {
-  if (modeName) {
-    const wanted = normalizeName(modeName);
-    const mode = weapon.modes.find((m) => normalizeName(m.name) === wanted) ?? weapon.modes.find((m) => normalizeName(m.name).includes(wanted));
-    if (mode) return { stats: shotsPerMagazine(withRadial(mode, radialOf(weapon, mode)), mode), mode };
-  }
-  return { stats: weapon.stats, mode: null };
+/** Whether naming `mode` resolves to the arsenal profile's stats (within 0.1%: the export's float noise, 8.7500002 vs 8.75). */
+function sameAsArsenal(weapon: WeaponData, mode: WeaponMode): boolean {
+  const [named, arsenal] = [statsForMode(weapon, mode.name).stats, statsForMode(weapon).stats];
+  return (Object.keys({ ...named, ...arsenal }) as (keyof WeaponStats)[]).every((key) => {
+    const [a, b] = [named[key] ?? 0, arsenal[key] ?? 0];
+    return Math.abs(a - b) <= 1e-3 * Math.max(Math.abs(a), Math.abs(b));
+  });
 }
 
 /** Where an Incarnon "Increase Base X" bonus lands in the weapon's stats. */
@@ -899,7 +785,7 @@ function addIncarnonExtra(stats: WeaponStats, extra: NonNullable<WeaponData['inc
 function useIncarnonProfile(r: Resolving): void {
   const { weapon } = r;
   if (!r.incarnonFormActive || !weapon.incarnonForm) return;
-  const stats = { ...weapon.incarnonForm };
+  const stats = { ...incarnonFormRate(weapon, weapon.incarnonForm) };
   r.incarnonLines.push('Incarnon form profile');
   if (stats.reloadTime === 0) {
     r.incarnonLines.push(`fires its ${String(stats.magazineSize)} charges without reloading; magazine and reload mods do not apply (wiki)`);
@@ -942,7 +828,7 @@ function innateProcsOf(snapshot: Snapshot, weapon: WeaponData, mode: WeaponMode 
 
 /**
  * Melee combo multiplier: 1x below 20 hits, then 2x at 20 and +1x every 20 hits, capped at 12x.
- * Per the wiki it does NOT scale normal attacks; it scales heavy attacks and combo-scaling mods
+ * Per the wiki it does NOT scale normal attacks (except the ability combo, hasAbilityCombo); it scales heavy attacks and combo-scaling mods
  * (Blood Rush, Weeping Wounds). Venka Prime reaches 13x, Dex Nikana steps every 11 hits up to 11x (traits.ts).
  */
 function comboMultiplierOf(weapon: WeaponData, build: Build): number {
@@ -970,11 +856,13 @@ function heavyMultiplierOf(weapon: WeaponData): number {
  */
 function useHeavyAttack(r: Resolving, throwing: boolean): string | null {
   const { weapon } = r;
-  if (!r.build.heavyAttack || r.spectralForm) return null;
+  // Landslide Fists, Shadow Clones: the ability combo multiplies every hit (wiki), no heavy attack needed.
+  const abilityCombo = hasAbilityCombo(weapon);
+  if ((!r.build.heavyAttack && !abilityCombo) || r.spectralForm) return null;
   const normalAttack = !throwing && isNormalAttack(r);
-  const factor = (normalAttack ? heavyMultiplierOf(weapon) : 1) * r.comboMultiplier;
+  const factor = (normalAttack && r.build.heavyAttack ? heavyMultiplierOf(weapon) : 1) * r.comboMultiplier;
   if (factor !== 1) r.stats = { ...r.stats, ...Object.fromEntries(DAMAGE_TYPES.map((type) => [type, (lookup(r.stats, type) ?? 0) * factor])) };
-  if (!normalAttack) return null;
+  if (!normalAttack || !r.build.heavyAttack) return null;
   r.windUp = weapon.windUp ?? 0;
   return weapon.heavyAttackNote ?? (weapon.heavyAttack ? null : `${weapon.name} has no heavy attack data: the heavy attack is the normal attack x the combo multiplier`);
 }
@@ -1036,7 +924,6 @@ function startResolving(snapshot: Snapshot, build: Build, weapon: WeaponData): {
   return { r, innateProcs, elementBonus };
 }
 
-const baseSum = (block: WeaponStats): number => DAMAGE_TYPES.reduce((sum, type) => sum + (lookup(block, type) ?? 0), 0);
 
 /**
  * The radial hit: the arsenal block's own, or the summed radial modes. The Incarnon form carries
@@ -1232,8 +1119,8 @@ function addIncarnonSources(r: Resolving): void {
 function addRivenSource(r: Resolving, modSourceCount: number): string[] {
   const { build, weapon, collected } = r;
   if (!build.riven) return [];
-  if (weapon.exalted) {
-    collected.warnings.push(`${weapon.name} is an exalted weapon and has no riven slot; riven ignored`);
+  if (!hasRivenSlot(weapon)) {
+    collected.warnings.push(`${weapon.name} ${weapon.exalted ? 'is an exalted weapon and ' : ''}has no riven slot; riven ignored`);
     return [];
   }
   const riven = rivenEffects(r.snapshot, weapon, build.riven);
@@ -1250,7 +1137,6 @@ type ExaltedSetup = NonNullable<ReturnType<typeof exaltedSetup>>;
 function useExalted(r: Resolving, exalted: ExaltedSetup): void {
   r.collected.warnings.push(...exalted.warnings);
   for (const source of exalted.sources) r.sources.push({ ...source, maxRank: 0, partial: false, incompatible: [], kind: 'buff' });
-  if (r.weapon.exalted?.fixedRate) r.sources.push(plainSource(r.weapon.name, [{ target: 'fireRateLock', op: 'add', value: 1, raw: 'Attack speed cannot be modified' }], 'weapon'));
   if (exalted.scale !== 1) r.stats = { ...r.stats, ...Object.fromEntries(DAMAGE_TYPES.map((type) => [type, (lookup(r.stats, type) ?? 0) * exalted.scale])) };
   if (exalted.element) {
     const physical = PHYSICAL_TYPES.reduce((sum, type) => sum + (lookup(r.stats, type) ?? 0), 0);
@@ -1285,6 +1171,8 @@ function addStrengthSources(r: Resolving): { abilityStrength: number; strengthFr
     modeName: r.mode?.name ?? weapon.modes[0]?.name, chromaticElement: build.chromaticElement, stackMode: build.stackMode,
   });
   if (exalted) useExalted(r, exalted);
+  // Exalted weapons with NO_ATTACK_SPEED and Hound weapons (wiki Akaten: "Attack speed mods have no effect").
+  if (hasFixedRate(weapon) || weapon.tags?.includes('HOUND_WEAPON')) r.sources.push(plainSource(weapon.name, [{ target: 'fireRateLock', op: 'add', value: 1, raw: 'Attack speed cannot be modified' }], 'weapon'));
   if (shards.effects.length) r.sources.push(plainSource('Archon Shards', shards.effects, 'shard'));
   return { abilityStrength, strengthFromFrame, shards, exalted };
 }
@@ -1445,11 +1333,12 @@ export const BATTERY_MIN_DELAY = 0.5;
 
 const RELOAD_CONDITION = /\bonReload(Empty)?\b/;
 
-/** reloadConditionUptime, 0 with Pax Charge: a battery never reloads, so reload-triggered mods and arcanes never fire (wiki). */
+/** reloadConditionUptime, 0 on a battery: it never reloads, so reload-triggered mods and arcanes never fire (wiki Pax Charge, Fulmin). */
 const reloadUptime = (r: Resolving, seconds: number): number => (hasBattery(r) ? 0 : reloadConditionUptime(r.stats, seconds));
 
-/** Pax Charge on a kitgun. Read off the build, not the bonus pools: reload effects are gated before the arcanes are collected. */
-const hasBattery = (r: Resolving): boolean => Boolean(r.weapon.modular?.kind.startsWith('kitgun')) && weaponArcaneNames(r.build).includes(normalizeName('Pax Charge'));
+/** A built-in battery weapon (traits.ts), or Pax Charge on a kitgun. Read off the build, not the bonus pools: reload effects are gated before the arcanes are collected. */
+const hasBattery = (r: Resolving): boolean => isBatteryWeapon(r.weapon.name)
+  || (Boolean(r.weapon.modular?.kind.startsWith('kitgun')) && weaponArcaneNames(r.build).includes(normalizeName('Pax Charge')));
 
 /** The build's weapon arcane names, normalized: arcane lookup ignores case. */
 const weaponArcaneNames = (build: Build): string[] => (build.arcanes ?? []).map((entry) => normalizeName(typeof entry === 'string' ? entry : entry.name));
@@ -1459,14 +1348,21 @@ const weaponArcaneNames = (build: Build): string[] => (build.arcanes ?? []).map(
  * names (Build.reloadedAgo, Build.reloadFight; #127). Plated Round counts the shots inside its own
  * window (platedRoundOf), so its gate is only whether a reload has happened.
  */
-function reloadGate(r: Resolving, effect: Effect, counted: number): number {
+function reloadGate(r: Resolving, source: Source, effect: Effect, counted: number): number {
   if (!RELOAD_CONDITION.test(effect.condition ?? '')) return 1;
   const plated = effect.target === 'platedRound';
   const seconds = plated ? Infinity : reloadBuffSeconds(effect.raw);
+  const { reloadedAgo, reloadFight } = r.build;
+  // Wiki Arcane Awakening: a battery cannot trigger a Warframe arcane's reload buff, but keeps one
+  // started by reloading another weapon, so only a fight moment the build names turns it on.
+  // shortcut: held for the whole fight, not timed out by the simulation; time it if a build ever cares.
+  if (counted > 0 && source.kind === 'warframeArcane' && hasBattery(r)) {
+    if (reloadedAgo !== undefined) return reloadedAgo < seconds ? 1 : 0;
+    return reloadFight ? reloadUptimeIn(reloadFight.seconds, reloadFight.first, reloadFight.cycle, seconds) : 0;
+  }
   const steady = reloadUptime(r, seconds);
   if (steady === 0 || counted === 0) return 0;
   r.reloadBuffs.add(seconds);
-  const { reloadedAgo, reloadFight } = r.build;
   if (reloadedAgo !== undefined) return reloadedAgo < seconds ? 1 : 0;
   if (reloadFight) return reloadUptimeIn(reloadFight.seconds, reloadFight.first, reloadFight.cycle, seconds);
   return plated ? 1 : steady;
@@ -1479,7 +1375,7 @@ function effectStacks(r: Resolving, source: Source, effect: Effect): number {
   // Eternal Onslaught: switched on, it is up for the share of the amp's energy cycle spent depleted.
   // Ammo Efficiency stretches that cycle; collectEffects gathers it before this effect.
   return counted * (effect.condition === 'on_energy_depleted' ? energyDepletedUptime(stats, ammoCost(r.collected.byTarget.get('ammoEfficiency') ?? 0, r.collected.ammoMultipliers)) : 1)
-    * reloadGate(r, effect, counted)
+    * reloadGate(r, source, effect, counted)
     // Primed Chamber: only the first shot of each magazine gets it, so a shot averages 1/magazine of the bonus.
     // shortcut: unmodded magazine, magazine mods over-credit it slightly; read the modded one if a sniper build ever cares.
     * (effect.condition === 'firstShot' ? 1 / Math.max(1, stats.magazineSize) : 1);
@@ -1498,7 +1394,8 @@ function noteConditional(r: Resolving, conditional: Map<string, ConditionalSourc
 function inactiveReason(r: Resolving, source: Source, effect: Effect, stacks: number): string | null {
   if (stacks === 0) {
     const neverReloads = RELOAD_CONDITION.test(effect.condition ?? '') && reloadUptime(r, Infinity) === 0;
-    return `${source.name}: ${effect.raw}${neverReloads ? ' (this weapon never reloads in a fight)' : ''}`;
+    const note = source.kind === 'warframeArcane' && hasBattery(r) ? ' (this weapon cannot trigger it itself; reload another weapon)' : ' (this weapon never reloads in a fight)';
+    return `${source.name}: ${effect.raw}${neverReloads ? note : ''}`;
   }
   // Incarnon perks scoped to one form (wiki: "for Incarnon Form", "does not apply to the Incarnon form").
   if (effect.form && (effect.form === 'incarnon') !== r.incarnonFormActive) {
@@ -1816,6 +1713,8 @@ function firingOf(r: Resolving, bonus: Bonus): Firing {
  * Pax Charge (arcanes.ts): the reload time is the recharge delay, at least 0.5 s (wiki Reload:
  * "Recharge Delay for battery weapons cannot go below 0.5s"); then the battery refills at the
  * chamber's own rate, which mods do not change.
+ * shortcut: built-in batteries have no rechargeRate in the data, so they keep the listed reload
+ * time; model their recharge once the data has a recharge-rate table.
  */
 function batteryCycle(r: Resolving, reloadTime: number, magazineSize: number): number {
   const rate = r.stats.rechargeRate ?? 0;
@@ -2322,7 +2221,12 @@ function resolveOnce(snapshot: Snapshot, build: Build): ResolvedBuild {
   const weapon = lookup(snapshot.weapons, build.weapon);
   if (!weapon) throw new InputError(`unknown weapon: ${build.weapon}`, 'unknown_weapon');
   checkDuplicateMods(snapshot, build);
-  const { r, innateProcs, elementBonus } = startResolving(snapshot, build, weapon);
+  // Landslide Fists, Shadow Clones (wiki): no heavy attack; the ability combo multiplies every hit instead.
+  const abilityCombo = hasAbilityCombo(weapon);
+  const noHeavy = abilityCombo && build.heavyAttack;
+  const { r, innateProcs, elementBonus } = startResolving(snapshot, noHeavy ? { ...build, heavyAttack: false } : build, weapon);
+  if (noHeavy) r.collected.warnings.push(`${weapon.name} cannot heavy attack; "heavy attack" ignored`);
+  if (abilityCombo && !build.comboHits) r.collected.warnings.push('combo not set: the ability combo multiplies every hit, up to 12x at 220 hits');
   const { weaponTraits, compressionRank, rivenLines, activeBuffs, strength, sniper } = gatherSources(r);
   const { abilityStrength, strengthFromFrame, shards, exalted } = strength;
   r.setPieces = setPiecesOf(r.sources);

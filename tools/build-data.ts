@@ -24,7 +24,7 @@ import { heavyAttacksFrom } from './lib/heavy-attacks.ts';
 import { PUBLIC_EXPORT_FILES, PUBLIC_EXPORT_INDEX, readExportList, rowsByName, type ExportRow } from './lib/public-export.ts';
 import { addAssumedModifiers, proxyEnemies } from './lib/new-factions.ts';
 import { weaponFromWiki } from './build-exalted.ts';
-import { attackFactsFrom, type AttackFacts } from './lib/attack-facts.ts';
+import { attackFactsFrom, wikiBuiltFacts, wikiMagazines, type AttackFacts } from './lib/attack-facts.ts';
 import { addWikiOnlyWarframes } from './lib/wiki-warframes.ts';
 import { cleanStatText, parseModEffects } from '../src/mods/parse.ts';
 import {
@@ -688,7 +688,7 @@ function addWikiOnlyWeapons(out: Record<string, WeaponData>, wfcdInternals: Set<
       const type = typeOf[category](entry);
       out[name] = {
         ...weapon,
-        modes: weapon.modes.map((mode) => ({ ...mode, ...attackFacts.get(name)?.get(mode.name) })),
+        modes: weapon.modes.map((mode) => ({ ...mode, ...wikiBuiltFacts(attackFacts.get(name)?.get(mode.name)) })),
         type,
         masteryRank: Number(entry.Mastery ?? 0),
         disposition: 4,
@@ -703,6 +703,11 @@ function addWikiOnlyWeapons(out: Record<string, WeaponData>, wfcdInternals: Set<
   }
 }
 
+/** Each attack's magazine in rounds, from the wiki module (wikiMagazines); the export's stays where the wiki has none. */
+function withWikiMagazine(modes: WeaponMode[], magazine: number | undefined): WeaponMode[] {
+  return magazine ? modes.map((mode) => ({ ...mode, stats: { ...mode.stats, magazineSize: magazine } })) : modes;
+}
+
 function buildWeapons(): Record<string, WeaponData> {
   const out: Record<string, WeaponData> = {};
   const overrides = loadWeaponOverrides();
@@ -714,7 +719,9 @@ function buildWeapons(): Record<string, WeaponData> {
   const weaponTags = readWeaponTags();
   // Heavy attack totals, wind-ups and notes (#175), overrides applied.
   const heavyAttacks = heavyAttacksFrom(readLua('module-weapons-melee.lua'), overrides);
-  const attackFacts = attackFactsFrom(['module-weapons-primary.lua', 'module-weapons-secondary.lua', 'module-weapons-melee.lua'].map((file) => readLua(file) as Record<string, unknown>));
+  const wikiModules = ['module-weapons-primary.lua', 'module-weapons-secondary.lua', 'module-weapons-melee.lua', 'module-weapons-archwing.lua'].map((file) => readLua(file) as Record<string, unknown>);
+  const attackFacts = attackFactsFrom(wikiModules);
+  const magazines = wikiMagazines(wikiModules);
   const wikiPrimaryTypes = readWikiPrimaryTypes();
   for (const [file, category] of CATEGORY_FILES) {
     for (const weapon of readJson(file)) {
@@ -727,6 +734,9 @@ function buildWeapons(): Record<string, WeaponData> {
       if (lookup(out, name)) continue;
 
       const stats = baseStats(weapon);
+      // Hound claws (Akaten, Batoten, Lacerten): wiki "Class": "Melee", CompatibilityTags HOUND_WEAPON,
+      // which blocks combo, heavy, slide, block and set mods. The wiki keeps them out of the modules read here.
+      const hound = category === 'sentinel' && String(weapon.uniqueName ?? '').includes('/ZanukaPets/');
       // Apply curated corrections (documented in data/weapon-overrides.json).
       const override = lookup(overrides, name);
       if (override) {
@@ -735,7 +745,7 @@ function buildWeapons(): Record<string, WeaponData> {
           if (typeof value === 'number' && field in stats) (stats as any)[field] = value;
         }
       }
-      const modes = buildModes(weapon, stats, attackFacts.get(name));
+      const modes = withWikiMagazine(buildModes(weapon, stats, attackFacts.get(name)), magazines.get(name));
       // Per-mode corrections: fire modes can differ in stats the top-level block does not
       // model (the Phantasma's beam has multishot 6 while its alt-fire fires 1 projectile).
       const modeOverrides = (override?.modes ?? {}) as Record<string, Record<string, number>>;
@@ -757,16 +767,18 @@ function buildWeapons(): Record<string, WeaponData> {
         dispositionMultiplier: Number(weapon.omegaAttenuation ?? 1),
         polarities: Array.isArray(weapon.polarities) ? weapon.polarities.map((p: unknown) => String(p).toLowerCase()) : [],
         exilusPolarity: typeof weapon.exilusPolarity === 'string' ? weapon.exilusPolarity.toLowerCase() : null,
-        modClasses: modClassesFor(category, type),
+        modClasses: hound ? ['Melee'] : modClassesFor(category, type),
         trigger: String(weapon.trigger ?? ''),
         image: typeof weapon.imageName === 'string' ? weapon.imageName : null,
         stancePolarity: typeof weapon.stancePolarity === 'string' ? weapon.stancePolarity : null,
         description: String(weapon.description ?? '').replace(/\r\n?/g, ' ').replace(/\s+/g, ' ').trim(),
         stats,
         modes,
-        hasRivenSlot: category !== 'sentinel',
+        // Robotic/companion weapons take Companion Weapon rivens (wiki Riven Mods); Stena-Zix is curated without.
+        hasRivenSlot: true,
         ...(shotgunSidearms.has(name) ? { shotgunSidearm: true } : {}),
         ...(weaponTags.has(name.toLowerCase()) ? { tags: weaponTags.get(name.toLowerCase()) } : {}),
+        ...(hound ? { tags: ['HOUND_WEAPON'] } : {}),
         ...(category === 'melee' ? heavyAttacks.get(name.toLowerCase()) : {}),
         ...(lookup(incarnonForms, name)
           ? {

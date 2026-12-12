@@ -454,7 +454,8 @@ Everything comes from two upstreams, rebuilt into `data/snapshot.json` (1.7 MB):
 - **AoE falloff**: the game's own `{start, end, reduction}` per attack, so a Bramma at
   4 m from the blast does what it does in game.
 - **Melee combo**: the 2x-12x multiplier ladder, combo-scaling mods (Blood Rush,
-  Weeping Wounds) and heavy attacks — normal attacks are deliberately *not* multiplied.
+  Weeping Wounds) and heavy attacks — normal attacks are deliberately *not* multiplied, except Landslide
+  Fists and Shadow Clones, whose ability combo multiplies every hit.
 - **Damage over time** from status procs (Slash, Heat, Toxin, Electricity, Gas, Blast)
   including the faction double-dip, plus **Viral** and **Corrosive** stacks on the target.
 - Forced procs (Hunter Munitions, Internal Bleeding) and Status Damage mods.

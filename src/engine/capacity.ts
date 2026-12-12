@@ -8,7 +8,7 @@
 import { findMod } from '../data.ts';
 import type { BuildMod } from './build.ts';
 import { fitMods } from './search.ts';
-import { rivenAsMod, type RivenSpec } from './riven.ts';
+import { hasRivenSlot, rivenAsMod, type RivenSpec } from './riven.ts';
 import type { Snapshot, WeaponData } from '../types.ts';
 
 export interface CapacityResult {
@@ -34,7 +34,7 @@ export function capacityOf(
     resolved.push({ mod: item, rank: rank ?? item.maxRank });
   }
   // A riven with its card drain takes a slot and capacity like any mod.
-  const rivenMod = riven ? rivenAsMod(riven) : null;
+  const rivenMod = riven && hasRivenSlot(weapon) ? rivenAsMod(riven) : null;
   if (rivenMod) resolved.push({ mod: rivenMod, rank: 0 });
   const fitted = fitMods(resolved, weapon, capacity);
   return {

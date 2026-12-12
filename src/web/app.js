@@ -9,6 +9,7 @@
 import { gpuAdapter, adapterName, gpuSearch, gpuRivenSearch } from './gpu-search.js';
 import { initDropsTab, showDropsTab, showRecipe } from './drops.js';
 import { showPrimesTab } from './primes.js';
+import { RENAMED_MODS } from './renamed-mods.js';
 import { ARCANE_SET_TRIES, arcaneCandidates, bestSetResult } from './all-rounder.js';
 
 /** Artwork: the server caches it under img/ and card/; the GitHub Pages build ships the same folders (tools/build-pages.ts). */
@@ -960,9 +961,10 @@ function dedupeMods() {
   const seen = new Set();
   state.mods = state.mods.map((mod) => {
     if (!mod?.name) return { name: '', rank: undefined };
-    if (seen.has(mod.name)) return { name: '', rank: undefined };
-    seen.add(mod.name);
-    return mod;
+    const name = RENAMED_MODS[mod.name] ?? mod.name;
+    if (seen.has(name)) return { name: '', rank: undefined };
+    seen.add(name);
+    return name === mod.name ? mod : { ...mod, name };
   });
 }
 
@@ -1961,7 +1963,8 @@ function setCompareB(label, snapshot) {
   const copy = JSON.parse(JSON.stringify(snapshot));
   const seen = new Set();
   // one copy of each mod, like dedupeMods does for A
-  copy.mods = (copy.mods ?? []).map((mod) => (!mod?.name || seen.has(mod.name) ? { name: '' } : (seen.add(mod.name), mod)));
+  copy.mods = (copy.mods ?? []).map((mod) => (mod?.name ? { ...mod, name: RENAMED_MODS[mod.name] ?? mod.name } : mod))
+    .map((mod) => (!mod?.name || seen.has(mod.name) ? { name: '' } : (seen.add(mod.name), mod)));
   compareB = { label, state: { ...emptyState(), ...copy } };
   persistCompareB();
 }
@@ -2283,8 +2286,9 @@ function resultScore(result) {
 
 /**
  * The attacks a best-fire-mode search tries (build.ts fireModeChoices): the arsenal profile
- * (undefined) and the weapon's other attacks; just the picked one when Build names a mode or the
- * switch is off. Callers keep one attack for the Incarnon form.
+ * (undefined) and the weapon's attacks (the first only where it differs from the arsenal); just
+ * the picked one when Build names a mode or the switch is off. Callers keep one attack for the
+ * Incarnon form.
  */
 function fireModesFor(weapon, picked, wanted) {
   const others = weaponData.get(weapon)?.fireModes ?? [];

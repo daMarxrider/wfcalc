@@ -82,7 +82,7 @@ void test('exact passes started together each get their own builds', async () =>
 });
 
 void test('GPU pre-filter reloads shell by shell like the exact ranking (Strun with Primed Ammo Stock)', () => {
-  // Pool 40: Update 45's new shotgun mods (Overkill, Caustic Ravage, Sensate Shell) pushed Primed Ammo Stock out of the top 30.
+  // Pool 40: Update 45's new shotgun mods (Overkill, Caustic Ruinate, Sensate Shell) pushed Primed Ammo Stock out of the top 30.
   const request = { weapon: 'Strun', enemy: 'Bombard', level: 150, pool: 40, limit: 1, workers: 1, simulate: false, objective: 'kpm' as const };
   const model = gpuModel(snapshot, request, 150);
   const mods = ['Primed Ammo Stock', 'Primed Tactical Pump', 'Primed Point Blank', "Hell's Chamber", 'Blaze', 'Toxic Barrage', 'Incendiary Coat', 'Shell Shock'];
@@ -155,6 +155,10 @@ const mirrored: [string, Record<string, unknown>][] = [
   ['alt-fire with its AoE (Stahlta)', { weapon: 'Stahlta', enemy: 'Heavy Gunner', base: { mode: 'Alt-Fire', hit: 'head' } }],
   ['air burst with its explosion (Corinth Prime)', { weapon: 'Corinth Prime', enemy: 'Bombard', base: { mode: 'Air Burst Projectile' } }],
   ['grenade with its AoE (Tenet Tetra)', { weapon: 'Tenet Tetra', enemy: 'Heavy Gunner', base: { mode: 'Grenade Impact' } }],
+  // Charge time and bursts per attack (#196): the rate fire rate mods scale.
+  ['charged alt-fire (Tenora Charged Attack)', { weapon: 'Tenora', enemy: 'Heavy Gunner', base: { mode: 'Charged Attack' } }],
+  ['magazine burst (Cyanex Burst Mode)', { weapon: 'Cyanex', enemy: 'Heavy Gunner', base: { mode: 'Burst Mode' } }],
+  ['charged arsenal shot (Opticor)', { weapon: 'Opticor', enemy: 'Bombard' }],
   // Update 45 arcanes (#186): Scourge's random procs below 5x combo, the rest on existing channels.
   ['Melee Scourge', { weapon: 'Nikana Prime', enemy: 'Heavy Gunner', base: { arcanes: ['Melee Scourge'], comboHits: 1 } }],
   ['Arcane Thermodynamic', { weapon: 'Soma Prime', enemy: 'Heavy Gunner', base: { stackMode: 'max', warframeArcanes: ['Arcane Thermodynamic'] } }],
