@@ -648,11 +648,12 @@ function rankInSeeds(context: PlanContext, all: ModData[], seedSets: string[][],
 
 /**
  * Every ranked mod when the full set fits the budget; otherwise the best-ranked that do, plus the
- * greedy builds' mods and the two best mods of every base element.
+ * greedy builds' mods and the two best mods of every base element. Anchored builds (best first)
+ * join whole while they fit; `room` is what was left for them and the ranking before they did.
  */
-function shortlist(context: PlanContext, ranked: string[], seedSets: string[][], maxEvaluations: number): { candidates: string[]; exhaustive: boolean } {
+function shortlist(context: PlanContext, ranked: string[], seedSets: string[][], maxEvaluations: number, anchored: string[][] = []): { candidates: string[]; exhaustive: boolean; room: number } {
   const { request, freeSlots, snapshot } = context;
-  if (request.pool === undefined && combinationBound(ranked.length, freeSlots) <= maxEvaluations) return { candidates: ranked, exhaustive: true };
+  if (request.pool === undefined && combinationBound(ranked.length, freeSlots) <= maxEvaluations) return { candidates: ranked, exhaustive: true, room: 0 };
   let size = request.pool ?? freeSlots;
   if (request.pool === undefined) {
     while (size < ranked.length && combinationBound(size + 1, freeSlots) <= maxEvaluations) size++;
@@ -662,12 +663,16 @@ function shortlist(context: PlanContext, ranked: string[], seedSets: string[][],
   for (const element of BASE_ELEMENTS) {
     ranked.filter((name) => modElement(snapshot.mods[name]) === element).slice(0, 2).forEach((name) => keep.add(name));
   }
+  const room = size - keep.size;
+  for (const set of anchored) {
+    if (keep.size + set.filter((name) => !keep.has(name)).length <= size) set.forEach((name) => keep.add(name));
+  }
   for (const name of ranked) {
     if (keep.size >= size) break;
     keep.add(name);
   }
   const candidates = ranked.filter((name) => keep.has(name));
-  return { candidates, exhaustive: candidates.length === ranked.length };
+  return { candidates, exhaustive: candidates.length === ranked.length, room };
 }
 
 /** A kept drawback twin (Heavy Caliber) is only usable next to its clean mod (Serration): keep both. */
@@ -829,13 +834,13 @@ export function planBruteForce(snapshot: Snapshot, request: BruteForceRequest): 
     context.exilusPicked = context.exilus !== null;
   }
   let ranked = rankInSeeds(context, all, seedSets, scoreOf);
-  let { candidates, exhaustive } = shortlist(context, ranked, seedSets, maxEvaluations);
-  // A cut shortlist: seed from the left-out mods too, then rank and cut again (#220). The Exilus
-  // stays the plain seeds' pick, as in the GPU plan, which is never cut.
-  if (!exhaustive) {
-    seedSets.push(...anchoredSeeds(context, excluded, fixedNames, ranked.filter((name) => !candidates.includes(name)), seedSets));
-    ranked = rankInSeeds(context, all, seedSets, scoreOf);
-    ({ candidates, exhaustive } = shortlist(context, ranked, seedSets, maxEvaluations));
+  let { candidates, exhaustive, room } = shortlist(context, ranked, seedSets, maxEvaluations);
+  // A cut shortlist with room to spare: seed from the left-out mods too, then rank and cut again
+  // (#220). The Exilus stays the plain seeds' pick, as in the GPU plan, which is never cut.
+  if (!exhaustive && room > 0) {
+    const anchored = anchoredSeeds(context, excluded, fixedNames, ranked.filter((name) => !candidates.includes(name)), seedSets);
+    ranked = rankInSeeds(context, all, [...seedSets, ...anchored], scoreOf);
+    ({ candidates, exhaustive } = shortlist(context, ranked, seedSets, maxEvaluations, anchored));
   }
   addTwins(candidates, all);
   const leftOut = ranked.filter((name) => !candidates.includes(name));
