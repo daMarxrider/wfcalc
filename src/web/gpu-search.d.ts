@@ -18,3 +18,14 @@ export function binomial(n: number, k: number): number;
 export function critTierAverage(crit: number, tier: number, perTier: number): number;
 export function proxyScore(model: GpuModel, combo: number[]): number;
 export function cpuSearch(model: GpuModel, limit?: number): { combo: number[]; score: number }[];
+
+/** The best `limit` (score, combination) pairs; exact score ties are broken by sorted mod names. */
+export class TopList {
+  constructor(limit: number, names?: readonly string[] | null);
+  threshold: number;
+  add(score: number, combo: number[]): void;
+  trim(): void;
+  result(): { combo: number[]; score: number }[];
+}
+/** The float32 just below a positive score. */
+export function justBelow(score: number): number;

@@ -888,20 +888,58 @@ export function binomial(n, k) {
 /**
  * Keeps the `limit` best (score, combination) pairs. `threshold` is the score to beat once full,
  * which the GPU uses to skip writing everything below it.
+ *
+ * Order: score descending, and on exactly equal scores the sorted mod names, as byScore in
+ * src/sort.ts does (this file is plain browser JS and cannot import that TypeScript, so the rule is
+ * mirrored here: a combination is a set of indices, so there is no slot order left to break). The
+ * names are looked up only on exact score ties; without `names` the indices stand in. So which of
+ * several tied combinations is kept does not depend on the order they arrive in.
  */
-class TopList {
-  constructor(limit) { this.limit = limit; this.items = []; this.threshold = 0; }
+export class TopList {
+  constructor(limit, names = null) {
+    this.limit = limit; this.names = names; this.items = []; this.threshold = 0; this.worst = null;
+  }
+  /** Negative when a ranks before b. */
+  compare(a, b) {
+    if (a.score !== b.score) return b.score - a.score;
+    const x = this.keyOf(a.combo);
+    const y = this.keyOf(b.combo);
+    for (let i = 0; i < Math.min(x.length, y.length); i++) if (x[i] !== y[i]) return x[i] < y[i] ? -1 : 1;
+    return x.length - y.length;
+  }
+  keyOf(combo) {
+    const { names } = this;
+    return names ? combo.map((index) => names[index]).sort() : [...combo].sort((p, q) => p - q);
+  }
   add(score, combo) {
-    if (score <= this.threshold) return;
-    this.items.push({ score, combo });
+    if (score < this.threshold || (score === this.threshold && !this.worst)) return;
+    const item = { score, combo };
+    if (this.worst && score === this.threshold && this.compare(item, this.worst) >= 0) return;
+    this.items.push(item);
     if (this.items.length >= 2 * this.limit) this.trim();
   }
   trim() {
-    this.items.sort((a, b) => b.score - a.score);
+    this.items.sort((a, b) => this.compare(a, b));
     if (this.items.length > this.limit) this.items.length = this.limit;
-    if (this.items.length === this.limit) this.threshold = this.items[this.limit - 1].score;
+    if (this.items.length === this.limit) {
+      this.worst = this.items[this.limit - 1];
+      this.threshold = this.worst.score;
+    }
   }
   result() { this.trim(); return this.items; }
+}
+
+/**
+ * The float32 just below a positive score. The shader writes hits strictly above its threshold, so
+ * asking for "above the one below" also brings back combinations that tie the TopList's last score,
+ * which the tie-break must be able to see.
+ */
+export function justBelow(score) {
+  if (!(score > 0)) return score;
+  const cell = new Float32Array([score]);
+  const bits = new Uint32Array(cell.buffer);
+  bits[0] -= 1;
+  return cell[0];
 }
 
 /** Every combination of `k` of `n` indices, in colex order. */
@@ -919,7 +957,7 @@ function* combinations(n, k) {
 
 /** The same pre-filter on the CPU: for tests, and for browsers without WebGPU (small searches). */
 export function cpuSearch(model, limit = model.keep) {
-  const top = new TopList(limit);
+  const top = new TopList(limit, model.candidates);
   for (const combo of combinations(model.candidates.length, model.slots)) top.add(proxyScore(model, combo), [...combo]);
   return top.result();
 }
@@ -1997,7 +2035,7 @@ export async function gpuSearch(model, { onProgress, signal, allowFallback = fal
       entries: [params, vectors, clash, chooseBuffer, uniform, counter, hits, requiresBuffer].map((buffer, binding) => ({ binding, resource: { buffer } })),
     });
 
-    const top = new TopList(keep);
+    const top = new TopList(keep, model.candidates);
     const total = binomial(n, k);
     let done = 0;
     const timing = { dispatches: 0, waitMs: 0, setupMs };
@@ -2038,14 +2076,17 @@ export async function gpuSearch(model, { onProgress, signal, allowFallback = fal
       for (let base = 0; base < count; base += perDispatch) {
         signal?.throwIfAborted();
         const size = Math.min(perDispatch, count - base);
-        let threshold = top.threshold;
+        let threshold = justBelow(top.threshold);
         let result = await run(topIndex, base, size, threshold);
         // More hits than the buffer holds: the K-th best of the ones we got is a safe higher bar
         // (it cannot exceed the true K-th best), so rerun with it until everything fits.
         while (result.found > capacity) {
           const sorted = result.entries.map(([score]) => score).sort((a, b) => b - a);
           const raised = sorted[Math.min(keep, sorted.length) - 1];
-          threshold = raised > threshold ? raised : Math.max(threshold * 1.0001, threshold + 1e-30);
+          // Keep ties at the K-th best when that still raises the bar; else the strict K-th best.
+          const inclusive = justBelow(raised);
+          if (inclusive > threshold) threshold = inclusive;
+          else threshold = raised > threshold ? raised : Math.max(threshold * 1.0001, threshold + 1e-30);
           result = await run(topIndex, base, size, threshold);
         }
         for (const [score, rank] of result.entries) top.add(score, unrank(topIndex, rank, k));
