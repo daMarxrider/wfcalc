@@ -63,8 +63,19 @@ void test('a +100% Status Duration build keeps more Blast stacks pending at the 
   assert.ok(misery.spreadDamage < 2.1 * plain.spreadDamage);
 });
 
-void test('a build without Status Duration is unchanged by the fuse scaling (#243)', () => {
-  // The fuse is 1.5 s at 0% Status Duration: the kill inside the first fuse sees the same stacks whatever the mods' duration.
-  const on = bombard(11);
-  assert.equal(simulate(ogris('Continuous Misery'), on).spreadDamage, simulate(ogris(), on).spreadDamage);
+// Each Blast window is sized on its own: the line of damage due after the fuse (blastLine), the stacks counted for the
+// 10-stack burst (blastStacks) and the pending stacks at the kill (blastFresh). One test per window.
+void test('Blast damage lands after the scaled fuse: a +100% Status Duration build has dealt none after 2.5 s (#243)', () => {
+  const on = bombard(150);
+  const within = (build = ogris()) => simulateKill(snapshot, build, on, { factionMultiplier: 1, debuffs: {}, maxSeconds: 2.5, step: 0.01 });
+  // The first proc lands 1.5 s later, or 3 s later with the doubled fuse.
+  assert.ok(defined(within().damageBySource.blast) > 20, 'blast damage dealt by 2.5 s');
+  assert.equal(within(ogris('Continuous Misery')).damageBySource.blast, undefined);
+});
+
+void test('a doubled fuse reaches the 10-stack burst: the neighbours take far more per kill (#243)', () => {
+  // Braton Prime fires fast enough for 10 stacks inside the doubled fuse only; the plain build's stacks expire first (86x measured).
+  const braton = (...extra: string[]) => resolveBuild(snapshot, { weapon: 'Braton Prime', mods: ['Hellfire', 'Cryo Rounds', 'Rifle Aptitude', 'Split Chamber', ...extra] });
+  const spread = (build: ReturnType<typeof braton>) => simulateKill(snapshot, build, bombard(100), { factionMultiplier: 1, debuffs: {}, step: 0.01 }).spreadDamage;
+  assert.ok(spread(braton('Continuous Misery')) > 10 * spread(braton()), `${spread(braton('Continuous Misery')).toFixed(0)} vs ${spread(braton()).toFixed(0)}`);
 });

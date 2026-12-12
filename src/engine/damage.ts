@@ -467,7 +467,7 @@ class SteadyFight {
     const { snapshot, build, scaled, options } = this.input;
     if (this.full.groupTimeToKill === null) return null;
     const chainDamage = this.chain + this.chainRate * Math.max(0, seconds - this.chainAt);
-    // The Blast stacks at the fight's midpoint (#242): the bursts land through the armour and Viral of the moment, spread over the fight. The settled state (at: Infinity) priced them 1.4-1.5x too strong against Bombard, the end of the fight (at: seconds) 1.25-1.4x.
+    // The group clear is priced at the fight's midpoint (#242). The Blast stacks are the reason: the bursts land through the armour and Viral of the moment, spread over the fight, and the settled state (at: Infinity) priced them 1.4-1.5x too strong against Bombard, the end of the fight (at: seconds) 1.25-1.4x. `at` also sets the state of the overspheres, the residual zone and Exodia Force in groupClear, so their group estimates move too (Corecracker vs Bombard 30: simulated/steady 1.23 on main, 1.01 here).
     return hitOnce(snapshot, build, scaled, { ...options, at: seconds / 2, fight: { seconds, chainDamage } }).groupTimeToKill;
   }
 
