@@ -467,8 +467,8 @@ class SteadyFight {
     const { snapshot, build, scaled, options } = this.input;
     if (this.full.groupTimeToKill === null) return null;
     const chainDamage = this.chain + this.chainRate * Math.max(0, seconds - this.chainAt);
-    // At the kill's state: Blast's stacks pending at death are those it has by then.
-    return hitOnce(snapshot, build, scaled, { ...options, at: seconds, fight: { seconds, chainDamage } }).groupTimeToKill;
+    // The settled state's Blast stacks: the kill's own early state priced them above the simulation's bursts, which see the armour stripped.
+    return hitOnce(snapshot, build, scaled, { ...options, at: Infinity, fight: { seconds, chainDamage } }).groupTimeToKill;
   }
 
   /**
