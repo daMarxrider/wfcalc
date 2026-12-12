@@ -113,8 +113,9 @@ export interface BruteForceRequest {
   /** How many builds to return. */
   limit?: number;
   /**
-   * Worker threads; 1 runs in the calling thread. Default: every core. Workers load the snapshot
-   * from `snapshotPath` (default: the bundled one), so a snapshot built in memory runs in-thread.
+   * Worker threads of the tree walk and the pool jobs; 1 walks in the calling thread. Default: every core.
+   * Workers load the snapshot from `snapshotPath` (default: the bundled one), so a snapshot built in
+   * memory runs in-thread, planning included. Planning on the pool always uses pool threads (at most this many).
    */
   workers?: number;
   snapshotPath?: string;
@@ -971,13 +972,14 @@ export function runPlanJob(snapshot: Snapshot, job: PlanJob): string[][][] | Pla
     const wanted = new Set(job.mods);
     return rankValues(context, all.filter((mod) => wanted.has(mod.name)), job.seedSets, scoreOf);
   }
-  const context = planContext(snapshot, job.request);
-  const fixedNames = fixedNamesOf(context);
-  const excluded = new Set((job.request.exclude ?? []).map((name) => currentModName(name).toLowerCase()));
+  const { context, fixedNames, excluded } = planSetup(snapshot, job.request);
   const targets = seedTargets(context);
   return job.tasks.map((task) => greedyBuilds(context, excluded, targets[task.target], [...pinnedOf(context, fixedNames), ...task.forced], task.limit, task.model)
     .map((build) => seedOf(context, fixedNames, build)));
 }
+
+/** Fewest mods worth a thread of their own when the ranking is split. */
+const RANK_SLICE = 16;
 
 /** `items` in `parts` runs of consecutive items, the sizes differing by one at most. */
 function splitEvenly<T>(items: T[], parts: number): T[][] {
@@ -1014,7 +1016,7 @@ async function planOnPool(snapshot: Snapshot, request: BruteForceRequest): Promi
   context.exilus = picked.exilus;
   context.exilusPicked = picked.exilusPicked;
   const names = setup.all.map((mod) => mod.name);
-  const values = await runOnPool<[string, number][]>(request.snapshotPath, splitEvenly(names, workers).map((mods): PlanJob => (
+  const values = await runOnPool<[string, number][]>(request.snapshotPath, splitEvenly(names, Math.min(workers, Math.ceil(names.length / RANK_SLICE))).map((mods): PlanJob => (
     { kind: 'plan-rank', request: wire, seedSets, exilus: picked.exilus, mods })), signal);
   signal?.throwIfAborted();
   const ranked = rankByValue(names, values.flat());
@@ -1841,7 +1843,7 @@ async function orderInWorkers(snapshot: Snapshot, plan: BruteForcePlan, ranked: 
  * setRows split across the warm workers: a simulated fight is ~0.1 s and a set measures every kept
  * build in every slot order on every enemy. Null when it runs in this thread instead.
  */
-async function setRowsInWorkers(snapshot: Snapshot, plan: BruteForcePlan, ranked: ScoredCombination[], request: BruteForceRequest): Promise<SetRow[] | null> {
+export async function setRowsInWorkers(snapshot: Snapshot, plan: BruteForcePlan, ranked: ScoredCombination[], request: BruteForceRequest): Promise<SetRow[] | null> {
   if (!plan.simulate || !plan.set || !workersCanLoad(snapshot, request)) return null;
   const workers = Math.max(1, Math.min(request.workers ?? availableParallelism(), RERANK_WORKERS, Math.ceil(ranked.length / 8)));
   if (workers === 1) return null;
