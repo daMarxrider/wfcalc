@@ -41,7 +41,7 @@ import { byExactName, currentModName, loadSnapshot, modsForWeapon } from '../dat
 import { BASE_ELEMENTS, DAMAGE_TYPES, type BaseElement, type DamageType, type ModData, type Snapshot, type WeaponData } from '../types.ts';
 import { lookup } from '../lookup.ts';
 import { elementalOrders, innateElements, modElement, tauRoles } from './element-orders.ts';
-import { byCodeUnit } from '../sort.ts';
+import { byCodeUnit, byScore } from '../sort.ts';
 import { simulateUntilSafe, unprovenNote, type Kept } from './rerank.ts';
 import { isPositive } from '../numbers.ts';
 
@@ -961,9 +961,9 @@ export function runShard(snapshot: Snapshot, plan: BruteForcePlan, options: Shar
   const { mods, clashes, fits, scoreSet, twinsOk } = leafScorer(snapshot, plan);
   const top: ScoredCombination[] = [];
   const keep = (candidate: ScoredCombination): void => {
-    if (top.length >= limit && candidate.score <= top[top.length - 1].score) return;
+    if (top.length >= limit && byScore(candidate, top[top.length - 1]) >= 0) return;
     top.push(candidate);
-    top.sort((a, b) => b.score - a.score);
+    top.sort(byScore);
     if (top.length > limit) top.pop();
   };
 
@@ -1172,7 +1172,7 @@ function describe(snapshot: Snapshot, plan: BruteForcePlan, target: { scaled: Sc
 }
 
 function mergeTop(results: ShardResult[], limit: number): ScoredCombination[] {
-  return results.flatMap((result) => result.top).sort((a, b) => b.score - a.score).slice(0, limit);
+  return results.flatMap((result) => result.top).sort(byScore).slice(0, limit);
 }
 
 /** Where worker threads load the snapshot from, how many run, and how the caller follows or stops them. */
@@ -1495,7 +1495,7 @@ export function scoreCombinations(snapshot: Snapshot, plan: BruteForcePlan, comb
     evaluated += orders;
     if (best && Number.isFinite(best.score)) top.push(best);
   }
-  top.sort((a, b) => b.score - a.score);
+  top.sort(byScore);
   return { top: top.slice(0, limit), evaluated };
 }
 
@@ -1587,7 +1587,7 @@ function rerankSet(snapshot: Snapshot, plan: BruteForcePlan, ranked: ScoredCombi
       const value = values[k];
       return { ...winner, mods: ordered[k], score: value ? setScore(value, targets, set.aggregate) : -Infinity };
     })
-    .sort((a, b) => b.score - a.score);
+    .sort(byScore);
   return { winners, set: raised };
 }
 
@@ -1627,7 +1627,7 @@ function finalOrder(snapshot: Snapshot, plan: BruteForcePlan, ranked: ScoredComb
     return { winners: reranked.winners, set: reranked.set, notes };
   }
   if (!plan.simulate) return { winners: ranked, set, notes };
-  const winners = (ordered ?? orderSimulated(snapshot, plan, ranked)).sort((a, b) => b.score - a.score);
+  const winners = (ordered ?? orderSimulated(snapshot, plan, ranked)).sort(byScore);
   return { winners, set, notes };
 }
 
