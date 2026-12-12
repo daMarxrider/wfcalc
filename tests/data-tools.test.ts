@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { loadSnapshot } from '../src/data.ts';
 import { mergeRivenStats, parseRivenStats, rivenStatsFromExport } from '../tools/lib/riven-stats.ts';
 import { PUBLIC_EXPORT_FILES, PUBLIC_EXPORT_INDEX, readExportList, rowsByName, saveExportFiles } from '../tools/lib/public-export.ts';
-import { attackFactsFrom } from '../tools/lib/attack-facts.ts';
+import { attackFactsFrom, wikiMagazines } from '../tools/lib/attack-facts.ts';
 import { compareSnapshots } from '../tools/guard-snapshot.ts';
 import { addAssumedModifiers } from '../tools/lib/new-factions.ts';
 import { lookup } from '../src/lookup.ts';
@@ -89,6 +89,11 @@ void test('attack facts: charge time and bursts from the wiki module (#196)', ()
   assert.deepEqual(facts.get('Burston')?.get('Normal Attack'), { burstCount: 3, burstDelay: 0.061 });
   assert.deepEqual(facts.get('Cyanex')?.get('Burst Mode'), { burstCount: 11, burstDelay: 0.08 });
   assert.equal(facts.get('Lanka'), undefined);
+});
+
+void test('wiki magazines are in rounds, for the attacks to divide by their own ammo cost (#196)', () => {
+  const module = { Weapons: { 'Ballistica Prime': { Magazine: 32, Attacks: [] }, Staticor: { Magazine: 48 }, Glaive: { Attacks: [] } } };
+  assert.deepEqual(Object.fromEntries(wikiMagazines([module])), { 'Ballistica Prime': 32, Staticor: 48 });
 });
 
 // Without the saved export a rebuild would drop every mod, arcane and riven value only DE has.
