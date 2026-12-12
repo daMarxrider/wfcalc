@@ -38,6 +38,15 @@ void test('keepTop: a full list keeps the same tied build whichever arrives firs
   assert.deepEqual(listOf(top), ['Z', 'M', 'A', 'B']);
 });
 
+void test('keepTop: builds that sort last are appended to a list that is not full, and a worse or identical one is dropped from a full list', () => {
+  const top: ScoredCombination[] = [];
+  for (const [score, name] of [[3, 'X'], [2, 'Y'], [1, 'Z']] as const) keepTop(top, scored(score, name), 3);
+  assert.deepEqual(listOf(top), ['X', 'Y', 'Z']);
+  keepTop(top, scored(0, 'W'), 3);
+  keepTop(top, scored(1, 'Z'), 3);
+  assert.deepEqual(listOf(top), ['X', 'Y', 'Z']);
+});
+
 void test('mergeTop and the whole walk agree, whatever order the shards come in', () => {
   const plan = planBruteForce(snapshot, hek);
   const whole = runShard(snapshot, plan, { limit: 20 });
