@@ -952,8 +952,11 @@ class KillSimulation {
    * fractional last shot carries only a fraction of the procs, and after a reload nothing else is pending (#244).
    */
   markKillBlast(pulls: number): void {
-    this.killStepBlast = this.blastWeight * this.blastSeed;
-    this.killPullBlast = pulls > 0 ? this.killStepBlast / pulls : 0;
+    const weight = this.blastWeight * this.blastSeed;
+    const burst = atLeastTen(this.blastStacks.total + this.blastProcs);
+    this.blastBurst += burst * weight * this.blastMod * 10 * this.blastFactor;
+    this.killStepBlast = (1 - burst) * weight;
+    this.killPullBlast = pulls > 0 ? weight / pulls : 0;
   }
 
   /** Blast damage (30% seed units) pending at the kill: the stacks up, plus the killing step's, at least one whole pull's. */
@@ -961,15 +964,18 @@ class KillSimulation {
     return Math.max(this.blastFresh.total + this.killStepBlast, this.killPullBlast);
   }
 
+  /**
+   * Each step's procs go to the 300% burst or stay pending. The procs of a fuse window are random, so the share that
+   * reaches 10 stacks is the Poisson chance of 10 or more at the window's count (atLeastTen, as the steady estimate's
+   * blastPendingOf): continuous in the fire rate, where a hard test on the mean (10 or not) jumped (#245).
+   */
   advanceBlast(): void {
-    this.blastLine.put(this.step, this.blastWeight * this.blastSeed);
+    const weight = this.blastWeight * this.blastSeed;
+    this.blastLine.put(this.step, weight);
     this.blastStacks.put(this.step, this.blastProcs);
-    this.blastFresh.put(this.step, this.blastWeight * this.blastSeed);
-    if (this.blastStacks.total >= 10 - 1e-9) {
-      this.blastBurst += this.blastFresh.total * this.blastMod * 10 * this.blastFactor;
-      this.blastStacks.clear();
-      this.blastFresh.clear();
-    }
+    const burst = atLeastTen(this.blastStacks.total);
+    this.blastBurst += burst * weight * this.blastMod * 10 * this.blastFactor;
+    this.blastFresh.put(this.step, (1 - burst) * weight);
   }
 
   advanceHeatChain(): void {

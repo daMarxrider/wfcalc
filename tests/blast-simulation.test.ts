@@ -74,8 +74,8 @@ void test('Blast damage lands after the scaled fuse: a +100% Status Duration bui
 });
 
 void test('a doubled fuse reaches the 10-stack burst: the neighbours take far more per kill (#243)', () => {
-  // Braton Prime fires fast enough for 10 stacks inside the doubled fuse only; the plain build's stacks expire first (86x measured).
+  // Braton Prime holds ~8.7 stacks in the plain fuse and ~17 in the doubled one: the share of fuse windows that reach 10 stacks (Poisson, #245) goes from about a third to nearly all (86x with a hard threshold on the mean, 1.7x measured now).
   const braton = (...extra: string[]) => resolveBuild(snapshot, { weapon: 'Braton Prime', mods: ['Hellfire', 'Cryo Rounds', 'Rifle Aptitude', 'Split Chamber', ...extra] });
   const spread = (build: ReturnType<typeof braton>) => simulateKill(snapshot, build, bombard(100), { factionMultiplier: 1, debuffs: {}, step: 0.01 }).spreadDamage;
-  assert.ok(spread(braton('Continuous Misery')) > 10 * spread(braton()), `${spread(braton('Continuous Misery')).toFixed(0)} vs ${spread(braton()).toFixed(0)}`);
+  assert.ok(spread(braton('Continuous Misery')) > 1.5 * spread(braton()), `${spread(braton('Continuous Misery')).toFixed(0)} vs ${spread(braton()).toFixed(0)}`);
 });

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { findEnemy, loadSnapshot } from '../src/data.ts';
 import { resolveBuild } from '../src/engine/build.ts';
 import { blastPendingOf, GROUP_SIZE, hitEnemy } from '../src/engine/damage.ts';
-import { sustainedPulls } from '../src/engine/dot.ts';
+import { pullsBy, sustainedPulls } from '../src/engine/dot.ts';
 import { scaleEnemy } from '../src/engine/enemy.ts';
 import { simulateKill, type SimulationResult } from '../src/engine/simulate.ts';
 import { close, defined } from './builders.ts';
@@ -71,7 +71,34 @@ void test('a kill shorter than a pull still carries the whole pull\'s Blast proc
 
 void test('a kill longer than the fuse is not cut (#245)', () => {
   // A fuse of 1 stack is out of reach of a 10-stack burst, so only the window counts, however long the kill.
-  assert.ok(Math.abs(pendingBraton(1, fuseOf(1) * 2) / pendingBraton(1, 30) - 1) < 1e-4);
+  // Both kills end inside the first magazine, so the last fuse fired the same pulls.
+  assert.ok(Math.abs(pendingBraton(1, fuseOf(1) * 2) / pendingBraton(1, fuseOf(1) * 3) - 1) < 1e-4);
+});
+
+const ogrisDot = hitEnemy(snapshot, ogris, scaledAt('Bombard', 100), { targets: GROUP_SIZE, steadyStatus: true }).dot;
+
+void test('a reload inside the last fuse leaves fewer pending stacks than fire through the whole fuse would (#245)', () => {
+  // Ogris: a kill 0.3 s into the reload fired nothing in the last 0.3 s of its 1.5 s fuse.
+  const entry = defined(ogrisDot.find((dotEntry) => dotEntry.type === 'blast'));
+  const fireTime = ogris.magazineSize / ogris.ammo.cost / ogris.fireRate;
+  const seconds = fireTime + 0.3;
+  const share = pullsBy(ogris, seconds) / (seconds * sustainedPulls(ogris));
+  const rate = entry.procsPerSecond * Math.max(1, ogris.fireRate / sustainedPulls(ogris));
+  const continuous = 10 * entry.damagePerProc * rate * 1.5;
+  const allProcs = 10 * entry.damagePerProc * entry.procsPerSecond * share * seconds;
+  const pending = blastPendingOf(ogris, ogrisDot, seconds, share);
+  assert.ok(seconds > 1.5 && pullsBy(ogris, seconds - 1.5) < pullsBy(ogris, seconds), 'fired inside the fuse');
+  assert.ok(pending < 0.9 * continuous, `${pending.toFixed(0)} vs ${continuous.toFixed(0)} at the firing rate`);
+  assert.ok(pending <= allProcs * (1 + 1e-9), `${pending.toFixed(0)} vs the kill's ${allProcs.toFixed(0)}`);
+});
+
+// The kill step's own procs never reach `advance`: at a coarse step a Blast kill lost them (main: 43.4 vs 51.9 at 0.05 s).
+void test('the killing step\'s Blast procs count in the spread, at a coarse step as at a fine one (#244)', () => {
+  const perShot = (step: number): number => {
+    const result = simulateKill(snapshot, braton, scaledAt('Elite Lancer', 10), { factionMultiplier: 1, debuffs: {}, step });
+    return result.spreadDamage / result.shots;
+  };
+  assert.ok(Math.abs(perShot(0.05) / perShot(0.001) - 1) < 0.01, `${perShot(0.05).toFixed(2)} vs ${perShot(0.001).toFixed(2)}`);
 });
 
 const exilus = { name: 'Vigilante Supplies', rank: 5 };
