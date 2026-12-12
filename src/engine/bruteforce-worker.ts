@@ -1,10 +1,10 @@
 /**
  * Brute-force work in a worker thread (see bruteforce.ts): one shard of the tree walk, or, as a
- * persistent worker, slices of a GPU shortlist scored exactly, one message per slice.
+ * persistent worker, one job per message (see PoolJob).
  */
 import { parentPort, workerData } from 'node:worker_threads';
 import { loadSnapshot } from '../data.ts';
-import { runShard, scoreCombinations, type BruteForcePlan } from './bruteforce.ts';
+import { orderSimulated, runShard, scoreCombinations, type BruteForcePlan, type ScoredCombination } from './bruteforce.ts';
 import { rivenShard, type RivenShardJob } from './riven-picker.ts';
 
 const { plan, snapshotPath, shard, shards, limit, persistent } = workerData as {
@@ -17,13 +17,22 @@ const { plan, snapshotPath, shard, shards, limit, persistent } = workerData as {
   persistent?: boolean;
 };
 
+/** What the warm pool runs: a GPU shortlist slice, a riven shard, or a slice of the simulated final order (#223). */
+type PoolJob = { kind: 'combinations'; plan: BruteForcePlan; limit: number; combinations: string[][] } | { kind: 'order'; plan: BruteForcePlan; ranked: ScoredCombination[] } | RivenShardJob;
+
+function runJob(job: PoolJob): unknown {
+  if (job.kind === 'riven') return rivenShard(snapshot, job);
+  if (job.kind === 'order') return orderSimulated(snapshot, job.plan, job.ranked);
+  return scoreCombinations(snapshot, job.plan, job.combinations, job.limit);
+}
+
 if (!parentPort) throw new Error('bruteforce-worker.ts only runs as a worker thread');
 const port = parentPort;
 const snapshot = loadSnapshot(snapshotPath);
 if (persistent) {
-  port.on('message', (job: ({ kind: 'combinations'; plan: BruteForcePlan; limit: number; combinations: string[][] }) | RivenShardJob) => {
+  port.on('message', (job: PoolJob) => {
     try {
-      const result = job.kind === 'riven' ? rivenShard(snapshot, job) : scoreCombinations(snapshot, job.plan, job.combinations, job.limit);
+      const result = runJob(job);
       port.postMessage({ type: 'done', result });
     } catch (error) {
       port.postMessage({ type: 'error', message: error instanceof Error ? error.message : String(error) });

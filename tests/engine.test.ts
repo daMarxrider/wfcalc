@@ -10,7 +10,7 @@ import assert from 'node:assert/strict';
 import { falloffFactor, resolveBuild as resolveQuantized, type Build } from '../src/engine/build.ts';
 import { arcaneEffectsAt, arcaneRankScale, enervateCritChance } from '../src/engine/arcanes.ts';
 import { armorDamageReduction, eximusBaseHealth, overguardForLevel, scaleEnemy } from '../src/engine/enemy.ts';
-import { elementalOrders } from '../src/engine/bruteforce.ts';
+import { elementalOrders } from '../src/engine/element-orders.ts';
 import { hitProfile, weakPointBase } from '../src/engine/hit.ts';
 import { hitEnemy } from '../src/engine/damage.ts';
 import { objectiveScore, rankArcaneSets } from '../src/engine/search.ts';
