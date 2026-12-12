@@ -245,7 +245,7 @@ current state, the working method and what is left to do.
 | `--enemy NAME`, `--level N` | Target and level (default Bombard at 100) |
 | `--steel-path` | Steel Path target: health and shields ×2.5. `--level` is the actual enemy level (node level + 100) |
 | `--fixed "A,B:R3"` | (bruteforce) Mods always equipped; an Exilus mod goes in the Exilus slot |
-| `--max-evals N` / `--pool N` | (bruteforce) Combination budget (default 2,000,000) / force a shortlist size |
+| `--max-evals N` / `--pool N` | (bruteforce) Combination budget that sizes the shortlist (default 2,000,000; builds that beat every plain seed may add mods past it) / force a shortlist of exactly N |
 | `--all-combinations` | (bruteforce) No shortlist: every candidate mod, however long it takes. A mod whose Primed version is a candidate is never searched |
 | `--workers N` | (bruteforce) Threads, default every core |
 | `--enemies "A,B,C"` / `--all-rounder` | (bruteforce) One build for several enemies at once: each enemy's time to kill is divided by the best any build reaches there (a single-enemy brute force per enemy runs first), and the mean of those ratios is minimised. `--all-rounder` uses one common heavy per faction: Heavy Gunner, Corpus Tech, Ancient Healer, Corrupted Bombard, Rogue Culverin, Techrot Obsolyte, Scaldra Eradicator, and stand-ins for Update 45's Fornax Drowners and Sump Dazannah (a Battalyst and an Anarch Libritor with the new factions' assumed weaknesses, until the wiki has their units) |

@@ -22,3 +22,14 @@ void test('aborting stops the plan between greedy searches', async () => {
   await assert.rejects(planBruteForceAsync(snapshot, { ...request, signal: stopper.signal, onProgress: () => { steps++; stopper.abort(new Error('stopped')); } }), /stopped/);
   assert.equal(steps, 1);
 });
+
+void test('the extension never drops a mod of the first shortlist, and `pool` skips it', () => {
+  // The review blocker: anchored builds once replaced first-shortlist mods (Sicarus Prime 12.35 s -> 15.54 s).
+  for (const weapon of ['Sicarus Prime', 'Vasto Prime']) {
+    const plan = planBruteForce(snapshot, { ...request, weapon });
+    // The first shortlist is what `pool` of its size plans: the extension does not run with it.
+    const first = planBruteForce(snapshot, { ...request, weapon, pool: plan.candidates.length - plan.added });
+    assert.equal(first.added, 0, weapon);
+    for (const name of first.candidates) assert.ok(plan.candidates.includes(name), `${weapon}: ${name} left the shortlist`);
+  }
+});

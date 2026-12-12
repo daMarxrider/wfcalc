@@ -99,9 +99,9 @@ export interface BruteForceRequest {
   simulate?: boolean;
   /** How many of the best combinations to simulate (default: 40 x limit, at least 200). */
   rerank?: number;
-  /** Shortlist size. Omitted: as many candidates as `maxEvaluations` allows. */
+  /** Shortlist size, exactly: nothing is added past it. Omitted: the budget sizes it, and builds that beat every seed may add mods. */
   pool?: number;
-  /** Upper bound on combinations to evaluate; decides the automatic shortlist size. */
+  /** Sizes the first shortlist (the most candidates whose combinations fit it); mods of builds that beat every seed may then push the count past it. */
   maxEvaluations?: number;
   /** Every candidate mod, no shortlist, however many combinations that is. */
   allCombinations?: boolean;
@@ -148,6 +148,8 @@ export interface BruteForcePlan {
   exhaustive: boolean;
   /** Candidates that were ranked out of the shortlist. */
   leftOut: string[];
+  /** Mods added to the first shortlist past the budget (0 with `pool`). */
+  added: number;
   /** Damage types every build must carry. */
   requireStatus: DamageType[];
   base: Partial<Build>;
@@ -761,14 +763,20 @@ function settingAssumptions(context: PlanContext, requireStatus: DamageType[]): 
 const arcaneName = (entry: string | { name: string }): string => (typeof entry === 'string' ? entry : entry.name);
 
 /** Notes on the shortlist and assumptions on the Exilus slot and aiming, in the order the result shows them. */
-function closingLines(context: PlanContext, shortlisted: { candidates: string[]; ranked: string[]; exhaustive: boolean; maxEvaluations: number }, aimingOnly: string[]): void {
+function closingLines(context: PlanContext, shortlisted: { candidates: string[]; ranked: string[]; exhaustive: boolean; maxEvaluations: number; added: number }, aimingOnly: string[]): void {
   const { assumptions, notes, exilus, base } = context;
-  const { candidates, ranked, exhaustive, maxEvaluations } = shortlisted;
+  const { candidates, ranked, exhaustive, maxEvaluations, added } = shortlisted;
   if (!exhaustive) {
     notes.push(
       `Exhaustive over the ${String(candidates.length)} best-ranked of ${String(ranked.length)} candidate mods `
       + `(budget ${maxEvaluations.toLocaleString('en-US')}); raise --max-evals or --pool to widen it.`,
     );
+    if (added > 0) {
+      notes.push(
+        `${String(added)} of them were added past the budget, because builds that beat every plain seed use them: `
+        + `${combinationBound(candidates.length, context.freeSlots).toLocaleString('en-US')} combinations in all.`,
+      );
+    }
   }
   if (context.exilusPicked && exilus) assumptions.push(`Exilus: ${exilus.name} R${String(exilus.rank)}, the best Exilus mod on the greedy builds; pin one with --fixed to choose`);
   else if (!exilus) notes.push('No Exilus mod adds damage here, so the Exilus slot stays empty.');
@@ -839,8 +847,9 @@ function planningScorer(context: PlanContext): ModScorer {
  * slot. That measures a mod in the company it would actually keep, which a mod-on-its-own score
  * does not (Vital Sense is worthless alone and essential next to Point Strike). The two best mods
  * of every base element are always kept, because the best elemental pairing is the decision a
- * greedy seed is most likely to get wrong. A cut shortlist also keeps every mod of the best greedy
- * builds started from each left-out mod (anchoredSeeds), for mods that only pay off together (#220).
+ * greedy seed is most likely to get wrong. A cut shortlist (no `pool`) is then extended with the mods
+ * of the extra greedy builds (the simulated model's, and anchoredBuilds from each left-out mod) that
+ * beat every plain seed, for mods that only pay off together (#220); the budget sizes the first shortlist only.
  */
 export function planBruteForce(snapshot: Snapshot, request: BruteForceRequest): BruteForcePlan {
   const steps = planSteps(snapshot, request);
@@ -851,7 +860,7 @@ export function planBruteForce(snapshot: Snapshot, request: BruteForceRequest): 
 }
 
 /**
- * planBruteForce that hands the event loop back between the anchored greedy searches (seconds
+ * planBruteForce that hands the event loop back between the greedy searches (seconds
  * each in the simulated model), stops when `request.signal` aborts, and reports them through
  * `request.onProgress` with the phase 'planning'.
  */
@@ -861,7 +870,7 @@ export async function planBruteForceAsync(snapshot: Snapshot, request: BruteForc
     const step = steps.next();
     if (step.done) return step.value;
     request.onProgress?.(step.value.done, step.value.total, 'planning');
-    await new Promise(setImmediate);
+    await new Promise((resolve) => setTimeout(resolve, 5));
     request.signal?.throwIfAborted();
   }
 }
@@ -890,25 +899,32 @@ function* planSteps(snapshot: Snapshot, request: BruteForceRequest): Generator<P
   // A cut shortlist is extended, never changed (#220), so it holds every mod it held before and
   // the result can only get better. It gets the mods of the builds that beat every plain seed:
   // the greedy search's run as the brute force scores (the simulated model ranks differently from
-  // the plain one) and, with room past the seeds (a smaller budget asks for a quick run), the greedy
-  // search's run from each left-out mod. The Exilus stays the plain seeds' pick, as in the GPU
-  // plan, which is never cut.
-  if (!exhaustive) {
-    const extra = request.simulate === false ? [] : greedySeeds(context, excluded, fixedNames, true);
-    if (first.room > 0) {
-      const twins = drawbackTwins(all);
-      const anchors = ranked.filter((name) => !candidates.includes(name) && !twins.has(name));
-      extra.push(...yield* anchoredBuilds(context, excluded, fixedNames, anchors, seedSets));
+  // the plain one) and, with room past the seeds (when the seeds fill the shortlist there is no
+  // anchor), the greedy search's run from each left-out mod. The extension can push the combinations
+  // past the budget. An explicit `pool` skips it. The Exilus stays the plain seeds' pick, as in the
+  // GPU plan, which is never cut.
+  let added = 0;
+  if (!exhaustive && request.pool === undefined) {
+    const twins = drawbackTwins(all);
+    const anchors = first.room > 0 ? ranked.filter((name) => !candidates.includes(name) && !twins.has(name)) : [];
+    const total = seedTargets(context).length * anchors.length;
+    let extra: string[][] = [];
+    if (request.simulate !== false) {
+      yield { done: 0, total };
+      extra = greedySeeds(context, excluded, fixedNames, true);
+      yield { done: 0, total };
     }
+    if (anchors.length) extra.push(...yield* anchoredBuilds(context, excluded, fixedNames, anchors, seedSets));
     const keep = new Set([...candidates, ...betterAnchored(context, scoreOf, seedSets, extra).flat()]);
     candidates = ranked.filter((name) => keep.has(name));
+    added = candidates.length - first.candidates.length;
     exhaustive = candidates.length === ranked.length;
   }
   addTwins(candidates, all);
   const leftOut = ranked.filter((name) => !candidates.includes(name));
 
   context.assumptions.push(...settingAssumptions(context, requireStatus));
-  closingLines(context, { candidates, ranked, exhaustive, maxEvaluations }, aimingOnly);
+  closingLines(context, { candidates, ranked, exhaustive, maxEvaluations, added }, aimingOnly);
 
   return {
     weapon: weapon.name,
@@ -924,6 +940,7 @@ function* planSteps(snapshot: Snapshot, request: BruteForceRequest): Generator<P
     plannedCombinations: combinationBound(candidates.length, context.freeSlots),
     exhaustive,
     leftOut,
+    added,
     requireStatus,
     base,
     simulate: request.simulate !== false,

@@ -2168,15 +2168,16 @@ async function runBruteForce(weapon) {
   const stopper = new AbortController();
   $('find-stop').addEventListener('click', () => stopper.abort());
   const showProgress = (done, total, phase) => {
+    // Planning leaves the bar alone: the staged runs scale done and total, and the combinations restart it.
+    if (phase === 'planning') { $('find-phase').textContent = 'Ranking the candidate mods…'; return; }
     const share = total > 0 ? Math.min(1, done / total) : 0;
     const percent = share * 100;
     $('find-fill').style.width = `${percent}%`;
     $('find-pct').textContent = `${percent < 10 && percent > 0 ? percent.toFixed(1) : Math.floor(percent)}%`;
     $('find-progress').setAttribute('aria-valuenow', String(Math.floor(percent)));
-    $('find-phase').textContent = label(done, total, share, phase);
+    $('find-phase').textContent = label(done, total, share);
   };
-  const label = (done, total, share, phase) => {
-    if (phase === 'planning') return `Ranking the candidate mods: ${fmt(done, 0)} of ${fmt(total, 0)} greedy searches`;
+  const label = (done, total, share) => {
     return share >= 1 ? 'Simulating the best builds over the fight…' : `${fmt(done, 0)} of ${fmt(total, 0)} combinations`;
   };
   const clock = setInterval(() => {
