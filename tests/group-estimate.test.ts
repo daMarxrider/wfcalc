@@ -56,8 +56,9 @@ void test('steady group clear follows the simulated one, whatever spreads (#240)
 
 void test('the steady group clear orders the spreading build against the plain one as the simulation does (#240, #242)', () => {
   // Against Bombard's armour the Blast burst is cut by it (#242), so the plain build wins there; the unarmoured Corpus Tech
-  // is won by plain too, as the Blast build kills slower. Bombard 200 is left out: the estimate and the simulation
-  // disagree there on its own (#249). Crewman 150 is the case Blast wins, in the simulation and the estimate.
+  // is won by plain too, as the Blast build kills slower. Bombard 30 goes to Blast since #244: Hek kills it in one shell, and
+  // a killing blow with a Blast proc sets off the whole explosion, where the fractional last shot gave it a fraction of the
+  // procs. Bombard 200 is left out: the estimate and the simulation disagree there on its own (#249). Crewman 150 is the case Blast wins, in the simulation and the estimate.
   const cases = [['Bombard', 30], ['Bombard', 80], ['Bombard', 150], ['Corpus Tech', 100], ['Crewman', 150]] as const;
   const winners = cases.map(([enemy, level]) => {
     const on = scaledAt(enemy, level);
@@ -66,8 +67,8 @@ void test('the steady group clear orders the spreading build against the plain o
     assert.ok(bySimulation * bySteady > 0, `${enemy} ${String(level)}: simulated gap ${bySimulation.toFixed(2)} s, steady gap ${bySteady.toFixed(2)} s`);
     return bySimulation < 0;
   });
-  // Plain wins four of the five, Blast the last: the check is not one-sided.
-  assert.deepEqual(winners, [false, false, false, false, true]);
+  // Plain wins three of the five, Blast the two one-shot or Blast-friendly ones: the check is not one-sided.
+  assert.deepEqual(winners, [true, false, false, false, true]);
 });
 
 void test('Corecracker\'s overspheres and the other non-Blast spreads follow the simulation in the group clear (#242)', () => {
@@ -79,8 +80,8 @@ void test('Corecracker\'s overspheres and the other non-Blast spreads follow the
 void test('a run of kills clears the group with each kill\'s own spread, not the first kill\'s over the mean time (#240)', () => {
   const hit = simulated(blast);
   const first = defined(hit.simulation).spreadDamage / scaled.health;
-  // The first kill is the quick one (a full magazine): its 17% spread over ten kills would give 14.3 s, the later kills spread less.
-  assert.ok(defined(hit.groupTimeToKill) > 1.08 * defined(hit.timeToKill) * workOf(first), `${String(hit.groupTimeToKill)} vs ${String(defined(hit.timeToKill) * workOf(first))}`);
+  // The first kill is the quick one (a full magazine), but the whole-shell floor (#244) evens the kills out: the run is only just over the first kill's spread.
+  assert.ok(defined(hit.groupTimeToKill) > 1.005 * defined(hit.timeToKill) * workOf(first), `${String(hit.groupTimeToKill)} vs ${String(defined(hit.timeToKill) * workOf(first))}`);
   // One kill alone has nothing else to average.
   const alone = simulated(blast, scaled, 1);
   close(defined(alone.groupTimeToKill), defined(alone.timeToKill) * workOf(defined(alone.simulation).spreadDamage / scaled.health), 1e-9);
@@ -101,6 +102,23 @@ void test('a beam spreads its Electricity at the ramp\'s average share of full d
   const chainDps = hit.dot.filter((entry) => entry.type === 'electricity' || entry.type === 'gas').reduce((sum, entry) => sum + entry.dps, 0);
   // Independent of the simulation: the DoT's rate over the fight, times the ramp's share.
   close((share * hit.health) / defined(hit.timeToKill) / (chainDps * beamShare(resolved, Infinity)), 1, 0.01);
+});
+
+// Builds whose Blast stacks stay under 10 per fuse (Braton Prime: 8.7), where the estimate and the simulation must agree on
+// the share of windows that reach 10 (#245).
+const bratonBlast = { weapon: 'Braton Prime', mods: ['Hellfire', 'Cryo Rounds', 'Rifle Aptitude', 'Split Chamber'] };
+
+void test('a Blast build under 10 stacks per fuse: the estimate and the simulation split the bursts alike (#245)', () => {
+  // Crewman 150 sits at 1.13: the simulation's windows empty during reloads, and the share reaching 10 is steep around 8.7 stacks.
+  // With the blend in the estimate only, simulated/estimate was 1.82 (Crewman 150), 1.33 (Corpus Tech 100), 1.24 (Bombard 30).
+  within(agreement(bratonBlast, scaledAt('Crewman', 150)), 0.9, 1.15, 'Crewman 150');
+  within(agreement(bratonBlast, scaledAt('Corpus Tech', 100)), 0.9, 1.1, 'Corpus Tech 100');
+  within(agreement(bratonBlast, scaledAt('Bombard', 30)), 0.9, 1.1, 'Bombard 30');
+});
+
+void test('Hek Blast against Corpus Tech 100: the pending stacks are the pulls fired in the last fuse (#245)', () => {
+  // 1.153 on main, 1.210 when the pending stacks assumed fire through a reload.
+  within(agreement(blast, scaledAt('Corpus Tech', 100)), 0.9, 1.16, 'Corpus Tech 100');
 });
 
 void test('Gas spreads in the steady estimate (#240)', () => {
@@ -124,9 +142,11 @@ void test('Blast: the first magazine fires faster than the sustained rate, and t
 void test('the plain group clear counts the Blast bursts at the in-magazine stack rate (#240)', () => {
   const build = { weapon: 'Hek', mods: ['Toxic Barrage', 'Shell Shock', 'Primed Chilling Grasp', 'Blaze', 'Scattered Justice', 'Semi-Shotgun Cannonade', 'Shotgun Elementalist', "Hell's Chamber"] };
   const plainHit = (enemy: string, level: number) => hitEnemy(snapshot, resolveBuild(snapshot, build), scaledAt(enemy, level), { targets: GROUP_SIZE });
-  // 85.2 s before: the 1.5 s of procs at the mean rate stayed under 10 stacks, so no burst spread.
-  within(defined(plainHit('Bombard', 150).groupTimeToKill), 63, 68, 'Bombard 150');
-  // A one-shot Lancer: with the bursts counted the group is slower than one kill each (0.17 s before, no spread).
+  // 85.2 s before (no burst spread, 5 x 17.4 s), 65.5 s with the 10-stack branch priced at the whole fight's procs: the value
+  // is 77.0 s, the estimate with the pulls fired in the last fuse and the Poisson share of windows that reach 10 stacks (#245).
+  within(defined(plainHit('Bombard', 150).groupTimeToKill), 74, 80, 'Bombard 150');
+  // A one-shot Lancer: the kill's shell carries its Blast procs whole (#244), so its burst takes most of the others' health at
+  // once: the group takes 1.38 kills, far under 5 kills (no spread) and more than one.
   const lancer = plainHit('Elite Lancer', 40);
-  assert.ok(defined(lancer.groupTimeToKill) > 3 * defined(lancer.timeToKill), `${String(lancer.groupTimeToKill)} vs ${String(lancer.timeToKill)}`);
+  within(defined(lancer.groupTimeToKill) / defined(lancer.timeToKill), 1.25, 1.5, 'Lancer group / kill');
 });

@@ -1031,17 +1031,27 @@ function irradiate(context: HitContext, group: Group, rates: { targets: number; 
 interface FightRates { targets: number; totalDps: number; pullsPerSecond: number; directHealthDps: number; beam: number; dot: DotEntry[] }
 
 /**
- * Blast stacks pending at death: fewer than 10 in the 1.5 s delay are those pending (300% each);
- * otherwise every 10 procs burst at 300% each.
+ * Blast stacks pending at death. Stacks live one fuse (1.5 s, scaled by Status Duration), so the pending ones are the
+ * procs of the trigger pulls fired in the last fuse of the kill (a kill that straddles a reload fired fewer, and a
+ * kill shorter than the fuse only its own, #245), never fewer than the killing pull's own (#244). Under 10 stacks in
+ * that window the pending ones burst at 300% each; at 10 or more every 10 procs burst, so all the kill's procs do.
+ * The procs' counts are random, so the share of fuse windows reaching 10 (Poisson, dot.ts atLeastTen) blends the
+ * two and the estimate moves smoothly with the fire rate and Status Duration instead of jumping at a mean of 10
+ * (#245). The simulation (simulate.ts advanceBlast) splits its procs by the same share.
  */
-function blastPendingOf(build: ResolvedBuild, dot: DotEntry[], timeToKill: number, pullShare = 1): number {
+export function blastPendingOf(build: ResolvedBuild, dot: DotEntry[], timeToKill: number, pullShare = 1): number {
   const blastEntry = dot.find((entry) => entry.type === 'blast');
   if (!blastEntry) return 0;
-  // The stacks pile up at the rate the magazine fires, not at the mean over its reload (#240).
-  const firingRate = blastEntry.procsPerSecond * Math.max(1, build.fireRate / sustainedPulls(build));
-  const blastStacks = firingRate * 1.5 * (1 + Math.max(-0.9, build.statusDurationBonus));
-  if (blastStacks < 10) return 10 * blastEntry.damagePerProc * blastStacks;
-  return 10 * blastEntry.damagePerProc * blastEntry.procsPerSecond * pullShare * timeToKill;
+  const procsPerPull = blastEntry.procsPerSecond / sustainedPulls(build);
+  const fuse = 1.5 * (1 + Math.max(-0.9, build.statusDurationBonus));
+  // The pulls fired in the last fuse: a reload inside it leaves fewer (#240); a kill is at least one whole pull (wiki).
+  const lastFired = pullsBy(build, timeToKill) - pullsBy(build, Math.max(0, timeToKill - fuse));
+  const blastStacks = procsPerPull * Math.max(1, lastFired);
+  const pending = 10 * blastEntry.damagePerProc * blastStacks;
+  // Every proc of the kill, never fewer than the stacks pending (the fuse's procs are among them).
+  const bursting = Math.max(pending, 10 * blastEntry.damagePerProc * blastEntry.procsPerSecond * pullShare * timeToKill);
+  const reach = atLeastTen(blastStacks);
+  return (1 - reach) * pending + reach * bursting;
 }
 
 /**
