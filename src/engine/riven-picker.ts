@@ -58,6 +58,8 @@ export interface RivenPickerRequest {
   snapshotPath?: string;
   /** With no mode in `base`: one pass per attack of the weapon (fireModeChoices), the best kept. */
   bestMode?: boolean;
+  /** Aborting it stops the worker threads; the picker then rejects with the signal's reason. */
+  signal?: AbortSignal;
 }
 
 export interface RivenPick {
@@ -345,11 +347,11 @@ function assumptionsOf(request: RivenPickerRequest, enemyName: string, level: nu
 }
 
 /** Scores the representatives here (one worker) or split over the worker pool. */
-async function scoreShards(snapshot: Snapshot, { request, rivens, workers }: { request: RivenPickerRequest; rivens: RolledRiven[]; workers: number }): Promise<RivenShardResult[]> {
+async function scoreShards(snapshot: Snapshot, { request, rivens, workers, signal }: { request: RivenPickerRequest; rivens: RolledRiven[]; workers: number; signal?: AbortSignal }): Promise<RivenShardResult[]> {
   if (workers === 1) return [rivenShard(snapshot, { kind: 'riven', request, rivens })];
   const size = Math.ceil(rivens.length / workers);
   return runOnPool<RivenShardResult>(request.snapshotPath, Array.from({ length: workers }, (_, shard) => (
-    { kind: 'riven', request, rivens: rivens.slice(shard * size, (shard + 1) * size) })));
+    { kind: 'riven', request, rivens: rivens.slice(shard * size, (shard + 1) * size) })), signal);
 }
 
 /** The request checked against the snapshot, with its defaults filled in. */
@@ -364,7 +366,7 @@ function pickerSetup(snapshot: Snapshot, request: RivenPickerRequest) {
   const objective = request.objective ?? 'ttk';
   const level = request.level ?? 150;
   const base: Partial<Build> = { ...(request.base ?? {}), riven: undefined, mods: [] };
-  const job = { ...request, mods, fixed, base, objective, enemy: enemyName };
+  const job = { ...request, signal: undefined, mods, fixed, base, objective, enemy: enemyName };
   return {
     weapon, enemy, enemyName, mods, fixed, objective, level, base, job,
     kills: request.kills ?? DEFAULT_KILLS, limit: request.limit ?? 200, faction: (enemy.faction ?? '').toLowerCase(),
@@ -387,7 +389,7 @@ export async function rivenPicker(snapshot: Snapshot, request: RivenPickerReques
   const representatives = [...groups.values()].map((members) => members[0]);
 
   const workers = workerCount(snapshot, request, representatives.length);
-  const shards = await scoreShards(snapshot, { request: job, rivens: representatives, workers });
+  const shards = await scoreShards(snapshot, { request: job, rivens: representatives, workers, signal: request.signal });
 
   // Every riven of a group shares its representative's result; the counts cover all rivens.
   const replacedCounts: Record<string, number> = Object.fromEntries(mods.map((mod) => [mod.name, 0]));
