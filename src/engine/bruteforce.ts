@@ -948,6 +948,20 @@ function makeValuer(snapshot: Snapshot, weapon: string, base: Partial<Build>, ta
   };
 }
 
+/** Adds a build to a best-first list of at most `limit`, in `byScore` order, so ties do not depend on the order builds arrive in. */
+export function keepTop(top: ScoredCombination[], candidate: ScoredCombination, limit: number): void {
+  if (top.length >= limit && byScore(candidate, top[top.length - 1]) >= 0) return;
+  let low = 0;
+  let high = top.length;
+  while (low < high) {
+    const mid = (low + high) >> 1;
+    if (byScore(candidate, top[mid]) < 0) high = mid;
+    else low = mid + 1;
+  }
+  top.splice(low, 0, candidate);
+  if (top.length > limit) top.pop();
+}
+
 /**
  * Walks the combination tree and scores this shard's share of the leaves.
  *
@@ -960,12 +974,7 @@ export function runShard(snapshot: Snapshot, plan: BruteForcePlan, options: Shar
   const { shard = 0, shards = 1, limit = 5, onProgress } = options;
   const { mods, clashes, fits, scoreSet, twinsOk } = leafScorer(snapshot, plan);
   const top: ScoredCombination[] = [];
-  const keep = (candidate: ScoredCombination): void => {
-    if (top.length >= limit && byScore(candidate, top[top.length - 1]) >= 0) return;
-    top.push(candidate);
-    top.sort(byScore);
-    if (top.length > limit) top.pop();
-  };
+  const keep = (candidate: ScoredCombination): void => { keepTop(top, candidate, limit); };
 
   let leaf = 0;
   let evaluated = 0;
@@ -1171,7 +1180,7 @@ function describe(snapshot: Snapshot, plan: BruteForcePlan, target: { scaled: Sc
   };
 }
 
-function mergeTop(results: ShardResult[], limit: number): ScoredCombination[] {
+export function mergeTop(results: ShardResult[], limit: number): ScoredCombination[] {
   return results.flatMap((result) => result.top).sort(byScore).slice(0, limit);
 }
 
@@ -1587,7 +1596,7 @@ function rerankSet(snapshot: Snapshot, plan: BruteForcePlan, ranked: ScoredCombi
       const value = values[k];
       return { ...winner, mods: ordered[k], score: value ? setScore(value, targets, set.aggregate) : -Infinity };
     })
-    .sort(byScore);
+    .sort((a, b) => b.score - a.score);
   return { winners, set: raised };
 }
 
@@ -1627,7 +1636,7 @@ function finalOrder(snapshot: Snapshot, plan: BruteForcePlan, ranked: ScoredComb
     return { winners: reranked.winners, set: reranked.set, notes };
   }
   if (!plan.simulate) return { winners: ranked, set, notes };
-  const winners = (ordered ?? orderSimulated(snapshot, plan, ranked)).sort(byScore);
+  const winners = (ordered ?? orderSimulated(snapshot, plan, ranked)).sort((a, b) => b.score - a.score);
   return { winners, set, notes };
 }
 

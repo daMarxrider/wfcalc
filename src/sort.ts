@@ -16,6 +16,8 @@ const byNames = (a: readonly string[], b: readonly string[]): number => {
   return a.length - b.length;
 };
 
+const namesOf = (build: Ranked): string[] => build.mods.map((mod) => mod.name);
+
 /**
  * The one order of builds: higher score first, and equal scores by their sorted mod names, then by
  * slot order, so the list does not depend on the order the tree was walked in (the worker count).
@@ -23,8 +25,7 @@ const byNames = (a: readonly string[], b: readonly string[]): number => {
  */
 export const byScore = (a: Ranked, b: Ranked): number => {
   if (a.score !== b.score) return b.score - a.score;
-  const names = (build: Ranked): string[] => build.mods.map((mod) => mod.name);
-  const x = names(a);
-  const y = names(b);
+  const x = namesOf(a);
+  const y = namesOf(b);
   return byNames([...x].sort(byCodeUnit), [...y].sort(byCodeUnit)) || byNames(x, y);
 };

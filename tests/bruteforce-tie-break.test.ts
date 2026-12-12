@@ -2,7 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { loadSnapshot } from '../src/data.ts';
-import { bruteForce, planBruteForce, runShard } from '../src/engine/bruteforce.ts';
+import { bruteForce, keepTop, mergeTop, planBruteForce, runShard, scoreCombinations, type ScoredCombination } from '../src/engine/bruteforce.ts';
 import { byScore } from '../src/sort.ts';
 
 const build = (score: number, ...names: string[]): { score: number; mods: { name: string }[] } => ({ score, mods: names.map((name) => ({ name })) });
@@ -24,18 +24,45 @@ const snapshot = loadSnapshot();
 const hek = { weapon: 'Hek', enemy: 'Corpus Tech', level: 150, pool: 11, kills: 1 };
 const names = (top: { score: number; mods: { name: string }[] }[]): string[] => top.map((entry) => `${String(entry.score)} ${entry.mods.map((mod) => mod.name).join(',')}`);
 
-void test('a kept list is the same however the leaves are split into shards', () => {
-  const plan = planBruteForce(snapshot, hek);
-  const whole = runShard(snapshot, plan, { limit: 20 }).top;
-  const parts = [0, 1, 2, 3].map((shard) => runShard(snapshot, plan, { shard, shards: 4, limit: 20 }));
-  const merged = parts.flatMap((part) => part.top).toSorted(byScore).slice(0, 20);
-  assert.ok(new Set(whole.map((entry) => entry.score)).size < whole.length, 'the case has equal scores in the kept list');
-  assert.deepEqual(names(merged), names(whole));
+const scored = (score: number, ...mods: string[]): ScoredCombination => build(score, ...mods) as ScoredCombination;
+const listOf = (top: ScoredCombination[]): string[] => top.map((entry) => entry.mods.map((mod) => mod.name).join(','));
+
+void test('keepTop: a full list keeps the same tied build whichever arrives first', () => {
+  for (const order of [['B', 'A'], ['A', 'B']]) {
+    const top: ScoredCombination[] = [];
+    for (const name of order) keepTop(top, scored(1, name), 1);
+    assert.deepEqual(listOf(top), ['A']);
+  }
+  const top: ScoredCombination[] = [];
+  for (const entry of [scored(1, 'C'), scored(3, 'Z'), scored(1, 'A'), scored(2, 'M'), scored(1, 'B')]) keepTop(top, entry, 4);
+  assert.deepEqual(listOf(top), ['Z', 'M', 'A', 'B']);
 });
 
-void test('Hek vs Corpus Tech: 1 and 4 workers give the identical ordered list', async () => {
-  const run = (workers: number) => bruteForce(snapshot, { ...hek, simulate: false, limit: 20, workers });
+void test('mergeTop and the whole walk agree, whatever order the shards come in', () => {
+  const plan = planBruteForce(snapshot, hek);
+  const whole = runShard(snapshot, plan, { limit: 20 });
+  const parts = [0, 1, 2, 3].map((shard) => runShard(snapshot, plan, { shard, shards: 4, limit: 20 }));
+  assert.ok(new Set(whole.top.map((entry) => entry.score)).size < whole.top.length, 'the case has equal scores in the kept list');
+  assert.deepEqual(names(mergeTop(parts, 20)), names(whole.top));
+  assert.deepEqual(names(mergeTop(parts.toReversed(), 20)), names(whole.top));
+});
+
+void test('scoreCombinations ranks the same combinations the same in any input order', () => {
+  const plan = planBruteForce(snapshot, hek);
+  const candidates = new Set(plan.candidates);
+  const combinations = runShard(snapshot, plan, { limit: 80 }).top.map((entry) => entry.mods.map((mod) => mod.name).filter((name) => candidates.has(name)));
+  for (const limit of [60, 20, 13, 7]) {
+    const forward = scoreCombinations(snapshot, plan, combinations, limit).top;
+    const backward = scoreCombinations(snapshot, plan, combinations.toReversed(), limit).top;
+    assert.deepEqual(names(backward), names(forward), `limit ${String(limit)}`);
+  }
+});
+
+void test('Hek vs Corpus Tech time to kill, simulated: 1 and 4 workers give the identical ordered list', async () => {
+  const run = (workers: number) => bruteForce(snapshot, { ...hek, objective: 'ttk', simulate: true, limit: 20, workers });
   const [one, four] = [await run(1), await run(4)];
   assert.equal(four.workers, 4);
+  const times = one.builds.map((entry) => entry.timeToKill);
+  assert.ok(times.some((time, i) => i > 0 && time !== null && time === times[i - 1]), 'the list has a pair of equal times to kill');
   assert.deepEqual(four.builds, one.builds);
 });
