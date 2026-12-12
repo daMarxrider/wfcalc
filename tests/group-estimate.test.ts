@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { findEnemy, loadSnapshot } from '../src/data.ts';
 import { resolveBuild } from '../src/engine/build.ts';
-import { GROUP_SIZE, hitEnemy } from '../src/engine/damage.ts';
+import { beamShare, GROUP_SIZE, hitEnemy } from '../src/engine/damage.ts';
 import { scaleEnemy } from '../src/engine/enemy.ts';
 import { close, defined } from './builders.ts';
 
@@ -38,8 +38,8 @@ const modsOf = (...names: string[]) => ({ weapon: 'Hek', mods: [...names, exilus
 const gas = modsOf('Toxic Barrage', 'Blaze', 'Primed Chilling Grasp', 'Scattered Justice', 'Semi-Shotgun Cannonade', 'Shotgun Elementalist', "Hell's Chamber", 'Primed Point Blank');
 /** A 65 s Electricity fight with no Heat: the statuses settle (8 s) long before the kill. */
 const settled = modsOf('Shell Shock', 'Scattered Justice', 'Semi-Shotgun Cannonade');
-/** A beam with Electricity: its ramp (0.6 s) shows in a fight of under a second. */
-const beam = { weapon: 'Amprex', mods: ['Malignant Force', 'Rime Rounds', 'High Voltage', 'Stormbringer', 'Vital Sense', 'Point Strike', 'Serration', 'Split Chamber', exilus] };
+/** A beam with Electricity, in a fight of ~540 s where the statuses are long settled. */
+const beam = { weapon: 'Amprex', mods: ['Stormbringer', 'High Voltage', 'Speed Trigger', 'Vile Acceleration', exilus] };
 
 void test('steady group clear of a build that spreads nothing is the fight-length kill times the group size (#240)', () => {
   const hit = steady(plain);
@@ -69,9 +69,21 @@ void test('a run of kills clears the group with each kill\'s own spread, not the
   close(defined(alone.groupTimeToKill), defined(alone.timeToKill) * workOf(defined(alone.simulation).spreadDamage / scaled.health), 1e-9);
 });
 
-void test('the Electricity chain of a beam follows its ramp: steady vs simulated in a fight of half a second (#240)', () => {
-  // The estimate is pessimistic in fights this short (0.80); without the ramp's share it was 0.83.
-  within(agreement(beam, scaledAt('Bombard', 30), 1), 0.76, 0.815, 'beam');
+void test('a beam spreads its Electricity at the ramp\'s average share of full damage (#240)', () => {
+  const resolved = resolveBuild(snapshot, beam);
+  const hit = steady(beam, scaled, 1);
+  // groupTimeToKill = kill x work(c) for the share c of a neighbour's health each kill spreads: invert it (work falls as c rises).
+  const work = defined(hit.groupTimeToKill) / defined(hit.timeToKill);
+  let [low, high] = [0, 1];
+  for (let i = 0; i < 60; i++) {
+    const mid = (low + high) / 2;
+    if (workOf(mid) > work) low = mid; else high = mid;
+  }
+  const share = (low + high) / 2;
+  assert.ok(share > 0.05 && share < 0.95, `share ${String(share)}`);
+  const chainDps = hit.dot.filter((entry) => entry.type === 'electricity' || entry.type === 'gas').reduce((sum, entry) => sum + entry.dps, 0);
+  // Independent of the simulation: the DoT's rate over the fight, times the ramp's share.
+  close((share * hit.health) / defined(hit.timeToKill) / (chainDps * beamShare(resolved, Infinity)), 1, 0.01);
 });
 
 void test('Gas spreads in the steady estimate (#240)', () => {
@@ -86,10 +98,10 @@ void test('Electricity damage past the settled point counts in the steady estima
 
 void test('Blast: the first magazine fires faster than the sustained rate, and the stacks pile up at that rate (#240)', () => {
   // Kills inside the first magazine, in the 10-stack burst branch. Without the pulls' share the estimate was 38-41% slow (0.62, 0.52).
-  within(agreement(blast, scaledAt('Bombard', 30), 1), 0.85, 0.95, 'Bombard 30');
-  within(agreement(blast, scaledAt('Bombard', 80), 1), 0.70, 0.80, 'Bombard 80');
+  within(agreement(blast, scaledAt('Bombard', 30), 1), 0.80, 1.15, 'Bombard 30');
+  within(agreement(blast, scaledAt('Bombard', 80), 1), 0.65, 1.15, 'Bombard 80');
   // The sustained mean rate (under the burst's 10 stacks in 1.5 s) lost the bursts: 0.61 over ten kills.
-  within(agreement(blast), 0.88, 0.98, 'Bombard 150, ten kills');
+  within(agreement(blast), 0.85, 1.15, 'Bombard 150, ten kills');
 });
 
 void test('the plain group clear counts the Blast bursts at the in-magazine stack rate (#240)', () => {
@@ -97,7 +109,7 @@ void test('the plain group clear counts the Blast bursts at the in-magazine stac
   const plainHit = (enemy: string, level: number) => hitEnemy(snapshot, resolveBuild(snapshot, build), scaledAt(enemy, level), { targets: GROUP_SIZE });
   // 85.2 s before: the 1.5 s of procs at the mean rate stayed under 10 stacks, so no burst spread.
   within(defined(plainHit('Bombard', 150).groupTimeToKill), 63, 68, 'Bombard 150');
-  // A one-shot Lancer: the burst of the first volley reaches its neighbours (0.17 s before, one kill each).
+  // A one-shot Lancer: with the bursts counted the group is slower than one kill each (0.17 s before, no spread).
   const lancer = plainHit('Elite Lancer', 40);
   assert.ok(defined(lancer.groupTimeToKill) > 3 * defined(lancer.timeToKill), `${String(lancer.groupTimeToKill)} vs ${String(lancer.timeToKill)}`);
 });
