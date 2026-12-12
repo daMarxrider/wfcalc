@@ -113,26 +113,27 @@ void test('ratios and the margin handle zero, negative and infinite scores', () 
   assert.ok(!mayBeat(10, 12.01, 1.2));
 });
 
-/**
- * Hek vs Corpus Tech, group time to kill: the simulated winner of the 6,435 combinations is 79th by
- * estimate. The exact pass of a GPU search takes the best 120 by estimate (as a pre-filter would
- * send them), which keeps the test small; a first chunk of 5 (kept 20) cannot reach the winner
- * without widening the walk.
- */
+/** Hek vs Corpus Tech (the ttk tests below, and the CPU walk); the group case that needs widening is `far`. */
 const hek = { weapon: 'Hek', enemy: 'Corpus Tech', level: 150, pool: 11, objective: 'group' as const, simulate: true, limit: 1 };
+/**
+ * Amprex vs Bombard level 200, group, pool 11: since #240 the group estimate follows the simulation, and Hek's
+ * winner (once rank 79) now sits in the first few; this one's simulated winner is estimate rank 32 of 120, past
+ * the first keep of 20 a first chunk of 5 gives.
+ */
+const far = { weapon: 'Amprex', enemy: 'Bombard', level: 200, pool: 11, objective: 'group' as const, simulate: true, limit: 1 };
 const simulatedIn = (notes: string[]): number => Number(/the best (\d+) were simulated/.exec(notes.join('\n'))?.[1]);
 
 void test('a simulated search whose winner is far down the estimate order finds it from a tiny first chunk', async () => {
   const snapshot = loadSnapshot();
-  const plan = planBruteForce(snapshot, hek);
+  const plan = planBruteForce(snapshot, far);
   const candidates = new Set(plan.candidates);
   const combinations = runShard(snapshot, plan, { limit: 120 }).top.map((top) => top.mods.map((mod) => mod.name).filter((name) => candidates.has(name)));
   const gpu = { combinations: combinations.length, elapsedMs: 0 };
-  const small = await bruteForceFromCombinations(snapshot, { ...hek, rerank: 5 }, combinations, gpu);
-  const wide = await bruteForceFromCombinations(snapshot, { ...hek, rerank: 120 }, combinations, gpu);
+  const small = await bruteForceFromCombinations(snapshot, { ...far, rerank: 5 }, combinations, gpu);
+  const wide = await bruteForceFromCombinations(snapshot, { ...far, rerank: 120 }, combinations, gpu);
   assert.equal(simulatedIn(wide.notes), 120);
   assert.deepEqual(small.builds[0].mods, wide.builds[0].mods);
-  assert.ok(simulatedIn(small.notes) > 79, `the note counts the builds really simulated: ${String(simulatedIn(small.notes))}`);
+  assert.ok(simulatedIn(small.notes) > 32, `the note counts the builds really simulated: ${String(simulatedIn(small.notes))}`);
   assert.equal(simulatedIn(small.notes) % 5, 0, 'whole chunks of the first size are simulated');
   assert.ok(!small.notes.some((note) => note.includes('best guess')));
 });
