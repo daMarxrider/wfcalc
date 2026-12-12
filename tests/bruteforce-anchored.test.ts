@@ -71,6 +71,11 @@ void test('betterAnchored: a seed that does not fit with the Exilus mod does not
   assert.deepEqual(betterAnchored({ ...context, exilus: null }, scoreByLength, [wide, ['Big A']], [narrow]), []);
 });
 
+void test('Soma Prime with no Forma: a twin anchor brings Heavy Caliber and its clean mod Serration into the shortlist (#229)', () => {
+  const plan = planBruteForce(loadSnapshot(), { weapon: 'Soma Prime', enemy: 'Corrupted Heavy Gunner', level: 150, objective: 'ttk', simulate: false, maxForma: 0, maxEvaluations: 20000 });
+  for (const name of ['Heavy Caliber', 'Serration']) assert.ok(plan.candidates.includes(name), `${name} not in ${plan.candidates.join(', ')}`);
+});
+
 void test('Soma Prime with one Forma: the anchored builds still bring Vile Acceleration and Critical Delay into the shortlist (#229)', () => {
   const snapshot = loadSnapshot();
   const plan = planBruteForce(snapshot, { weapon: 'Soma Prime', enemy: 'Corrupted Heavy Gunner', level: 150, objective: 'ttk', simulate: false, maxForma: 1, maxEvaluations: 20000 });
