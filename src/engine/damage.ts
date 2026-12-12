@@ -414,6 +414,10 @@ class SteadyFight {
   readonly longest: number;
   readonly buildUp: number;
   t = 0;
+  /** Electricity and Gas damage dealt so far (what the group clear spreads), up to `chainAt` seconds, and the rate since. */
+  chain = 0;
+  chainAt = 0;
+  chainRate = 0;
   step: number;
   skipped = false;
   settledRates: LayerDps | null = null;
@@ -462,9 +466,9 @@ class SteadyFight {
   groupAt(seconds: number): number | null {
     const { snapshot, build, scaled, options } = this.input;
     if (this.full.groupTimeToKill === null) return null;
+    const chainDamage = this.chain + this.chainRate * Math.max(0, seconds - this.chainAt);
     // At the kill's state: Blast's stacks pending at death are those it has by then.
-    this.chain += this.chainRate * Math.max(0, seconds - this.chainAt);
-    return hitOnce(snapshot, build, scaled, { ...options, at: seconds, fight: { seconds, chainDamage: this.chain } }).groupTimeToKill;
+    return hitOnce(snapshot, build, scaled, { ...options, at: seconds, fight: { seconds, chainDamage } }).groupTimeToKill;
   }
 
   /**
@@ -518,11 +522,6 @@ class SteadyFight {
     const length = Math.min(this.step, Math.max(this.first, t), building ? Math.min(this.longest, this.buildUp) : this.longest);
     return Math.min(building ? settled : Infinity, t + length, this.breaks.find((x) => x > t + 1e-9) ?? Infinity);
   }
-
-  /** Electricity and Gas damage dealt so far (what the group clear spreads), up to `chainAt` seconds, and the rate since. */
-  chain = 0;
-  chainAt = 0;
-  chainRate = 0;
 
   /** One step: the finished fight when it kills in it, else null with the pools spent. */
   advance(): EnemyHit | null {
@@ -1105,14 +1104,18 @@ function groupClear(context: HitContext, group: Group, kill: Kill & { timeToKill
     return work;
   };
   const { fights } = kill;
+  const shares = fights && fights.length > 1
+    ? fights.map((fight) => Math.min(1, (fight.spread + orbs + residualZoneDamage(context, fight.seconds) + exodiaDps * fight.seconds) / scaled.health))
+    : [carried];
   const groupTimeToKill = fights && fights.length > 1
-    ? fights.reduce((sum, fight) => sum + fight.seconds * workOf(Math.min(1, (fight.spread + orbs + residualZoneDamage(context, fight.seconds) + exodiaDps * fight.seconds) / scaled.health)), 0) / fights.length
+    ? fights.reduce((sum, fight, i) => sum + fight.seconds * workOf(shares[i]), 0) / fights.length
     : timeToKill * workOf(carried);
+  const meanShare = shares.reduce((sum, share) => sum + share, 0) / shares.length;
   if (!isPositive(spread)) return { group, groupTimeToKill };
   const dps = (group.dps ?? totalDps) + (targets - 1) * spread / spreadSeconds;
   if (orbs > 0) context.warnings.push(`Overspheres: ${orbs.toFixed(0)} Tau damage per kill on each neighbour (3 beams of ${(OVERSPHERE.tau * context.build.abilityStrength / 100).toFixed(0)} shared by ${String(targets - 1)})`);
   if (zone > 0) context.warnings.push(`Residual zone (20% of kills): ${zone.toFixed(1)} expected damage per kill on each neighbour`);
-  context.warnings.push(`Spread: Electricity/Gas/Blast take ${(carried * 100).toFixed(0)}% of each neighbour's health per kill; ${String(targets)} enemies cleared in ${groupTimeToKill.toFixed(1)} s`);
+  context.warnings.push(`Spread: Electricity/Gas/Blast take ${(meanShare * 100).toFixed(0)}% of each neighbour's health per kill; ${String(targets)} enemies cleared in ${groupTimeToKill.toFixed(1)} s`);
   return { group: { factor: dps / totalDps, dps }, groupTimeToKill };
 }
 
