@@ -1565,11 +1565,11 @@ function rerankPool(plan: BruteForcePlan, request: BruteForceRequest, limit: num
 async function rerankedOrder(
   snapshot: Snapshot, plan: BruteForcePlan, request: BruteForceRequest,
   run: { pool: number; limit: number; walk: (keep: number) => Promise<Kept> },
-): Promise<{ ranked: ScoredCombination[]; ordered: ScoredCombination[] | null; unproven?: string }> {
+): Promise<{ ranked: ScoredCombination[]; ordered: ScoredCombination[] | null; rows?: SetRow[] | null; unproven?: string }> {
   const { pool, limit, walk } = run;
   if (!plan.simulate || plan.set) {
     const { top } = await walk(pool);
-    return { ranked: top, ordered: await orderInWorkers(snapshot, plan, top, request) };
+    return { ranked: top, ordered: await orderInWorkers(snapshot, plan, top, request), rows: await setRowsInWorkers(snapshot, plan, top, request) };
   }
   const simulate = async (slice: ScoredCombination[]): Promise<ScoredCombination[]> => (await orderInWorkers(snapshot, plan, slice, request)) ?? orderSimulated(snapshot, plan, slice);
   const result = await simulateUntilSafe({ chunk: pool, limit, walk, simulate, signal: request.signal });
@@ -1601,11 +1601,11 @@ async function bruteForceOnce(snapshot: Snapshot, request: BruteForceRequest): P
     first ??= shards;
     return { top: mergeTop(shards, keep), complete: shards.reduce((sum, shard) => sum + shard.top.length, 0) < keep };
   };
-  const { ranked, ordered, unproven } = await rerankedOrder(snapshot, plan, request, { pool, limit, walk });
+  const { ranked, ordered, rows, unproven } = await rerankedOrder(snapshot, plan, request, { pool, limit, walk });
   const shards = first ?? [];
   // Every worker counts every leaf it walks, so one shard's count is the tree's.
   const reported = report(snapshot, plan, ranked, {
-    limit, workers, started, ordered,
+    limit, workers, started, ordered, rows,
     combinations: shards[0]?.combinations ?? 0,
     evaluated: shards.reduce((sum, shard) => sum + shard.evaluated, 0),
   });
@@ -1650,9 +1650,9 @@ export async function bruteForceFromCombinations(
     first ??= parts;
     return { top: mergeTop(parts.map((part) => ({ ...part, combinations: 0 })), keep), complete: parts.reduce((sum, part) => sum + part.top.length, 0) < keep };
   };
-  const { ranked, ordered, unproven } = await rerankedOrder(snapshot, plan, request, { pool, limit, walk });
+  const { ranked, ordered, rows, unproven } = await rerankedOrder(snapshot, plan, request, { pool, limit, walk });
   const { result } = report(snapshot, plan, ranked, {
-    limit, workers, started, ordered, combinations: gpu.combinations,
+    limit, workers, started, ordered, rows, combinations: gpu.combinations,
     evaluated: (first ?? []).reduce((sum, part) => sum + part.evaluated, 0),
   });
   if (unproven) result.notes.push(unproven);
@@ -1765,24 +1765,41 @@ function bestOrder(orders: BuildMod[][], score: (mods: BuildMod[]) => number): S
   return best;
 }
 
+/** A kept build of an all-rounder search in the slot order the final measure likes best, and its value on each enemy (null when it is no valid build). */
+export interface SetRow { mods: BuildMod[]; value: number[] | null }
+
+/** Each kept build's row, against the bests as they were: the builds are independent, so slices of `ranked` can be rowed apart. */
+function setRows(snapshot: Snapshot, plan: BruteForcePlan, ranked: ScoredCombination[], set: SetTargets): SetRow[] {
+  const valuesOf = makeValuer(snapshot, plan.weapon, plan.base, {
+    objective: plan.objective, attenuation: plan.attenuation, mode: plan.simulate ? 'simulate' : 'plain', requireStatus: plan.requireStatus, kills: plan.kills,
+    enemies: set.targets.map((target) => target.scaled),
+  });
+  const ordersOf = slotOrdersOf(snapshot, plan);
+  return ranked.map((winner) => {
+    const { mods } = bestOrder(ordersOf(winner.mods), (orderMods) => {
+      const value = valuesOf(orderMods, plan.exilus);
+      return value ? setScore(value, set.targets, set.aggregate) : -Infinity;
+    });
+    return { mods, value: valuesOf(mods, plan.exilus) };
+  });
+}
+
+/** A worker's share of setRows: the kept builds (the plan's own bests give the set). */
+export function setRowsOf(snapshot: Snapshot, plan: BruteForcePlan, ranked: ScoredCombination[]): SetRow[] {
+  const set = setTargets(snapshot, plan, 'final');
+  if (!set) throw new Error('setRows needs an all-rounder plan');
+  return setRows(snapshot, plan, ranked, set);
+}
+
 /**
  * The final order of an all-rounder search: each kept build valued on every enemy as the final
  * ranking measures it (simulated, when asked). When a single-enemy search's shortlist missed a
  * build that this search kept, that build's value on the enemy becomes its best, so no ratio
  * falls below 1.
  */
-function rerankSet(snapshot: Snapshot, plan: BruteForcePlan, ranked: ScoredCombination[], set: SetTargets): { winners: ScoredCombination[]; set: SetTargets } {
-  const valuesOf = makeValuer(snapshot, plan.weapon, plan.base, {
-    objective: plan.objective, attenuation: plan.attenuation, mode: plan.simulate ? 'simulate' : 'plain', requireStatus: plan.requireStatus, kills: plan.kills,
-    enemies: set.targets.map((target) => target.scaled),
-  });
-  // Each kept build in the slot order the final measure likes best, against the bests as they were.
-  const ordersOf = slotOrdersOf(snapshot, plan);
-  const ordered = ranked.map((winner) => bestOrder(ordersOf(winner.mods), (mods) => {
-    const value = valuesOf(mods, plan.exilus);
-    return value ? setScore(value, set.targets, set.aggregate) : -Infinity;
-  }).mods);
-  const values = ordered.map((mods) => valuesOf(mods, plan.exilus));
+function rerankSet(snapshot: Snapshot, plan: BruteForcePlan, ranked: ScoredCombination[], set: SetTargets, rows = setRows(snapshot, plan, ranked, set)): { winners: ScoredCombination[]; set: SetTargets } {
+  const ordered = rows.map((row) => row.mods);
+  const values = rows.map((row) => row.value);
   const targets = set.targets.map((target, i) => ({ ...target, best: Math.max(target.best, ...values.map((value) => value?.[i] ?? -Infinity)) }));
   const raised = { ...set, targets };
   const winners = ranked
@@ -1820,12 +1837,27 @@ async function orderInWorkers(snapshot: Snapshot, plan: BruteForcePlan, ranked: 
   return parts.flat();
 }
 
+/**
+ * setRows split across the warm workers: a simulated fight is ~0.1 s and a set measures every kept
+ * build in every slot order on every enemy. Null when it runs in this thread instead.
+ */
+async function setRowsInWorkers(snapshot: Snapshot, plan: BruteForcePlan, ranked: ScoredCombination[], request: BruteForceRequest): Promise<SetRow[] | null> {
+  if (!plan.simulate || !plan.set || !workersCanLoad(snapshot, request)) return null;
+  const workers = Math.max(1, Math.min(request.workers ?? availableParallelism(), RERANK_WORKERS, Math.ceil(ranked.length / 8)));
+  if (workers === 1) return null;
+  const size = Math.ceil(ranked.length / workers);
+  const parts = await runOnPool<SetRow[]>(request.snapshotPath, Array.from({ length: workers }, (_, shard) => (
+    { kind: 'set-rows', plan, ranked: ranked.slice(shard * size, (shard + 1) * size) })), request.signal);
+  request.signal?.throwIfAborted();
+  return parts.flat();
+}
+
 /** The kept builds in their final order (simulated, when asked), the set as finally measured, and notes on it. */
-function finalOrder(snapshot: Snapshot, plan: BruteForcePlan, ranked: ScoredCombination[], ordered: ScoredCombination[] | null): { winners: ScoredCombination[]; set: ScorerTarget['set']; notes: string[] } {
+function finalOrder(snapshot: Snapshot, plan: BruteForcePlan, ranked: ScoredCombination[], ordered: ScoredCombination[] | null, rows?: SetRow[] | null): { winners: ScoredCombination[]; set: ScorerTarget['set']; notes: string[] } {
   const notes = [...plan.notes];
   const set = setTargets(snapshot, plan, 'final');
   if (set) {
-    const reranked = rerankSet(snapshot, plan, ranked, set);
+    const reranked = rerankSet(snapshot, plan, ranked, set, rows ?? undefined);
     notes.push(...raisedBestNotes(set, reranked.set, plan.objective));
     return { winners: reranked.winners, set: reranked.set, notes };
   }
@@ -1855,11 +1887,11 @@ function report(
   snapshot: Snapshot,
   plan: BruteForcePlan,
   ranked: ScoredCombination[],
-  run: { limit: number; workers: number; started: number; combinations: number; evaluated: number; ordered: ScoredCombination[] | null },
+  run: { limit: number; workers: number; started: number; combinations: number; evaluated: number; ordered: ScoredCombination[] | null; rows?: SetRow[] | null },
 ): Reported {
   const { limit, workers, started, combinations, evaluated } = run;
   const scaled = scaleTarget(snapshot, plan, snapshot.enemies[plan.enemy], plan.level);
-  const { winners: ordered, set, notes } = finalOrder(snapshot, plan, ranked, run.ordered);
+  const { winners: ordered, set, notes } = finalOrder(snapshot, plan, ranked, run.ordered, run.rows);
   let winners = ordered;
   const best = ranked.length && winners.length ? { ranking: ranked[0].score, final: winners[0].score } : null;
   winners = winners.slice(0, limit);
