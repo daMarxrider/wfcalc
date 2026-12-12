@@ -42,7 +42,7 @@ import { arcaneProcRates, ENCUMBER_TYPES, procRates, sustainedPulls } from './do
 import { critTierAverage, hitProfile } from './hit.ts';
 import { InputError } from '../errors.ts';
 import { overloadMultiplies } from './overload.ts';
-import { EXALTED, exaltedDefaultMode, exaltedSetup, type ChromaticElement } from './exalted.ts';
+import { EXALTED, exaltedDefaultMode, exaltedSetup, hasAbilityCombo, hasFixedRate, type ChromaticElement } from './exalted.ts';
 import { lookup } from '../lookup.ts';
 import { isPositive } from '../numbers.ts';
 
@@ -942,7 +942,7 @@ function innateProcsOf(snapshot: Snapshot, weapon: WeaponData, mode: WeaponMode 
 
 /**
  * Melee combo multiplier: 1x below 20 hits, then 2x at 20 and +1x every 20 hits, capped at 12x.
- * Per the wiki it does NOT scale normal attacks; it scales heavy attacks and combo-scaling mods
+ * Per the wiki it does NOT scale normal attacks (except the ability combo, hasAbilityCombo); it scales heavy attacks and combo-scaling mods
  * (Blood Rush, Weeping Wounds). Venka Prime reaches 13x, Dex Nikana steps every 11 hits up to 11x (traits.ts).
  */
 function comboMultiplierOf(weapon: WeaponData, build: Build): number {
@@ -970,11 +970,13 @@ function heavyMultiplierOf(weapon: WeaponData): number {
  */
 function useHeavyAttack(r: Resolving, throwing: boolean): string | null {
   const { weapon } = r;
-  if (!r.build.heavyAttack || r.spectralForm) return null;
+  // Landslide Fists, Shadow Clones: the ability combo multiplies every hit (wiki), no heavy attack needed.
+  const abilityCombo = hasAbilityCombo(weapon);
+  if ((!r.build.heavyAttack && !abilityCombo) || r.spectralForm) return null;
   const normalAttack = !throwing && isNormalAttack(r);
-  const factor = (normalAttack ? heavyMultiplierOf(weapon) : 1) * r.comboMultiplier;
+  const factor = (normalAttack && r.build.heavyAttack ? heavyMultiplierOf(weapon) : 1) * r.comboMultiplier;
   if (factor !== 1) r.stats = { ...r.stats, ...Object.fromEntries(DAMAGE_TYPES.map((type) => [type, (lookup(r.stats, type) ?? 0) * factor])) };
-  if (!normalAttack) return null;
+  if (!normalAttack || !r.build.heavyAttack) return null;
   r.windUp = weapon.windUp ?? 0;
   return weapon.heavyAttackNote ?? (weapon.heavyAttack ? null : `${weapon.name} has no heavy attack data: the heavy attack is the normal attack x the combo multiplier`);
 }
@@ -1285,7 +1287,7 @@ function addStrengthSources(r: Resolving): { abilityStrength: number; strengthFr
   });
   if (exalted) useExalted(r, exalted);
   // Exalted weapons with NO_ATTACK_SPEED and Hound weapons (wiki Akaten: "Attack speed mods have no effect").
-  if (weapon.exalted?.fixedRate || weapon.tags?.includes('HOUND_WEAPON')) r.sources.push(plainSource(weapon.name, [{ target: 'fireRateLock', op: 'add', value: 1, raw: 'Attack speed cannot be modified' }], 'weapon'));
+  if (hasFixedRate(weapon) || weapon.tags?.includes('HOUND_WEAPON')) r.sources.push(plainSource(weapon.name, [{ target: 'fireRateLock', op: 'add', value: 1, raw: 'Attack speed cannot be modified' }], 'weapon'));
   if (shards.effects.length) r.sources.push(plainSource('Archon Shards', shards.effects, 'shard'));
   return { abilityStrength, strengthFromFrame, shards, exalted };
 }
@@ -2334,7 +2336,12 @@ function resolveOnce(snapshot: Snapshot, build: Build): ResolvedBuild {
   const weapon = lookup(snapshot.weapons, build.weapon);
   if (!weapon) throw new InputError(`unknown weapon: ${build.weapon}`, 'unknown_weapon');
   checkDuplicateMods(snapshot, build);
-  const { r, innateProcs, elementBonus } = startResolving(snapshot, build, weapon);
+  // Landslide Fists, Shadow Clones (wiki): no heavy attack; the ability combo multiplies every hit instead.
+  const abilityCombo = hasAbilityCombo(weapon);
+  const noHeavy = abilityCombo && build.heavyAttack;
+  const { r, innateProcs, elementBonus } = startResolving(snapshot, noHeavy ? { ...build, heavyAttack: false } : build, weapon);
+  if (noHeavy) r.collected.warnings.push(`${weapon.name} cannot heavy attack; "heavy attack" ignored`);
+  if (abilityCombo && !build.comboHits) r.collected.warnings.push('combo not set: the ability combo multiplies every hit, up to 12x at 220 hits');
   const { weaponTraits, compressionRank, rivenLines, activeBuffs, strength, sniper } = gatherSources(r);
   const { abilityStrength, strengthFromFrame, shards, exalted } = strength;
   r.setPieces = setPiecesOf(r.sources);
