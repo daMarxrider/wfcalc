@@ -22,7 +22,7 @@ Five tests take 49–88 s each, all simulated brute forces. The slowest one, Som
 
 ## #223 / PR #224: final simulated re-rank on the worker pool
 
-The single-enemy simulated re-rank (`orderSimulated`) runs as an `order` job on the warm worker pool (`runOnPool`), each worker taking a slice of the builds. In-memory snapshots, `workers: 1`, all-rounder sets and non-simulated searches keep the in-thread path. The simulation is deterministic, so scores are bit-identical (checked on 200 builds).
+The single-enemy simulated re-rank (`orderSimulated`) runs as an `order` job on the warm worker pool (`runOnPool`), each worker taking a slice of the builds. In-memory snapshots, `workers: 1`, 8 or fewer kept builds, all-rounder sets and non-simulated searches keep the in-thread path. Small trees (under 2000 leaves) used to stay in one thread; now they start pool threads for the re-rank. The re-rank uses at most 8 workers (`RERANK_WORKERS`: 8 and 16 took the same time, and each thread costs about 80 MB). `result.workers`, behind the UI's "N threads" chip, is the tree walk's count, not the re-rank's. The simulation is deterministic, so scores are bit-identical (checked on 200 builds).
 
 | Measured | main | #224 |
 |---|---|---|
@@ -47,7 +47,7 @@ In the app, this is the minute a simulated brute force sat at 100% before showin
 | Idea | Baseline → result | Verdict | Why |
 |---|---|---|---|
 | Re-rank on the warm pool, contiguous slices (#224) | 85.4 → 37.7 s | kept | 62.7 s single-threaded tail gone |
-| 8 instead of 16 workers for the re-rank | 13.4 → 12.8 s | not changed | inside noise; the default stays `availableParallelism()` |
+| 8 instead of 16 workers for the re-rank | 13.4 → 12.8 s | kept (cap) | inside noise on time, half the threads: the re-rank is capped at 8 workers |
 
 ## Open leads (measured, not yet done)
 

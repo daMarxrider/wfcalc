@@ -1368,20 +1368,28 @@ export function runOnPool<T>(snapshotPath: string | undefined, jobs: object[]): 
   return queued(() => runJobs<T>(snapshotPath, jobs));
 }
 
-function runJobs<T>(snapshotPath: string | undefined, jobs: object[]): Promise<T[]> {
+async function runJobs<T>(snapshotPath: string | undefined, jobs: object[]): Promise<T[]> {
   const pool = warmExactPool(snapshotPath, jobs.length);
-  return Promise.all(jobs.map((job, shard) => new Promise<T>((resolve, reject) => {
+  // Every job settles before the first failure is thrown: a worker still busy with a failed search's slice
+  // would otherwise answer the next search's listener with the old result.
+  const settled = await Promise.allSettled(jobs.map((job, shard) => new Promise<T>((resolve, reject) => {
     const worker = pool[shard];
+    const detach = (): void => { worker.off('message', done); worker.off('error', failed); worker.off('exit', exited); };
     const done = (message: { type: 'done'; result: T } | { type: 'error'; message: string }): void => {
-      worker.off('error', failed);
+      detach();
       if (message.type === 'done') resolve(message.result);
       else reject(new Error(message.message));
     };
-    const failed = (error: Error): void => { worker.off('message', done); reject(error); };
+    const failed = (error: Error): void => { detach(); reject(error); };
+    const exited = (): void => { detach(); reject(new Error('worker thread exited during a job')); };
     worker.once('message', done);
     worker.once('error', failed);
+    worker.once('exit', exited);
     worker.postMessage(job);
   })));
+  const failure = settled.find((outcome): outcome is PromiseRejectedResult => outcome.status === 'rejected');
+  if (failure) throw failure.reason;
+  return settled.map((outcome) => (outcome as PromiseFulfilledResult<T>).value);
 }
 
 /** scoreCombinations split across warm worker threads, one slice of the list each. */
@@ -1482,13 +1490,16 @@ export function orderSimulated(snapshot: Snapshot, plan: BruteForcePlan, ranked:
   return ranked.map((winner) => bestOrder(ordersOf(winner.mods), (mods) => simulated(mods, plan.exilus)));
 }
 
+/** More re-rank threads than this gain nothing (8 and 16 took the same time) and cost ~80 MB each. */
+const RERANK_WORKERS = 8;
+
 /**
  * orderSimulated split across the warm workers (#223): a fight is ~0.1 s and the pool holds 200+
  * builds in several orders each, a minute on one thread. Null when it runs in this thread instead.
  */
 async function orderInWorkers(snapshot: Snapshot, plan: BruteForcePlan, ranked: ScoredCombination[], request: BruteForceRequest): Promise<ScoredCombination[] | null> {
   if (!plan.simulate || plan.set || !workersCanLoad(snapshot, request)) return null;
-  const workers = Math.max(1, Math.min(request.workers ?? availableParallelism(), 64, Math.ceil(ranked.length / 8)));
+  const workers = Math.max(1, Math.min(request.workers ?? availableParallelism(), RERANK_WORKERS, Math.ceil(ranked.length / 8)));
   if (workers === 1) return null;
   const size = Math.ceil(ranked.length / workers);
   const parts = await runOnPool<ScoredCombination[]>(request.snapshotPath, Array.from({ length: workers }, (_, shard) => (
