@@ -51,9 +51,26 @@ void test('idle workers are released after the idle time, and a later search sta
   }
 });
 
-void test('a worker that errors leaves the pool at once, not a tick later', () => {
+void test('a job that outlasts the idle time keeps its workers', async () => {
+  const before = poolSettings.idleMs;
+  poolSettings.idleMs = 20;
+  try {
+    const slices = [top.slice(0, 6), top.slice(6)];
+    assert.deepEqual(await runOnPool(undefined, slices.map((slice) => order(slice))), slices.map((slice) => orderSimulated(snapshot, plan, slice)));
+    assert.deepEqual(await runOnPool(undefined, [order(top.slice(0, 2))]), [orderSimulated(snapshot, plan, top.slice(0, 2))]);
+  } finally {
+    poolSettings.idleMs = before;
+  }
+});
+
+void test('a worker that errors leaves the pool at once and its thread is ended', async () => {
   const [worker] = warmExactPool(undefined, 1);
   const size = poolSize();
+  const exited = new Promise<void>((resolve, reject) => {
+    const timer = setTimeout(() => { reject(new Error('the errored worker thread was never terminated')); }, 5000);
+    worker.once('exit', () => { clearTimeout(timer); resolve(); });
+  });
   worker.emit('error', new Error('boom'));
   assert.equal(poolSize(), size - 1);
+  await exited;
 });

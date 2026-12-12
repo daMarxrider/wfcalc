@@ -5,8 +5,8 @@
 import { availableParallelism } from 'node:os';
 import { Worker } from 'node:worker_threads';
 
-/** Warm threads cost ~80 MB each; the re-rank uses at most 8 and nothing scales past a few dozen. A browser (no `process`) keeps 8. */
-const POOL_MAX = typeof process === 'undefined' ? 8 : 64;
+/** Warm threads cost ~80 MB each (the idle release gives them back); nothing scales past a few dozen. */
+const POOL_MAX = 64;
 
 /** How long idle workers are kept: long enough for back-to-back searches, short enough to give the memory back. */
 export const poolSettings = { idleMs: 60_000 };
