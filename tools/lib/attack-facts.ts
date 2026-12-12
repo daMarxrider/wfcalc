@@ -65,3 +65,20 @@ export function attackFactsFrom(modules: Record<string, unknown>[]): Map<string,
   }
   return out;
 }
+
+/**
+ * Each weapon's magazine in rounds (wiki Magazine; #196). The export sometimes counts shots instead
+ * (Ballistica Prime: 8 = 32 rounds / 4 a shot) and sometimes neither (Staticor: 12, wiki 48), so
+ * each attack's shots are these rounds over its own AmmoCost (attacks.ts shotsPerMagazine).
+ */
+export function wikiMagazines(modules: Record<string, unknown>[]): Map<string, number> {
+  const out = new Map<string, number>();
+  for (const module of modules) {
+    const root = (module.Weapons ?? module) as Record<string, Entry | undefined>;
+    for (const [weapon, entry] of Object.entries(root)) {
+      const magazine = Number(entry?.Magazine);
+      if (magazine > 0) out.set(weapon, magazine);
+    }
+  }
+  return out;
+}

@@ -122,18 +122,23 @@ function withRadial(direct: WeaponMode, radial: WeaponMode | null): WeaponStats 
 /**
  * An attack that spends several rounds a shot (wiki AmmoCost: Stahlta's alt-fire 20, Tenet Tetra's
  * grenade the whole 80) holds fewer shots: its magazine counts shots, so every reload and ammo
- * model downstream (GPU proxy included) sees the shots it really gets.
- * shortcut: the modded magazine is then rounded to whole shots (at least 1, firingOf); the game
- * fires a short remainder or waits for the reload, per weapon.
+ * model downstream (GPU proxy included) sees the shots it really gets. A mode's magazine is the
+ * wiki module's rounds (build-data withWikiMagazine: Ballistica Prime 32 / 4 = 8 shots, Staticor
+ * 48 uncharged or 9 charged); the export's own figure is in shots for some weapons and is never
+ * divided (the arsenal block, below). Whole shots only: the wiki's sustained DPS for Staticor's
+ * charged shot (35.38) counts 9 of 48 / 5.
+ * shortcut: magazine mods then scale those whole shots (firingOf), where the game rounds the
+ * modded rounds and then divides: up to a shot apart.
  */
 function shotsPerMagazine(stats: WeaponStats, mode: WeaponMode): WeaponStats {
-  return mode.ammoCost && mode.ammoCost > 1 ? { ...stats, magazineSize: stats.magazineSize / mode.ammoCost } : stats;
+  return mode.ammoCost && mode.ammoCost > 1 ? { ...stats, magazineSize: Math.max(1, Math.floor(stats.magazineSize / mode.ammoCost)) } : stats;
 }
 
 /**
  * Shots per second with the attack's charge and bursts. A charged shot fires after its charge time
- * plus the shot delay (1 / fire rate; wiki Fire Rate). Bows and the Epitaph reload instead of that
- * delay, charged or not; an uncharged arrow is held to the semi-auto cap of 10 a second (wiki).
+ * plus the shot delay (1 / fire rate; wiki Fire Rate). Bows reload instead of that delay, charged
+ * or not; an uncharged arrow is held to the semi-auto cap of 10 a second (wiki). The Epitaph is no
+ * bow: it waits out its 1.5 fire rate and never reloads (wiki Epitaph; reload 0 in the data).
  * A burst of N takes N / (1 / fire rate + N x burst delay): DE's own arsenal rate, which this
  * reproduces for some 25 weapons (Burston 7.83, Hema 6.00, Paracyst 11.11), so a mode picked by
  * name fires as fast as the arsenal shows. Fire rate bonuses shorten every part alike, so the rate
@@ -145,7 +150,7 @@ function shotsPerMagazine(stats: WeaponStats, mode: WeaponMode): WeaponStats {
 function firedRate(weapon: WeaponData, stats: WeaponStats, { chargeTime = 0, burstCount = 1, burstDelay = 0 }: Pick<WeaponMode, 'chargeTime' | 'burstCount' | 'burstDelay'>): WeaponStats {
   if (weapon.category.includes('melee')) return stats;
   // Only where the data has charge times: a wiki-built bow (Artemis Bow) already fires once per charge.
-  const reloadsInstead = (weapon.type === 'Bow' || /^Epitaph\b/.test(weapon.name)) && weapon.modes.some((mode) => mode.chargeTime);
+  const reloadsInstead = weapon.type === 'Bow' && weapon.modes.some((mode) => mode.chargeTime);
   if (!reloadsInstead && chargeTime <= 0 && burstCount <= 1) return stats;
   const shotDelay = reloadsInstead || stats.fireRate <= 0 ? 0 : 1 / stats.fireRate;
   const cycle = Math.max(reloadsInstead ? 0.1 : 0, chargeTime + shotDelay + burstCount * burstDelay);
@@ -183,9 +188,9 @@ export function statsForMode(weapon: WeaponData, modeName?: string): { stats: We
     const mode = weapon.modes.find((m) => normalizeName(m.name) === wanted) ?? weapon.modes.find((m) => normalizeName(m.name).includes(wanted));
     if (mode) return { stats: shotsPerMagazine(firedRate(weapon, withRadial(mode, radialOf(weapon, mode)), mode), mode), mode };
   }
-  // The arsenal's charged attack also brings its ammo per shot (Staticor's 5).
+  // The arsenal's charged attack also brings its shots per magazine (Staticor's 48 rounds at 5 a shot).
   const shown = arsenalAttack(weapon);
   const stats = firedRate(weapon, weapon.stats, { chargeTime: shown?.chargeTime });
-  return { stats: shown ? shotsPerMagazine(stats, shown) : stats, mode: null };
+  return { stats: shown ? shotsPerMagazine({ ...stats, magazineSize: shown.stats.magazineSize }, shown) : stats, mode: null };
 }
 

@@ -9,6 +9,7 @@ import { search } from '../src/engine/search.ts';
 import { bruteForce } from '../src/engine/bruteforce.ts';
 import { rivenPicker } from '../src/engine/riven-picker.ts';
 import { hitEnemy } from '../src/engine/damage.ts';
+import { sustainedPulls } from '../src/engine/dot.ts';
 import { scaleEnemy } from '../src/engine/enemy.ts';
 import { loadSnapshot } from '../src/data.ts';
 import type { EnemyData, Snapshot } from '../src/types.ts';
@@ -292,4 +293,52 @@ void test('gated attacks (a kill gauge, charges, a meter) are not ranked by best
   }
   // A steady alt-fire is still tried.
   assert.ok(fireModeChoices(real.weapons.Stahlta).includes('Alt-Fire'));
+});
+
+/** The grenade rifle whose arsenal block shows its charged grenade, not the first attack (Opticor, Staticor, Epitaph). */
+function chargedArsenal(): Snapshot {
+  const snap = grenadeRange();
+  const rifle = snap.weapons['Test Weapon'];
+  rifle.stats = stats({ impact: 100, critChance: 0.1, statusChance: 0.2 });
+  rifle.modes = [
+    { name: 'Uncharged', stats: stats({ impact: 100, blast: 300 }), trigger: 'Projectile' },
+    { name: 'Charged', stats: stats({ impact: 100, critChance: 0.1, statusChance: 0.2 }), trigger: 'Projectile', chargeTime: 2 },
+  ];
+  return snap;
+}
+
+void test('best fire mode tries the first attack when the arsenal block shows another one (#196 review)', () => {
+  assert.deepEqual(fireModeChoices(chargedArsenal().weapons['Test Weapon']), [undefined, 'Uncharged', 'Charged']);
+  const request = { weapon: 'Test Weapon', enemy: 'Dummy', level: 1, objective: 'dps' as const, base: {} };
+  const best = search(chargedArsenal(), { ...request, bestMode: true });
+  assert.equal(best.mode, 'Uncharged');
+  const real = loadSnapshot();
+  for (const [name, first] of [['Staticor', 'Uncharged Projectile'], ['Opticor', 'Charged Shot'], ['Epitaph', 'Charged Shot'], ['Lenz', 'Charged Shot']]) {
+    assert.ok(fireModeChoices(real.weapons[name]).includes(first), `${name} ${first}`);
+  }
+  // A first attack that resolves to the arsenal block itself is not searched twice.
+  assert.ok(!fireModeChoices(real.weapons.Stahlta).includes('Auto'));
+});
+
+void test('shots per magazine divide the wiki magazine by the ammo cost once (Ballistica Prime 32 / 4, Staticor 48 / 5)', () => {
+  const real = loadSnapshot();
+  const magazine = (weapon: string, mode?: string) => resolveBuild(real, { weapon, mods: [], mode }).magazineSize;
+  close(magazine('Ballistica Prime'), 8);
+  close(magazine('Ballistica Prime', 'Normal Shot'), 8);
+  close(magazine('Ballistica Prime', 'Charged Shot'), 8);
+  close(magazine('Staticor', 'Uncharged Projectile'), 48);
+  close(magazine('Staticor', 'Fully Charged Projectile'), 9);
+  // The arsenal block shows the charged attack.
+  close(magazine('Staticor'), 9);
+});
+
+void test('the Epitaph fires once per charge plus its 1.5 fire rate and never reloads (wiki Epitaph)', () => {
+  const real = loadSnapshot();
+  const charged = (mods: string[]) => resolveBuild(real, { weapon: 'Epitaph', mods, mode: 'Charged Shot' });
+  const plain = charged([]);
+  close(plain.fireRate, 1 / (0.36 + 1 / 1.5));
+  close(resolveBuild(real, { weapon: 'Epitaph', mods: [], mode: 'Uncharged Direct Hit' }).fireRate, 1.5);
+  // Reload speed does nothing: the sustained rate is the fire rate.
+  close(sustainedPulls(charged(['Primed Quickdraw'])), sustainedPulls(plain));
+  close(sustainedPulls(plain), plain.fireRate);
 });
