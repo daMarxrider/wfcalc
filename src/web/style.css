@@ -1314,13 +1314,12 @@ table.baro-table .baro-record td { padding: 10px 12px 14px; background: var(--pa
   .tab-panel.active { grid-template-columns: minmax(0, 1fr); }
   .tab-panel > *, .panel, .card, .board, .rail, .builder > *, .slot, .build-card, .find-out > * { min-width: 0; }
   .ctx { min-width: 0; }
-  .cx { display: block; flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  #ctx-target { flex-shrink: 3; }
+  .cx { display: block; flex: 0 1 auto; min-width: 8ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #ctx-target { flex-shrink: 2; }
   #ctx-mods { flex: none; }
   /* The fixed bars hide what scrolls under them: opaque, not see-through (the dock keeps its blur). */
   .sidenav { background: rgb(var(--surf)); }
   .dock { background: rgb(var(--surf) / .97); }
-  .dock::after { content: ''; position: absolute; left: 18px; right: 18px; top: 100%; height: 10px; background: var(--bg); pointer-events: none; }
   .dock .sum div { max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
   .dock .go { flex: none; max-width: 50%; white-space: normal; }
   .summary { grid-template-columns: repeat(auto-fit, minmax(min(104px, 100%), 1fr)); }
