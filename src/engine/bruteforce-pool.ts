@@ -5,8 +5,8 @@
 import { availableParallelism } from 'node:os';
 import { Worker } from 'node:worker_threads';
 
-/** Warm threads cost ~80 MB each; the re-rank uses at most 8 and nothing scales past a few dozen. */
-const POOL_MAX = 64;
+/** Warm threads cost ~80 MB each; the re-rank uses at most 8 and nothing scales past a few dozen. A browser (no `process`) keeps 8. */
+const POOL_MAX = typeof process === 'undefined' ? 8 : 64;
 
 /** How long idle workers are kept: long enough for back-to-back searches, short enough to give the memory back. */
 export const poolSettings = { idleMs: 60_000 };
@@ -60,7 +60,8 @@ export function warmExactPool(snapshotPath?: string, workers = availableParallel
     const worker = new Worker(new URL('./bruteforce-worker.ts', import.meta.url), { workerData: { snapshotPath, persistent: true } });
     worker.unref();
     // A dying worker leaves the pool at once ('exit' follows a tick later); the next request starts a fresh one.
-    worker.on('error', () => { drop(pool, worker); });
+    // A Web Worker's error is not followed by an exit: end it, or it lives on unreachable (a no-op on Node).
+    worker.on('error', () => { drop(pool, worker); void worker.terminate(); });
     worker.on('exit', () => { drop(pool, worker); });
     pool.push(worker);
   }
