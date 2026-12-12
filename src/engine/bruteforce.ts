@@ -18,7 +18,7 @@
  *     per permutation (24).
  *   - When every candidate fits in the evaluation budget the search is fully exhaustive. When it
  *     does not, it is exhaustive over a shortlist ranked from the greedy search's best builds
- *     (also those it finds with each mod forced in), and the result says so and names the mods
+ *     (also those it finds with each left-out mod forced in), and the result says so and names the mods
  *     that were left out.
  *   - Work is split across worker threads; every worker walks the same tree and evaluates its
  *     own share of the leaves, so the split needs no coordination and is deterministic.
@@ -813,7 +813,7 @@ function planningScorer(context: PlanContext): ModScorer {
  * does not (Vital Sense is worthless alone and essential next to Point Strike). The two best mods
  * of every base element are always kept, because the best elemental pairing is the decision a
  * greedy seed is most likely to get wrong. A cut shortlist also keeps every mod of the best greedy
- * builds started from each mod (greedySeeds), for mods that only pay off together (#220).
+ * builds started from each left-out mod (anchoredSeeds), for mods that only pay off together (#220).
  */
 export function planBruteForce(snapshot: Snapshot, request: BruteForceRequest): BruteForcePlan {
   const maxEvaluations = request.allCombinations ? Infinity : request.maxEvaluations ?? 2_000_000;
