@@ -21,6 +21,9 @@ import type { DamageType, Effect, Faction, ModData, Snapshot, WeaponData } from 
 import { LOWER_IS_BETTER } from '../types.ts';
 import { lookup } from '../lookup.ts';
 
+/** Exalted weapons, Stena-Zix (45.0.2), Arquebex, Corecracker: no riven slot. */
+export const hasRivenSlot = (weapon: WeaponData): boolean => !weapon.exalted && weapon.hasRivenSlot !== false;
+
 /** Riven disposition is retired: every weapon rolls at 1.20x (wiki: Riven Mods). */
 export const RIVEN_DISPOSITION = 1.2;
 

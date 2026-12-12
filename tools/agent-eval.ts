@@ -29,11 +29,13 @@ const GOLDEN = {
   // not from the elemental damage on top, which made the old 4.21s too optimistic.
   // 2026-11-02: Bleed ticks from 1 s after the proc (wiki: Damage over Time), which costs the
   // Hunter Munitions build most in a 7 s fight (6.75s -> 6.98s); Hammer Shot now edges it out.
-  // 2026-12-10, Update 45: the new Caustic Trigger (+60% Corrosive, +40% Fire Rate) takes a slot;
+  // 2026-12-10, Update 45: the new Caustic Induction (+60% Corrosive, +40% Fire Rate) takes a slot;
   // Corrosive strips the Bombard's armour and Grineer take +50% from it (9.15s -> 6.23s). With
-  // Caustic Trigger excluded the old 9.15s build comes back unchanged.
-  somaSearchTtk: '6.23s',
-  somaSearchDps: '19,015.4 dps',
+  // Caustic Induction excluded the old 9.15s build comes back unchanged.
+  // #200: the local search also restarts from the best two builds one swap away and finds a
+  // faster Thermite Rounds / Vile Acceleration build in place of the Hammer Shot one (6.23s -> 5.97s).
+  somaSearchTtk: '5.97s',
+  somaSearchDps: '19,851 dps',
   // Kuva weapons carry their bonus element: with none picked, the in-game maximum of 60% Heat.
   // Base crit multiplier in 32/4095 steps and DoT timing (2026-11-02) moved these by under 0.1%.
   // 2026-12-11 (#196): a bow fires once per charge time, then reloads (wiki Fire Rate): the Bramma's
@@ -80,7 +82,7 @@ const cases: Case[] = [
       contains(result.stdout, `1. ${GOLDEN.somaSearchTtk}`);
       contains(result.stdout, GOLDEN.somaSearchDps);
       contains(result.stdout, 'Serration R10');
-      contains(result.stdout, 'Hammer Shot R3');
+      contains(result.stdout, 'Thermite Rounds R3');
       contains(result.stdout, 'assumptions:');
       // The token promise: the whole answer is cheaper than one JSON dump.
       check(result.stdout.length < 1600, `brief search is ${String(result.stdout.length)} chars, expected < 1600`);

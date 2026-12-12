@@ -18,8 +18,8 @@ import { scaleEnemy, type ScaledEnemy } from './enemy.ts';
 import { automaticAttenuation, resolveAttenuation, type AttenuationProfile, type ResolvedAttenuation } from './attenuation.ts';
 import type { ModData, Snapshot, WeaponData } from '../types.ts';
 import { LOWER_IS_BETTER } from '../types.ts';
-import { byExactName, modsForWeapon } from '../data.ts';
-import { rivenAsMod } from './riven.ts';
+import { byExactName, currentModName, modsForWeapon } from '../data.ts';
+import { hasRivenSlot, rivenAsMod } from './riven.ts';
 import { InputError } from '../errors.ts';
 import { lookup } from '../lookup.ts';
 import { byCodeUnit } from '../sort.ts';
@@ -68,6 +68,8 @@ const DAMAGE_SETS = new Set(['Vigilante Set', 'Gladiator Set']);
 
 /** Slots the search fills: the eight standard ones, not the Exilus or stance slot. */
 const SEARCH_SLOTS = 8;
+/** Local search restarts from the best builds one swap away (#200): 2 costs +1.6-1.8x evaluations (1.4-1.5x time); 4 finds more at 2.2-2.5x. */
+const RESTARTS = 2;
 
 export interface SearchRequest {
   weapon: string;
@@ -340,6 +342,8 @@ interface SearchSetup {
   mustInclude: string[];
   /** A melee search assumes a 12x combo when the request left it open. */
   assumedCombo: boolean;
+  /** The request gave a riven the weapon has no slot for. */
+  rivenIgnored: boolean;
   base: Partial<Build>;
   /** A riven takes one of the eight slots and its card drain, as in brute force. */
   rivenMod: ModData | null;
@@ -361,7 +365,7 @@ function searchDefaults(request: SearchRequest): Pick<SearchSetup, 'objective' |
     maxForma: request.maxForma ?? null,
     limit: request.limit ?? 3,
     budget: request.budget ?? 12000,
-    mustInclude: (request.mustInclude ?? []).filter(Boolean),
+    mustInclude: (request.mustInclude ?? []).filter(Boolean).map(currentModName),
   };
 }
 
@@ -385,10 +389,11 @@ function searchSetup(snapshot: Snapshot, request: SearchRequest): SearchSetup {
   if (!weapon) throw new Error(`weapon not found: ${request.weapon}`);
   const defaults = searchDefaults(request);
   const { mustInclude } = defaults;
-  const excluded = new Set((request.exclude ?? []).map((n) => n.toLowerCase()));
+  const excluded = new Set((request.exclude ?? []).map((n) => currentModName(n).toLowerCase()));
   // Melee without a stated combo: assumed at 12x (220 hits).
   const assumedCombo = weapon.category === 'melee' && request.base?.comboHits === undefined;
-  const base = assumedCombo ? { ...request.base, comboHits: 220 } : request.base ?? {};
+  const given = hasRivenSlot(weapon) ? request.base ?? {} : { ...request.base, riven: undefined };
+  const base = assumedCombo ? { ...given, comboHits: 220 } : given;
   const fitsWeapon = searchableMods(snapshot, weapon, excluded, { factionMods: request.factionMods });
   const rivenMod = base.riven ? rivenAsMod(base.riven) : null;
   const rivenSlots = rivenMod ? 1 : 0;
@@ -400,7 +405,7 @@ function searchSetup(snapshot: Snapshot, request: SearchRequest): SearchSetup {
     if (mod) pool.set(name, mod);
   }
   const factionNote = factionModsAssumption(snapshot, weapon, request.factionMods);
-  return { weapon, factionNote, ...defaults, assumedCombo, base, rivenMod, slots, pool, ...searchTarget(snapshot, request, defaults.level) };
+  return { weapon, factionNote, ...defaults, assumedCombo, rivenIgnored: Boolean(request.base?.riven) && !hasRivenSlot(weapon), base, rivenMod, slots, pool, ...searchTarget(snapshot, request, defaults.level) };
 }
 
 /** The objective's score for one hit, higher is better. */
@@ -618,7 +623,29 @@ class ModSearch {
 
   /** Greedy fill plus local search for the current Incarnon selection. */
   optimizeMods(seed: string[]): string[] {
-    return this.localSearch(this.greedyFill(seed)).names;
+    let best = this.localSearch(this.greedyFill(seed));
+    // Time to kill moves in reload-sized steps, so two swaps can win where each alone loses
+    // (#200): the local search runs again from the best few builds one swap away.
+    for (const start of this.neighbours(best.names).slice(0, RESTARTS)) {
+      if (this.overBudget()) break;
+      const found = this.localSearch(start);
+      if (found.score > best.score + 1e-9) best = found;
+    }
+    return best.names;
+  }
+
+  /** The builds one swap away from `names`, best first. */
+  neighbours(names: string[]): Best[] {
+    const found = new Map<string, Best>();
+    for (let slot = 0; slot < this.setup.slots; slot++) {
+      if (this.setup.mustInclude.includes(names[slot] ?? '')) continue;
+      for (const { mod } of this.candidates) {
+        if (this.overBudget()) break;
+        const trial = this.replaced(names, slot, mod.name);
+        if (trial) found.set(modNamesKey(trial), { names: trial, score: this.evaluateOrder(trial, true) });
+      }
+    }
+    return [...found.values()].sort((a, b) => b.score - a.score);
   }
 
   /**
@@ -807,6 +834,7 @@ function buildAssumptions(setup: SearchSetup): string[] {
     assumptions.push(`Conditions: ${conditions}`);
   }
   if (setup.assumedCombo) assumptions.push('Melee combo assumed at 12x (220 hits)');
+  if (setup.rivenIgnored) assumptions.push(`${setup.weapon.name} has no riven slot; riven ignored`);
   if (base.arcanes?.length) {
     assumptions.push(`Arcane: ${arcaneLabels(base.arcanes)}`);
     if (needsAiming(base)) assumptions.push(COMPRESSION_NOT_AIMING);

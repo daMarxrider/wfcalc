@@ -34,7 +34,7 @@ import {
 import { byExactName, findWarframe, modFitter, normalizeName } from '../data.ts';
 import { abilityStrengthFromMods, buffById, buffEffects, ownAbilityWeapon, type BuffContext, type BuffDefinition } from './buffs.ts';
 import { shardEffects, type ShardSpec } from './shards.ts';
-import { rivenEffects, type RivenSpec } from './riven.ts';
+import { hasRivenSlot, rivenEffects, type RivenSpec } from './riven.ts';
 import { arcaneEffectsAt, arcaneScopeMiss, GATED_OFF, energyDepletedUptime, enervateCritChance, enervateHitsPerShot, isDualPistols, reloadBuffSeconds, reloadConditionUptime, reloadUptimeIn, RESIDUAL_ARCANE_ELEMENT, type ResidualElement } from './arcanes.ts';
 import { ammoCost, incarnonAmmoEffects, modAmmoEffects, weaponAmmoEffects, type AmmoBuff } from './ammo.ts';
 import { COMBO, GATED_MODES, isBatteryWeapon, NEXT_SHOT, necrophagicVigor, shellReload, spoolSeconds, weaponTraitEffects } from './traits.ts';
@@ -1282,8 +1282,8 @@ function addIncarnonSources(r: Resolving): void {
 function addRivenSource(r: Resolving, modSourceCount: number): string[] {
   const { build, weapon, collected } = r;
   if (!build.riven) return [];
-  if (weapon.exalted) {
-    collected.warnings.push(`${weapon.name} is an exalted weapon and has no riven slot; riven ignored`);
+  if (!hasRivenSlot(weapon)) {
+    collected.warnings.push(`${weapon.name} ${weapon.exalted ? 'is an exalted weapon and ' : ''}has no riven slot; riven ignored`);
     return [];
   }
   const riven = rivenEffects(r.snapshot, weapon, build.riven);
@@ -1300,7 +1300,6 @@ type ExaltedSetup = NonNullable<ReturnType<typeof exaltedSetup>>;
 function useExalted(r: Resolving, exalted: ExaltedSetup): void {
   r.collected.warnings.push(...exalted.warnings);
   for (const source of exalted.sources) r.sources.push({ ...source, maxRank: 0, partial: false, incompatible: [], kind: 'buff' });
-  if (r.weapon.exalted?.fixedRate) r.sources.push(plainSource(r.weapon.name, [{ target: 'fireRateLock', op: 'add', value: 1, raw: 'Attack speed cannot be modified' }], 'weapon'));
   if (exalted.scale !== 1) r.stats = { ...r.stats, ...Object.fromEntries(DAMAGE_TYPES.map((type) => [type, (lookup(r.stats, type) ?? 0) * exalted.scale])) };
   if (exalted.element) {
     const physical = PHYSICAL_TYPES.reduce((sum, type) => sum + (lookup(r.stats, type) ?? 0), 0);
@@ -1335,6 +1334,8 @@ function addStrengthSources(r: Resolving): { abilityStrength: number; strengthFr
     modeName: r.mode?.name ?? weapon.modes[0]?.name, chromaticElement: build.chromaticElement, stackMode: build.stackMode,
   });
   if (exalted) useExalted(r, exalted);
+  // Exalted weapons with NO_ATTACK_SPEED and Hound weapons (wiki Akaten: "Attack speed mods have no effect").
+  if (weapon.exalted?.fixedRate || weapon.tags?.includes('HOUND_WEAPON')) r.sources.push(plainSource(weapon.name, [{ target: 'fireRateLock', op: 'add', value: 1, raw: 'Attack speed cannot be modified' }], 'weapon'));
   if (shards.effects.length) r.sources.push(plainSource('Archon Shards', shards.effects, 'shard'));
   return { abilityStrength, strengthFromFrame, shards, exalted };
 }
@@ -1495,11 +1496,12 @@ export const BATTERY_MIN_DELAY = 0.5;
 
 const RELOAD_CONDITION = /\bonReload(Empty)?\b/;
 
-/** reloadConditionUptime, 0 with Pax Charge: a battery never reloads, so reload-triggered mods and arcanes never fire (wiki). */
+/** reloadConditionUptime, 0 on a battery: it never reloads, so reload-triggered mods and arcanes never fire (wiki Pax Charge, Fulmin). */
 const reloadUptime = (r: Resolving, seconds: number): number => (hasBattery(r) ? 0 : reloadConditionUptime(r.stats, seconds));
 
-/** Pax Charge on a kitgun. Read off the build, not the bonus pools: reload effects are gated before the arcanes are collected. */
-const hasBattery = (r: Resolving): boolean => Boolean(r.weapon.modular?.kind.startsWith('kitgun')) && weaponArcaneNames(r.build).includes(normalizeName('Pax Charge'));
+/** A built-in battery weapon (traits.ts), or Pax Charge on a kitgun. Read off the build, not the bonus pools: reload effects are gated before the arcanes are collected. */
+const hasBattery = (r: Resolving): boolean => isBatteryWeapon(r.weapon.name)
+  || (Boolean(r.weapon.modular?.kind.startsWith('kitgun')) && weaponArcaneNames(r.build).includes(normalizeName('Pax Charge')));
 
 /** The build's weapon arcane names, normalized: arcane lookup ignores case. */
 const weaponArcaneNames = (build: Build): string[] => (build.arcanes ?? []).map((entry) => normalizeName(typeof entry === 'string' ? entry : entry.name));
@@ -1509,14 +1511,21 @@ const weaponArcaneNames = (build: Build): string[] => (build.arcanes ?? []).map(
  * names (Build.reloadedAgo, Build.reloadFight; #127). Plated Round counts the shots inside its own
  * window (platedRoundOf), so its gate is only whether a reload has happened.
  */
-function reloadGate(r: Resolving, effect: Effect, counted: number): number {
+function reloadGate(r: Resolving, source: Source, effect: Effect, counted: number): number {
   if (!RELOAD_CONDITION.test(effect.condition ?? '')) return 1;
   const plated = effect.target === 'platedRound';
   const seconds = plated ? Infinity : reloadBuffSeconds(effect.raw);
+  const { reloadedAgo, reloadFight } = r.build;
+  // Wiki Arcane Awakening: a battery cannot trigger a Warframe arcane's reload buff, but keeps one
+  // started by reloading another weapon, so only a fight moment the build names turns it on.
+  // shortcut: held for the whole fight, not timed out by the simulation; time it if a build ever cares.
+  if (counted > 0 && source.kind === 'warframeArcane' && hasBattery(r)) {
+    if (reloadedAgo !== undefined) return reloadedAgo < seconds ? 1 : 0;
+    return reloadFight ? reloadUptimeIn(reloadFight.seconds, reloadFight.first, reloadFight.cycle, seconds) : 0;
+  }
   const steady = reloadUptime(r, seconds);
   if (steady === 0 || counted === 0) return 0;
   r.reloadBuffs.add(seconds);
-  const { reloadedAgo, reloadFight } = r.build;
   if (reloadedAgo !== undefined) return reloadedAgo < seconds ? 1 : 0;
   if (reloadFight) return reloadUptimeIn(reloadFight.seconds, reloadFight.first, reloadFight.cycle, seconds);
   return plated ? 1 : steady;
@@ -1529,7 +1538,7 @@ function effectStacks(r: Resolving, source: Source, effect: Effect): number {
   // Eternal Onslaught: switched on, it is up for the share of the amp's energy cycle spent depleted.
   // Ammo Efficiency stretches that cycle; collectEffects gathers it before this effect.
   return counted * (effect.condition === 'on_energy_depleted' ? energyDepletedUptime(stats, ammoCost(r.collected.byTarget.get('ammoEfficiency') ?? 0, r.collected.ammoMultipliers)) : 1)
-    * reloadGate(r, effect, counted)
+    * reloadGate(r, source, effect, counted)
     // Primed Chamber: only the first shot of each magazine gets it, so a shot averages 1/magazine of the bonus.
     // shortcut: unmodded magazine, magazine mods over-credit it slightly; read the modded one if a sniper build ever cares.
     * (effect.condition === 'firstShot' ? 1 / Math.max(1, stats.magazineSize) : 1);
@@ -1548,7 +1557,8 @@ function noteConditional(r: Resolving, conditional: Map<string, ConditionalSourc
 function inactiveReason(r: Resolving, source: Source, effect: Effect, stacks: number): string | null {
   if (stacks === 0) {
     const neverReloads = RELOAD_CONDITION.test(effect.condition ?? '') && reloadUptime(r, Infinity) === 0;
-    return `${source.name}: ${effect.raw}${neverReloads ? ' (this weapon never reloads in a fight)' : ''}`;
+    const note = source.kind === 'warframeArcane' && hasBattery(r) ? ' (this weapon cannot trigger it itself; reload another weapon)' : ' (this weapon never reloads in a fight)';
+    return `${source.name}: ${effect.raw}${neverReloads ? note : ''}`;
   }
   // Incarnon perks scoped to one form (wiki: "for Incarnon Form", "does not apply to the Incarnon form").
   if (effect.form && (effect.form === 'incarnon') !== r.incarnonFormActive) {
@@ -1866,6 +1876,8 @@ function firingOf(r: Resolving, bonus: Bonus): Firing {
  * Pax Charge (arcanes.ts): the reload time is the recharge delay, at least 0.5 s (wiki Reload:
  * "Recharge Delay for battery weapons cannot go below 0.5s"); then the battery refills at the
  * chamber's own rate, which mods do not change.
+ * shortcut: built-in batteries have no rechargeRate in the data, so they keep the listed reload
+ * time; model their recharge once the data has a recharge-rate table.
  */
 function batteryCycle(r: Resolving, reloadTime: number, magazineSize: number): number {
   const rate = r.stats.rechargeRate ?? 0;

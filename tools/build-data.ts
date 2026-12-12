@@ -727,6 +727,9 @@ function buildWeapons(): Record<string, WeaponData> {
       if (lookup(out, name)) continue;
 
       const stats = baseStats(weapon);
+      // Hound claws (Akaten, Batoten, Lacerten): wiki "Class": "Melee", CompatibilityTags HOUND_WEAPON,
+      // which blocks combo, heavy, slide, block and set mods. The wiki keeps them out of the modules read here.
+      const hound = category === 'sentinel' && String(weapon.uniqueName ?? '').includes('/ZanukaPets/');
       // Apply curated corrections (documented in data/weapon-overrides.json).
       const override = lookup(overrides, name);
       if (override) {
@@ -757,16 +760,18 @@ function buildWeapons(): Record<string, WeaponData> {
         dispositionMultiplier: Number(weapon.omegaAttenuation ?? 1),
         polarities: Array.isArray(weapon.polarities) ? weapon.polarities.map((p: unknown) => String(p).toLowerCase()) : [],
         exilusPolarity: typeof weapon.exilusPolarity === 'string' ? weapon.exilusPolarity.toLowerCase() : null,
-        modClasses: modClassesFor(category, type),
+        modClasses: hound ? ['Melee'] : modClassesFor(category, type),
         trigger: String(weapon.trigger ?? ''),
         image: typeof weapon.imageName === 'string' ? weapon.imageName : null,
         stancePolarity: typeof weapon.stancePolarity === 'string' ? weapon.stancePolarity : null,
         description: String(weapon.description ?? '').replace(/\r\n?/g, ' ').replace(/\s+/g, ' ').trim(),
         stats,
         modes,
-        hasRivenSlot: category !== 'sentinel',
+        // Robotic/companion weapons take Companion Weapon rivens (wiki Riven Mods); Stena-Zix is curated without.
+        hasRivenSlot: true,
         ...(shotgunSidearms.has(name) ? { shotgunSidearm: true } : {}),
         ...(weaponTags.has(name.toLowerCase()) ? { tags: weaponTags.get(name.toLowerCase()) } : {}),
+        ...(hound ? { tags: ['HOUND_WEAPON'] } : {}),
         ...(category === 'melee' ? heavyAttacks.get(name.toLowerCase()) : {}),
         ...(lookup(incarnonForms, name)
           ? {

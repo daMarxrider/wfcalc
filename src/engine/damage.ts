@@ -19,6 +19,7 @@ import { hitProfile, type HitProfile } from './hit.ts';
 import { AMMO_EFFICIENCY_CAP, ammoBuffUptime, expectedAmmoCost } from './ammo.ts';
 import { BEAM_DECAY_DELAY, BEAM_DECAY_TIME, BEAM_RAMP_TIME, beamStart, simulateKill, type SimulationOptions, type SimulationResult } from './simulate.ts';
 import { OVERSPHERE, spawnsOverspheres } from './exalted.ts';
+import { marrowNote } from './marrow.ts';
 import { lookup } from '../lookup.ts';
 import { exceeds, isPositive } from '../numbers.ts';
 
@@ -207,7 +208,7 @@ const healthModifier = (snapshot: Snapshot, type: DamageType, healthType: string
 export function hitEnemy(snapshot: Snapshot, build: ResolvedBuild, scaled: ScaledEnemy, options: HitOptions = {}): EnemyHit {
   const on = builtUpHit(snapshot, build, scaled, options);
   const timed = build.timedBuff;
-  if (!timed?.off || on.timeToKill === null) return on;
+  if (!timed?.off || on.timeToKill === null) return withMarrowNote(build, on);
   // shortcut: arcane build-up runs in the buffed state only; the off state keeps its counted stacks.
   const off = ammoHit(snapshot, timed.off, scaled, { ...options, input: undefined });
   const interval = timed.trigger === 'weakPointKill'
@@ -216,7 +217,13 @@ export function hitEnemy(snapshot: Snapshot, build: ResolvedBuild, scaled: Scale
   const uptime = ammoBuffUptime({ chance: 1, seconds: timed.seconds, refresh: timed.refresh }, interval);
   const refresh = timed.refresh ? '' : ' (no refresh)';
   const blended = blendedHit({ ...on, timeToKill: on.timeToKill }, off, uptime);
-  return { ...blended, warnings: [...on.warnings, `${timed.name}: ${String(timed.seconds)}s buff up ${(uptime * 100).toFixed(0)}% of the fight${refresh}`] };
+  return withMarrowNote(build, { ...blended, warnings: [...on.warnings, `${timed.name}: ${String(timed.seconds)}s buff up ${(uptime * 100).toFixed(0)}% of the fight${refresh}`] });
+}
+
+/** The Marrow line (marrow.ts) for the kill time the hit finally reports. */
+function withMarrowNote(build: ResolvedBuild, hit: EnemyHit): EnemyHit {
+  if (!isPositive(build.damage.perProjectile.marrow ?? 0)) return hit;
+  return { ...hit, warnings: [...hit.warnings, marrowNote(steadyProcRate(build, sustainedPulls(build))('marrow'), hit.timeToKill)] };
 }
 
 /**

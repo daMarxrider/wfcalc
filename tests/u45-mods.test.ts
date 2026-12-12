@@ -38,7 +38,7 @@ const SHIPPED: [string, string[]][] = [
   ['Death Sender', ['weakPointDamage 3 mercyOpen']],
   ['Final Mercy', ['weakPointDamage 3 mercyOpen']],
   ['Point Attraction', []],
-  ['Caustic Trigger', ['element:corrosive 0.6', 'fireRate 0.4']],
+  ['Caustic Induction', ['element:corrosive 0.6', 'fireRate 0.4']],
   ['Kinbound Hornet Strike', ['baseDamage 2.2', 'factionDamage:sentient 0.33']],
   ['Elemental Focus', ['statusChance 0.12']],
 ];
@@ -87,20 +87,20 @@ void test('mercyOpen: the mercy mods count only with the switch on, even at max 
 });
 
 // #187: Caustic mods add Corrosive outright, like Atomic Fallout's Radiation: it never pairs.
-void test('Caustic Trigger adds Corrosive beside the elements the other mods combine', () => {
+void test('Caustic Induction adds Corrosive beside the elements the other mods combine', () => {
   const snap = snapshot([weapon({ impact: 100 })], [
-    mod('Caustic Trigger', 3, ['+60% Corrosive', '+40% Fire Rate']),
+    mod('Caustic Induction', 3, ['+60% Corrosive', '+40% Fire Rate']),
     mod('Hellfire', 5, ['+90% Heat']), mod('Infected Clip', 5, ['+90% Toxin']), mod('Stormbringer', 5, ['+90% Electricity']),
   ]);
   const types = (mods: string[]) => build(snap, mods).damage.perProjectile;
   // Toxin + Electricity make Corrosive too: one Corrosive total.
-  close(types(['Caustic Trigger', 'Infected Clip', 'Stormbringer']).corrosive ?? 0, 100 * (0.6 + 0.9 + 0.9));
+  close(types(['Caustic Induction', 'Infected Clip', 'Stormbringer']).corrosive ?? 0, 100 * (0.6 + 0.9 + 0.9));
   // Heat has nothing to pair with: it stays Heat, the Corrosive stays Corrosive.
-  const heat = types(['Caustic Trigger', 'Hellfire']);
+  const heat = types(['Caustic Induction', 'Hellfire']);
   close(heat.corrosive ?? 0, 60);
   close(heat.heat ?? 0, 90);
   // Heat and Toxin pair into Gas wherever the Caustic mod sits: its Corrosive takes no place in the order.
-  for (const order of [['Caustic Trigger', 'Hellfire', 'Infected Clip'], ['Hellfire', 'Caustic Trigger', 'Infected Clip'], ['Hellfire', 'Infected Clip', 'Caustic Trigger']]) {
+  for (const order of [['Caustic Induction', 'Hellfire', 'Infected Clip'], ['Hellfire', 'Caustic Induction', 'Infected Clip'], ['Hellfire', 'Infected Clip', 'Caustic Induction']]) {
     const mixed = types(order);
     close(mixed.gas ?? 0, 180);
     close(mixed.corrosive ?? 0, 60);
@@ -167,8 +167,8 @@ void test('Kinbound Set: both mods +25% first stat and x1.70 against Sentients; 
 // the punctureStacks channel the Piercing Caliber builds come out 1-5% slow.
 const proxyCases: [string, string, string[][]][] = [
   ['Tiberon Prime', 'Heavy Gunner', [['Piercing Caliber', 'Rifle Aptitude', 'Serration'], ['Piercing Caliber', 'Galvanized Aptitude', 'Split Chamber']]],
-  ['Hek', 'Heavy Gunner', [['Breach Loader', 'Shotgun Savvy', 'Primed Point Blank'], ['Caustic Ravage', 'Primed Point Blank', 'Hell\'s Chamber']]],
-  ['Soma Prime', 'Bombard', [['Caustic Trigger', 'Infected Clip', 'Stormbringer'], ['Caustic Trigger', 'Hellfire', 'Piercing Caliber']]],
+  ['Hek', 'Heavy Gunner', [['Breach Loader', 'Shotgun Savvy', 'Primed Point Blank'], ['Caustic Ruinate', 'Primed Point Blank', 'Hell\'s Chamber']]],
+  ['Soma Prime', 'Bombard', [['Caustic Induction', 'Infected Clip', 'Stormbringer'], ['Caustic Induction', 'Hellfire', 'Piercing Caliber']]],
   // The Kinbound Set's bonus is the set vector (gpu-search.js SET_VECTOR): one piece alone, then both.
   ['Lex Prime', 'Battalyst', [['Kinbound Hornet Strike', 'Barrel Diffusion', 'Lethal Torrent'], ['Kinbound Hornet Strike', 'Kinbound Gunslinger', 'Barrel Diffusion']]],
 ];
