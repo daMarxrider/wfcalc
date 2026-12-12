@@ -6,7 +6,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { resolveBuild as resolveQuantized, type Build } from '../src/engine/build.ts';
-import { elementalOrders, type TauRole } from '../src/engine/bruteforce.ts';
+import { elementalOrders, type TauRole } from '../src/engine/element-orders.ts';
 import { hitEnemy, statusProcs } from '../src/engine/damage.ts';
 import { scaleEnemy } from '../src/engine/enemy.ts';
 import { marrowNote } from '../src/engine/marrow.ts';

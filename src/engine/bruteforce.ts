@@ -25,7 +25,7 @@
 import { availableParallelism } from 'node:os';
 import { Worker } from 'node:worker_threads';
 import type { Build, BuildMod } from './build.ts';
-import { COMPRESSION_NOT_AIMING, fireModeChoices, incarnonFormOn, needsAiming, resolveBuild, statsForMode, weaponElementBonus } from './build.ts';
+import { COMPRESSION_NOT_AIMING, fireModeChoices, needsAiming, resolveBuild } from './build.ts';
 import { DEFAULT_KILLS, GROUP_SIZE, hitEnemy } from './damage.ts';
 import type { SimulationResult } from './simulate.ts';
 import { scaleEnemy, type ScaledEnemy } from './enemy.ts';
@@ -36,8 +36,9 @@ import { DAMAGE_TARGETS, drawbackTwins, factionModsAssumption, fitMods, isDrawba
 import { InputError } from '../errors.ts';
 import { hasRivenSlot, rivenAsMod } from './riven.ts';
 import { byExactName, currentModName, loadSnapshot, modsForWeapon } from '../data.ts';
-import { BASE_ELEMENTS, DAMAGE_TYPES, ELEMENT_COMBINATIONS, PHYSICAL_TYPES, type BaseElement, type DamageType, type ModData, type PhysicalType, type Snapshot, type WeaponData, type WeaponStats } from '../types.ts';
+import { BASE_ELEMENTS, DAMAGE_TYPES, type BaseElement, type DamageType, type ModData, type Snapshot, type WeaponData } from '../types.ts';
 import { lookup } from '../lookup.ts';
+import { elementalOrders, innateElements, modElement, tauRoles } from './element-orders.ts';
 import { byCodeUnit } from '../sort.ts';
 import { isPositive } from '../numbers.ts';
 
@@ -287,125 +288,6 @@ function findMod(snapshot: Snapshot, name: string): ModData {
   const found = byExactName(snapshot.mods, name);
   if (!found) throw new InputError(`unknown mod: ${name}`, 'unknown_mod');
   return found;
-}
-
-/** The base element a mod adds, if any: what decides its place in the elemental hierarchy. */
-export function modElement(mod: ModData | undefined): BaseElement | null {
-  for (const effect of mod?.effects ?? []) {
-    if (effect.target === 'element' && effect.element && (BASE_ELEMENTS as readonly string[]).includes(effect.element) && effect.value > 0) {
-      return effect.element as BaseElement;
-    }
-  }
-  return null;
-}
-
-/** What a mod adds to the Tau pairing (build.ts pairTau): Tau, a physical type, or nothing. */
-export type TauRole = 'tau' | PhysicalType | null;
-
-/**
- * A physical type counts when the attack has it as base damage (`stats`): otherwise the mod adds
- * nothing of it. A mod with two (Rending Strike: Slash, then Puncture) leads with its first.
- */
-export function modTauRole(mod: ModData | undefined, stats: Partial<Record<DamageType, number>>): TauRole {
-  for (const effect of mod?.effects ?? []) {
-    if (effect.target !== 'element' || !effect.element || effect.value <= 0) continue;
-    if (effect.element === 'tau') return 'tau';
-    if ((PHYSICAL_TYPES as readonly string[]).includes(effect.element) && (lookup(stats, effect.element) ?? 0) > 0) return effect.element as PhysicalType;
-  }
-  return null;
-}
-
-/** modTauRole of each mod on the attack the build fires, looked up once per name (the search's inner loop asks per set). */
-function tauRoles(snapshot: Snapshot, weapon: WeaponData, base: Partial<Build>): (name: string) => TauRole {
-  const stats = attackStats(weapon, base);
-  const roles = new Map<string, TauRole>();
-  return (name) => {
-    let role = roles.get(name);
-    if (role === undefined) {
-      role = modTauRole(snapshot.mods[name], stats);
-      roles.set(name, role);
-    }
-    return role;
-  };
-}
-
-/**
- * With a Tau mod in the set, Tau pairs with the first physical mod in slot order (build.ts
- * pairTau), so each physical type the mods add gets an order where it leads; the order's own
- * leader stays first. Without Tau or with one physical type, the orders are unchanged.
- */
-function tauPairings(orders: BuildMod[][], roleOf: (name: string) => TauRole): BuildMod[][] {
-  const roles = orders[0].map((mod) => roleOf(mod.name));
-  const physical = [...new Set(roles.filter((role): role is PhysicalType => role !== null && role !== 'tau'))];
-  if (!roles.includes('tau') || physical.length < 2) return orders;
-  return orders.flatMap((order) => {
-    const lead = order.map((mod) => roleOf(mod.name)).find((role) => role !== null && role !== 'tau');
-    return [order, ...physical.filter((type) => type !== lead).map((type) => [
-      ...order.filter((mod) => roleOf(mod.name) === type), ...order.filter((mod) => roleOf(mod.name) !== type),
-    ])];
-  });
-}
-
-/** The base profile of the attack the build fires: the Incarnon form's or the mode's. */
-const attackStats = (weapon: WeaponData, base: Partial<Build>): WeaponStats => (incarnonFormOn(weapon, base) && weapon.incarnonForm ? weapon.incarnonForm : statsForMode(weapon, base.mode).stats);
-
-/** Innate base elements of the profile the build fires, in the hierarchy's HCET order. */
-function innateElements(weapon: WeaponData, base: Partial<Build>): BaseElement[] {
-  const stats = attackStats(weapon, base);
-  const bonus = weaponElementBonus(weapon, base.elementBonus);
-  return BASE_ELEMENTS.filter((element) => (lookup(stats, element) ?? 0) > 0 || bonus?.type === element);
-}
-
-/** Which damage types a hierarchy produces: the key for "these two orders are the same build". */
-function pairingSignature(hierarchy: BaseElement[]): string {
-  const result: string[] = [];
-  for (let index = 0; index < hierarchy.length; index += 2) {
-    const first = hierarchy[index];
-    const second = lookup(hierarchy, index + 1);
-    if (!second) { result.push(first); continue; }
-    const combined = Object.entries(ELEMENT_COMBINATIONS).find(([, pair]) => pair.includes(first) && pair.includes(second));
-    result.push(combined ? combined[0] : `${first}+${second}`);
-  }
-  result.sort(byCodeUnit);
-  return result.join(',');
-}
-
-/**
- * Slot orders worth evaluating for a set of mods: one per distinct elemental pairing, times one
- * per physical type a Tau mod can pair with (`tauRoleOf`, tauPairings).
- * Non-elemental mods keep their place; elemental mods are grouped by element, in the order of
- * each permutation of the distinct elements.
- */
-export function elementalOrders(mods: BuildMod[], elementOf: (name: string) => BaseElement | null, innate: BaseElement[], tauRoleOf?: (name: string) => TauRole): BuildMod[][] {
-  const orders = elementPairings(mods, elementOf, innate);
-  return tauRoleOf ? tauPairings(orders, tauRoleOf) : orders;
-}
-
-function elementPairings(mods: BuildMod[], elementOf: (name: string) => BaseElement | null, innate: BaseElement[]): BuildMod[][] {
-  const distinct: BaseElement[] = [];
-  for (const mod of mods) {
-    const element = elementOf(mod.name);
-    if (element && !distinct.includes(element)) distinct.push(element);
-  }
-  if (distinct.length < 2) return [mods];
-
-  const orders: BuildMod[][] = [];
-  const seen = new Set<string>();
-  const permute = (rest: BaseElement[], chosen: BaseElement[]): void => {
-    if (!rest.length) {
-      const hierarchy = [...chosen, ...innate.filter((element) => !chosen.includes(element))];
-      const signature = pairingSignature(hierarchy);
-      if (seen.has(signature)) return;
-      seen.add(signature);
-      const plain = mods.filter((mod) => !elementOf(mod.name));
-      const elemental = chosen.flatMap((element) => mods.filter((mod) => elementOf(mod.name) === element));
-      orders.push([...elemental, ...plain]);
-      return;
-    }
-    for (let i = 0; i < rest.length; i++) permute([...rest.slice(0, i), ...rest.slice(i + 1)], [...chosen, rest[i]]);
-  };
-  permute(distinct, []);
-  return orders;
 }
 
 /** What planning a brute force works from: the request read once, and what it decided so far. */
@@ -1352,9 +1234,11 @@ async function bruteForceOnce(snapshot: Snapshot, request: BruteForceRequest): P
     });
   // An in-thread walk cannot be interrupted (it is small: under 2,000 leaves), so check after it.
   request.signal?.throwIfAborted();
+  const top = mergeTop(shards, pool);
+  const ordered = await orderInWorkers(snapshot, plan, top, request);
   // Every worker counts every leaf it walks, so one shard's count is the tree's.
-  return report(snapshot, plan, mergeTop(shards, pool), {
-    limit, pool, workers, started,
+  return report(snapshot, plan, top, {
+    limit, pool, workers, started, ordered,
     combinations: shards[0]?.combinations ?? 0,
     evaluated: shards.reduce((sum, shard) => sum + shard.evaluated, 0),
   });
@@ -1393,8 +1277,9 @@ export async function bruteForceFromCombinations(
     ? [scoreCombinations(snapshot, plan, usable, pool)]
     : await scoreInWorkers(plan, { snapshotPath: request.snapshotPath, workers, limit: pool }, usable);
   const top = mergeTop(parts.map((part) => ({ ...part, combinations: 0 })), pool);
+  const ordered = await orderInWorkers(snapshot, plan, top, request);
   const { result } = report(snapshot, plan, top, {
-    limit, pool, workers, started, combinations: gpu.combinations,
+    limit, pool, workers, started, ordered, combinations: gpu.combinations,
     evaluated: parts.reduce((sum, part) => sum + part.evaluated, 0),
   });
   result.device = gpu.adapter ? `GPU: ${gpu.adapter}` : 'GPU';
@@ -1589,8 +1474,31 @@ function rerankSet(snapshot: Snapshot, plan: BruteForcePlan, ranked: ScoredCombi
   return { winners, set: raised };
 }
 
+/** Each kept build in the slot order a simulated fight likes best, scored by that fight (a single enemy's final pass). */
+export function orderSimulated(snapshot: Snapshot, plan: BruteForcePlan, ranked: ScoredCombination[]): ScoredCombination[] {
+  const scaled = scaleTarget(snapshot, plan, snapshot.enemies[plan.enemy], plan.level);
+  const simulated = makeScorer(snapshot, plan.weapon, plan.base, { scaled, objective: plan.objective, attenuation: plan.attenuation, mode: 'simulate', requireStatus: plan.requireStatus, kills: plan.kills });
+  const ordersOf = slotOrdersOf(snapshot, plan);
+  return ranked.map((winner) => bestOrder(ordersOf(winner.mods), (mods) => simulated(mods, plan.exilus)));
+}
+
+/**
+ * orderSimulated split across the warm workers (#223): a fight is ~0.1 s and the pool holds 200+
+ * builds in several orders each, a minute on one thread. Null when it runs in this thread instead.
+ */
+async function orderInWorkers(snapshot: Snapshot, plan: BruteForcePlan, ranked: ScoredCombination[], request: BruteForceRequest): Promise<ScoredCombination[] | null> {
+  if (!plan.simulate || plan.set || !workersCanLoad(snapshot, request)) return null;
+  const workers = Math.max(1, Math.min(request.workers ?? availableParallelism(), 64, Math.ceil(ranked.length / 8)));
+  if (workers === 1) return null;
+  const size = Math.ceil(ranked.length / workers);
+  const parts = await runOnPool<ScoredCombination[]>(request.snapshotPath, Array.from({ length: workers }, (_, shard) => (
+    { kind: 'order', plan, ranked: ranked.slice(shard * size, (shard + 1) * size) })));
+  request.signal?.throwIfAborted();
+  return parts.flat();
+}
+
 /** The kept builds in their final order (simulated, when asked), the set as finally measured, and notes on it. */
-function finalOrder(snapshot: Snapshot, plan: BruteForcePlan, ranked: ScoredCombination[], scaled: ScaledEnemy): { winners: ScoredCombination[]; set: ScorerTarget['set']; notes: string[] } {
+function finalOrder(snapshot: Snapshot, plan: BruteForcePlan, ranked: ScoredCombination[], ordered: ScoredCombination[] | null): { winners: ScoredCombination[]; set: ScorerTarget['set']; notes: string[] } {
   const notes = [...plan.notes];
   const set = setTargets(snapshot, plan, 'final');
   if (set) {
@@ -1599,11 +1507,7 @@ function finalOrder(snapshot: Snapshot, plan: BruteForcePlan, ranked: ScoredComb
     return { winners: reranked.winners, set: reranked.set, notes };
   }
   if (!plan.simulate) return { winners: ranked, set, notes };
-  const simulated = makeScorer(snapshot, plan.weapon, plan.base, { scaled, objective: plan.objective, attenuation: plan.attenuation, mode: 'simulate', requireStatus: plan.requireStatus, kills: plan.kills });
-  const ordersOf = slotOrdersOf(snapshot, plan);
-  const winners = ranked
-    .map((winner) => bestOrder(ordersOf(winner.mods), (mods) => simulated(mods, plan.exilus)))
-    .sort((a, b) => b.score - a.score);
+  const winners = (ordered ?? orderSimulated(snapshot, plan, ranked)).sort((a, b) => b.score - a.score);
   return { winners, set, notes };
 }
 
@@ -1628,11 +1532,11 @@ function report(
   snapshot: Snapshot,
   plan: BruteForcePlan,
   ranked: ScoredCombination[],
-  run: { limit: number; pool: number; workers: number; started: number; combinations: number; evaluated: number },
+  run: { limit: number; pool: number; workers: number; started: number; combinations: number; evaluated: number; ordered: ScoredCombination[] | null },
 ): Reported {
   const { limit, pool, workers, started, combinations, evaluated } = run;
   const scaled = scaleTarget(snapshot, plan, snapshot.enemies[plan.enemy], plan.level);
-  const { winners: ordered, set, notes } = finalOrder(snapshot, plan, ranked, scaled);
+  const { winners: ordered, set, notes } = finalOrder(snapshot, plan, ranked, run.ordered);
   let winners = ordered;
   const best = ranked.length && winners.length ? { ranking: ranked[0].score, final: winners[0].score } : null;
   winners = winners.slice(0, limit);
