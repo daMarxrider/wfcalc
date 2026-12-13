@@ -44,7 +44,7 @@ const cardOf = (name: string): string[] => modNamed(name).effects.map(line);
 const CARDS: [string, string[]][] = [
   // Plain damage, crit, multishot and status mods.
   ['Serration', ['baseDamage +1.65']],
-  ['Amalgam Serration', ['baseDamage +1.55']],
+  ['Amalgam Serration', ['baseDamage +1.55', 'sprintSpeed +0.25']],
   ['Heavy Caliber', ['baseDamage +1.65', 'accuracy -0.55']],
   ['Split Chamber', ['multishot +0.9']],
   ['Vigilante Armaments', ['multishot +0.6']],

@@ -96,6 +96,9 @@ const TARGET_RULES: [RegExp, Mapped][] = [
   [/^ability duration$/, { target: 'abilityDuration', op: 'add' }],
   [/^ability range$/, { target: 'abilityRange', op: 'add' }],
   [/^ability efficiency$/, { target: 'abilityEfficiency', op: 'add' }],
+  // Movement stats (#268): read by engine/frame-stats.ts only, never by the weapon damage maths.
+  [/^sprint speed$/, { target: 'sprintSpeed', op: 'add' }],
+  [/^energy max$/, { target: 'energyMax', op: 'add' }],
   [/^status chance$/, { target: 'statusChance', op: 'add' }],
   [/^status duration$/, { target: 'statusDuration', op: 'add' }],
   [/^status damage$/, { target: 'statusDamage', op: 'add' }],
@@ -468,6 +471,8 @@ function lineEffect(line: string, header: ConditionInfo | null): Effect | null {
   // Conversion mods carry no number: "Convert all base Physical Damage to Slash Damage".
   if (!num) return mapped?.op === 'convert' && mapped.convertsTo ? { ...mapped, value: 1, raw: line } : null;
   if (!mapped) return null;
+  // A timed or triggered Sprint Speed line (Runtime "for 15s after Hacking", Hysterical Assault "for 5s") is no standing bonus.
+  if ((mapped.target === 'sprintSpeed' || mapped.target === 'energyMax') && /\bfor \d|\bafter\b/i.test(line)) return null;
 
   const effect: Effect = { ...mapped, value: valueOf(num), raw: line };
   const condition = conditionOf(num, header);

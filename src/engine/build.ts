@@ -32,6 +32,7 @@ import {
   type WeaponStats,
 } from '../types.ts';
 import { byExactName, findWarframe, modFitter, normalizeName } from '../data.ts';
+import { frameStatsOf, isMovementEffect, type FrameStats } from './frame-stats.ts';
 import { abilityStrengthFromMods, buffById, buffEffects, ownAbilityWeapon, type BuffContext, type BuffDefinition } from './buffs.ts';
 import { shardEffects, type ShardSpec } from './shards.ts';
 import { hasRivenSlot, rivenEffects, type RivenSpec } from './riven.ts';
@@ -334,6 +335,8 @@ export interface ResolvedBuild {
   abilityStrength: number;
   /** True when abilityStrength came from the frame mods and arcanes, not the typed-in figure. */
   strengthFromFrame: boolean;
+  /** Sprint speed, Ability Range/Duration/Efficiency and Energy Max of `build.frame`; null without a known frame. Never feeds the weapon maths. */
+  frameStats: FrameStats | null;
   /** Status debuffs kept up on the target (viral/corrosive stacks). */
   debuffs: {
     viralStacks?: number; corrosiveStacks?: number; armorStrip?: number;
@@ -1597,7 +1600,8 @@ function collectEffect(r: Resolving, conditional: Map<string, ConditionalSource>
   }
   if (effect.timed) r.collected.timed ??= { name: source.name, ...effect.timed };
   if (spectralIgnores(r, source, effect)) r.collected.inactive.push(`${source.name}: ${effect.raw} (spectral hits ignore melee damage)`);
-  else routeEffect(r, source, effect, scaledEffectValue(r, source, effect, stacks));
+  // Sprint Speed and Energy Max belong to the Warframe (frame-stats.ts), not to the weapon's pools.
+  else if (!isMovementEffect(effect)) routeEffect(r, source, effect, scaledEffectValue(r, source, effect, stacks));
   return Boolean(effect.perStatusType);
 }
 
@@ -2310,6 +2314,7 @@ function resolveOnce(snapshot: Snapshot, build: Build): ResolvedBuild {
     forcedProcs: collected.forcedProcs,
     abilityStrength,
     strengthFromFrame,
+    frameStats: frameStatsOf(snapshot, build, (effect, source) => conditionStacks(effect, r.conditions, { mode: build.stackMode ?? 'custom', override: build.sourceStacks?.[source], hit: hitZoneOf(build) })),
     debuffs: build.debuffs ?? {},
     elements: elementsOf(modded),
     unsupportedMods: collected.unsupported,
