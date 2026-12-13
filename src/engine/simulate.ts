@@ -59,6 +59,7 @@ import { profileCrit, hitProfile, type HitProfile } from './hit.ts';
 import { lookup } from '../lookup.ts';
 import type { BuildUpSource } from './arcanes.ts';
 import { isPeacemaker, peacemakerDamageShare, peacemakerRateShare } from './exalted.ts';
+import type { TracePoint } from './room-fight.ts';
 
 interface StackRule {
   duration: number;
@@ -136,6 +137,8 @@ export interface SimulationOptions {
   buildUp?: { sources: BuildUpSource[]; resolveAt: (stacks: Record<string, number>, reloadedAgo?: number) => ResolvedBuild };
   /** The trigger as the last kill left it (SimulationResult.trigger): the next target is shot at once, mid-magazine or mid-reload. */
   trigger?: TriggerState;
+  /** Record about 256 points of the fight (SimulationResult.trace) for the room's curves (#261); off, nothing is recorded. */
+  trace?: boolean;
 }
 
 /** Pulls left in the magazine and seconds still to wait (spool-up, reload) before the next one. */
@@ -178,6 +181,8 @@ export interface SimulationResult {
    * shortcut: same-profile neighbours, none beyond 3 m; the 10-stack Blast burst empties the stacks but the holder still takes their 30%.
    */
   spreadDamage: number;
+  /** The fight's pools left and spread dealt over time (only with `trace`): the room's curve (room-fight.ts). */
+  trace?: TracePoint[];
 }
 
 /** Discrete ticks: an amount put at a step comes due again at every tick offset after it. */
@@ -392,6 +397,9 @@ class KillSimulation {
   readonly bySource = new Float64Array(TICKING.length + 3);
   readonly timeline: SimulationSample[] = [];
   readonly sampleEvery: number;
+  /** The room's trace (SimulationOptions.trace): a point every `traceEvery` steps and at the kill. */
+  readonly trace: TracePoint[] | null;
+  readonly traceEvery: number;
 
   // ---- build-up arcanes: each one's triggers in its last timer window, stacks gained since its
   // chain began (refresh-all, like Heat), and the stacks now. The build is cached per 1/40th of a cap.
@@ -495,6 +503,8 @@ class KillSimulation {
     this.shield = scaled.shield;
     this.health = scaled.health;
     this.sampleEvery = Math.max(1, Math.round(Math.min(maxSeconds, estimate * 1.5) / dt / 60));
+    this.traceEvery = Math.max(1, Math.round(Math.min(maxSeconds, estimate * 1.5) / dt / 256));
+    this.trace = options.trace ? [{ t: 0, left: scaled.overguard + scaled.shield + scaled.health, electricity: 0, gas: 0, blast: 0 }] : null;
     this.derive();
 
     this.buildUp = options.buildUp?.sources ?? [];
@@ -1060,14 +1070,24 @@ class KillSimulation {
       }
       if (this.killedAt !== null) {
         this.markKillBlast(pulls);
+        this.recordTrace(this.killedAt);
         break;
       }
       this.advance(pulls, state.pCrit);
+      if (this.step % this.traceEvery === 0) this.recordTrace(this.t + this.dt);
       this.rebuildForNext();
       this.t += this.dt;
       this.step++;
     }
     return this.result();
+  }
+
+  /** One point of the room's trace: the pools left at `t` and what the fight has spread by then (the Blast as it would burst now). */
+  recordTrace(t: number): void {
+    if (!this.trace) return;
+    const left = this.overguard + this.shield + Math.max(0, this.health);
+    const blast = this.blastBurst + this.pendingBlast() * this.blastMod * 10 * this.blastFactor;
+    this.trace.push({ t, left, electricity: this.bySource[T_ELECTRICITY], gas: this.bySource[T_GAS], blast });
   }
 
   result(): SimulationResult {
@@ -1082,6 +1102,7 @@ class KillSimulation {
     return {
       timeToKill: killedAt, shots: this.shots, damageBySource, atEnd: this.end, timeline: this.timeline, step: this.dt, arcaneStacks,
       trigger: { ammoLeft: this.ammoLeft, waitLeft: this.waitLeft, reloadedAgo: this.t + this.dt - this.reloadedAt }, spreadDamage,
+      ...(this.trace ? { trace: this.trace } : {}),
     };
   }
 }

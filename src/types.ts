@@ -157,6 +157,8 @@ export interface WeaponMode {
    * linearly by `reduction` (fraction) until `end` metres.
    */
   falloff?: { start: number; end: number; reduction: number };
+  /** Farthest target this attack reaches, in metres (room clear, #261); unset: unlimited until the weapon data has it. */
+  range?: number;
   /** Damage of the AoE part, kept separately from the direct hit. */
   aoeDamage?: number;
   /** The attack this AoE hangs off (wiki AttackParentIndex): fired by the same trigger pull. */
