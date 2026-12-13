@@ -448,7 +448,7 @@ function searchCandidates(context: PlanContext, excluded: Set<string>, fixedName
  * The greedy search on one target. `model`: as the brute force scores (steady estimate when it
  * simulates, its kills); without it, plain, as the shortlist has always been seeded.
  */
-function greedyBuilds(context: PlanContext, excluded: Set<string>, target: { enemy: string; level: number; steelPath?: boolean }, mustInclude: string[], limit: number, model = true) {
+export function greedyBuilds(context: PlanContext, excluded: Set<string>, target: { enemy: string; level: number; steelPath?: boolean }, mustInclude: string[], limit: number, model = true) {
   const { snapshot, request, weapon, objective, capacity, maxForma, base } = context;
   return search(snapshot, {
     weapon: weapon.name, objective, enemy: target.enemy, level: target.level, capacity, maxForma,
@@ -790,7 +790,7 @@ export function planContext(snapshot: Snapshot, request: BruteForceRequest): Pla
 }
 
 /** What the candidates are ranked by: the walk's own score, on the target or the whole set. */
-function planningScorer(context: PlanContext): ModScorer {
+export function planningScorer(context: PlanContext): ModScorer {
   const { snapshot, request, set } = context;
   const steelPath = set?.enemies[0].steelPath ?? request.steelPath;
   const scaled = scaleTarget(snapshot, { ...request, steelPath }, context.enemy, context.level);

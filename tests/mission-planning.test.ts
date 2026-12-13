@@ -10,7 +10,8 @@ import { resolveBuild } from '../src/engine/build.ts';
 import { hitEnemy } from '../src/engine/damage.ts';
 import { scaleEnemy } from '../src/engine/enemy.ts';
 import { missionOptions } from '../src/engine/room.ts';
-import { arcaneSetsFor, bruteForce, planBruteForce, type BruteForceRequest } from '../src/engine/bruteforce.ts';
+import { search } from '../src/engine/search.ts';
+import { arcaneSetsFor, bruteForce, greedyBuilds, planBruteForce, planContext, planningScorer, type BruteForceRequest } from '../src/engine/bruteforce.ts';
 import { modularParts } from '../src/engine/modular.ts';
 import { partScorer, partSearch, type PartSearchRequest } from '../src/engine/part-search.ts';
 import { byCodeUnit } from '../src/sort.ts';
@@ -62,8 +63,8 @@ void test('the shortlist of a mission planned with 1 kill is the one planned wit
 });
 
 void test('a part search for the mission scores parts over at least 10 kills, and finds its best', () => {
-  const parts = modularParts(defined(snapshot.modular)).zaw.map((list) => list.slice(0, 2));
-  const request: PartSearchRequest = { kind: 'zaw', objective: 'mission', enemy: 'Crewman', level: 40, simulate: true, budget: 200, top: 2, parts, missionCount: 20 };
+  const parts = modularParts(defined(snapshot.modular))['kitgun-primary'].map((list) => list.slice(0, 2));
+  const request: PartSearchRequest = { kind: 'kitgun-primary', objective: 'mission', enemy: 'Bombard', level: 100, simulate: true, budget: 200, top: 2, parts, missionCount: 20 };
   const result = partSearch(snapshot, request);
   assert.equal(result.objective, 'mission');
   assert.equal(result.results.length, 2);
@@ -71,13 +72,11 @@ void test('a part search for the mission scores parts over at least 10 kills, an
   assert.ok(scores[0] >= scores[1]);
   // The scorer prices the room as the searches do: kills 1 is read as 10.
   const build = result.results[0].build;
-  const score = (kills: number): number => partScorer(snapshot, { ...request, kills }, 'mission')(result.results[0].parts, build);
+  const score = (kills: number, objective: 'mission' | 'kpm' = 'mission'): number => partScorer(snapshot, { ...request, kills }, objective)(result.results[0].parts, build);
   assert.equal(score(1), score(10));
   assert.ok(score(10) > 0);
-  // The premise: the kpm scorer does tell the two apart.
-  const hard = { ...request, enemy: 'Bombard', level: 100 };
-  const rate = (kills: number): number => partScorer(snapshot, { ...hard, kills }, 'kpm')(result.results[0].parts, build);
-  assert.notEqual(rate(1), rate(10));
+  // The premise: priced from one kill, the same parts score differently.
+  assert.notEqual(score(1, 'kpm'), score(10, 'kpm'));
 });
 
 void test('an all-rounder mission names the room, scores each enemy in it and ranks by the ratios', async () => {
@@ -134,3 +133,23 @@ for (const [field, value] of notNumbers) {
     assert.equal((reply.body as { code: string }).code, 'invalid_argument');
   });
 }
+
+void test('the greedy searches of the plan run in the room asked for', () => {
+  const request: BruteForceRequest = { weapon: 'Hek', enemy: 'Crewman', level: 40, objective: 'mission', pool: 10, simulate: false };
+  const target = { enemy: 'Crewman', level: 40 };
+  const best = (extra: object): number => defined(greedyBuilds(planContext(snapshot, { ...request, ...extra }), new Set(), target, [], 1, false)[0].missionScore);
+  const standard = best({});
+  const big = best({ missionCount: 500, missionRespawn: null });
+  assert.notEqual(big, standard, 'the premise: the room changes the best build or its score');
+  const direct = search(snapshot, { weapon: 'Hek', objective: 'mission', enemy: 'Crewman', level: 40, limit: 1, missionCount: 500, missionRespawn: null }).builds[0].missionScore;
+  assert.equal(big, direct);
+});
+
+void test('the planning scorer prices the room over at least 10 kills', () => {
+  const request: BruteForceRequest = { weapon: 'Soma Prime', enemy: 'Bombard', level: 100, objective: 'mission', pool: 10, simulate: true, missionCount: 30 };
+  const mods = ['Serration', 'Split Chamber', 'Point Strike', 'Vital Sense', 'Hunter Munitions', 'Continuous Misery', 'Rifle Elementalist', 'Heavy Caliber'].map((name) => ({ name, rank: snapshot.mods[name].maxRank }));
+  const price = (extra: object): number => planningScorer(planContext(snapshot, { ...request, ...extra }))(mods, null);
+  assert.equal(price({ kills: 1 }), price({ kills: 10 }));
+  // The premise: another objective prices one kill and ten differently.
+  assert.notEqual(price({ objective: 'kpm', kills: 1 }), price({ objective: 'kpm', kills: 10 }));
+});
