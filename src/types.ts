@@ -157,7 +157,7 @@ export interface WeaponMode {
    * linearly by `reduction` (fraction) until `end` metres.
    */
   falloff?: { start: number; end: number; reduction: number };
-  /** Farthest target this attack reaches, in metres (room clear, #261); unset: unlimited until the weapon data has it. */
+  /** Farthest target this attack reaches, in metres (mission, #261/#265): a hit-scan beam's wiki Range below 300 m, a melee swing's MeleeRange. Unset: unlimited. Reach mods are not modelled. */
   range?: number;
   /** Damage of the AoE part, kept separately from the direct hit. */
   aoeDamage?: number;

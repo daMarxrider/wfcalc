@@ -239,13 +239,13 @@ void test('spread is worth something only where enemies stand within its radius 
   assert.ok(spreading.score > standing.score * 1.05, `${spreading.score.toFixed(1)} against ${standing.score.toFixed(1)}`);
 });
 
-void test('a plain hit prices a room too, and a melee weapon says its reach is not modelled (#262)', () => {
+void test('a plain hit prices a room too, and a melee mode without a reach says it is not modelled (#262, #265: the swing has one now, the slam none)', () => {
   // Mutation: no room from the plain hit, or the warning dropped (reach data comes in a later part).
   const crewman = enemyAt('Crewman', 80);
   const plain = hitEnemy(snapshot, resolveBuild(snapshot, hekPlain), crewman, { mission: missionOptions({ layouts: 2 }) });
   assert.ok(defined(plain.mission).score > 0);
   assert.equal(plain.mission?.layouts, 2);
-  const skana = hitEnemy(snapshot, resolveBuild(snapshot, { weapon: 'Skana', mods: [] }), crewman, { mission: missionOptions({ layouts: 1 }) });
+  const skana = hitEnemy(snapshot, resolveBuild(snapshot, { weapon: 'Skana', mods: [], mode: 'Slam Attack' }), crewman, { mission: missionOptions({ layouts: 1 }) });
   assert.ok(skana.warnings.some((warning) => warning.startsWith('reach is not modelled for Skana')), skana.warnings.join(' | '));
   assert.equal(plain.warnings.some((warning) => warning.startsWith('reach is not modelled')), false);
 });

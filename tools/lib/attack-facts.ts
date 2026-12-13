@@ -10,13 +10,30 @@
  * - `burstCount`, `burstDelay`: shots per burst and seconds between them (BurstCount, BurstDelay);
  *   a "Mag Burst" fires the whole magazine (Cyanex, Nagantaka). shortcut: the base magazine, so
  *   magazine mods do not lengthen that burst.
+ * - `range`: the farthest target the attack reaches, in metres (#265): a hit-scan beam's own `Range`
+ *   when it is below the universal 300 m hit-scan limit (Ignis Wraith 27), and a melee swing's weapon-wide
+ *   `MeleeRange`. Explosions, projectiles and thrown weapons have none: their `Range` is a radius or a
+ *   flight limit, and the wiki says nothing of a reach for them. Mods that stretch it (Reach, Primed Reach)
+ *   are not modelled.
  */
-export interface AttackFacts { ammoCost?: number; parent?: string; chargeTime?: number; burstCount?: number; burstDelay?: number }
+export interface AttackFacts { ammoCost?: number; parent?: string; chargeTime?: number; burstCount?: number; burstDelay?: number; range?: number }
 interface Attack {
   AttackIndex?: number | string; AttackParentIndex?: number | string; AttackName?: string; AmmoCost?: number;
-  ChargeTime?: number; FireRate?: number; BurstCount?: number; BurstDelay?: number; Trigger?: string;
+  ChargeTime?: number; FireRate?: number; BurstCount?: number; BurstDelay?: number; Trigger?: string; Range?: number; ShotType?: string;
 }
-interface Entry { Attacks?: unknown; Magazine?: number; CalcIgnoresFireRate?: boolean }
+interface Entry { Attacks?: unknown; Magazine?: number; CalcIgnoresFireRate?: boolean; MeleeRange?: number }
+
+/** The wiki's universal limit of a hit-scan shot (Damage Falloff, Update 22.0): a `Range` at or above it is no reach. */
+export const HITSCAN_LIMIT = 300;
+
+/** The reach of one attack: see `AttackFacts.range`. */
+export function reachOf(attack: Attack, entry: Entry | undefined): Pick<AttackFacts, 'range'> {
+  const melee = Number(entry?.MeleeRange);
+  if (melee > 0 && attack.ShotType === undefined) return { range: melee };
+  const beam = Number(attack.Range);
+  if (attack.ShotType === 'Hit-Scan' && attack.AttackParentIndex === undefined && beam > 0 && beam < HITSCAN_LIMIT) return { range: beam };
+  return {};
+}
 
 const attacksOf = (entry: Entry | undefined): Attack[] =>
   (Array.isArray(entry?.Attacks) ? entry.Attacks : Object.values(entry?.Attacks ?? {})) as Attack[];
@@ -41,6 +58,7 @@ function weaponFacts(entry: Entry | undefined): Map<string, AttackFacts> {
       ...(parent ? { parent } : {}),
       ...(charge > 0 && entry?.CalcIgnoresFireRate !== true ? { chargeTime: charge } : {}),
       ...burstOf(attack, Number(entry?.Magazine) || 0),
+      ...reachOf(attack, entry),
     };
     if (attack.AttackName && Object.keys(fact).length) facts.set(attack.AttackName, fact);
   }
