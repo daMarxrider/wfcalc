@@ -45,7 +45,7 @@ import { InputError } from '../errors.ts';
 import { overloadMultiplies } from './overload.ts';
 import { EXALTED, exaltedDefaultMode, exaltedSetup, hasAbilityCombo, hasFixedRate, type ChromaticElement } from './exalted.ts';
 import { lookup } from '../lookup.ts';
-import { attackModes, baseSum, incarnonFormRate, isFireMode, pairedRadial, radialChildren, radialOf, statsForMode } from './attacks.ts';
+import { attackModes, baseSum, incarnonFormRate, isFireMode, radialChildren, radialOf, statsForMode } from './attacks.ts';
 
 export { attackModes, pairedRadial, radialOf, statsForMode } from './attacks.ts';
 import { isPositive } from '../numbers.ts';
@@ -1600,8 +1600,7 @@ function collectEffects(r: Resolving): { conditional: Map<string, ConditionalSou
  */
 function flatBlastRadius(r: Resolving): void {
   const flat = r.collected.byTarget.get('blastRadiusFlat') ?? 0;
-  const area = r.incarnonFormActive ? r.weapon.incarnonFormExtra?.at(0) : radialOf(r.weapon, r.mode) ?? pairedRadial(r.weapon, r.mode);
-  const end = area?.falloff?.end ?? 0;
+  const end = radialOf(r.weapon, r.mode)?.falloff?.end ?? 0;
   if (flat !== 0 && end > 0) addTo(r.collected.byTarget, 'blastRadius', flat / end);
 }
 
@@ -1990,7 +1989,7 @@ function moddedDamage(r: Resolving, bonus: Bonus, { compressionRank, shards, sni
   if (flatBase > 0) spreadFlatBase(damage, flatBase * damageBonus);
   applyElementMultipliers(damage, r.collected.elementMultipliers);
   const projectileTotal = Object.values(damage).reduce((sum, value) => sum + value, 0);
-  const blastRadiusMultiplier = Math.max(0, 1 + bonus('blastRadius')) * compression.radius;
+  const blastRadiusMultiplier = (1 + bonus('blastRadius')) * compression.radius;
   return { ...firing, baseTotal, damageBonus, damage, projectileTotal, flatBase, finalFactor, sniperComboMultiplier, blastRadiusMultiplier, tauLine };
 }
 

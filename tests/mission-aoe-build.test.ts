@@ -102,6 +102,28 @@ void test('Primary Compression gives Torid\'s Incarnon form no damage bonus, and
   close(aoe(braton(compression, true)).radius, 0.6);
 });
 
+void test('Primary Compression across the Incarnon families: plain weapons that only had the form\'s row drop to x1, Miter\'s form reads its own row (#264)', () => {
+  // Wiki table: Strun, Latron, Gorgon, Burston plain attacks have no explosion row (x1); only "Incarnon Form + AoE" exists. Miter has a
+  // "Charged Shot" row (0.2 m, x1.16 at rank 5) for the plain attack and "Incarnon Form + AoE" (3 m, multiplies: x3.4) for the form.
+  // On main Strun/Latron plain took x4.2 and Miter's form x1.16. Mutation: rows not filtered by form.
+  const shot = (build: Build): number => resolved(build).damage.projectileTotal;
+  const ratio = (weapon: string, form: boolean): number => {
+    const base: Build = { weapon, mods: [], ...(form ? { incarnon: ['form'] } : {}) };
+    return shot({ ...base, ...compression }) / shot(base);
+  };
+  close(ratio('Strun', false), 1);
+  close(ratio('Latron Prime', false), 1);
+  close(ratio('Miter', true), 3.4);
+  close(ratio('Latron Prime', true), 4.2);
+});
+
+void test('an Incarnon form\'s explosion share is the part of the hit that is not direct: Latron Prime 0.737, not its direct share (#264)', () => {
+  // Latron Prime's form: incarnonFormDirectShare 0.263, explosion share 1 - 0.263 = 0.737 (Braton's 0.5 cannot tell the two apart).
+  // Mutation: centre = incarnonFormDirectShare.
+  close(aoe({ weapon: 'Latron Prime', mods: [], incarnon: ['form'] }).centre, 0.736842105263158);
+  close(aoe({ weapon: 'Miter', mods: [], incarnon: ['form'] }).centre, 0.5714285714285714);
+});
+
 /** The room of a hit, with the setup it ran on. */
 function missionOf(build: Build, options: Partial<HitOptions> & { move?: 'on' | 'off'; noAoe?: boolean } = {}): { room: MissionResult; setup: RoomSetup } {
   const { move = 'off', noAoe, ...rest } = options;
