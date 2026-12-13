@@ -37,15 +37,15 @@ export interface MissionOptions {
 export function missionOptions(input: { count?: number; respawn?: number | null; seed?: number; layouts?: number; move?: boolean } = {}): MissionOptions {
   const { count = ROOM_COUNT, respawn = 0, seed = ROOM_SEED, layouts = ROOM_LAYOUTS, move = false } = input;
   const whole = (value: number, low: number, high: number, name: string): number => {
-    if (!Number.isInteger(value) || value < low || value > high) throw new InputError(`${name} must be a whole number from ${String(low)} to ${String(high)}`, 'invalid_room');
+    if (!Number.isInteger(value) || value < low || value > high) throw new InputError(`${name} must be a whole number from ${String(low)} to ${String(high)}`, 'invalid_mission');
     return value;
   };
-  if (respawn !== null && !(Number.isFinite(respawn) && respawn >= 0)) throw new InputError('roomRespawn must be 0 or more seconds, or null for no respawns', 'invalid_room');
+  if (respawn !== null && !(Number.isFinite(respawn) && respawn >= 0)) throw new InputError('missionRespawn must be 0 or more seconds, or null for no respawns', 'invalid_mission');
   return {
-    count: whole(count, 1, ROOM_MAX_COUNT, 'roomCount'),
+    count: whole(count, 1, ROOM_MAX_COUNT, 'missionCount'),
     respawn,
-    seed: whole(seed, 0, 2 ** 31, 'roomSeed'),
-    layouts: whole(layouts, 1, ROOM_MAX_LAYOUTS, 'roomLayouts'),
+    seed: whole(seed, 0, 2 ** 31, 'missionSeed'),
+    layouts: whole(layouts, 1, ROOM_MAX_LAYOUTS, 'missionLayouts'),
     move,
   };
 }
@@ -61,7 +61,12 @@ function mulberry32(seed: number): () => number {
   };
 }
 
+/** Seeds kept: a search uses a few layouts, a long-lived server must not grow with every seed asked for. */
+const SPOT_CACHE_SEEDS = 64;
 const spotCache = new Map<number, { next: () => number; spots: Spot[] }>();
+
+/** Seeds in the spot cache (tests). */
+export const spotCacheSize = (): number => spotCache.size;
 
 /**
  * The first `count` spawn spots of a seed. Spawn number k is always at the same spot, so the first
@@ -77,21 +82,27 @@ function spotAt(seed: number, index: number): Spot {
   if (!entry) {
     entry = { next: mulberry32(seed), spots: [] };
     spotCache.set(seed, entry);
+    // The oldest seed goes first (Map keeps insertion order); its spots are regenerated identically if asked for again.
+    const oldest = spotCache.size > SPOT_CACHE_SEEDS ? [...spotCache.keys()].at(0) : undefined;
+    if (oldest !== undefined) spotCache.delete(oldest);
   }
   while (entry.spots.length <= index) entry.spots.push({ x: ROOM_SIDE * entry.next(), y: ROOM_SIDE * entry.next() });
   return entry.spots[index];
 }
+
+/** Where in the magazine cycle a fight starts and how big the pools of the target are (1 / falloff) when a curve is asked: curves of one fight scale ignore it. */
+export interface FightAt { scale: number; phase: number }
 
 /** What the room asks of a fight; `x` counts in whole enemies' worth of damage at full damage (left / falloff). */
 export interface FightCurve {
   /** Seconds into the magazine cycle at which this fight began. */
   phase: number;
   /** Seconds a fresh fight needs to deal `x` enemies' worth of damage; null when it never gets there. */
-  timeFor: (x: number) => number | null;
+  timeFor: (x: number, at?: FightAt) => number | null;
   /** Enemies' worth of damage dealt after `seconds`. */
-  dealtBy: (seconds: number) => number;
+  dealtBy: (seconds: number, at?: FightAt) => number;
   /** Health damage a neighbour in reach has taken from each spread source when the target dies at `seconds`, at full damage. */
-  spreadAt: (seconds: number) => number[];
+  spreadAt: (seconds: number, at?: FightAt) => number[];
 }
 
 export interface RoomSetup {
@@ -149,7 +160,7 @@ interface Enemy { index: number; spot: Spot; distance: number; left: number; ali
 const distanceBetween = (a: Spot, b: Spot): number => Math.hypot(a.x - b.x, a.y - b.y);
 
 /** The curve fought from the phase nearest to `phase` (circular over the cycle; ties: the lower index). */
-function curveAt(curves: FightCurve[], phase: number, cycle: number): FightCurve {
+export function curveAt(curves: FightCurve[], phase: number, cycle: number): FightCurve {
   if (curves.length === 1 || !Number.isFinite(cycle)) return curves[0];
   let best = curves[0];
   let bestGap = Infinity;
@@ -209,7 +220,8 @@ class Layout {
     let target: Enemy | null = null;
     for (const enemy of this.live) {
       if (!enemy.alive || enemy.distance > this.setup.reach) continue;
-      if (target === null || enemy.distance < target.distance || (enemy.distance === target.distance && enemy.index < target.index)) target = enemy;
+      // `live` is in spawn order, so the first of equally near enemies is the lower spawn number.
+      if (target === null || enemy.distance < target.distance) target = enemy;
     }
     return target;
   }
@@ -238,10 +250,11 @@ class Layout {
     const scale = setup.falloff(target.distance);
     const x = target.left / Math.max(1e-9, scale);
     const curve = curveAt(setup.curves, this.phase, setup.cycle);
-    const seconds = curve.timeFor(x);
+    const at = { scale: 1 / Math.max(1e-9, scale), phase: this.phase };
+    const seconds = curve.timeFor(x, at);
     const need = seconds === null ? null : Math.max(seconds, setup.minSeconds);
     if (need === null || this.t + need > ROOM_SECONDS + 1e-9) {
-      this.progress = Math.min(1 - 1e-9, Math.max(0, curve.dealtBy(ROOM_SECONDS - this.t) / x));
+      this.progress = Math.min(1 - 1e-9, Math.max(0, curve.dealtBy(ROOM_SECONDS - this.t, at) / x));
       this.t = ROOM_SECONDS;
       this.ended = true;
       return;
@@ -249,7 +262,7 @@ class Layout {
     this.t += need;
     this.phase = Number.isFinite(setup.cycle) ? (this.phase + need) % setup.cycle : 0;
     this.kill(target);
-    this.spread(target, curve.spreadAt(need), scale);
+    this.spread(target, curve.spreadAt(need, at), scale);
     if (this.kills >= ROOM_MAX_KILLS) {
       this.capped = true;
       this.ended = true;
@@ -293,10 +306,11 @@ class Layout {
     const { t, kills, progress, idle } = this;
     const alive = this.live.filter((enemy) => enemy.alive);
     const cleared = alive.length === 0 && options.respawn === null && !this.capped;
-    const killsPerMinute = cleared ? (kills * 60) / t : kills + progress;
+    // A run that hit the kill cap stopped early: its rate is over the seconds it took, so faster builds do not tie at the cap.
+    const killsPerMinute = cleared || this.capped ? (kills * 60) / t : kills + progress;
     return {
       count: options.count, respawn: options.respawn, seed: this.seed, layouts: 1, seconds: ROOM_SECONDS, kills, progress,
-      elapsed: cleared ? t : ROOM_SECONDS, cleared, clearTime: cleared ? t : null, killsPerMinute,
+      elapsed: cleared || this.capped ? t : ROOM_SECONDS, cleared, clearTime: cleared ? t : null, killsPerMinute,
       score: killsPerMinute > 0 ? killsPerMinute * (1 + (IDLE_NUDGE * idle) / ROOM_SECONDS) : -Infinity,
       idle, spreadKills: this.spreadKills, outOfReach: alive.filter((enemy) => enemy.distance > reach).length, capped: this.capped,
     };

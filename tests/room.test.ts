@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { InputError } from '../src/errors.ts';
-import { blendRoom, ROOM_MAX_KILLS, ROOM_PLAYER, missionOptions, roomSpots, runLayout, runRoom } from '../src/engine/room.ts';
+import { blendRoom, ROOM_MAX_KILLS, ROOM_PLAYER, missionOptions, roomSpots, runLayout, runRoom, spotCacheSize } from '../src/engine/room.ts';
+import { KnotCurve, knotScales } from '../src/engine/room-fight.ts';
 import type { FightCurve, KillLog, MissionResult, RoomSetup, Spot } from '../src/engine/room.ts';
 import { close } from './builders.ts';
 
@@ -275,4 +276,92 @@ void test('spread matters only where enemies stand within its radius', () => {
   assert.equal(run(10, 6).spreadKills, 0);
   assert.ok(run(100, 6).spreadKills > 0);
   assert.ok(run(100, 6).score > run(100, 0).score);
+});
+
+void test('equally near enemies are shot in spawn order', () => {
+  // West and east, 10 m each: the lower spawn number first, whichever side it stands. Mutation: the later one wins a tie (< becomes <=).
+  const west = { x: ROOM_PLAYER.x - 10, y: ROOM_PLAYER.y };
+  assert.deepEqual(log(setupOf({ count: 2, spots: [east(10), west] })).kills.map((kill) => kill.index), [0, 1]);
+  assert.deepEqual(log(setupOf({ count: 2, spots: [west, east(10)] })).kills.map((kill) => kill.index), [0, 1]);
+});
+
+void test('with respawns the room is never "cleared": an empty room waiting for a late respawn is still a 60 s run', () => {
+  // One enemy, respawn after 100 s: dead at 1 s, nobody for the rest of the run. Mutation: `cleared` without the respawn check.
+  const run = runLayout(setupOf({ count: 1, respawn: 100, curves: [fake(1)] }), 1);
+  assert.equal(run.cleared, false);
+  assert.equal(run.clearTime, null);
+  assert.equal(run.kills, 1);
+  assert.equal(run.elapsed, 60);
+  assert.equal(run.idle, 59);
+});
+
+void test('the magazine phase is circular: 3.9 s into a 4 s cycle is 0.1 s from phase 0, not 3.9 s', () => {
+  // Fight 1 at phase 0 takes 3.9 s (curve A). Phase 3.9 is 0.1 from A's phase 0 and 0.9 from B's phase 3, so A again (3.9 s), not B (1 s). Mutation: the plain gap |a - b|.
+  const curves = [fake(3.9, [], { phase: 0 }), fake(1, [], { phase: 3 })];
+  const { kills } = log(setupOf({ count: 2, curves, cycle: 4 }));
+  close(kills[0].at, 3.9);
+  close(kills[1].at, 7.8);
+});
+
+void test('no target dies faster than one trigger pull', () => {
+  // A curve that says 0.001 s a kill, a pull every 0.1 s: ten enemies take 1 s. Mutation: the floor dropped.
+  const run = runLayout(setupOf({ count: 10, curves: [fake(0.001)], minSeconds: 0.1 }), 1);
+  close(defined(run.clearTime), 1);
+});
+
+void test('the fight in work at 60 s is progress over what the target needs, not over one enemy', () => {
+  // Everything at 0.5 damage (x = 2): 14 s a kill, 4 whole kills by 56 s, then 4 s of 14 on a target needing 2 enemies' worth: (4 / 7) / 2. Mutation: progress = dealtBy.
+  const run = runLayout(setupOf({ count: 10, curves: [fake(7)], falloff: () => 0.5 }), 1);
+  assert.equal(run.kills, 4);
+  close(run.progress, 4 / 7 / 2);
+});
+
+void test('a run that stops at the kill cap is paced by the seconds it took, so a faster build scores higher', () => {
+  // Mutation: kills + progress, which scores every capped build 20,000.
+  const slow = runLayout(setupOf({ count: 100, respawn: 0, curves: [fake(0.002)], minSeconds: 0.001 }), 1);
+  const fast = runLayout(setupOf({ count: 100, respawn: 0, curves: [fake(0.001)], minSeconds: 0.0005 }), 1);
+  assert.equal(slow.capped && fast.capped, true);
+  close(slow.elapsed, ROOM_MAX_KILLS * 0.002);
+  close(slow.killsPerMinute, 30000);
+  assert.ok(fast.score > slow.score);
+});
+
+void test('fights at several pool scales: the scale of the target picks the knot, in log steps, and a knot too small for the request gives way', () => {
+  // Knot 1: 1 s per enemy; knot 4: 5 s per enemy. A target at scale 2 (halfway in log) is halfway between: 3 s. Mutations: the upper knot alone (5 s), the lower alone (1 s), linear weights (2.67 s).
+  const knots = [{ scale: 1, curves: [fake(1)] }, { scale: 4, curves: [fake(5)] }];
+  const curve = new KnotCurve(knots, Infinity);
+  close(defined(curve.timeFor(1, { scale: 2, phase: 0 })), 3);
+  close(defined(curve.timeFor(1, { scale: 1, phase: 0 })), 1);
+  close(defined(curve.timeFor(1, { scale: 4, phase: 0 })), 5);
+  close(defined(curve.timeFor(1, { scale: 9, phase: 0 })), 5);
+  close(curve.dealtBy(2, { scale: 2, phase: 0 }), (2 / 1 + 2 / 5) / 2);
+  // Knot 1 cannot hold 2 enemies' worth: only knot 4 answers.
+  const small: FightCurve = { phase: 0, timeFor: (x) => (x > 1 ? null : x), dealtBy: () => 0, spreadAt: () => [10, 0] };
+  const big: FightCurve = { phase: 0, timeFor: (x) => x * 5, dealtBy: () => 0, spreadAt: () => [30, 4] };
+  const mixed = new KnotCurve([{ scale: 1, curves: [small] }, { scale: 4, curves: [big] }], Infinity);
+  close(defined(mixed.timeFor(2, { scale: 2, phase: 0 })), 10);
+  assert.deepEqual(mixed.spreadAt(1, { scale: 2, phase: 0 }), [20, 2]);
+  // Each knot has its own run of fights: the phase picks within it.
+  const phased = new KnotCurve([{ scale: 1, curves: [fake(1, [], { phase: 0 }), fake(2, [], { phase: 2 })] }], 4);
+  close(defined(phased.timeFor(1, { scale: 1, phase: 2 })), 2);
+  // The scales: 1 and the biggest, in steps of at most 1.7 and at most 6.
+  assert.deepEqual(knotScales(1), [1]);
+  close(knotScales(5)[knotScales(5).length - 1], 5);
+  assert.ok(knotScales(5).every((scale, i, all) => i === 0 || scale / all[i - 1] <= 1.7 + 1e-9));
+  assert.equal(knotScales(188).length, 7);
+});
+
+void test('the spot cache keeps a few seeds, and a seed asked for again after eviction has the same spots', () => {
+  // Mutation: no eviction (the cache grows with every seed ever asked for).
+  const first = roomSpots(1, 5);
+  for (let seed = 1000; seed < 1100; seed++) roomSpots(seed, 1);
+  assert.ok(spotCacheSize() <= 64, `${String(spotCacheSize())} seeds cached`);
+  assert.deepEqual(roomSpots(1, 5), first);
+});
+
+void test('refused options name the mission option', () => {
+  assert.throws(() => missionOptions({ count: 0 }), /missionCount/);
+  assert.throws(() => missionOptions({ respawn: -1 }), /missionRespawn/);
+  assert.throws(() => missionOptions({ layouts: 0 }), /missionLayouts/);
+  assert.throws(() => missionOptions({ seed: -1 }), /missionSeed/);
 });

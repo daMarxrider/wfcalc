@@ -20,8 +20,8 @@ import { AMMO_EFFICIENCY_CAP, ammoBuffUptime, expectedAmmoCost } from './ammo.ts
 import { BEAM_DECAY_DELAY, BEAM_DECAY_TIME, BEAM_RAMP_TIME, beamStart, simulateKill, type SimulationOptions, type SimulationResult } from './simulate.ts';
 import { OVERSPHERE, spawnsOverspheres } from './exalted.ts';
 import { marrowNote } from './marrow.ts';
-import { LinearCurve, nextPhase, rangeOf, roomOf, TraceCurve, type CurveFight, type RoomInput, type TracePoint } from './room-fight.ts';
-import { blendRoom, ROOM_SECONDS, type FightCurve, type MissionOptions, type MissionResult } from './room.ts';
+import { KnotCurve, knotScales, LinearCurve, nextPhase, rangeOf, roomOf, TraceCurve, type CurveFight, type RoomInput, type TracePoint } from './room-fight.ts';
+import { blendRoom, ROOM_SECONDS, type FightCurve, type MissionOptions, type MissionResult, type RoomSetup } from './room.ts';
 import { lookup } from '../lookup.ts';
 import { exceeds, isPositive } from '../numbers.ts';
 
@@ -104,7 +104,7 @@ export interface HitOptions {
    */
   mission?: MissionOptions;
   /** Test hooks into the room: spread radii instead of SPREADS' (all 0 shows what the spread is worth), and the curves it was priced from. */
-  missionHook?: { radii?: number[]; curves?: (curves: FightCurve[]) => void };
+  missionHook?: { radii?: number[]; curves?: (curves: FightCurve[]) => void; setup?: (setup: RoomSetup) => void };
   /** Internal: receives every steady fight of the run, for the room's curves. */
   collect?: CollectedFight[];
 }
@@ -294,37 +294,50 @@ function withMarrowNote(build: ResolvedBuild, hit: EnemyHit): EnemyHit {
  * shortcut: one round from the counted state's kill time, so a slow build-up is priced a bit high.
  */
 function builtUpHit(snapshot: Snapshot, build: ResolvedBuild, scaled: ScaledEnemy, options: HitOptions): EnemyHit {
-  const first = ammoHit(snapshot, build, scaled, options);
   const { input } = options;
-  if (!input || !options.steadyStatus || options.simulate || options.at !== undefined || first.timeToKill === null) return first;
+  if (!input || !options.steadyStatus || options.simulate || options.at !== undefined) return ammoHit(snapshot, build, scaled, options);
+  // The probe fights are priced without the mission; the mission is priced once, on the build they settle on.
+  const rounds = options.mission === undefined ? options : { ...options, mission: undefined };
+  const first = ammoHit(snapshot, build, scaled, rounds);
+  const asked = (): EnemyHit => (rounds === options ? first : ammoHit(snapshot, build, scaled, options));
+  if (first.timeToKill === null) return asked();
   const sources = arcaneBuildUp(snapshot, input, build);
   const half = first.timeToKill / 2;
   const stacks = sources.map((source) => buildUpStacksAt(source, triggersPerPull(build, source), (seconds) => pullsBy(build, seconds), half));
   const builtUp = sources.some((source, i) => stacks[i] < source.stacks);
   const reloads = build.reloadBuffSeconds.length > 0;
-  if (!builtUp && !reloads) return first;
+  if (!builtUp && !reloads) return asked();
   const kills = Math.min(MAX_KILLS, Math.max(1, Math.floor(options.kills ?? 1)));
   const next: Build = { ...input };
   if (builtUp) next.sourceStacks = { ...(input.sourceStacks ?? {}), ...Object.fromEntries(sources.map((source, i) => [source.name, stacks[i]])) };
   if (!reloads) return ammoHit(snapshot, resolveBuild(snapshot, next), scaled, options);
+  const settled = settleReloads({ snapshot, build, scaled, rounds }, next, first, kills);
+  return rounds === options ? settled.hit : ammoHit(snapshot, settled.build, scaled, options);
+}
+
+/** The build the reload buffs settle on and its hit (priced without the mission, as the rounds are). */
+function settleReloads(
+  { snapshot, build, scaled, rounds }: { snapshot: Snapshot; build: ResolvedBuild; scaled: ScaledEnemy; rounds: HitOptions },
+  next: Build,
+  first: EnemyHit,
+  kills: number,
+): { build: ResolvedBuild; hit: EnemyHit } {
   // The first magazine fires with every reload buff off: its cycle from that build (one more resolve).
   const firstReload = magazineCycle(resolveBuild(snapshot, { ...next, reloadedAgo: Infinity }));
   // The buffs' share depends on the kill time they change, so iterate to the fixed point; halving
   // the step keeps a kill near the first reload from jumping back and forth across it.
-  let seconds = first.timeToKill * kills;
+  let seconds = (first.timeToKill ?? 0) * kills;
+  let settled = build;
   let hit = first;
-  // The rounds are priced without the room; the room is priced once, on the build the rounds settle on.
-  const rounds = options.mission === undefined ? options : { ...options, mission: undefined };
-  let settled = resolveBuild(snapshot, next);
   for (let round = 0; round < RELOAD_ROUNDS; round++) {
     settled = resolveBuild(snapshot, { ...next, reloadFight: { seconds, first: firstReload, cycle: magazineCycle(build) } });
     hit = ammoHit(snapshot, settled, scaled, rounds);
-    if (hit.timeToKill === null) return rounds === options ? hit : ammoHit(snapshot, settled, scaled, options);
+    if (hit.timeToKill === null) break;
     const target = hit.timeToKill * kills;
     if (Math.abs(target / seconds - 1) < 0.005) break;
     seconds = round === 0 ? target : (seconds + target) / 2;
   }
-  return rounds === options ? hit : ammoHit(snapshot, settled, scaled, options);
+  return { build: settled, hit };
 }
 
 /** Most extra resolves builtUpHit spends on reload buffs; in practice 1-3. */
@@ -512,25 +525,18 @@ function extrasOf(snapshot: Snapshot, build: ResolvedBuild, scaled: ScaledEnemy)
 function priceRoom(options: HitOptions, input: Omit<RoomInput, 'options' | 'radii'>): { room: MissionResult; warnings: string[] } {
   if (!options.mission) throw new Error('priceRoom without room options');
   options.missionHook?.curves?.(input.curves);
-  return roomOf({ ...input, options: options.mission, radii: options.missionHook?.radii });
+  return roomOf({ ...input, options: options.mission, radii: options.missionHook?.radii }, options.missionHook?.setup);
 }
 
 /** What a steady room needs besides the fights: the build, the target, the hit options and the hit of the run. */
 interface SteadyRoomInput { snapshot: Snapshot; build: ResolvedBuild; scaled: ScaledEnemy; options: HitOptions & { mission: MissionOptions }; hit: EnemyHit }
 
-/** The room of a steady run (fightLengthHit): a curve per fight of the run, or of a run against bigger pools when the range falloff needs them. */
-function steadyRoom(input: SteadyRoomInput, collected: CollectedFight[]): { room: MissionResult; warnings: string[] } {
-  const { snapshot, build, scaled, options, hit } = input;
-  const range = rangeOf(build);
-  const cycle = magazineCycle(build);
-  let fights = collected;
-  if (range.xMax > 1 + 1e-9) {
-    fights = [];
-    fightLengthHit(snapshot, build, scaledPools(scaled, range.xMax), { ...options, mission: undefined, collect: fights });
-  }
+/** The curves of one run of steady fights, each starting where the magazine cycle stood when the last one died. */
+function steadyCurves(input: SteadyRoomInput, fights: CollectedFight[], cycle: number): FightCurve[] {
+  const { snapshot, build, scaled } = input;
   const extrasAt = extrasOf(snapshot, build, scaled);
   let phase = 0;
-  const curves: FightCurve[] = fights.map(({ fight, hit: fought }) => {
+  return fights.map(({ fight, hit: fought }) => {
     const seconds = fought.timeToKill;
     const trace = fight?.trace;
     const at = phase;
@@ -538,33 +544,64 @@ function steadyRoom(input: SteadyRoomInput, collected: CollectedFight[]): { room
     if (!fight || !trace) return new LinearCurve(seconds, fought.totalDps / poolsOf(scaled), () => [0, 0, 0, 0, 0, 0], at);
     return new TraceCurve({ points: trace, seconds, blastAt: (at2) => fight.blastBy(at2), extrasAt }, at, poolsOf(scaled));
   });
+}
+
+/**
+ * The room of a steady run (fightLengthHit): a curve per fight of the run. With range falloff a target is a fight against
+ * pools scaled by 1 / f, so the run is repeated against a few scales (knotScales) and KnotCurve reads between them; the
+ * unscaled fights the hit ran anyway are the first knot.
+ */
+function steadyRoom(input: SteadyRoomInput, collected: CollectedFight[]): { room: MissionResult; warnings: string[] } {
+  const { snapshot, build, scaled, options, hit } = input;
+  const cycle = magazineCycle(build);
+  const scales = knotScales(rangeOf(build).xMax);
+  let curves = steadyCurves(input, collected, cycle);
+  if (scales.length > 1) {
+    const knots = scales.map((scale, k) => {
+      if (k === 0) return { scale, curves };
+      const fights: CollectedFight[] = [];
+      fightLengthHit(snapshot, build, scaledPools(scaled, scale), { ...options, mission: undefined, collect: fights });
+      return { scale, curves: steadyCurves(input, fights, cycle) };
+    });
+    curves = [new KnotCurve(knots, cycle)];
+  }
   return priceRoom(options, { curves, build, health: scaled.health, gasProcs: gasProcsOf(hit.dot), cycle });
 }
 
-/** The room of a simulated run: the traces of its fights, and of a run against bigger pools when the range falloff needs them. */
-function simulatedRoom(context: HitContext, shot: { run: SimulationOptions; first: SimulationResult; fights: SimFight[] }, estimate: number | null): { room: MissionResult; warnings: string[] } | undefined {
-  const { snapshot, build, scaled, options } = context;
-  if (!options.mission) return undefined;
-  const range = rangeOf(build);
-  const cycle = magazineCycle(build);
-  let { first, fights } = shot;
-  if (range.xMax > 1 + 1e-9) {
-    const bigger = { ...context, scaled: scaledPools(scaled, range.xMax) };
-    // No room fight can use more than the run's 60 s.
-    const run = { ...shot.run, estimate: Math.min(ROOM_SECONDS, (estimate ?? 30) * range.xMax), maxSeconds: ROOM_SECONDS, trace: true };
-    first = simulateKill(snapshot, build, bigger.scaled, run);
-    fights = killRun(bigger, run, first).fights;
-  }
+/** The curves of a simulated run of kills: the first fight (which may not kill) and the ones after it. */
+function simulatedCurves(context: HitContext, shot: { first: SimulationResult; fights: SimFight[] }, cycle: number): FightCurve[] {
+  const { snapshot, build, scaled } = context;
+  const { first, fights } = shot;
   const extrasAt = extrasOf(snapshot, build, scaled);
   const found: { points: TracePoint[]; seconds: number | null }[] = first.timeToKill === null
     ? [{ points: first.trace ?? [], seconds: null }]
     : fights.map((fight) => ({ points: fight.trace ?? [], seconds: fight.seconds }));
   let phase = 0;
-  const curves: FightCurve[] = found.map(({ points, seconds }) => {
+  return found.map(({ points, seconds }) => {
     const at = phase;
     phase = nextPhase(phase, seconds, cycle);
     return new TraceCurve({ points, seconds, extrasAt }, at, poolsOf(scaled));
   });
+}
+
+/** The room of a simulated run: the traces of its fights, repeated against scaled pools (as steadyRoom) when the range falloff needs them. */
+function simulatedRoom(context: HitContext, shot: { run: SimulationOptions; first: SimulationResult; fights: SimFight[] }, estimate: number | null): { room: MissionResult; warnings: string[] } | undefined {
+  const { snapshot, build, scaled, options } = context;
+  if (!options.mission) return undefined;
+  const cycle = magazineCycle(build);
+  const scales = knotScales(rangeOf(build).xMax);
+  let curves = simulatedCurves(context, shot, cycle);
+  if (scales.length > 1) {
+    const knots = scales.map((scale, k) => {
+      if (k === 0) return { scale, curves };
+      const bigger = { ...context, scaled: scaledPools(scaled, scale) };
+      // No room fight can use more than the run's 60 s.
+      const run = { ...shot.run, estimate: Math.min(ROOM_SECONDS, (estimate ?? 30) * scale), maxSeconds: ROOM_SECONDS, trace: true };
+      const first = simulateKill(snapshot, build, bigger.scaled, run);
+      return { scale, curves: simulatedCurves(context, { first, fights: killRun(bigger, run, first).fights }, cycle) };
+    });
+    curves = [new KnotCurve(knots, cycle)];
+  }
   return priceRoom(options, { curves, build, health: scaled.health, gasProcs: gasProcsOf(hitDot(context)), cycle });
 }
 
@@ -1210,7 +1247,7 @@ function simulatedKill(context: HitContext, steady: Kill): Kill {
   const traced = simulateKill(snapshot, build, scaled, run);
   const { seconds, pulls, done, fights } = killRun(context, run, traced);
   const room = options.mission ? simulatedRoom(context, { run, first: traced, fights }, steady.timeToKill) : undefined;
-  const { trace: _trace, ...simulation } = traced;
+  const simulation = withoutTrace(traced);
   const stacks = Object.entries(simulation.arcaneStacks ?? {});
   if (stacks.length) {
     const atKill = stacks.map(([name, value]) => `${name} ${String(value)} at the kill`).join(', ');
@@ -1438,6 +1475,23 @@ function multiTarget(context: HitContext, kill: Kill, rates: FightRates): { grou
   return groupClear(context, group, { ...kill, timeToKill }, rates);
 }
 
+/** A simulation result without the trace the mission asked for: the trace is not part of the result. */
+/** The mission of a hit, with its warnings: the run's own when it priced one, else the plain hit's (which a simulation under attenuation falls back to). */
+function missionOf(context: HitContext, kill: Kill, rates: { dot: DotEntry[]; totalDps: number }): { room: MissionResult; warnings: string[] } | undefined {
+  const { options, warnings } = context;
+  const roomed = kill.mission ?? (options.mission && !options.steadyStatus ? plainRoom(context, { kill, ...rates }) : undefined);
+  if (!roomed) return undefined;
+  warnings.push(...roomed.warnings);
+  if (options.simulate && !kill.mission) warnings.push(PLAIN_FALLBACK);
+  return roomed;
+}
+
+const PLAIN_FALLBACK = 'mission: the simulation does not model boss attenuation, so the mission is priced from the plain hit';
+
+function withoutTrace(result: SimulationResult): SimulationResult {
+  return Object.fromEntries(Object.entries(result).filter(([key]) => key !== 'trace')) as unknown as SimulationResult;
+}
+
 function attenuationWarnings(context: HitContext, attenuation: ResolvedAttenuation | null): void {
   const { scaled, warnings } = context;
   if (scaled.overguard > 0) {
@@ -1511,8 +1565,7 @@ function hitOnce(snapshot: Snapshot, input: ResolvedBuild, scaled: ScaledEnemy, 
   const targets = Math.max(1, Math.floor(options.targets ?? 1));
   const { group, groupTimeToKill } = multiTarget(context, options.fight === undefined ? kill : { ...kill, timeToKill: options.fight.seconds }, { targets, totalDps, pullsPerSecond, directHealthDps: shot.health * firePulls, beam, dot });
   attenuationWarnings(context, attenuation);
-  const roomed = kill.mission ?? (options.mission && !options.steadyStatus ? plainRoom(context, { kill, dot, totalDps }) : undefined);
-  if (roomed) context.warnings.push(...roomed.warnings);
+  const roomed = missionOf(context, kill, { dot, totalDps });
 
   return {
     level: scaled.level,

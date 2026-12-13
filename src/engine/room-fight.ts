@@ -7,8 +7,8 @@
  */
 import { falloffFactor } from './build.ts';
 import type { ResolvedBuild } from './build.ts';
-import { ROOM_SIDE, runRoom } from './room.ts';
-import type { FightCurve, MissionOptions, MissionResult, RoomSetup } from './room.ts';
+import { curveAt, ROOM_SIDE, runRoom } from './room.ts';
+import type { FightAt, FightCurve, MissionOptions, MissionResult, RoomSetup } from './room.ts';
 
 /** One source whose damage a kill spreads to the enemies around the dying target. */
 export interface SpreadSource { source: string; radius: number; shared?: boolean }
@@ -162,6 +162,68 @@ export class LinearCurve implements FightCurve {
   }
 }
 
+/** The pool scales the room runs a fight against: 1, then geometric steps to `xMax` (each at most 1.7x the last, at most 6 of them). */
+export function knotScales(xMax: number): number[] {
+  if (xMax <= 1 + 1e-9) return [1];
+  const steps = Math.min(6, Math.max(1, Math.ceil(Math.log(xMax) / Math.log(1.7))));
+  return Array.from({ length: steps + 1 }, (_, k) => xMax ** (k / steps));
+}
+
+/**
+ * Curves of fights against pools scaled by several factors (range falloff). A target at falloff f is a fight against pools
+ * scaled by 1 / f (shields and Overguard are not "left over health": a fight against 5x pools spends its time and its statuses
+ * differently from a fresh fight run on to 5 enemies' worth, #262 review), so the answer is read off the knots around that
+ * scale and interpolated between them in log scale. Each knot has its own run of kills, so the magazine phase picks among them.
+ */
+export class KnotCurve implements FightCurve {
+  readonly phase = 0;
+  readonly knots: { scale: number; curves: FightCurve[] }[];
+  readonly cycle: number;
+
+  constructor(knots: { scale: number; curves: FightCurve[] }[], cycle: number) {
+    this.knots = knots;
+    this.cycle = cycle;
+  }
+
+  /** The knot at or above the scale, the one below it, and the weight of the upper one. */
+  private around(at: FightAt | undefined, x: number): { lower: FightCurve | null; upper: FightCurve; weight: number } {
+    const scale = at?.scale ?? Math.max(1, x);
+    const phase = at?.phase ?? 0;
+    const found = this.knots.findIndex((knot) => knot.scale >= scale - 1e-9);
+    const index = found < 0 ? this.knots.length - 1 : found;
+    const upper = curveAt(this.knots[index].curves, phase, this.cycle);
+    if (found <= 0 || Math.abs(this.knots[index].scale - scale) < 1e-9) return { lower: null, upper, weight: 1 };
+    const below = this.knots[index - 1];
+    const lower = curveAt(below.curves, phase, this.cycle);
+    return { lower, upper, weight: Math.log(scale / below.scale) / Math.log(this.knots[index].scale / below.scale) };
+  }
+
+  timeFor(x: number, at?: FightAt): number | null {
+    const { lower, upper, weight } = this.around(at, x);
+    const high = upper.timeFor(x, at);
+    if (high === null || lower === null) return high;
+    // The knot below may be too small to hold `x`: then the upper one alone answers.
+    const low = lower.timeFor(x, at);
+    return low === null ? high : low + (high - low) * weight;
+  }
+
+  dealtBy(seconds: number, at?: FightAt): number {
+    const { lower, upper, weight } = this.around(at, 1);
+    const high = upper.dealtBy(seconds, at);
+    if (lower === null) return high;
+    const low = lower.dealtBy(seconds, at);
+    return low + (high - low) * weight;
+  }
+
+  spreadAt(seconds: number, at?: FightAt): number[] {
+    const { lower, upper, weight } = this.around(at, 1);
+    const high = upper.spreadAt(seconds, at);
+    if (lower === null) return high;
+    const low = lower.spreadAt(seconds, at);
+    return high.map((value, i) => (low[i] ?? 0) + (value - (low[i] ?? 0)) * weight);
+  }
+}
+
 /** The magazine cycle's phase after a fight of `seconds` that began at `phase`: the next target is shot at once, wherever the cycle stands. */
 export function nextPhase(phase: number, seconds: number | null, cycle: number): number {
   return seconds !== null && Number.isFinite(cycle) ? (phase + seconds) % cycle : phase;
@@ -175,7 +237,7 @@ export interface Range { falloff: (distance: number) => number; reach: number; /
  * the explosion's, not a range falloff (wiki, Damage Falloff). Reach: the mode's `range` when the data has one, else unlimited.
  */
 export function rangeOf(build: ResolvedBuild): Range {
-  const mode = build.mode ?? build.weapon.modes[0] ?? null;
+  const mode = build.mode ?? build.weapon.modes.at(0);
   const falloff = mode && mode.trigger !== 'AoE' ? mode.falloff : undefined;
   const reach = mode?.range ?? Infinity;
   const far = Math.min(reach, Math.hypot(ROOM_SIDE / 2, ROOM_SIDE / 2));
@@ -208,8 +270,10 @@ export function roomSetupOf(input: RoomInput): RoomSetup {
 }
 
 /** The room of the curves, and what it leaves out for this build. */
-export function roomOf(input: RoomInput): { room: MissionResult; warnings: string[] } {
-  const room = runRoom(roomSetupOf(input));
+export function roomOf(input: RoomInput, onSetup?: (setup: RoomSetup) => void): { room: MissionResult; warnings: string[] } {
+  const setup = roomSetupOf(input);
+  onSetup?.(setup);
+  const room = runRoom(setup);
   const warnings: string[] = [];
   if (!Number.isFinite(rangeOf(input.build).reach) && (input.build.weapon.category.includes('melee') || input.build.weapon.modes.some((mode) => mode.trigger === 'Held'))) {
     warnings.push(`reach is not modelled for ${input.build.weapon.name}: every enemy in the room counts as in range`);

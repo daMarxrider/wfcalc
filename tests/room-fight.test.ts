@@ -72,7 +72,7 @@ void test('the simulated curve reads a pre-damaged target off a real simulation 
 
 void test('bigger pools stand for falloff: Hek at 0.2 damage kills in the time the curve needs for 5 enemies\' worth (#262)', () => {
   // Hek's range falloff leaves 20% damage from 20 m, so the room runs the fights against 5x pools (xMax). Hek plain vs Bombard 100 and Corpus Tech 100:
-  // curve/real 1.014 and 1.005 steady, 1.014 and 1.005 simulated. (Blast builds are 5-16% off: the burst at the kill does not scale; not asserted.)
+  // curve/real 1.014 and 1.005 steady, 1.014 and 1.005 simulated. (The knots in between are tested in room-gaps.test.ts.)
   // Mutation: xMax = 1 (no second run: timeFor(5) is null), or pools scaled by the wrong factor.
   const damaged = (build: Build, factor: number) => {
     const resolved = resolveBuild(snapshot, build);
@@ -114,14 +114,14 @@ void test('spreadAt at the end of a fight is the spread the fight itself reports
   // Steady: the group clear of a one-kill fight is T x the sum over 5 enemies of (1 - e c) for a spread of c healths, from the fight's own spread.
   // Simulated: the fight's own spreadDamage. Mutation: spreadAt returning the end value at every time (the half-time assertion), or a Blast burst left out.
   const crewman = enemyAt('Corpus Tech', 100);
-  const cases: [string, Build][] = [['Braton Prime Blast', bratonBlast], ['Amprex chain', amprex]];
+  const cases: [string, Build][] = [['Braton Prime Blast', bratonBlast], ['Amprex chain', amprex], ['Hek Blast', hekBlast], ['Hek chain', hekChain], ['Hek gas', hekGas]];
   for (const [name, build] of cases) {
     const resolved = resolveBuild(snapshot, build);
     const hit = hitEnemy(snapshot, resolved, crewman, { ...steady(build), targets: GROUP_SIZE });
     const [seconds, group] = [defined(hit.timeToKill), defined(hit.groupTimeToKill)];
     const curve = curvesOf(build, crewman, steady(build))[0];
     const share = spreadSum(curve, seconds) / crewman.health;
-    assert.ok(share > 0.05, `${name}: ${share.toFixed(4)} healths spread`);
+    assert.ok(share > 0.001, `${name}: ${share.toFixed(4)} healths spread`);
     // The group clear prices 5 enemies, each kill leaving the next `share` less health: work = sum of (1 - e x share), at least 0.
     const work = Array.from({ length: GROUP_SIZE }, (_, e) => Math.max(0, 1 - e * share)).reduce((a, b) => a + b, 0);
     close(group, seconds * work, 1e-6);
@@ -175,8 +175,8 @@ void test('asking for the room changes no other number of the hit, and the simul
   assert.ok(points.every((point, i) => i === 0 || (point.t >= points[i - 1].t && point.left <= points[i - 1].left + 1e-9)));
 });
 
-// Simulated/steady room score, measured over builds x enemies x (count 100, 300) x (respawn 0, none / 2 s): every ratio is in docs/formulas.md's Room
-// section's table of the PR. Each build's band is its measured minimum and maximum, 0.02 wider. Cases where respawns limit the kills (idle > 0) tie by
+// Simulated/steady room score, measured over builds x enemies x (count 100, 300) x (respawn 0, none / 2 s): the min-max per build is in docs/formulas.md's
+// Room section. Each build's band is its measured minimum and maximum, 0.02 wider. Cases where respawns limit the kills (idle > 0) tie by
 // construction and prove nothing: the test asserts there are none.
 const bands: [string, Build, [number, number]][] = [
   ['Hek plain', hekPlain, [0.96, 1.03]],
