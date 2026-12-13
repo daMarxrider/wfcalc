@@ -46,7 +46,7 @@ import { RIVEN_ATTRIBUTES, type RivenSpec } from './engine/riven.ts';
 import { SHARD_BONUSES, type ShardColor, type ShardSpec } from './engine/shards.ts';
 import type { ModularKind, Snapshot } from './types.ts';
 import { lookup } from './lookup.ts';
-import { killsFor, missionAsked, type MissionFields, type MissionRow, type Objective } from './engine/mission.ts';
+import { hitWithRoom, missionAsked, type MissionFields, type MissionRow, type Objective } from './engine/mission.ts';
 import type { MissionResult } from './engine/room.ts';
 
 interface Args {
@@ -494,14 +494,14 @@ function report(snapshot: Snapshot, args: Args, mods: BuildMod[], label: string)
   const { enemy, level } = resolveEnemy(snapshot, args);
   const scaled = scaleEnemy(snapshot, enemy, level, targetScale(args));
   const mission = missionAsked(missionFieldsFromArgs(args));
-  const hit = hitEnemy(snapshot, resolved, scaled, {
+  // The room is priced over at least 10 kills, as the searches price it; the rest of the report keeps the kills asked for.
+  const hit = hitWithRoom((priced) => hitEnemy(snapshot, resolved, scaled, {
     attenuation: attenuationFromArgs(args),
     targets: flag(args, 'targets') ? Number(flag(args, 'targets')) : undefined,
     simulate: !args.flags.has('no-sim'),
     input: build,
-    kills: killsFor(mission ? 'mission' : undefined, flag(args, 'kills') ? Number(flag(args, 'kills')) : undefined, DEFAULT_KILLS),
-    mission,
-  });
+    ...priced,
+  }), flag(args, 'kills') ? Number(flag(args, 'kills')) : undefined, mission);
   hit.warnings.push(...enemyWarnings(enemy));
   const allWarnings = [...resolved.warnings, ...hit.warnings];
   const capacityLimit = flag(args, 'capacity') ? Number(flag(args, 'capacity')) : 60;
