@@ -823,3 +823,14 @@ in-game check of a zaw differs from its class.
 These values date from January 2019 (the module's history), before the melee rework, and differ
 from today's ordinary-weapon class values (DE and wiki: 1x for Sword, Staff and Rapier, 2x for the
 other classes zaws use). Kept, since nothing zaw-specific confirms either; open question on #24.
+
+## Room (mission sim engine, #261 part A)
+
+`src/engine/room.ts` runs a build in a 100 m x 100 m room for 60 s: the player stands in the centre, `count` enemies (default 100) stand on seeded spots (mulberry32, spawn number k always at the same spot), the nearest one is shot first, and a killed enemy is replaced `respawn` seconds later (default 0, `null` = never) at the next new spot. The result is the mean of 8 layouts (seeds `seed` ... `seed + 7`). `HitOptions.mission` asks for it (`EnemyHit.mission`); no existing objective reads it yet, and nothing changes without it.
+
+- **Score**: kills per minute over the run. With respawns: whole kills plus the share dealt to the target in work, over 60 s. Without: `count x 60 / clearTime`, or the kills in 60 s when not cleared. A 1e-4 idle nudge (idle seconds / 60) breaks ties when respawns limit the kills; it never reorders different kill counts.
+- **Fights are curves, not "kill time x health left"**: a target needing `x` enemies' worth of damage dies when a fresh fight has dealt `x`. `room-fight.ts` builds one curve per fight of the run of kills (steady estimate: a trace of `SteadyFight`; simulation: `SimulationOptions.trace`; plain hit: linear). Measured, the linear rule is 28-43% off for Hek vs Bombard 100 at 50% and 25% health.
+- **Range falloff** by the target's distance to the player (the fired non-AoE mode's `falloff`): damage scales by `f`, so a target at `left` health needs `x = left / f`. The room runs the fights against pools scaled by `1 / f` at its farthest spot. Shortcuts: the order of the pools (a damaged enemy keeps its full shield), status ticks scale with `f` (to check in game), boss attenuation is not scaled, Blast's burst at the kill does not scale (Hek Blast 5-16% off at x = 5).
+- **Reach**: `WeaponMode.range` (unset: unlimited). Melee and beam weapons say so in a warning until the weapon data has their reach.
+- **Spread** (`SPREADS` in room-fight.ts): Electricity 3 m, Gas 3 m + 0.3 m per stack up to 10 stacks (5.7 m by the steps), Blast 5 m (no falloff), Exodia Force 6 m, residual zone 9 m, Corecracker overspheres 30 m shared by the enemies in reach. Each source's damage is dealt to the live enemies inside its radius of the dying target, times the target's falloff. A spread kill counts, respawns, and spreads nothing.
+- Not modelled in part A: AoE radial hits, weapon reach data, projectile speed moving the falloff distances, player movement.
