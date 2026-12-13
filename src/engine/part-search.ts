@@ -66,7 +66,7 @@ function allowedParts(snapshot: Snapshot, request: PartSearchRequest): string[][
 type Scorer = (parts: string[], build?: Partial<SearchBuild>, mode?: string) => number;
 
 /** Scores a part combination with a build's mods and arcane, without a search of its own. */
-function partScorer(snapshot: Snapshot, request: PartSearchRequest, objective: PartSearchResult['objective']): Scorer {
+export function partScorer(snapshot: Snapshot, request: PartSearchRequest, objective: PartSearchResult['objective']): Scorer {
   const enemyName = request.enemy ?? 'Bombard';
   const enemy = lookup(snapshot.enemies, enemyName);
   if (!enemy) throw new InputError(`enemy not found: ${enemyName}`, 'enemy_not_found');

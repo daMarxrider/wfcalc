@@ -84,9 +84,15 @@ export function missionScoreOf(result: MissionResult | undefined): number | null
   return result && Number.isFinite(result.score) ? result.score : null;
 }
 
+/** The room's settings, as the objective lines name them. */
+export function missionSettings(options: MissionOptions): string {
+  const respawn = options.respawn === null ? 'no respawns: scored by the clear rate' : `respawn ${String(options.respawn)} s`;
+  return `${String(ROOM_SIDE)} m x ${String(ROOM_SIDE)} m room of ${String(options.count)}, ${respawn}, seed ${String(options.seed)}, mean of ${String(options.layouts)} layouts`;
+}
+
 /** The objective as a sentence. */
 export function missionAssumption(enemy: string, level: number, options: MissionOptions): string {
-  const respawn = options.respawn === null ? 'no respawns: the fastest clear' : `respawn ${String(options.respawn)} s`;
+  const respawn = options.respawn === null ? 'no respawns: scored by the clear rate' : `respawn ${String(options.respawn)} s`;
   return `Objective: most kills in a ${String(ROOM_SIDE)} m x ${String(ROOM_SIDE)} m room of ${String(options.count)} ${enemy} at level ${String(level)} over ${String(ROOM_SECONDS)} s `
     + `(player in the centre, nearest first, ${respawn}; seed ${String(options.seed)}, mean of ${String(options.layouts)} layouts; fights priced over at least ${String(MISSION_MIN_KILLS)} kills in a row)`;
 }

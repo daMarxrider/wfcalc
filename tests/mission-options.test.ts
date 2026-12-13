@@ -32,7 +32,7 @@ void test('the mission runs the fights over at least 10 kills, whatever the requ
 });
 
 void test('mission options: defaults, null for no respawns, and only the mission objective carries them', () => {
-  assert.deepEqual(missionFrom({}, 'mission'), { count: 100, respawn: 0, seed: 1, layouts: 8, move: false });
+  assert.deepEqual(missionFrom({}, 'mission'), { count: 50, respawn: 3, seed: 1, layouts: 8, move: false });
   assert.equal(missionFrom({ missionRespawn: null }, 'mission')?.respawn, null);
   assert.deepEqual(
     missionFrom({ missionCount: 20, missionRespawn: 2.5, missionSeed: 9 }, 'mission'),
@@ -89,7 +89,7 @@ void test('the API reads missionCount, missionRespawn (null: none) and missionSe
   assert.match(text, /seed 5/);
   const timed = await post('/api/search', { weapon: 'Soma Prime', objective: 'mission', enemy: 'Bombard', level: 100, simulate: false, limit: 1, budget: 200, missionRespawn: 4 });
   const timedText = (timed.body as { assumptions: string[] }).assumptions.find((line) => line.startsWith('Objective:')) ?? '';
-  assert.match(timedText, /room of 100 Bombard/);
+  assert.match(timedText, /room of 50 Bombard/);
   assert.match(timedText, /respawn 4 s/);
 });
 

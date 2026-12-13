@@ -27,7 +27,7 @@ import { capacityOf } from './engine/capacity.ts';
 import { exaltedInfo } from './engine/exalted.ts';
 import { handleDropsApi } from './drops/api.ts';
 import { lookup } from './lookup.ts';
-import { missionAsked, type MissionFields, type Objective } from './engine/mission.ts';
+import { killsFor, missionAsked, type MissionFields, type Objective } from './engine/mission.ts';
 
 export const snapshot = loadSnapshot();
 
@@ -66,12 +66,17 @@ const rivenObjectiveOf = (value: unknown): 'ttk' | 'dps' | 'kpm' | 'group' => {
  */
 function missionFieldsFrom(body: JsonBody): MissionFields {
   const given = (value: unknown): boolean => value !== undefined && value !== '';
-  const number = (value: unknown): number | undefined => (given(value) && value !== null ? Number(value) : undefined);
+  // A number, or a string that is one: a boolean or a list is not "1".
+  const number = (value: unknown, name: string): number | undefined => {
+    if (!given(value) || value === null) return undefined;
+    if (typeof value === 'number' || (typeof value === 'string' && value.trim() !== '')) return Number(value);
+    throw new InputError(`${name} must be a number`, 'invalid_argument');
+  };
   return {
-    missionCount: number(body.missionCount),
+    missionCount: number(body.missionCount, 'missionCount'),
     // null is no respawns, absent is the default (0, at once).
-    missionRespawn: body.missionRespawn === null ? null : number(body.missionRespawn),
-    missionSeed: number(body.missionSeed),
+    missionRespawn: body.missionRespawn === null ? null : number(body.missionRespawn, 'missionRespawn'),
+    missionSeed: number(body.missionSeed, 'missionSeed'),
   };
 }
 
@@ -230,13 +235,15 @@ function targetOf(body: JsonBody, build: Build, resolved: Resolved) {
   if (!enemy) return { error: `enemy not found: ${text(body.enemy)}`, suggestions };
   const { level, eximus, overguard, steelPath, attenuation } = enemyFrom(body);
   const scaled = scaleEnemy(snapshot, enemy, level, { eximus, overguard, steelPath });
+  const mission = missionAsked(missionFieldsFrom(body));
   const hit = hitEnemy(snapshot, resolved, scaled, {
     attenuation,
     targets: numberOr(body.targets, undefined),
     simulate: body.simulate !== false,
     input: build,
-    kills: numberOr(body.kills, DEFAULT_KILLS),
-    mission: missionAsked(missionFieldsFrom(body)),
+    // The room is priced over at least 10 kills, as the searches price it.
+    kills: killsFor(mission ? 'mission' : undefined, numberOr(body.kills, undefined), DEFAULT_KILLS),
+    mission,
   });
   hit.warnings.push(...enemyWarnings(enemy));
   return { target: { name: enemy.name, faction: enemy.faction, pools: scaled.pools, ...hit }, warnings: hit.warnings };

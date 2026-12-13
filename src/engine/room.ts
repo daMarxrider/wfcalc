@@ -8,7 +8,13 @@ import { InputError } from '../errors.ts';
 
 export const ROOM_SIDE = 100;
 export const ROOM_SECONDS = 60;
-export const ROOM_COUNT = 100;
+/**
+ * Default enemies and respawn delay (owner decision, #271). The community puts the spawn cap at about 30 to 50 live enemies;
+ * the only developer source (Brewer, "Managing Pacing in Procedural Levels in Warframe", Game AI Pro 2021) confirms a cap
+ * but gives no number, and the respawn delay is unpublished: 3 s is the middle of a 2 to 5 s estimate until it is timed in the game.
+ */
+export const ROOM_COUNT = 50;
+export const ROOM_RESPAWN = 3;
 export const ROOM_SEED = 1;
 export const ROOM_LAYOUTS = 8;
 export const ROOM_MAX_COUNT = 500;
@@ -35,7 +41,7 @@ export interface MissionOptions {
 
 /** The room's options with their defaults; a value the room cannot use is an InputError. */
 export function missionOptions(input: { count?: number; respawn?: number | null; seed?: number; layouts?: number; move?: boolean } = {}): MissionOptions {
-  const { count = ROOM_COUNT, respawn = 0, seed = ROOM_SEED, layouts = ROOM_LAYOUTS, move = false } = input;
+  const { count = ROOM_COUNT, respawn = ROOM_RESPAWN, seed = ROOM_SEED, layouts = ROOM_LAYOUTS, move = false } = input;
   const whole = (value: number, low: number, high: number, name: string): number => {
     if (!Number.isInteger(value) || value < low || value > high) throw new InputError(`${name} must be a whole number from ${String(low)} to ${String(high)}`, 'invalid_mission');
     return value;

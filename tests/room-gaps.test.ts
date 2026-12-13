@@ -131,7 +131,7 @@ void test('the setup carries the build: gas radius from its procs, reload time, 
   const mode = { ...defined(hek.mode ?? hek.weapon.modes[0]), range: 27 };
   const ranged = { ...hek, mode };
   let seen: RoomSetup | null = null;
-  const result = defined(hitEnemy(snapshot, ranged, corpus, { ...steady(hekGas, 10), mission: missionOptions({ respawn: null, layouts: 1 }), missionHook: { setup: (made) => { seen = made; } } }).mission);
+  const result = defined(hitEnemy(snapshot, ranged, corpus, { ...steady(hekGas, 10), mission: missionOptions({ count: 100, respawn: null, layouts: 1 }), missionHook: { setup: (made) => { seen = made; } } }).mission);
   assert.equal(defined(seen as RoomSetup | null).reach, 27);
   assert.ok(result.outOfReach > 50, `${String(result.outOfReach)} enemies out of a 27 m reach`);
   assert.equal(result.cleared, false);

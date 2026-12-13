@@ -46,7 +46,7 @@ void test('objectiveScore ranks by the mission score, not by kills per minute or
 });
 
 void test('a search for the mission returns the builds best room score first, and each score is the engine\'s own', () => {
-  const mission = missionOptions({ count: 30, respawn: 0 });
+  const mission = missionOptions({ count: 30 });
   const result = search(snapshot, { weapon: 'Hek', objective: 'mission', enemy: 'Corpus Tech', level: 150, simulate: false, limit: 4, budget: 1500, missionCount: 30 });
   assert.equal(result.objective, 'mission');
   const scores = result.builds.map((build) => defined(build.missionScore));
@@ -91,7 +91,7 @@ function exhaustive(request: BruteForceRequest) {
 }
 
 const exact: [string, Partial<BruteForceRequest>][] = [
-  ['defaults (100 enemies, instant respawn)', {}],
+  ['defaults (50 enemies, respawn after 3 s)', {}],
   ['10 enemies, one layout of each seed, respawn 2 s', { missionCount: 10, missionRespawn: 2, missionSeed: 7 }],
 ];
 for (const [name, extra] of exact) {
@@ -103,7 +103,7 @@ for (const [name, extra] of exact) {
     // The scorer applies a 1e-9 tie nudge per mod's drain; the row reports the room score itself.
     assert.ok(Math.abs(defined(result.builds[0].missionScore) / best.score - 1) < 1e-6);
     assert.deepEqual(result.builds.map((build) => build.mods.map((mod) => mod.name).toSorted(byCodeUnit)), all.slice(0, 3).map((build) => build.mods.map((mod) => mod.name).toSorted(byCodeUnit)));
-    assert.equal(defined(plan.mission).count, extra.missionCount ?? 100);
+    assert.equal(defined(plan.mission).count, extra.missionCount ?? 50);
   });
 }
 

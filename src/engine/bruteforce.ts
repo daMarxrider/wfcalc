@@ -44,7 +44,7 @@ import { elementalOrders, innateElements, modElement, tauRoles } from './element
 import { byCodeUnit, byScore } from '../sort.ts';
 import { simulateUntilSafe, unprovenNote, type Kept } from './rerank.ts';
 import { isPositive } from '../numbers.ts';
-import { killsFor, missionAssumption, missionFieldsOf, missionFrom, missionRow, missionScoreOf, type MissionFields, type MissionRow, type Objective } from './mission.ts';
+import { killsFor, missionAssumption, missionFieldsOf, missionFrom, missionRow, missionScoreOf, missionSettings, type MissionFields, type MissionRow, type Objective } from './mission.ts';
 import type { MissionOptions } from './room.ts';
 
 /** The eight standard mod slots. */
@@ -681,13 +681,13 @@ function objectiveAssumption(objective: Objective, enemy: string, level: number,
 
 const OBJECTIVE_NAMES: Record<Objective, string> = { ttk: 'time to kill', dps: 'damage per second', kpm: 'kills per minute', group: 'group clear time', mission: 'mission score' };
 
-function setAssumption(objective: Objective, set: PlanSet): string {
+function setAssumption(objective: Objective, set: PlanSet, mission: MissionOptions | null): string {
   const equal = set.enemies.every((entry) => entry.weight === set.enemies[0].weight);
   const label = (entry: PlanEnemy): string => (equal ? enemyLabel(entry) : `${enemyLabel(entry)} (weight ${String(entry.weight)})`);
   let how = 'the weighted mean';
   if (set.aggregate === 'max') how = 'the worst';
   else if (equal) how = 'the mean';
-  return `Objective: all-rounder over ${set.enemies.map(label).join(', ')}: ${how} of each enemy's best ${OBJECTIVE_NAMES[objective]} over this build's, the best coming from a single-enemy brute force per enemy`;
+  return `Objective: all-rounder over ${set.enemies.map(label).join(', ')}: ${how} of each enemy's best ${OBJECTIVE_NAMES[objective]} over this build's, the best coming from a single-enemy brute force per enemy${mission ? ` (${missionSettings(mission)})` : ''}`;
 }
 
 function capacityAssumption(capacity: number, maxForma: number | null): string {
@@ -699,7 +699,7 @@ function capacityAssumption(capacity: number, maxForma: number | null): string {
 /** The target, and what the player fixed: mods, buffs, Incarnon, arcanes. */
 function settingAssumptions(context: PlanContext, requireStatus: DamageType[]): string[] {
   const { request } = context;
-  const objective = context.set ? setAssumption(context.objective, context.set) : objectiveAssumption(context.objective, context.enemy.name, context.level, context.mission);
+  const objective = context.set ? setAssumption(context.objective, context.set, context.mission) : objectiveAssumption(context.objective, context.enemy.name, context.level, context.mission);
   const lines = [capacityAssumption(context.capacity, context.maxForma), objective];
   if (context.set ? context.set.enemies.some((entry) => entry.steelPath) : request.steelPath) lines.push('Steel Path: target health and shields x2.5 (armour unchanged)');
   if (request.eximus) lines.push('Eximus target: raised base health/shields and Overguard');
@@ -1775,6 +1775,8 @@ export function cutForGpu(ranked: string[], extension: string[], limit = GPU_CAN
 
 /** The plan a GPU search runs on: every candidate (no shortlist), at most 64 of them (two 32-bit masks). */
 export function gpuPlan(snapshot: Snapshot, request: BruteForceRequest): BruteForcePlan {
+  // The pre-filter ranks by single-target time to kill and keeps 20,000 of up to 4.4e9 combinations: it missed the mission's winner by 8.8% (#282 review). Part F (#267) models the room.
+  if (request.objective === 'mission') throw new InputError('the mission objective does not run on the GPU yet (#267): use the CPU brute force', 'invalid_argument');
   const plan = planBruteForce(snapshot, { ...request, allCombinations: true });
   const kept = gpuCandidates(snapshot, request, plan);
   const dropped = plan.candidates.filter((name) => !kept.includes(name));

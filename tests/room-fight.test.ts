@@ -231,7 +231,7 @@ void test('spread is worth something only where enemies stand within its radius 
   // with every radius 0 it has none. Mutation: spread applied to every live enemy whatever the distance (the radii-0 room would then still gain).
   const crewman = enemyAt('Crewman', 40);
   const resolved = resolveBuild(snapshot, hekBlast);
-  const price = (radii?: number[]): MissionResult => defined(hitEnemy(snapshot, resolved, crewman, { ...steady(hekBlast, 10), mission: missionOptions({}), missionHook: { radii } }).mission);
+  const price = (radii?: number[]): MissionResult => defined(hitEnemy(snapshot, resolved, crewman, { ...steady(hekBlast, 10), mission: missionOptions({ count: 100, respawn: 0 }), missionHook: { radii } }).mission);
   const spreading = price();
   const standing = price(SPREADS.map(() => 0));
   assert.ok(spreading.spreadKills > 1, `${String(spreading.spreadKills)} spread kills`);

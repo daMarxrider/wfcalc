@@ -46,7 +46,7 @@ import { RIVEN_ATTRIBUTES, type RivenSpec } from './engine/riven.ts';
 import { SHARD_BONUSES, type ShardColor, type ShardSpec } from './engine/shards.ts';
 import type { ModularKind, Snapshot } from './types.ts';
 import { lookup } from './lookup.ts';
-import { missionAsked, type MissionFields, type MissionRow, type Objective } from './engine/mission.ts';
+import { killsFor, missionAsked, type MissionFields, type MissionRow, type Objective } from './engine/mission.ts';
 import type { MissionResult } from './engine/room.ts';
 
 interface Args {
@@ -493,13 +493,14 @@ function report(snapshot: Snapshot, args: Args, mods: BuildMod[], label: string)
   const resolved = resolveBuild(snapshot, build);
   const { enemy, level } = resolveEnemy(snapshot, args);
   const scaled = scaleEnemy(snapshot, enemy, level, targetScale(args));
+  const mission = missionAsked(missionFieldsFromArgs(args));
   const hit = hitEnemy(snapshot, resolved, scaled, {
     attenuation: attenuationFromArgs(args),
     targets: flag(args, 'targets') ? Number(flag(args, 'targets')) : undefined,
     simulate: !args.flags.has('no-sim'),
     input: build,
-    kills: flag(args, 'kills') ? Number(flag(args, 'kills')) : DEFAULT_KILLS,
-    mission: missionAsked(missionFieldsFromArgs(args)),
+    kills: killsFor(mission ? 'mission' : undefined, flag(args, 'kills') ? Number(flag(args, 'kills')) : undefined, DEFAULT_KILLS),
+    mission,
   });
   hit.warnings.push(...enemyWarnings(enemy));
   const allWarnings = [...resolved.warnings, ...hit.warnings];
@@ -1399,8 +1400,8 @@ Ability options:
 Search options:
          --kills N                (kills the time to kill is averaged over, one target after another: default 10, 1 = a single kill)
          --objective ttk|dps|kpm|group|mission  (default ttk: kill the target fastest; kpm: most kills per minute, one target after another; group: fastest clear of 5 enemies in range, Electricity/Gas/Blast spreading; mission: most kills in a 100 m room, see --mission-*)
-         --mission-count N     enemies in the 100 m room (default 100, 1 to 500)
-         --mission-respawn S|off  seconds until a killed enemy is replaced (default 0); off: no respawns, the fastest clear wins
+         --mission-count N     enemies in the 100 m room (default 50, 1 to 500)
+         --mission-respawn S|off  seconds until a killed enemy is replaced (default 3); off: no respawns, scored by the clear rate
          --mission-seed N      seed of the room layouts (default 1; the score is the mean of 8 layouts)
          --capacity 30|60      (default 60, i.e. with an Orokin Catalyst)
          --forma N             maximum Forma the search may spend
