@@ -95,8 +95,21 @@ export interface HitOptions {
    * settled state's kill: its seconds, and the Electricity and Gas damage its steps dealt (the
    * statuses build up, so the settled rate overshoots it several times over).
    */
-  fight?: { seconds: number; chainDamage: number };
+  fight?: { seconds: number; chainDamage: number; blast: BlastFight | null };
 }
+
+/** The Blast a fight's steps put up, priced step by step (#249): stacks, pending burst and every proc's burst, all at the state of the step that fired them. */
+export interface BlastFight {
+  /** Blast stacks in the last fuse of the kill (at least one pull's). */
+  stacks: number;
+  /** Burst damage of those stacks at 300% each. */
+  pending: number;
+  /** Burst damage of every proc of the fight, at 300% each. */
+  bursting: number;
+}
+
+/** One stretch of a fight: its Blast procs per second and the burst of one proc (300%) at the state of the stretch. */
+interface BlastSegment { from: number; to: number; procs: number; burst: number }
 
 export interface EnemyHit {
   level: number;
@@ -418,6 +431,9 @@ class SteadyFight {
   chain = 0;
   chainAt = 0;
   chainRate = 0;
+  /** The Blast stretches up to `chainAt`, and the one since (Blast priced per step like the chain, #249). */
+  blastSegments: BlastSegment[] = [];
+  blastRate: { procs: number; burst: number; perPull: number } | null = null;
   step: number;
   skipped = false;
   settledRates: LayerDps | null = null;
@@ -467,8 +483,40 @@ class SteadyFight {
     const { snapshot, build, scaled, options } = this.input;
     if (this.full.groupTimeToKill === null) return null;
     const chainDamage = this.chain + this.chainRate * Math.max(0, seconds - this.chainAt);
-    // The group clear is priced at the fight's midpoint (#242). The Blast stacks are the reason: the bursts land through the armour and Viral of the moment, spread over the fight, and the settled state (at: Infinity) priced them 1.4-1.5x too strong against Bombard, the end of the fight (at: seconds) 1.25-1.4x. `at` also sets the state of the overspheres, the residual zone and Exodia Force in groupClear, so their group estimates move too (Corecracker vs Bombard 30: simulated/steady 1.23 on main, 1.01 here).
-    return hitOnce(snapshot, build, scaled, { ...options, at: seconds / 2, fight: { seconds, chainDamage } }).groupTimeToKill;
+    const blast = this.blastAt(seconds);
+    // The group clear is priced at the fight's midpoint (#242). The Blast stacks are the reason: the bursts land through the armour and Viral of the moment, spread over the fight, and the settled state (at: Infinity) priced them 1.4-1.5x too strong against Bombard, the end of the fight (at: seconds) 1.25-1.4x. `at` also sets the state of the overspheres, the residual zone and Exodia Force in groupClear, so their group estimates move too (Corecracker vs Bombard 30: simulated/steady 1.23 on main, 1.01 here). Blast no longer reads it: its bursts are priced per step (#249, blastAt).
+    return hitOnce(snapshot, build, scaled, { ...options, at: seconds / 2, fight: { seconds, chainDamage, blast } }).groupTimeToKill;
+  }
+
+  /** The Blast of a fight that took `seconds`: each step's procs burst through the armour and Viral of that step; the fuse's stacks are the ones fired in the kill's last fuse (blastPendingOf). */
+  blastAt(seconds: number): BlastFight | null {
+    const { build } = this.input;
+    const rate = this.blastRate;
+    if (!rate) return null;
+    const segments = seconds > this.chainAt ? [...this.blastSegments, { from: this.chainAt, to: seconds, procs: rate.procs, burst: rate.burst }] : this.blastSegments;
+    const fuse = 1.5 * (1 + Math.max(-0.9, build.statusDurationBonus));
+    const within = (lo: number): { stacks: number; burst: number } => {
+      let stacks = 0;
+      let burst = 0;
+      for (const { from, to, procs, burst: each } of segments) {
+        const share = Math.max(0, to - Math.max(from, lo)) * procs;
+        stacks += share;
+        burst += share * each;
+      }
+      return { stacks, burst };
+    };
+    const all = within(0);
+    const last = within(Math.max(0, seconds - fuse));
+    // A kill is at least one whole pull's procs (wiki, #244).
+    const stacks = Math.max(last.stacks, rate.perPull);
+    return { stacks, pending: Math.max(last.burst, rate.perPull * rate.burst), bursting: all.burst };
+  }
+
+  /** Blast procs per second and the burst of one proc (300%, through this state's armour and Viral) in a step or settled stretch. */
+  blastRateOf(hit: Pick<EnemyHit, 'dot'>, share: number): { procs: number; burst: number; perPull: number } | null {
+    const entry = hit.dot.find((candidate) => candidate.type === 'blast');
+    if (!entry) return null;
+    return { procs: entry.procsPerSecond * share, burst: 10 * entry.damagePerProc, perPull: entry.procsPerSecond / this.sustained };
   }
 
   /**
@@ -481,6 +529,7 @@ class SteadyFight {
     const hit = hitOnce(snapshot, build, scaled, { ...options, at: (a + b) / 2, firing, beam: beamShare(build, a, b) });
     this.after = { ...this.pools };
     this.chainRate = (options.targets ?? 1) > 1 ? beamed(hit.dot, beamShare(build, a, b)) : 0;
+    this.blastRate = (options.targets ?? 1) > 1 ? this.blastRateOf(hit, firing * beamShare(build, a, b)) : null;
     return spendLayers(this.after, b - a, hit.layerDps);
   }
 
@@ -506,13 +555,21 @@ class SteadyFight {
     if (left === null) return false;
     const skip = Math.max(0, Math.floor(left / this.cycle) - 1) * this.cycle;
     this.chainRate = (this.input.options.targets ?? 1) > 1 ? beamed(this.full.dot, beamShare(this.input.build, Infinity)) : 0;
+    this.blastRate = (this.input.options.targets ?? 1) > 1 ? this.blastRateOf(this.full, beamShare(this.input.build, Infinity)) : null;
     if (skip > 0) {
       spendLayers(this.pools, skip, this.settledRates);
       this.chain += this.chainRate * (this.t + skip - this.chainAt);
+      this.commitBlast(this.t + skip);
       this.t += skip;
       this.chainAt = this.t;
     }
     return true;
+  }
+
+  /** Closes the Blast stretch since `chainAt` at `to`. */
+  commitBlast(to: number): void {
+    const rate = this.blastRate;
+    if (rate && to > this.chainAt) this.blastSegments.push({ from: this.chainAt, to, procs: rate.procs, burst: rate.burst });
   }
 
   /** No step longer than the fight so far: a midpoint far ahead would see a Heat chain that big. */
@@ -537,6 +594,7 @@ class SteadyFight {
     this.pools = this.after;
     if (this.pools.overguard + this.pools.shield + this.pools.health <= 1e-3 * this.total) return this.finish(next);
     this.chain += this.chainRate * (next - this.chainAt);
+    this.commitBlast(next);
     this.chainAt = next;
     this.t = next;
     this.step *= 1.6;
@@ -1050,8 +1108,13 @@ export function blastPendingOf(build: ResolvedBuild, dot: DotEntry[], timeToKill
   const pending = 10 * blastEntry.damagePerProc * blastStacks;
   // Every proc of the kill, never fewer than the stacks pending (the fuse's procs are among them).
   const bursting = Math.max(pending, 10 * blastEntry.damagePerProc * blastEntry.procsPerSecond * pullShare * timeToKill);
-  const reach = atLeastTen(blastStacks);
-  return (1 - reach) * pending + reach * bursting;
+  return blendBlast({ stacks: blastStacks, pending, bursting });
+}
+
+/** The pending stacks burst at 300% each below 10; at 10 or more every proc of the fight does: blended by the share of fuse windows reaching 10 (#245). */
+function blendBlast({ stacks, pending, bursting }: BlastFight): number {
+  const reach = atLeastTen(stacks);
+  return (1 - reach) * pending + reach * Math.max(pending, bursting);
 }
 
 /**
@@ -1103,7 +1166,7 @@ function groupClear(context: HitContext, group: Group, kill: Kill & { timeToKill
   const { fight } = context.options;
   const pullShare = fight === undefined ? 1 : pullsBy(build, timeToKill) / (timeToKill * sustainedPulls(build));
   const chain = fight === undefined ? rates.beam * rates.dot.filter((entry) => entry.type === 'electricity' || entry.type === 'gas').reduce((sum, entry) => sum + entry.dps, 0) * timeToKill : fight.chainDamage;
-  const steadySpread = orbs + zone + exodiaDps * timeToKill + chain + blastPendingOf(build, rates.dot, timeToKill, pullShare);
+  const steadySpread = orbs + zone + exodiaDps * timeToKill + chain + (fight === undefined ? blastPendingOf(build, rates.dot, timeToKill, pullShare) : fight.blast === null ? 0 : blendBlast(fight.blast));
   const spreadSeconds = simulation?.timeToKill ?? timeToKill;
   const spread = simulation?.timeToKill ? simulation.spreadDamage + orbs + residualZoneDamage(context, spreadSeconds) + exodiaDps * spreadSeconds : steadySpread;
   const carried = Math.min(1, spread / scaled.health);
