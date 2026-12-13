@@ -2145,6 +2145,7 @@ const missionFields = () => missionRequestFields({
   respawn: $('find-mission-respawn').value,
   noRespawn: $('find-mission-norespawn').checked,
   seed: $('find-mission-seed').value,
+  move: $('find-mission-move').value,
 });
 const findLevel = () => effectiveLevel(Number($('find-level').value) || 150, $('find-sp').checked, $('find-sp-offset').checked);
 
@@ -2769,6 +2770,7 @@ const TIPS = {
   'find-mission-count': 'Mission sim: how many enemies stand in the 100 m room (1 to 500). Default 50.',
   'find-mission-respawn': 'Mission sim: seconds until a killed enemy comes back (0 = at once). Default 3.',
   'find-mission-norespawn': 'Mission sim: no enemy comes back. Builds are then ranked by how fast they empty the room.',
+  'find-mission-move': 'Mission sim: whether you walk the room. Auto: melee and weapons that reach 30 m or less move (at the warframe\'s sprint speed, with Slash Dash or Wrathful Advance), guns that reach farther stand. Move or Stand forces it.',
   'find-mission-seed': 'Mission sim: the seed of the enemy positions. The same seed gives the same room on every machine. Default 1.',
   'find-kills': 'Kills in the run the time to kill is averaged over. The Mission sim raises anything below 10 to 10: its fights are priced over at least 10 kills in a row.',
   'find-enemy': 'Target to optimise against.',

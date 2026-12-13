@@ -5,7 +5,7 @@
  */
 
 /** Mission fields of a request: only for the `mission` objective; an empty field is left out (the server's default). */
-export function missionRequestFields({ objective, count, respawn, noRespawn, seed }) {
+export function missionRequestFields({ objective, count, respawn, noRespawn, seed, move }) {
   if (objective !== 'mission') return {};
   const given = (value) => (String(value ?? '').trim() === '' ? undefined : Number(value));
   const fields = {};
@@ -14,6 +14,8 @@ export function missionRequestFields({ objective, count, respawn, noRespawn, see
   if (noRespawn) fields.missionRespawn = null;
   else if (given(respawn) !== undefined) fields.missionRespawn = given(respawn);
   if (given(seed) !== undefined) fields.missionSeed = given(seed);
+  // 'auto' is the server's default: left out like an empty field.
+  if (move === 'on' || move === 'off') fields.missionMove = move;
   return fields;
 }
 
@@ -39,6 +41,11 @@ export function missionChips(row, noRespawn, timeToKill) {
   else if (noRespawn) chips.push({ text: 'not cleared', warn: true, title: 'Some layouts were not emptied within the room time' });
   if (row.spreadKills > 0) chips.push({ text: `${number(row.spreadKills, 1)} by spread`, title: 'Kills made by pellets and splash, not by the aimed shot' });
   if (row.outOfReach > 0) chips.push({ text: `${number(row.outOfReach, 1)} out of reach`, warn: true, title: 'Live enemies the weapon cannot reach at the end' });
+  if (row.moving) {
+    chips.push({ text: `moved ${number(row.moved, 0)} m`, title: 'Distance the player walked in the room' });
+    chips.push({ text: `travel ${number(row.travelSeconds, 1)} s`, title: 'Seconds of the room spent walking between enemies' });
+    for (const [name, count] of Object.entries(row.casts ?? {})) if (count > 0) chips.push({ text: `${name} ×${String(Math.round(count))}`, title: `Casts of ${name} in the room` });
+  }
   return chips;
 }
 
