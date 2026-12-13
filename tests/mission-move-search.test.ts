@@ -37,7 +37,7 @@ void test('a search for the mission prices the moving player: each score is the 
     assert.equal(engineScore(build.mods, 'off'), null, 'standing scores nothing for the same build');
   }
   const standing = search(snapshot, { ...request, missionMove: 'off' as const });
-  assert.ok(standing.builds.every((build) => build.missionScore === null || build.missionScore < defined(moved.builds[0].missionScore)));
+  assert.ok(standing.builds.every((build) => build.missionScore == null || build.missionScore < defined(moved.builds[0].missionScore)));
   assert.ok(standing.builds.every((build) => !defined(build.mission).moving));
 });
 
