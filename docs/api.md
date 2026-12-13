@@ -205,7 +205,7 @@ arcanes, riven), plus:
 | `steelPath` | `true`: target health and shields x2.5 (`level` is the actual enemy level) |
 | `requireStatus` | damage types every build must carry, e.g. `["blast"]`; others are dropped |
 | `fixed` | Mods always equipped: `["Serration", {"name": "Hunter Munitions", "rank": 3}]` |
-| `maxEvaluations` | Combination budget that sizes the shortlist (default 2,000,000); builds that beat every plain seed may add mods, so the count can end above it |
+| `maxEvaluations` | Combination budget that sizes the shortlist (default 2,000,000); builds that beat every plain seed may add mods past it |
 | `pool` | A shortlist of this many candidate mods (never fewer than the seed builds' mods); nothing is added past it |
 | `limit` | Builds to return (default 5) |
 | `factionMods` | `true`: also search faction mods (Bane, Cleanse, Expel). Off by default; `/api/search` takes it too |
@@ -221,7 +221,8 @@ arcanes, riven), plus:
 
 The answer carries `builds` (best first, each mod flagged `fixed` or not), `exhaustive` (true when
 every candidate mod was enumerated, false when a shortlist was), `candidates`, `leftOut`,
-`combinations`, `evaluated`, `workers`, and the scaled target (`health`, `shield`, `armor`).
+`combinations`, `evaluated`, `plannedCombinations` (the tree's size; it can exceed `budget`), `budget`
+(`maxEvaluations`, null with `allCombinations` or `pool`), `workers`, and the scaled target (`health`, `shield`, `armor`).
 A single-enemy answer also carries `best` (`{ ranking, final }`): what an all-rounder measures that
 enemy by. An all-rounder answer carries `set` (`aggregate`, and per enemy its level, weight, pools
 and `best`), and each build `enemies` (time to kill and `ratio`, best over this build: 1 is as good

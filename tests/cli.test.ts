@@ -384,3 +384,17 @@ void test('the answer states the damage per pull that actually lands on the targ
   const brief = runRaw(['calc', 'Soma Prime', '--mod', 'Serration', '--enemy', 'Bombard', '--level', '150', '--brief']);
   assert.match(brief.stdout, /shot 6\.2 to health/);
 });
+
+const BOLTOR = ['bruteforce', 'Boltor Prime', '--enemy', 'Corrupted Heavy Gunner', '--level', '150', '--no-sim', '--workers', '1', '--top', '1'];
+
+void test('bruteforce says how many combinations it planned against the budget when that is more', () => {
+  const out = runRaw([...BOLTOR, '--max-evals', '300']);
+  assert.equal(out.status, 0, out.stderr);
+  assert.match(out.stdout, /planned [\d,]+ combinations against a budget of 300 \([\d.]+x\), see the notes/);
+});
+
+void test('bruteforce with --pool has no budget to compare against, and says nothing about one', () => {
+  const out = runRaw([...BOLTOR, '--pool', '12', '--max-evals', '300']);
+  assert.equal(out.status, 0, out.stderr);
+  assert.doesNotMatch(out.stdout, /against a budget of/);
+});
