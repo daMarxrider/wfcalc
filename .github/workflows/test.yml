@@ -12,12 +12,38 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
 jobs:
+  # A push to main whose exact files (git tree) a green pull_request run of this repo already
+  # tested skips the suite; the run still ends green, so Pages deploys (#297). If main moved
+  # between that run and the merge, the tree differs and everything runs.
+  tested:
+    runs-on: ubuntu-latest
+    outputs:
+      skip: ${{ steps.find.outputs.skip }}
+    steps:
+      - id: find
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          skip=false
+          if [ "$GITHUB_EVENT_NAME" = push ]; then
+            tree=$(gh api "repos/$REPO/git/commits/$GITHUB_SHA" --jq .tree.sha)
+            # Forks run their own copy of this file, so only artifacts from runs in this repo count.
+            found=$(gh api "repos/$REPO/actions/artifacts?name=tested-tree-$tree" --jq \
+              '[.artifacts[] | select((.expired | not) and .workflow_run.head_repository_id == .workflow_run.repository_id)] | length')
+            if [ "$found" != 0 ]; then skip=true; echo "::notice::tree $tree already passed in a pull_request run, skipping the suite"; fi
+          fi
+          echo "skip=$skip" >> "$GITHUB_OUTPUT"
+
   # The suite is split into parallel jobs so the wall time is the slowest part, not the sum (#148).
   # `npm test` still runs everything locally.
   test:
     name: test (${{ matrix.name }})
+    needs: tested
+    if: needs.tested.outputs.skip != 'true'
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -47,3 +73,19 @@ jobs:
           node-version: 24
       - run: npm ci
       - run: ${{ matrix.run }}
+
+  # Records the tree a pull_request run tested, only once every test job passed (#297).
+  record:
+    needs: test
+    if: success() && github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          echo "TREE=$(git rev-parse 'HEAD^{tree}')" >> "$GITHUB_ENV"
+          echo "$GITHUB_SHA" > tested.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tested-tree-${{ env.TREE }}
+          path: tested.txt
+          retention-days: 14
