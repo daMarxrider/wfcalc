@@ -6,9 +6,10 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { handleApi } from '../src/api.ts';
+import { handleApi, snapshot } from '../src/api.ts';
 import { InputError } from '../src/errors.ts';
-import { killsFor, MISSION_MIN_KILLS, missionAsked, missionFrom } from '../src/engine/mission.ts';
+import { killsFor, MISSION_MIN_KILLS, missionAsked, missionFieldsOf, missionFrom } from '../src/engine/mission.ts';
+import { rivenPicker, type RivenPickerRequest } from '../src/engine/riven-picker.ts';
 
 const BIN = fileURLToPath(new URL('../bin/wfcalc', import.meta.url));
 const cli = (args: string[]) => spawnSync(BIN, args, { encoding: 'utf8', maxBuffer: 32 * 1024 * 1024 });
@@ -41,6 +42,16 @@ void test('mission options: defaults, null for no respawns, and only the mission
   assert.equal(missionFrom({ missionCount: 20 }, 'kpm'), undefined);
   assert.equal(missionAsked({}), undefined);
   assert.equal(missionAsked({ missionSeed: 3 })?.seed, 3);
+});
+
+void test('the fields handed on to the searches a request starts are the three it was given, null respawn included', () => {
+  assert.deepEqual(missionFieldsOf({ missionCount: 3, missionRespawn: null, missionSeed: 2 }), { missionCount: 3, missionRespawn: null, missionSeed: 2 });
+  assert.deepEqual(missionFieldsOf({}), { missionCount: undefined, missionRespawn: undefined, missionSeed: undefined });
+});
+
+void test('the riven picker engine refuses the mission objective', async () => {
+  const request = { weapon: 'Soma Prime', objective: 'mission', mods: [{ name: 'Serration' }] } as unknown as RivenPickerRequest;
+  await assert.rejects(() => rivenPicker(snapshot, request), (error: unknown) => error instanceof InputError && error.code === 'invalid_argument' && error.message.includes('mission'));
 });
 
 const bad: [string, Parameters<typeof missionFrom>[0]][] = [

@@ -835,3 +835,12 @@ other classes zaws use). Kept, since nothing zaw-specific confirms either; open 
 - **Reach**: `WeaponMode.range` (unset: unlimited). Melee and beam weapons say so in a warning until the weapon data has their reach.
 - **Spread** (`SPREADS` in room-fight.ts): Electricity 3 m, Gas 3 m + 0.3 m per stack up to 10 stacks (5.7 m by the steps), Blast 5 m (no falloff), Exodia Force 6 m, residual zone 9 m, Corecracker overspheres 30 m shared by the enemies in reach. Each source's damage is dealt to the live enemies inside its radius of the dying target, times the target's falloff. A spread kill counts, respawns, and spreads nothing.
 - Not modelled in part A: AoE radial hits, weapon reach data, projectile speed moving the falloff distances, player movement.
+
+### The `mission` objective (#263, part B)
+
+`objective: mission` scores a build by `MissionResult.score` of its room (above). `hit.mission` is asked for by `missionCount` / `missionRespawn` / `missionSeed` (CLI `--mission-count`, `--mission-respawn S|off`, `--mission-seed`) and the search, the brute force (tree walk, simulated re-rank, final report) and the part search all price it the same way: the steady estimate while ranking, the simulation in the final order, the plain hit when `simulate` is off. The fights are run over `max(kills, 10)` kills.
+
+- **Exact**: the brute force walks every combination as for the other objectives and `objectiveValue` is `mission.score x tie`; the simulated re-rank learns its margin from the simulated / estimate ratios as always.
+- **GPU**: the pre-filter ranks by single-target time to kill (`P.kpm` 0) and the exact pass scores what it keeps. `tests/gpu-mission.test.ts` checks that the winner of every combination of a pool is inside the pre-filter's keep (proxy rank 1, 1, 1, 1, 1 and 8 of 6,435, 1,287, 24,310, 6,435, 1,287 and 24,310 combinations for Soma Prime / Hek / Kuva Zarr, plain and steady). The keep is never widened to hide a miss: a case that fails means the mission skips the GPU until part F.
+- **Cost**: the room loop keeps the live enemies sorted by (distance, spawn number) and on a 10 m grid, so a kill costs its neighbours, not the room (`tests/room-reference.test.ts` runs a scan of every enemy beside it). A steady evaluation costs 1 to 11 ms more than without the room (Hek: the range-falloff knots run the fights again at larger pools); a simulated one 0.5 to 4 s for shotguns, almost all of it the simulations of those knots.
+
