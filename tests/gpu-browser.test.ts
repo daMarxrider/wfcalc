@@ -9,7 +9,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn, type ChildProcess } from 'node:child_process';
 import { loadSnapshot } from '../src/data.ts';
-import { bruteForce } from '../src/engine/bruteforce.ts';
+import { bruteForce, planBruteForce, type BruteForceRequest } from '../src/engine/bruteforce.ts';
 import { rivenPicker } from '../src/engine/riven-picker.ts';
 import { defined } from './builders.ts';
 import { browserName, launchBrowser, type Browser } from './browser.ts';
@@ -43,6 +43,22 @@ const REQUESTS = [
   // Melee Scourge (#186): random procs per hit in the shader's arcaneExtra; 1 hit (1x), as the API reads 0 as unset (12x).
   { weapon: 'Nikana Prime', enemy: 'Heavy Gunner', level: 150, pool: 14, simulate: true, kills: 1, limit: 1, base: { arcanes: ['Melee Scourge'], comboHits: 1 } },
 ];
+
+/**
+ * The mission room (#267): Kuva Nukor's Gas and Electricity spread to the neighbours of a crowd of Chargers, so the shader's
+ * ROOM_SPREAD blocks and the room table are read with a spread above 0. All but three mods are fixed to keep the exact pass short;
+ * the keep is small, so the CPU's winner must be among the shader's best 12.
+ */
+function missionRequest(snapshot: ReturnType<typeof loadSnapshot>): BruteForceRequest & { keep: number } {
+  const base: BruteForceRequest = { weapon: 'Kuva Nukor', enemy: 'Charger', level: 30, pool: 14, simulate: true, limit: 1, objective: 'mission', missionCount: 100 };
+  const probe = planBruteForce(snapshot, base);
+  const fixed: string[] = [];
+  for (const name of probe.candidates) {
+    const clash = snapshot.mods[name].incompatible.some((other) => fixed.includes(other));
+    if (!clash && fixed.length < probe.freeSlots - 3) fixed.push(name);
+  }
+  return { ...base, fixed, keep: 12 };
+}
 
 /** What the page sends back from a GPU search and its exact pass. */
 interface GpuAnswer { drift: number; build: { mods: { name: string }[]; timeToKill: number }; error?: string }
@@ -105,12 +121,12 @@ void test('GPU mode (WGSL in a browser + exact pass) finds the CPU brute force\'
     await started(server, /wfcalc web UI/);
     browser = await launchBrowser();
     const snapshot = loadSnapshot();
-    for (const request of REQUESTS) {
+    for (const request of [...REQUESTS, missionRequest(snapshot)]) {
       const gpu = await browser.evaluate(`http://127.0.0.1:${String(appPort)}/`, `(async () => {
         const { gpuSearch } = await import('/gpu-search.js');
         const post = (path, body) => fetch(path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }).then((r) => r.json());
         const body = ${JSON.stringify(request)};
-        const model = await post('/api/bruteforce/gpu-model', { ...body, keep: 400 });
+        const model = await post('/api/bruteforce/gpu-model', { keep: 400, ...body });
         const found = await gpuSearch(model, { allowFallback: true });
         const result = await post('/api/bruteforce/gpu-finish', { ...body, combinations: found.winners.map(({ combo }) => combo.map((i) => model.candidates[i])),
           gpu: { combinations: model.combinations, elapsedMs: 0, adapter: found.adapter, drift: found.drift } });

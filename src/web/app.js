@@ -11,7 +11,7 @@ import { initDropsTab, showDropsTab, showRecipe } from './drops.js';
 import { showPrimesTab } from './primes.js';
 import { RENAMED_MODS } from './renamed-mods.js';
 import { ARCANE_SET_TRIES, arcaneCandidates, bestSetResult } from './all-rounder.js';
-import { bruteRoute, enemyRoomText, missionChips, missionRequestFields, resultScore, withMissionAsked } from './mission.js';
+import { enemyRoomText, missionChips, missionRequestFields, resultScore, withMissionAsked } from './mission.js';
 
 /** Artwork: the server caches it under img/ and card/; the GitHub Pages build ships the same folders (tools/build-pages.ts). */
 // Relative, so the same paths work from the Node server (/) and the Pages build (/wfcalc/).
@@ -2211,9 +2211,7 @@ async function runBruteForce(weapon) {
   const runOne = async (request, progress) => {
     let result = null;
     let gpuFailure = '';
-    // The GPU path refuses the mission objective (until #267): it goes to the CPU, with a note.
-    const route = bruteRoute(request.objective, await gpuWanted());
-    if (route.gpu) {
+    if (await gpuWanted()) {
       try {
         result = request.enemies
           ? await gpuAllRounder(request, stopper.signal, progress)
@@ -2227,7 +2225,6 @@ async function runBruteForce(weapon) {
     if (gpuFailure && result && !result.error) {
       result.notes = [await gpuFailed(gpuFailure), ...(result.notes ?? [])];
     }
-    if (route.note && result && !result.error) result.notes = [route.note, ...(result.notes ?? [])];
     return result ? withMissionAsked(result, request) : result;
   };
   const runSearch = async (request) => {
@@ -2766,7 +2763,7 @@ const TIPS = {
   'save-build': 'Save this build in the browser (Saved tab).',
   share: 'Copy a link that opens exactly this build.',
   'find-weapon': 'Weapon to search; empty uses the Build tab\'s.',
-  'find-objective': 'Fastest kill of this target, highest damage per second against it, most kills per minute when they come one after another (reloads between kills count), the fastest clear of a group of 5, or the Mission sim: the most kills in a 100 m room of enemies around you over 60 s, as in a mission. The Mission sim runs on the CPU, never the GPU.',
+  'find-objective': 'Fastest kill of this target, highest damage per second against it, most kills per minute when they come one after another (reloads between kills count), the fastest clear of a group of 5, or the Mission sim: the most kills in a 100 m room of enemies around you over 60 s, as in a mission.',
   'find-mission-count': 'Mission sim: how many enemies stand in the 100 m room (1 to 500). Default 50.',
   'find-mission-respawn': 'Mission sim: seconds until a killed enemy comes back (0 = at once). Default 3.',
   'find-mission-norespawn': 'Mission sim: no enemy comes back. Builds are then ranked by how fast they empty the room.',
