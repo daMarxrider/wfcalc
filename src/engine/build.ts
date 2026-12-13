@@ -1590,6 +1590,9 @@ function collectEffects(r: Resolving): { conditional: Map<string, ConditionalSou
 
 /** One effect into the pools, or onto the inactive list; true when it reads the status-type count. */
 function collectEffect(r: Resolving, conditional: Map<string, ConditionalSource>, source: Source, effect: Effect): boolean {
+  // Sprint Speed and Energy Max belong to the Warframe (frame-stats.ts): not in the pools, and not in
+  // the conditional or inactive lists either, so weapon-only output stays what it was.
+  if (isMovementEffect(effect)) return false;
   const stacks = effectStacks(r, source, effect);
   const { condition } = effect;
   if (condition) noteConditional(r, conditional, source, { effect: { ...effect, condition }, stacks });
@@ -1600,8 +1603,7 @@ function collectEffect(r: Resolving, conditional: Map<string, ConditionalSource>
   }
   if (effect.timed) r.collected.timed ??= { name: source.name, ...effect.timed };
   if (spectralIgnores(r, source, effect)) r.collected.inactive.push(`${source.name}: ${effect.raw} (spectral hits ignore melee damage)`);
-  // Sprint Speed and Energy Max belong to the Warframe (frame-stats.ts), not to the weapon's pools.
-  else if (!isMovementEffect(effect)) routeEffect(r, source, effect, scaledEffectValue(r, source, effect, stacks));
+  else routeEffect(r, source, effect, scaledEffectValue(r, source, effect, stacks));
   return Boolean(effect.perStatusType);
 }
 
@@ -2243,6 +2245,9 @@ function resolveOnce(snapshot: Snapshot, build: Build): ResolvedBuild {
   const { collected } = r;
   const { fireRate, damage, projectileTotal } = modded;
 
+  const frameStats = frameStatsOf(snapshot, build, (effect, source) => conditionStacks(effect, r.conditions, { mode: build.stackMode ?? 'custom', override: build.sourceStacks?.[source], hit: hitZoneOf(build) }));
+  if (!frameStats && build.frame?.trim()) collected.warnings.push(`frame stats: unknown frame "${build.frame.trim()}"`);
+
   return {
     weapon,
     mode: r.mode,
@@ -2314,7 +2319,7 @@ function resolveOnce(snapshot: Snapshot, build: Build): ResolvedBuild {
     forcedProcs: collected.forcedProcs,
     abilityStrength,
     strengthFromFrame,
-    frameStats: frameStatsOf(snapshot, build, (effect, source) => conditionStacks(effect, r.conditions, { mode: build.stackMode ?? 'custom', override: build.sourceStacks?.[source], hit: hitZoneOf(build) })),
+    frameStats,
     debuffs: build.debuffs ?? {},
     elements: elementsOf(modded),
     unsupportedMods: collected.unsupported,

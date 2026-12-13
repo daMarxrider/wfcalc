@@ -10,6 +10,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { augmentFits, loadSnapshot, modsForWeapon } from '../src/data.ts';
+import { isMovementEffect } from '../src/engine/frame-stats.ts';
 import { resolveBuild, type Build } from '../src/engine/build.ts';
 import { arcaneEffectsAt } from '../src/engine/arcanes.ts';
 import { hitEnemy } from '../src/engine/damage.ts';
@@ -405,7 +406,7 @@ function weaponFor(snapshot: Snapshot, modClass: string): WeaponData | undefined
 /** Weapon mods (not Warframe, companion or vehicle mods) that carry at least one conditional effect. */
 function conditionalWeaponMods(snapshot: Snapshot): { mod: ModData; weapon: WeaponData }[] {
   return Object.values(snapshot.mods)
-    .filter((mod) => mod.effects.some((effect) => effect.condition) && !mod.classes.includes('Warframe'))
+    .filter((mod) => mod.effects.some((effect) => effect.condition && !isMovementEffect(effect)) && !mod.classes.includes('Warframe'))
     .map((mod) => ({ mod, weapon: defined(mod.classes.map((modClass) => weaponFor(snapshot, modClass)).find(Boolean)) }))
     .filter((entry) => entry.weapon);
 }
@@ -415,7 +416,7 @@ function conditionalLines(snapshot: Snapshot, state: 'off' | 'on', build: Partia
   return conditionalWeaponMods(snapshot).flatMap(({ mod, weapon }) => {
     const resolved = resolveBuild(snapshot, { weapon: weapon.name, mods: [mod.name], ...build });
     return mod.effects
-      .filter((effect) => effect.condition)
+      .filter((effect) => effect.condition && !isMovementEffect(effect))
       .filter((effect) => resolved.inactiveConditions.some((entry) => entry.startsWith(`${mod.name}: ${effect.raw}`)) === (state === 'off'))
       .map((effect) => `${mod.name} on ${weapon.name}: ${effect.raw}`);
   });
@@ -423,7 +424,7 @@ function conditionalLines(snapshot: Snapshot, state: 'off' | 'on', build: Partia
 
 void test('snapshot: every conditional weapon mod finds a weapon that takes it', () => {
   const orphans = Object.values(snap.mods)
-    .filter((mod) => mod.effects.some((effect) => effect.condition) && !mod.classes.includes('Warframe'))
+    .filter((mod) => mod.effects.some((effect) => effect.condition && !isMovementEffect(effect)) && !mod.classes.includes('Warframe'))
     .filter((mod) => !mod.classes.some((modClass) => weaponFor(snap, modClass)))
     .map((mod) => mod.name);
   assert.deepEqual(orphans, []);

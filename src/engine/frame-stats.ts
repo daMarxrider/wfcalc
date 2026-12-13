@@ -36,7 +36,11 @@ export interface FrameStats {
   metersPerSecond: number;
   /** m/s^2. */
   acceleration: number;
-  /** Multipliers: 1 + the sum of the frame mods' and arcanes' bonuses (1 with none). */
+  /**
+   * Multipliers: 1 + the sum of the frame mods' and arcanes' bonuses (1 with none), not clamped.
+   * Efficiency is not capped here: the wiki rule is cost = base x max(200% - Efficiency, 25%), so a
+   * consumer of the cost (the movement plan, #269) must apply that floor itself.
+   */
   abilityRange: number;
   abilityDuration: number;
   abilityEfficiency: number;
@@ -64,7 +68,7 @@ function contribution(effect: Effect, scale: number, source: string, stacksOf: S
 }
 
 /** Where bonuses are summed per effect target; `warnings` is null for a pile whose misses are not worth a warning. */
-interface Tally { sums: Map<string, number>; stacksOf: StacksOf; warnings: string[] | null }
+interface Tally { sums: Map<string, number>; stacksOf: StacksOf; warnings: string[] | null; classes?: readonly string[] }
 
 /** Sums the wanted targets over mods at their rank (same (rank + 1) / (maxRank + 1) steps as every mod). */
 function addMods(snapshot: Snapshot, entries: readonly Entry[], into: Tally): void {
@@ -75,6 +79,8 @@ function addMods(snapshot: Snapshot, entries: readonly Entry[], into: Tally): vo
       into.warnings?.push(`frame mod not found: ${entryName(entry)}`);
       continue;
     }
+    // PvP-only mods (Hastened Steps, Sword Alone) do not move a PvE Warframe; the pile says which classes belong.
+    if (mod.conclave || (into.classes && !mod.classes.some((name) => into.classes?.includes(name)))) continue;
     const rank = entryRank(entry);
     const scale = rank === undefined || mod.maxRank <= 0 ? 1 : Math.max(0, Math.min(1, (rank + 1) / (mod.maxRank + 1)));
     for (const effect of mod.effects) sums.set(effect.target, (sums.get(effect.target) ?? 0) + contribution(effect, scale, mod.name, stacksOf));
@@ -106,7 +112,8 @@ export function frameStatsOf(snapshot: Snapshot, build: FrameBuild, stacksOf: St
   const frame = build.frame?.trim() ? findWarframe(snapshot, build.frame).item : null;
   if (!frame) return null;
   const warnings: string[] = [];
-  const framePile: Tally = { sums: new Map(), stacksOf, warnings };
+  // Archwing and Necramech mods (Auxiliary Power, Necramech Flow) do not belong on a Warframe.
+  const framePile: Tally = { sums: new Map(), stacksOf, warnings, classes: ['Warframe', 'Aura'] };
   addMods(snapshot, build.frameMods ?? [], framePile);
   addArcanes(snapshot, build.warframeArcanes ?? [], framePile);
   // Only Sprint Speed comes from the weapon's mods; their other effects are weapon stats.
@@ -131,7 +138,7 @@ export function frameStatsOf(snapshot: Snapshot, build: FrameBuild, stacksOf: St
 export function frameStatsLine(stats: FrameStats): string {
   const times = (value: number): string => `x${String(Math.round(value * 1e4) / 1e4)}`;
   const parts = [
-    `${stats.frame}: sprint ${stats.metersPerSecond.toFixed(2)} m/s (stat ${String(stats.sprintSpeed)})`,
+    `${stats.frame}: sprint ${stats.metersPerSecond.toFixed(2)} m/s (stat ${String(Math.round(stats.sprintSpeed * 100) / 100)})`,
     `range ${times(stats.abilityRange)}`, `duration ${times(stats.abilityDuration)}`, `efficiency ${times(stats.abilityEfficiency)}`,
     `energy ${String(Math.round(stats.energyMax * 100) / 100)}`,
   ];

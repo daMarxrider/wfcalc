@@ -54,13 +54,52 @@ void test('acceleration: 12 m/s^2, Gauss and Gauss Prime 20 (wiki, Movement Spee
   assert.equal(statsOf({ frame: 'Gauss Prime' }).acceleration, 20);
 });
 
-void test('a conditional Sprint Speed line follows the stack mode (Sword Alone: with melee equipped)', () => {
-  const melee = { frame: 'Excalibur', mods: ['Sword Alone'] };
-  close(statsOf(melee).metersPerSecond, 7.5);
-  const resolved = (extra: Partial<Build>) => defined(resolveBuild(snap, { weapon: 'Skana', frame: 'Excalibur', mods: ['Sword Alone'], ...extra }).frameStats, 'frameStats').metersPerSecond;
-  close(resolved({ conditions: { with_melee_equipped: 1 } }), 7.5 * 1.3);
-  close(resolved({ stackMode: 'max' }), 7.5 * 1.3);
-  close(resolved({ stackMode: 'none', conditions: { with_melee_equipped: 1 } }), 7.5);
+/** A snapshot with one made-up Warframe mod whose Sprint Speed is "On Kill", +10% per stack, up to 3 stacks. */
+const drift = mod('Test Drift', 5, ['On Kill:', '+10% Sprint Speed. Stacks up to 3x'], { category: 'Warframe', classes: ['Warframe'] });
+const withDrift = { ...snap, mods: { ...snap.mods, 'Test Drift': drift } };
+const driftSpeed = (extra: Partial<Build>) => defined(resolveBuild(withDrift, { weapon: 'Braton', mods: [], frame: 'Excalibur', frameMods: ['Test Drift'], ...extra }).frameStats, 'frameStats').metersPerSecond;
+
+void test('a conditional Sprint Speed line follows the stack mode, the counted stacks and the stack cap', () => {
+  assert.equal(drift.effects[0].maxStacks, 3);
+  close(statsOf({ frame: 'Excalibur' }).metersPerSecond, 7.5);
+  close(driftSpeed({}), 7.5);
+  close(driftSpeed({ conditions: { onKill: 2 } }), 7.5 * 1.2);
+  close(driftSpeed({ conditions: { onKill: 9 } }), 7.5 * 1.3);
+  close(driftSpeed({ stackMode: 'max' }), 7.5 * 1.3);
+  close(driftSpeed({ stackMode: 'none', conditions: { onKill: 2 } }), 7.5);
+});
+
+void test('frameStatsOf by itself counts a conditional line as off, and caps what the stack rule hands it', () => {
+  const build = { frame: 'Excalibur', frameMods: ['Test Drift'], mods: [] };
+  close(defined(frameStatsOf(withDrift, build)).metersPerSecond, 7.5);
+  close(defined(frameStatsOf(withDrift, build, () => 2)).metersPerSecond, 7.5 * 1.2);
+  close(defined(frameStatsOf(withDrift, build, () => 9)).metersPerSecond, 7.5 * 1.3);
+});
+
+void test('a stack count set for one source (sourceStacks) reaches the frame stats', () => {
+  close(driftSpeed({ sourceStacks: { 'Test Drift': 1 } }), 7.5 * 1.1);
+  close(driftSpeed({ conditions: { onKill: 3 }, sourceStacks: { 'Test Drift': 0 } }), 7.5);
+});
+
+void test('PvP-only (Conclave) mods do not move a PvE frame: Hastened Steps and Sword Alone count for nothing', () => {
+  assert.equal(defined(snap.mods['Hastened Steps']).conclave, true);
+  assert.equal(defined(snap.mods['Sword Alone']).conclave, true);
+  close(statsOf({ frame: 'Excalibur', frameMods: ['Hastened Steps'] }).metersPerSecond, 7.5);
+  close(statsOf({ frame: 'Excalibur', mods: ['Sword Alone'] }).metersPerSecond, 7.5);
+});
+
+void test('Archwing and Necramech mods do not count on a Warframe (Auxiliary Power, Necramech Flow)', () => {
+  assert.equal(statsOf({ frame: 'Excalibur', frameMods: ['Auxiliary Power', 'Necramech Flow'] }).energyMax, 150);
+  assert.equal(statsOf({ frame: 'Excalibur', frameMods: ['Flow', 'Auxiliary Power'] }).energyMax, 300);
+});
+
+void test("only Sprint Speed comes from the weapon's mods: a weapon mod's Energy Max or Ability Range is ignored", () => {
+  const odd = mod('Odd Rifle Mod', 5, ['+100% Energy Max', '+50% Ability Range', '+20% Sprint Speed']);
+  const oddSnap = { ...snap, mods: { ...snap.mods, 'Odd Rifle Mod': odd } };
+  const stats = defined(frameStatsOf(oddSnap, { frame: 'Excalibur', mods: ['Odd Rifle Mod'] }));
+  assert.equal(stats.energyMax, 150);
+  assert.equal(stats.abilityRange, 1);
+  close(stats.metersPerSecond, 7.5 * 1.2);
 });
 
 // ------------------------------------------------------------------ ability stats
@@ -131,6 +170,13 @@ void test('the rank 30 table agrees with the snapshot: never below the rank 0 va
 
 // ------------------------------------------------------------------ no frame, unknown frame, arcanes
 
+void test('an unknown frame name gives no stats and a warning; an empty one gives neither', () => {
+  const warned = resolveBuild(snap, { weapon: 'Braton', mods: ['Serration'], frame: 'Not A Frame' });
+  assert.equal(warned.frameStats, null);
+  assert.ok(warned.warnings.includes('frame stats: unknown frame "Not A Frame"'));
+  assert.equal(resolveBuild(snap, { weapon: 'Braton', mods: ['Serration'], frame: ' ' }).warnings.some((w) => w.startsWith('frame stats')), false);
+});
+
 void test('no frame (or an empty one from the UI) gives no stats; resolveBuild carries them when a frame is named', () => {
   assert.equal(frameStatsOf(snap, { mods: [] }), null);
   assert.equal(frameStatsOf(snap, { mods: [], frame: '  ' }), null);
@@ -151,6 +197,10 @@ void test('a Warframe arcane that states Sprint Speed counts, a weapon arcane do
   close(defined(frameStatsOf(withArcane('primary'), build)).metersPerSecond, 7.5);
 });
 
+void test('the report line rounds the stored 0.94999999 Rhino stat for display', () => {
+  assert.equal(frameStatsLine(statsOf({ frame: 'Rhino' })), 'Rhino: sprint 9.26 m/s (stat 0.95), range x1, duration x1, efficiency x1, energy 150'.replace('9.26', '7.12'));
+});
+
 void test('the report line names the frame, sprint speed, the three ability multipliers and energy', () => {
   const stats = statsOf({ frame: 'Gauss', frameMods: ['Rush', 'Stretch', 'Primed Flow'] });
   assert.equal(frameStatsLine(stats), 'Gauss: sprint 13.65 m/s (stat 1.4), range x1.45, duration x1, efficiency x1, energy 641.25');
@@ -169,7 +219,7 @@ void test('parser: Rush is sprintSpeed 0.3 and no longer out of scope; Flow is e
 });
 
 void test('parser: a timed or triggered Sprint Speed line is no standing bonus (Runtime, Hysterical Assault)', () => {
-  for (const line of ['+75% Sprint Speed for 15s after Hacking', '+50% Sprint Speed for 5s.']) {
+  for (const line of ['+75% Sprint Speed for 15s after Hacking', '+50% Sprint Speed for 5s.', '+30% Sprint Speed after Hacking']) {
     const parsed = parseModEffects([[line]]);
     assert.deepEqual(parsed.effects, [], line);
     assert.deepEqual(parsed.outOfScope, [line]);

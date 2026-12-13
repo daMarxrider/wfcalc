@@ -26,7 +26,7 @@ import { addAssumedModifiers, proxyEnemies } from './lib/new-factions.ts';
 import { weaponFromWiki } from './build-exalted.ts';
 import { attackFactsFrom, wikiBuiltFacts, wikiMagazines, type AttackFacts } from './lib/attack-facts.ts';
 import { addWikiOnlyWarframes } from './lib/wiki-warframes.ts';
-import { cleanStatText, parseModEffects } from '../src/mods/parse.ts';
+import { CARD_HEADER, cleanStatText, parseModEffects } from '../src/mods/parse.ts';
 import {
   DAMAGE_TYPES,
   type AbilityData,
@@ -255,7 +255,7 @@ function addExportOnlyMods(mods: Record<string, Loose>, index: Map<string, Loose
   }
 }
 
-function buildMods(unmatchedReport: string[]): Record<string, ModData> {
+export function buildMods(unmatchedReport: string[]): Record<string, ModData> {
   const module = readLua('module-mods.lua');
   const setOf = new Map<string, string>();
   const wfcd = indexWfcdMods(exportRows('ExportUpgrades_en.json', 'ExportUpgrades'));
@@ -287,7 +287,7 @@ function buildMods(unmatchedReport: string[]): Record<string, ModData> {
       ? (source.levelStats as { stats: string[] }[]).at(-1)?.stats.join('\n') ?? ''
       : String(entry.Description ?? '');
     // WFCD drops a card's leading condition header (Measured Burst: "When Aiming:"), which made the effects unconditional.
-    const header = /^((?:On|When|While)\b[^:\n]{0,40}:)\n/i.exec(cleanStatText(description))?.[1];
+    const header = CARD_HEADER.exec(cleanStatText(description))?.[1];
     const ranks: string[][] = wfcdRanks
       ? source.levelStats.map((l: Loose) => {
         const stats: string[] = Array.isArray(l.stats) ? l.stats : [];
@@ -1352,4 +1352,4 @@ function main(): void {
   console.log(`partial mods listed in docs/unmatched-mods.txt (${String(unmatched.length)} lines)`);
 }
 
-main();
+if (process.argv[1] === new URL(import.meta.url).pathname) main();

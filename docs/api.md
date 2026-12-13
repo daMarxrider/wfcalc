@@ -298,7 +298,13 @@ The finish request may be up to 24 MB (every other route: 1 MB).
   (`flatDr`/`statusDr` in percent). Eidolons apply theirs automatically.
 - `aoeDistance` (metres) applies the weapon's own AoE falloff; omitted means blast centre.
 - `comboHits` drives the melee combo multiplier; `heavyAttack` fires a heavy attack: the weapon's heavy attack damage (wiki HeavyAttack) x the combo multiplier, at the wind-up rate (docs/formulas.md, section 7).
-- `frame` is optional: it validates Helminth availability of the requested buffs.
+- `frame` is optional: it validates Helminth availability of the requested buffs. When it names a
+  known Warframe the response also carries `frameStats` (see below); an unknown name adds a warning.
+  `frameStats`: sprint speed in m/s (7.5 x the frame's Sprint Speed stat x (1 + the Sprint Speed bonuses of
+  `frameMods`, the weapon's mods and `warframeArcanes`)), acceleration, Ability Range/Duration/Efficiency as
+  multipliers (1 with none; Efficiency is not capped) and `energyMax` (rank 30 energy x (1 + Energy Max
+  bonuses)). PvP-only (Conclave) mods and Archwing/Necramech mods are not counted. None of it changes the
+  weapon numbers.
 - `warframeArcanes` apply to the weapon and to Ability Strength (Molt Augmented).
 - `debuffs` are status stacks kept up on the target: Viral amplifies health damage, Corrosive strips armour.
 - `corrosiveProjections` (0-4, 18% each), `armorStripPercent` (0-100), `stripFrom` (an ability
@@ -309,7 +315,7 @@ The finish request may be up to 24 MB (every other route: 1 MB).
 - `conditions` toggles conditional mods: `onKill` (stacks), `onWeakPointHit`,
   `onWeakPointKill`, `onReload`, `aiming`, `sliding`, `holstered`, `statusTypes` (count).
 
-Response (abridged):
+Response (abridged; `frameStats` appears only when `frame` names a known Warframe):
 
 ```json
 {
@@ -323,6 +329,9 @@ Response (abridged):
   "multishot": 1.9, "fireRate": 0.667,
   "burstDps": 21860.8, "sustainedDps": 15614.8,
   "capacityUsed": 59, "capacity": 60, "formaNeeded": 3, "fits": true,
+  "frameStats": { "frame": "Rhino", "sprintSpeed": 0.95, "metersPerSecond": 7.125, "acceleration": 12,
+                  "abilityRange": 1, "abilityDuration": 1, "abilityEfficiency": 1,
+                  "energyMax": 150, "warnings": [] },
   "arcanes": [{ "name": "Primary Merciless", "rank": 5 }],
   "elements": [{ "type": "blast", "share": 0.935 }],
   "overguard": 0, "overguardDps": 0, "attenuation": null,

@@ -229,7 +229,7 @@ function contributionsOf(build: Build, resolved: Resolved) {
     const delta = resolved.burstDps - without.burstDps;
     // A mod whose only effects are conditional is worth 0 until its condition is active;
     // flagging it avoids it looking like a bug.
-    const conditional = lookup(snapshot.mods, name)?.effects.every((effect) => effect.condition) ?? false;
+    const conditional = lookup(snapshot.mods, name)?.effects.filter((effect) => !isMovementEffect(effect)).every((effect) => effect.condition) ?? false;
     return {
       name,
       deltaDps: delta,

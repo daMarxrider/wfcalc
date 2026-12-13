@@ -471,8 +471,8 @@ function lineEffect(line: string, header: ConditionInfo | null): Effect | null {
   // Conversion mods carry no number: "Convert all base Physical Damage to Slash Damage".
   if (!num) return mapped?.op === 'convert' && mapped.convertsTo ? { ...mapped, value: 1, raw: line } : null;
   if (!mapped) return null;
-  // A timed or triggered Sprint Speed line (Runtime "for 15s after Hacking", Hysterical Assault "for 5s") is no standing bonus.
-  if ((mapped.target === 'sprintSpeed' || mapped.target === 'energyMax') && /\bfor \d|\bafter\b/i.test(line)) return null;
+  // A timed Sprint Speed line (Runtime "for 15s after Hacking", Hysterical Assault "for 5s") is no standing bonus; "after" alone never maps to the target.
+  if ((mapped.target === 'sprintSpeed' || mapped.target === 'energyMax') && /\bfor \d/i.test(line)) return null;
 
   const effect: Effect = { ...mapped, value: valueOf(num), raw: line };
   const condition = conditionOf(num, header);
@@ -499,6 +499,12 @@ function addFlags(effect: Effect, num: NumberMatch): void {
  * Effects are read from the highest rank; the engine scales them linearly
  * (`value * rank / maxRank`), which is how Warframe mods grow.
  */
+/**
+ * A card's leading condition header ("When Aiming:", "With Melee Equipped:"). WFCD drops it from the
+ * per-rank stats, so build-data and tools/reparse-movement-mods.ts read it from the card text with this one pattern.
+ */
+export const CARD_HEADER = /^((?:On|When|While|With)\b[^:\n]{0,40}:)\n/i;
+
 export function parseModEffects(ranks: string[][]): ParsedStats {
   const effects: Effect[] = [];
   const unmatched: string[] = [];

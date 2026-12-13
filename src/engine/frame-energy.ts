@@ -6,9 +6,10 @@
  * (fetched 2026-12-13). The snapshot holds only the rank 0 column (WarframeData.energy); this
  * table's rank 0 column matches it for every frame the snapshot has.
  *
- * There is no single factor: most frames gain +50 (Excalibur 100 -> 150, Volt 100 -> 150), some
- * +100 (Baruuk, Garuda, Koumei, Narin, Wisp, Yareli, Chroma/Saryn/Volt Prime) and a few +70
- * (Dante, Xaku). So the value is looked up, not derived. Left out on purpose:
+ * There is no single factor: most frames gain +50 (Excalibur 100 -> 150, Volt 100 -> 150), 13 gain
+ * +100 (Baruuk, Baruuk Prime, Chroma Prime, Garuda, Garuda Prime, Koumei, Narin, Saryn Prime, Volt
+ * Prime, Wisp, Wisp Prime, Yareli, Yareli Prime) and 3 gain +70 (Dante, Xaku, Xaku Prime). So the
+ * value is looked up, not derived. Left out on purpose:
  *   - Brysko: the wiki table lists 0 (not filled in yet); the rank 0 value stands in.
  *   - Bonewidow, Voidrig, Helminth: not in the table; the rank 0 value stands in.
  * The wiki spells it Sirius & Orion; the snapshot has both orders.
