@@ -265,3 +265,14 @@ void test('a buff blended by uptime blends the room like the other run numbers',
   const dead: MissionResult = { ...off, kills: 0, killsPerMinute: 0, score: -Infinity };
   close(blendRoom(on, dead, 0.5).score, 0.5 * on.score);
 });
+
+void test('spread matters only where enemies stand within its radius', () => {
+  // Seed 1's first ten spots have no pair closer than 10.26 m, so a 6 m spread reaches nobody: the same score as radius 0. Among 100 it does.
+  // Mutation: spread applied to every live enemy whatever the distance.
+  const strong = fake(1, [150]);
+  const run = (count: number, radius: number): MissionResult => runLayout(setupOf({ count, curves: [strong], radii: [radius] }), 1);
+  assert.equal(run(10, 6).score, run(10, 0).score);
+  assert.equal(run(10, 6).spreadKills, 0);
+  assert.ok(run(100, 6).spreadKills > 0);
+  assert.ok(run(100, 6).score > run(100, 0).score);
+});
