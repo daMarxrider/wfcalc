@@ -19,6 +19,7 @@ import { spawn, type ChildProcess } from 'node:child_process';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { browserName, launchBrowser, type Browser } from './browser.ts';
+import { assertMission, MISSION, type MissionRun } from './phone-mission.ts';
 
 // Larger text (Android font scale 1.3) is tried on the narrow phones, where it hurts; the wider ones keep the run short.
 const ALL_SIZES = [
@@ -309,6 +310,18 @@ async function scanEverySetting(session: Session, view: { label: string; tabs: s
   return all;
 }
 
+/** Screenshots of the mission fields and the first result card at the first size, dark theme, normal text. */
+async function shootMission(session: Session, shots: string, firstSize: () => Promise<unknown>): Promise<void> {
+  await firstSize();
+  await session.run(SCALE_TEXT(1));
+  await session.run("document.documentElement.dataset.theme = 'dark'");
+  for (const [name, selector] of [['fields', '#find-mission-count'], ['result', '#find-out .build-card']]) {
+    await session.run(`document.querySelector(${JSON.stringify(selector)}).scrollIntoView({ block: 'center', behavior: 'instant' })`);
+    const shot = await session.send('Page.captureScreenshot', { format: 'png' });
+    writeFileSync(join(shots, `mission_${name}_${String(SIZES[0].width)}.png`), Buffer.from(shot?.data ?? '', 'base64'));
+  }
+}
+
 /** One line per element and kind, with the views it showed up in. */
 function describeFindings(findings: Finding[]): string[] {
   const grouped = new Map<string, { finding: Finding; views: string[] }>();
@@ -338,6 +351,7 @@ void test('phone layout: no text overflows its parent, no sideways page scroll (
   if (shots) mkdirSync(shots, { recursive: true });
   let browser: Browser | undefined;
   const findings: Finding[] = [];
+  let mission: MissionRun | undefined;
   try {
     await started(server, /wfcalc web UI/);
     browser = await launchBrowser();
@@ -346,12 +360,21 @@ void test('phone layout: no text overflows its parent, no sideways page scroll (
     // One page load and one fill (the searches are the slow part); the phone size changes underneath it.
     const setSize = (size: (typeof SIZES)[number]) => session.send('Emulation.setDeviceMetricsOverride', { ...size, deviceScaleFactor: 3, mobile: true });
     await setSize(SIZES[0]);
+    // A pretend GPU (MISSION switches it on): the brute force would use it (and fall back to the CPU) unless the objective forbids it (#266).
+    await session.send('Page.addScriptToEvaluateOnNewDocument', { source: "Object.defineProperty(navigator, 'gpu', { value: { requestAdapter: () => Promise.resolve({ info: { vendor: 'test' } }) } });" });
     await session.send('Page.navigate', { url: `http://127.0.0.1:${String(appPort)}/` });
     await session.run(`(async () => { ${HELPERS} await until(() => document.readyState === 'complete' && location.pathname === '/' && document.querySelector('.tab') && document.getElementById('weapon-list'), 'page loaded'); })()`);
     await session.run(FILL);
     for (const size of SIZES) {
       await setSize(size);
       findings.push(...await scanEverySetting(session, { label: `${String(size.width)}x${String(size.height)}`, tabs: TABS, scales: size.scales, shots }));
+    }
+    // the mission objective: fields, requests and chips (#266); the scans below show its fields and result
+    mission = await session.run(MISSION) as MissionRun;
+    if (shots) await shootMission(session, shots, () => setSize(SIZES[0]));
+    for (const size of SIZES) {
+      await setSize(size);
+      findings.push(...await scanEverySetting(session, { label: `${String(size.width)}x${String(size.height)} mission`, tabs: ['find'], scales: size.scales, shots }));
     }
     // the progress bar of a running brute force, in every theme and text size
     await session.run(FREEZE_PROGRESS);
@@ -364,6 +387,7 @@ void test('phone layout: no text overflows its parent, no sideways page scroll (
     await browser?.close();
     server.kill();
   }
+  assertMission(mission);
   const lines = describeFindings(findings);
   assert.equal(lines.length, 0, `${String(lines.length)} overflowing elements:\n${lines.join('\n')}`);
 });
