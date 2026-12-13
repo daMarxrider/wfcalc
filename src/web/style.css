@@ -702,6 +702,8 @@ input:hover, select:hover { border-color: var(--border-strong); }
 .chip.sp { color: var(--accent-ink); background: var(--accent); border-color: transparent; font-weight: 650; }
 .chip.fixed { color: var(--accent); border-color: color-mix(in srgb, var(--accent) 50%, transparent); background: rgb(var(--acc) / .08); }
 
+.mission-only { display: none; }
+.find-mission .mission-only { display: flex; }
 .brute-only { display: none; }
 .find-brute .brute-only { display: flex; }
 .find-brute .all-rounder-box { flex-direction: column; gap: 0.4rem; }

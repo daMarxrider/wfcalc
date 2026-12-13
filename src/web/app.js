@@ -11,6 +11,7 @@ import { initDropsTab, showDropsTab, showRecipe } from './drops.js';
 import { showPrimesTab } from './primes.js';
 import { RENAMED_MODS } from './renamed-mods.js';
 import { ARCANE_SET_TRIES, arcaneCandidates, bestSetResult } from './all-rounder.js';
+import { bruteRoute, missionChips, missionRequestFields, withMissionAsked } from './mission.js';
 
 /** Artwork: the server caches it under img/ and card/; the GitHub Pages build ships the same folders (tools/build-pages.ts). */
 // Relative, so the same paths work from the Node server (/) and the Pages build (/wfcalc/).
@@ -290,7 +291,8 @@ async function runPartSearch() {
       kind: $('parts-kind').value,
       parts,
       objective: $('find-objective').value,
-    kills: findKills(),
+      ...missionFields(),
+      kills: findKills(),
       enemy: $('find-enemy').value.trim() || 'Bombard',
       level: findLevel(),
       steelPath: $('find-sp').checked,
@@ -303,7 +305,7 @@ async function runPartSearch() {
       base,
     }),
   });
-  const result = await response.json();
+  const result = withMissionAsked(await response.json(), missionFields());
   if (result.error) {
     $('find-out').innerHTML = `<p class="error">${escapeHtml(result.error)}</p>`;
     return;
@@ -2049,6 +2051,8 @@ function renderFindMethod() {
   const parts = findMethod() === 'parts';
   $('tab-find').classList.toggle('find-brute', brute);
   $('tab-find').classList.toggle('find-parts', parts);
+  $('tab-find').classList.toggle('find-mission', $('find-objective').value === 'mission');
+  $('find-mission-respawn').disabled = $('find-mission-norespawn').checked;
   if (parts && !$('parts-owned').children.length) renderPartsOwned();
   $('find-must-label').textContent = brute ? 'Fixed mods (always kept, :R3 for a rank)' : 'Must include';
   $('find-run').textContent = brute ? 'brute force' : parts ? 'find parts' : 'search';
@@ -2083,6 +2087,7 @@ async function runFind() {
   const payload = {
     weapon,
     objective: $('find-objective').value,
+    ...missionFields(),
     kills: findKills(),
     enemy: $('find-enemy').value.trim() || 'Bombard',
     level: findLevel(),
@@ -2103,7 +2108,7 @@ async function runFind() {
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify(payload),
   });
-  const result = await response.json();
+  const result = withMissionAsked(await response.json(), payload);
   if (result.error) {
     $('find-out').innerHTML = `<p class="error">${escapeHtml(result.error)}</p>`;
     return;
@@ -2132,6 +2137,14 @@ function formChosen() {
 
 /** Kills in the run the time to kill is averaged over (the Kills field; 1 = a single kill). */
 const findKills = () => Math.min(100, Math.max(1, Math.floor(Number($('find-kills')?.value) || 10)));
+/** The mission objective's request fields (mission.js): none for the other objectives. */
+const missionFields = () => missionRequestFields({
+  objective: $('find-objective').value,
+  count: $('find-mission-count').value,
+  respawn: $('find-mission-respawn').value,
+  noRespawn: $('find-mission-norespawn').checked,
+  seed: $('find-mission-seed').value,
+});
 const findLevel = () => effectiveLevel(Number($('find-level').value) || 150, $('find-sp').checked, $('find-sp-offset').checked);
 
 async function runBruteForce(weapon) {
@@ -2147,6 +2160,7 @@ async function runBruteForce(weapon) {
     form: findForm(),
     weapon,
     objective: $('find-objective').value,
+    ...missionFields(),
     kills: findKills(),
     enemy: $('find-enemy').value.trim() || 'Bombard',
     level: findLevel(),
@@ -2195,7 +2209,9 @@ async function runBruteForce(weapon) {
   const runOne = async (request, progress) => {
     let result = null;
     let gpuFailure = '';
-    if (await gpuWanted()) {
+    // The GPU path refuses the mission objective (until #267): it goes to the CPU, with a note.
+    const route = bruteRoute(request.objective, await gpuWanted());
+    if (route.gpu) {
       try {
         result = request.enemies
           ? await gpuAllRounder(request, stopper.signal, progress)
@@ -2209,7 +2225,8 @@ async function runBruteForce(weapon) {
     if (gpuFailure && result && !result.error) {
       result.notes = [await gpuFailed(gpuFailure), ...(result.notes ?? [])];
     }
-    return result;
+    if (route.note && result && !result.error) result.notes = [route.note, ...(result.notes ?? [])];
+    return result ? withMissionAsked(result, request) : result;
   };
   const runSearch = async (request) => {
     const search = { runOne, signal: stopper.signal, started };
@@ -2291,6 +2308,7 @@ function resultScore(result) {
   const build = result.builds?.[0];
   if (!build) return -Infinity;
   if (result.objective === 'kpm') return build.killsPerMinute || -Infinity;
+  if (result.objective === 'mission') return build.missionScore ?? -Infinity;
   if (result.objective === 'group') return build.groupTimeToKill ? -build.groupTimeToKill : -Infinity;
   return result.objective === 'dps' ? build.totalDps : (build.timeToKill === null ? -Infinity : -build.timeToKill);
 }
@@ -2466,6 +2484,7 @@ function setChips(build) {
 /** A build card's headline: its time to kill, or for an all-rounder its share of the best. */
 function buildHeadline(build) {
   if (build.aggregateRatio !== undefined) return `${pct(1 / build.aggregateRatio)} of the best, over the set`;
+  if (build.mission) return `${fmt(build.mission.killsPerMinute, 1)} room kills/min`;
   return build.timeToKill === null ? 'cannot kill' : `${fmt(build.timeToKill, 2)}s`;
 }
 
@@ -2500,6 +2519,7 @@ function renderFind(result) {
             <b>${index + 1}. ${build.weapon ? `${escapeHtml(build.weapon)} · ` : ''}${buildHeadline(build)}</b>
             <span class="meta">
               ${build.timeToKill === null ? '' : `<span class="chip">${fmt(build.killsPerMinute, 1)} kills/min</span>`}
+              ${missionChips(build.mission, result.missionNoRespawn).map((chip) => `<span class="chip${chip.warn ? ' warn' : ''}" title="${escapeHtml(chip.title)}">${chip.text}</span>`).join('')}
               <span class="chip">${fmt(build.totalDps, 0)} dps</span>
               <span class="chip">${fmt(build.sustainedDps, 0)} direct</span>
               <span class="chip">crit ${pct(build.critChance)} ×${fmt(build.critMultiplier, 1)}</span>
@@ -2753,7 +2773,11 @@ const TIPS = {
   'save-build': 'Save this build in the browser (Saved tab).',
   share: 'Copy a link that opens exactly this build.',
   'find-weapon': 'Weapon to search; empty uses the Build tab\'s.',
-  'find-objective': 'Fastest kill of this target, highest damage per second against it, or most kills per minute when they come one after another (reloads between kills count).',
+  'find-objective': 'Fastest kill of this target, highest damage per second against it, most kills per minute when they come one after another (reloads between kills count), the fastest clear of a group of 5, or the Mission sim: the most kills in a 100 m room of enemies around you over 60 s, as in a mission. The Mission sim runs on the CPU, never the GPU.',
+  'find-mission-count': 'Mission sim: how many enemies stand in the 100 m room (1 to 500). Default 50.',
+  'find-mission-respawn': 'Mission sim: seconds until a killed enemy comes back (0 = at once). Default 3.',
+  'find-mission-norespawn': 'Mission sim: no enemy comes back. Builds are then ranked by how fast they empty the room.',
+  'find-mission-seed': 'Mission sim: the seed of the enemy positions. The same seed gives the same room on every machine. Default 1.',
   'find-enemy': 'Target to optimise against.',
   'find-all-rounder': 'One build for several enemies: each enemy\'s time to kill is compared with the best build on that enemy, and the build with the best average wins. Each enemy gets its own search first, so it takes longer.',
   'find-enemies': 'The enemies of the all-rounder, all at the level below. Filled with one common heavy per faction.',
@@ -3013,6 +3037,8 @@ function bindEvents() {
   });
   for (const radio of document.querySelectorAll('input[name="find-method"]')) radio.addEventListener('change', renderFindMethod);
   $('find-sp').addEventListener('change', renderFindMethod);
+  $('find-objective').addEventListener('change', renderFindMethod);
+  $('find-mission-norespawn').addEventListener('change', renderFindMethod);
   for (const id of ['hit-head', 'find-hit-head']) {
     $(id).addEventListener('change', (event) => {
       state.hit = event.target.checked ? 'head' : 'body';
