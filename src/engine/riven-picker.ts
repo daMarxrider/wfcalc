@@ -364,6 +364,8 @@ function pickerSetup(snapshot: Snapshot, request: RivenPickerRequest) {
   if (!enemy) throw new InputError(`unknown enemy: ${enemyName}`, 'unknown_enemy');
   const { mods, fixed } = splitMods(snapshot, request);
   const objective = request.objective ?? 'ttk';
+  // The room is priced per build in the search and the brute force; the picker scores thousands of rivens and does not carry it.
+  if ((objective as string) === 'mission') throw new InputError('the riven picker does not support the mission objective (use ttk, dps, kpm or group)', 'invalid_argument');
   const level = request.level ?? 150;
   const base: Partial<Build> = { ...(request.base ?? {}), riven: undefined, mods: [] };
   const job = { ...request, signal: undefined, mods, fixed, base, objective, enemy: enemyName };

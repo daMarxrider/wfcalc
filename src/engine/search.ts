@@ -22,6 +22,8 @@ import { LOWER_IS_BETTER } from '../types.ts';
 import { byExactName, currentModName, modsForWeapon } from '../data.ts';
 import { hasRivenSlot, rivenAsMod } from './riven.ts';
 import { InputError } from '../errors.ts';
+import { killsFor, missionAssumption, missionFrom, missionRow, missionScoreOf, type MissionFields, type MissionRow, type Objective as ObjectiveName } from './mission.ts';
+import type { MissionOptions } from './room.ts';
 import { lookup } from '../lookup.ts';
 import { byCodeUnit } from '../sort.ts';
 
@@ -72,10 +74,10 @@ const SEARCH_SLOTS = 8;
 /** Local search restarts from the best builds one swap away (#200): 2 costs +1.6-1.8x evaluations (1.4-1.5x time); 4 finds more at 2.2-2.5x. */
 const RESTARTS = 2;
 
-export interface SearchRequest {
+export interface SearchRequest extends MissionFields {
   weapon: string;
   /** `ttk` minimises time to kill the target; `dps` maximises sustained damage. */
-  objective?: 'ttk' | 'dps' | 'kpm' | 'group';
+  objective?: ObjectiveName;
   /** Kills in the run the time to kill is averaged over (default 10, see HitOptions.kills). */
   kills?: number;
   enemy?: string;
@@ -139,6 +141,9 @@ export interface SearchBuild {
   killsPerMinute: number;
   /** Seconds to clear GROUP_SIZE enemies in range (only for the group objective). */
   groupTimeToKill: number | null;
+  /** The `mission` objective only: the room's result (mean over its layouts) and the score the builds are ranked by (null: never kills). */
+  mission?: MissionRow | null;
+  missionScore?: number | null;
   critChance: number;
   critMultiplier: number;
   statusChance: number;
@@ -158,7 +163,7 @@ export interface SearchBuild {
 
 export interface SearchResult {
   weapon: string;
-  objective: 'ttk' | 'dps' | 'kpm' | 'group';
+  objective: ObjectiveName;
   enemy: string;
   level: number;
   capacity: number;
@@ -335,6 +340,8 @@ interface SearchSetup {
   /** Says that faction mods were left out (factionModsAssumption), or nothing. */
   factionNote: string[];
   objective: Objective;
+  /** The room of the `mission` objective. */
+  mission: MissionOptions | undefined;
   level: number;
   capacity: number;
   maxForma: number | null;
@@ -358,9 +365,10 @@ interface SearchSetup {
 }
 
 /** The request's numbers with their defaults. */
-function searchDefaults(request: SearchRequest): Pick<SearchSetup, 'objective' | 'level' | 'capacity' | 'maxForma' | 'limit' | 'budget' | 'mustInclude'> {
+function searchDefaults(request: SearchRequest): Pick<SearchSetup, 'objective' | 'mission' | 'level' | 'capacity' | 'maxForma' | 'limit' | 'budget' | 'mustInclude'> {
   return {
     objective: request.objective ?? 'ttk',
+    mission: missionFrom(request, request.objective),
     level: request.level ?? 150,
     capacity: request.capacity ?? 60,
     maxForma: request.maxForma ?? null,
@@ -411,6 +419,7 @@ function searchSetup(snapshot: Snapshot, request: SearchRequest): SearchSetup {
 
 /** The objective's score for one hit, higher is better. */
 function hitScore(objective: Objective, hit: EnemyHit): number {
+  if (objective === 'mission') return hit.mission && Number.isFinite(hit.mission.score) ? hit.mission.score : -1;
   if (objective === 'group') return hit.groupTimeToKill ? 1 / hit.groupTimeToKill : -1;
   if (objective === 'kpm') return hit.killsPerMinute || -1;
   if (objective === 'ttk') {
@@ -449,6 +458,7 @@ function incarnonCombinations(tiers: { options: { selection: string }[] }[], for
 /** Builds by the objective, best first. */
 function compareBuilds(objective: Objective): (a: SearchBuild, b: SearchBuild) => number {
   if (objective === 'ttk') return (a, b) => (a.timeToKill ?? Infinity) - (b.timeToKill ?? Infinity);
+  if (objective === 'mission') return (a, b) => (b.missionScore ?? -Infinity) - (a.missionScore ?? -Infinity);
   if (objective === 'group') return (a, b) => (a.groupTimeToKill ?? Infinity) - (b.groupTimeToKill ?? Infinity);
   if (objective === 'kpm') return (a, b) => b.killsPerMinute - a.killsPerMinute;
   return (a, b) => b.totalDps - a.totalDps;
@@ -497,7 +507,7 @@ class ModSearch {
   }
 
   hitOptions(): HitOptions {
-    return { attenuation: this.request.attenuation, kills: this.request.kills ?? DEFAULT_KILLS, targets: this.setup.objective === 'group' ? GROUP_SIZE : undefined };
+    return { attenuation: this.request.attenuation, kills: killsFor(this.setup.objective, this.request.kills, DEFAULT_KILLS), targets: this.setup.objective === 'group' ? GROUP_SIZE : undefined, mission: this.setup.mission };
   }
 
   evaluateOrder(names: string[], quick = false): number {
@@ -744,6 +754,7 @@ class ModSearch {
       shotsToKill: hit.shotsToKill,
       killsPerMinute: hit.killsPerMinute,
       groupTimeToKill: hit.groupTimeToKill,
+      ...(this.setup.mission ? { mission: missionRow(hit.mission), missionScore: missionScoreOf(hit.mission) } : {}),
       critChance: resolved.critChance,
       critMultiplier: resolved.critMultiplier,
       statusChance: resolved.statusChance,
@@ -819,12 +830,13 @@ function arcaneLabels(arcanes: NonNullable<Build['arcanes']>): string {
 
 function objectiveAssumption(setup: SearchSetup): string {
   const { enemy, level } = setup;
+  if (setup.mission) return missionAssumption(enemy.name, level, setup.mission);
   return {
     ttk: `Objective: kill ${enemy.name} at level ${String(level)} in the fewest shots`,
     dps: `Objective: highest damage per second against ${enemy.name} at level ${String(level)}, status damage included`,
     group: `Objective: fastest clear of ${String(GROUP_SIZE)} ${enemy.name} at level ${String(level)} in range of each other (Electricity, Gas and Blast spread to the others)`,
     kpm: `Objective: most kills per minute of ${enemy.name} at level ${String(level)}, one after the other (reloads between kills count)`,
-  }[setup.objective];
+  }[setup.objective as Exclude<Objective, 'mission'>];
 }
 
 /** What the build itself brings: conditions, combo, arcanes. */
@@ -962,8 +974,9 @@ export function pickFireMode<R extends { mode?: string | null; notes?: string[];
 }
 
 /** How a build scores on the objective, higher is better (search and brute-force builds alike). */
-export function objectiveScore(build: { totalDps: number; timeToKill: number | null; killsPerMinute: number; groupTimeToKill?: number | null } | undefined, objective?: string): number {
+export function objectiveScore(build: { totalDps: number; timeToKill: number | null; killsPerMinute: number; groupTimeToKill?: number | null; missionScore?: number | null } | undefined, objective?: string): number {
   if (!build) return -Infinity;
+  if (objective === 'mission') return build.missionScore ?? -Infinity;
   if (objective === 'kpm') return build.killsPerMinute || -Infinity;
   if (objective === 'group') return build.groupTimeToKill ? -build.groupTimeToKill : -Infinity;
   if (objective === 'dps') return build.totalDps;

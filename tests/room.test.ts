@@ -53,8 +53,8 @@ void test('seeded spots are pinned, deterministic, a prefix of a bigger room, an
   for (const { x, y } of roomSpots(7, 200)) assert.ok(x >= 0 && x < 100 && y >= 0 && y < 100, `(${String(x)}, ${String(y)}) is outside the room`);
 });
 
-void test('room defaults are 100 enemies, instant respawn, seed 1, 8 layouts; values the room cannot use are refused', () => {
-  assert.deepEqual(missionOptions({}), { count: 100, respawn: 0, seed: 1, layouts: 8, move: false });
+void test('room defaults are 50 enemies, respawn after 3 s (#271), seed 1, 8 layouts; values the room cannot use are refused', () => {
+  assert.deepEqual(missionOptions({}), { count: 50, respawn: 3, seed: 1, layouts: 8, move: false });
   assert.equal(missionOptions({ respawn: null }).respawn, null);
   assert.equal(missionOptions({ count: 500, layouts: 32 }).count, 500);
   for (const bad of [{ count: 0 }, { count: 501 }, { count: 2.5 }, { count: NaN }, { respawn: -1 }, { respawn: NaN }, { layouts: 0 }, { layouts: 33 }, { seed: -1 }]) {

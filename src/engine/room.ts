@@ -8,7 +8,13 @@ import { InputError } from '../errors.ts';
 
 export const ROOM_SIDE = 100;
 export const ROOM_SECONDS = 60;
-export const ROOM_COUNT = 100;
+/**
+ * Default enemies and respawn delay (owner decision, #271). The community puts the spawn cap at about 30 to 50 live enemies;
+ * the only developer source (Brewer, "Managing Pacing in Procedural Levels in Warframe", Game AI Pro 2021) confirms a cap
+ * but gives no number, and the respawn delay is unpublished: 3 s is the middle of a 2 to 5 s estimate until it is timed in the game.
+ */
+export const ROOM_COUNT = 50;
+export const ROOM_RESPAWN = 3;
 export const ROOM_SEED = 1;
 export const ROOM_LAYOUTS = 8;
 export const ROOM_MAX_COUNT = 500;
@@ -35,7 +41,7 @@ export interface MissionOptions {
 
 /** The room's options with their defaults; a value the room cannot use is an InputError. */
 export function missionOptions(input: { count?: number; respawn?: number | null; seed?: number; layouts?: number; move?: boolean } = {}): MissionOptions {
-  const { count = ROOM_COUNT, respawn = 0, seed = ROOM_SEED, layouts = ROOM_LAYOUTS, move = false } = input;
+  const { count = ROOM_COUNT, respawn = ROOM_RESPAWN, seed = ROOM_SEED, layouts = ROOM_LAYOUTS, move = false } = input;
   const whole = (value: number, low: number, high: number, name: string): number => {
     if (!Number.isInteger(value) || value < low || value > high) throw new InputError(`${name} must be a whole number from ${String(low)} to ${String(high)}`, 'invalid_mission');
     return value;
@@ -159,6 +165,10 @@ interface Enemy { index: number; spot: Spot; distance: number; left: number; ali
 
 const distanceBetween = (a: Spot, b: Spot): number => Math.hypot(a.x - b.x, a.y - b.y);
 
+/** Side of a neighbour-grid cell: the spread radii are 3 to 30 m, the room 100 m. */
+const CELL = 10;
+const CELLS = Math.ceil(ROOM_SIDE / CELL);
+
 /** The curve fought from the phase nearest to `phase` (circular over the cycle; ties: the lower index). */
 export function curveAt(curves: FightCurve[], phase: number, cycle: number): FightCurve {
   if (curves.length === 1 || !Number.isFinite(cycle)) return curves[0];
@@ -175,14 +185,23 @@ export function curveAt(curves: FightCurve[], phase: number, cycle: number): Fig
   return best;
 }
 
-/** One layout's run: the clock, the live enemies, the respawn queue and the tallies. */
+/**
+ * One layout's run: the clock, the live enemies, the respawn queue and the tallies. The player never moves, so the live
+ * enemies are kept in target order (distance, then spawn number) and on a grid of cells for the spread's neighbours:
+ * both answer exactly what a scan of every enemy would.
+ */
 class Layout {
   readonly setup: RoomSetup;
   readonly seed: number;
-  live: Enemy[] = [];
+  /** Every enemy spawned and not yet passed over as dead, by (distance to the player, spawn number); `head` skips the dead in front. */
+  order: Enemy[] = [];
+  head = 0;
+  /** Live enemies per grid cell. */
+  cells: Enemy[][] = Array.from({ length: CELLS * CELLS }, () => []);
+  alive = 0;
   /** Respawn times in order: a constant timer keeps the queue sorted. */
   due: number[] = [];
-  head = 0;
+  dueHead = 0;
   nextSpawn: number;
   t = 0;
   phase = 0;
@@ -203,13 +222,32 @@ class Layout {
     for (let index = 0; index < setup.options.count; index++) this.spawn(index);
   }
 
+  cellOf(spot: Spot): number {
+    const clamp = (value: number): number => Math.min(CELLS - 1, Math.max(0, Math.floor(value / CELL)));
+    return clamp(spot.x) * CELLS + clamp(spot.y);
+  }
+
   spawn(index: number): void {
     const spot = this.setup.spots?.[index] ?? spotAt(this.seed, index);
-    this.live.push({ index, spot, distance: distanceBetween(spot, ROOM_PLAYER), left: 1, alive: true });
+    const enemy: Enemy = { index, spot, distance: distanceBetween(spot, ROOM_PLAYER), left: 1, alive: true };
+    // A new spawn has the highest number: it goes after every enemy at the same distance.
+    let low = this.head;
+    let high = this.order.length;
+    while (low < high) {
+      const mid = (low + high) >> 1;
+      if (this.order[mid].distance <= enemy.distance) low = mid + 1;
+      else high = mid;
+    }
+    this.order.splice(low, 0, enemy);
+    this.cells[this.cellOf(spot)].push(enemy);
+    this.alive++;
   }
 
   kill(enemy: Enemy, bySpread = false): void {
     enemy.alive = false;
+    this.alive--;
+    const cell = this.cells[this.cellOf(enemy.spot)];
+    cell.splice(cell.indexOf(enemy), 1);
     this.kills++;
     this.log?.push({ index: enemy.index, at: this.t, bySpread });
     if (this.setup.options.respawn !== null) this.due.push(this.t + this.setup.options.respawn);
@@ -217,19 +255,40 @@ class Layout {
 
   /** The nearest live enemy in reach (ties: the lower spawn number). */
   nearest(): Enemy | null {
-    let target: Enemy | null = null;
-    for (const enemy of this.live) {
-      if (!enemy.alive || enemy.distance > this.setup.reach) continue;
-      // `live` is in spawn order, so the first of equally near enemies is the lower spawn number.
-      if (target === null || enemy.distance < target.distance) target = enemy;
+    while (this.head < this.order.length && !this.order[this.head].alive) this.head++;
+    // The dead in front are dropped now and then, so the list does not grow with the respawns.
+    if (this.head > 256) {
+      this.order = this.order.slice(this.head);
+      this.head = 0;
     }
-    return target;
+    const first = this.order[this.head];
+    return first !== undefined && first.distance <= this.setup.reach ? first : null;
+  }
+
+  /** The live enemies other than `target` within `radius` of it. */
+  around(target: Enemy, radius: number): Enemy[] {
+    const { x, y } = target.spot;
+    const span = (value: number, low: boolean): number => Math.min(CELLS - 1, Math.max(0, Math.floor((low ? value - radius : value + radius) / CELL)));
+    const found: Enemy[] = [];
+    // Squared distance only discards the clearly far ones; the kept are decided by the same hypot as ever.
+    const loose = radius * radius * (1 + 1e-9) + 1e-12;
+    for (let cx = span(x, true); cx <= span(x, false); cx++) {
+      for (let cy = span(y, true); cy <= span(y, false); cy++) {
+        for (const enemy of this.cells[cx * CELLS + cy]) {
+          if (enemy === target) continue;
+          const dx = enemy.spot.x - x;
+          const dy = enemy.spot.y - y;
+          if (dx * dx + dy * dy <= loose && distanceBetween(enemy.spot, target.spot) <= radius) found.push(enemy);
+        }
+      }
+    }
+    return found;
   }
 
   /** No target: wait for the next respawn, or end the run when none is coming before the cap. */
   wait(): void {
-    const next = this.head < this.due.length ? this.due[this.head] : Infinity;
-    const standing = this.live.some((enemy) => enemy.alive);
+    const next = this.dueHead < this.due.length ? this.due[this.dueHead] : Infinity;
+    const standing = this.alive > 0;
     if (next < ROOM_SECONDS) {
       this.idle += next - this.t;
       if (next - this.t >= this.setup.reloadTime) this.phase = 0;
@@ -272,26 +331,29 @@ class Layout {
   /** What the dead target's fight dealt the neighbours in each source's radius; whoever runs out of health dies, spreading nothing. */
   spread(target: Enemy, spread: number[], scale: number): void {
     const { radii, shared, health } = this.setup;
+    const hurt = new Set<Enemy>();
     radii.forEach((radius, source) => {
       const amount = spread[source] ?? 0;
       if (amount <= 0 || radius <= 0) return;
-      const near = this.live.filter((enemy) => enemy.alive && enemy !== target && distanceBetween(enemy.spot, target.spot) <= radius);
+      const near = this.around(target, radius);
       const each = shared?.[source] ? amount / Math.max(1, near.length) : amount;
-      for (const enemy of near) enemy.left -= (each * scale) / health;
+      for (const enemy of near) {
+        enemy.left -= (each * scale) / health;
+        hurt.add(enemy);
+      }
     });
-    for (const enemy of this.live) {
-      if (!enemy.alive || enemy.left > 1e-12) continue;
+    // Only the hurt can have run out of health; they die in spawn order.
+    const dying = [...hurt].filter((enemy) => enemy.left <= 1e-12).sort((a, b) => a.index - b.index);
+    for (const enemy of dying) {
       this.kill(enemy, true);
       this.spreadKills++;
     }
-    // The dead leave the scan.
-    if (this.live.length > 2 * this.setup.options.count + 8) this.live = this.live.filter((enemy) => enemy.alive);
   }
 
   run(): MissionResult {
     while (!this.ended) {
-      while (this.head < this.due.length && this.due[this.head] <= this.t) {
-        this.head++;
+      while (this.dueHead < this.due.length && this.due[this.dueHead] <= this.t) {
+        this.dueHead++;
         this.spawn(this.nextSpawn++);
       }
       const target = this.nearest();
@@ -304,15 +366,15 @@ class Layout {
   result(): MissionResult {
     const { options, reach } = this.setup;
     const { t, kills, progress, idle } = this;
-    const alive = this.live.filter((enemy) => enemy.alive);
-    const cleared = alive.length === 0 && options.respawn === null && !this.capped;
+    const cleared = this.alive === 0 && options.respawn === null && !this.capped;
     // A run that hit the kill cap stopped early: its rate is over the seconds it took, so faster builds do not tie at the cap.
     const killsPerMinute = cleared || this.capped ? (kills * 60) / t : kills + progress;
+    const outOfReach = this.order.filter((enemy) => enemy.alive && enemy.distance > reach).length;
     return {
       count: options.count, respawn: options.respawn, seed: this.seed, layouts: 1, seconds: ROOM_SECONDS, kills, progress,
       elapsed: cleared || this.capped ? t : ROOM_SECONDS, cleared, clearTime: cleared ? t : null, killsPerMinute,
       score: killsPerMinute > 0 ? killsPerMinute * (1 + (IDLE_NUDGE * idle) / ROOM_SECONDS) : -Infinity,
-      idle, spreadKills: this.spreadKills, outOfReach: alive.filter((enemy) => enemy.distance > reach).length, capped: this.capped,
+      idle, spreadKills: this.spreadKills, outOfReach, capped: this.capped,
     };
   }
 }

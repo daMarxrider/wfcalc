@@ -18,6 +18,7 @@ import { scaleEnemy } from './enemy.ts';
 import { combinations, modularParts } from './modular.ts';
 import { search, type SearchBuild, type SearchRequest } from './search.ts';
 import { lookup } from '../lookup.ts';
+import { killsFor, missionFrom, type Objective } from './mission.ts';
 
 export interface PartSearchRequest extends Omit<SearchRequest, 'weapon' | 'limit'> {
   kind: ModularKind;
@@ -29,7 +30,7 @@ export interface PartSearchRequest extends Omit<SearchRequest, 'weapon' | 'limit
 
 export interface PartSearchResult {
   kind: ModularKind;
-  objective: 'ttk' | 'dps' | 'kpm' | 'group';
+  objective: Objective;
   enemy: string;
   level: number;
   /** Combinations scored in step 1 (amps: prism x brace, the scaffold is picked afterwards). */
@@ -42,6 +43,7 @@ export interface PartSearchResult {
 /** Higher is better, as in search(): the score of a search's best build. */
 export function buildScore(build: SearchBuild | undefined, objective: PartSearchResult['objective']): number {
   if (!build) return -Infinity;
+  if (objective === 'mission') return build.missionScore ?? -Infinity;
   if (objective === 'kpm') return build.killsPerMinute || -Infinity;
   if (objective === 'group') return build.groupTimeToKill ? -build.groupTimeToKill : -Infinity;
   if (objective === 'dps') return build.totalDps;
@@ -64,7 +66,7 @@ function allowedParts(snapshot: Snapshot, request: PartSearchRequest): string[][
 type Scorer = (parts: string[], build?: Partial<SearchBuild>, mode?: string) => number;
 
 /** Scores a part combination with a build's mods and arcane, without a search of its own. */
-function partScorer(snapshot: Snapshot, request: PartSearchRequest, objective: PartSearchResult['objective']): Scorer {
+export function partScorer(snapshot: Snapshot, request: PartSearchRequest, objective: PartSearchResult['objective']): Scorer {
   const enemyName = request.enemy ?? 'Bombard';
   const enemy = lookup(snapshot.enemies, enemyName);
   if (!enemy) throw new InputError(`enemy not found: ${enemyName}`, 'enemy_not_found');
@@ -73,7 +75,7 @@ function partScorer(snapshot: Snapshot, request: PartSearchRequest, objective: P
   const base = request.kind === 'zaw' && request.base?.comboHits === undefined ? { ...(request.base ?? {}), comboHits: 220 } : (request.base ?? {});
   return (parts, build = {}, mode = base.mode) => makeScorer(
     snapshot, parts.join(' / '), { ...base, mode, arcanes: build.arcanes ?? base.arcanes },
-    { scaled, objective, attenuation: request.attenuation, mode: request.simulate ? 'steady' : 'plain', kills: request.kills ?? DEFAULT_KILLS },
+    { scaled, objective, attenuation: request.attenuation, mode: request.simulate ? 'steady' : 'plain', kills: killsFor(objective, request.kills, DEFAULT_KILLS), mission: missionFrom(request, objective) },
   )((build.mods ?? []).map(({ name, rank }) => ({ name, rank })), null);
 }
 

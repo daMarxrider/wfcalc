@@ -8,7 +8,7 @@
  */
 import type { ScoredCombination } from './bruteforce.ts';
 
-/** The least a simulation may beat its estimate by: simulated / estimate ran 0.90 to 1.17 for ttk, kpm and dps. */
+/** The least a simulation may beat its estimate by: simulated / estimate ran 0.90 to 1.17 for ttk, kpm and dps at first; measured since: kpm up to 1.51 and the mission 0.80 to 1.49 (#282 review), which the learned margin follows. */
 export const MIN_MARGIN = 1.2;
 
 /** The margin follows the worst ratio seen, with this much on top (group runs up to 1.24 and its estimate is poor). */

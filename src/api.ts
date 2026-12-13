@@ -7,7 +7,7 @@ import { findEnemy, findWeapon, loadSnapshot, modsForWeapon } from './data.ts';
 import { arcaneSlotsOf, attackModes, fireModeChoices, hasBonusElement, resolveBuild, type Build, type BuildMod } from './engine/build.ts';
 import { enemyWarnings, scaleEnemy } from './engine/enemy.ts';
 import type { AttenuationProfile } from './engine/attenuation.ts';
-import { DEFAULT_KILLS, hitEnemy, statusProcs } from './engine/damage.ts';
+import { hitEnemy, statusProcs } from './engine/damage.ts';
 import { availableBuffs } from './engine/buffs.ts';
 import { isMovementEffect } from './engine/frame-stats.ts';
 import { search, type SearchRequest } from './engine/search.ts';
@@ -27,6 +27,7 @@ import { capacityOf } from './engine/capacity.ts';
 import { exaltedInfo } from './engine/exalted.ts';
 import { handleDropsApi } from './drops/api.ts';
 import { lookup } from './lookup.ts';
+import { hitWithRoom, missionAsked, type MissionFields, type Objective } from './engine/mission.ts';
 
 export const snapshot = loadSnapshot();
 
@@ -50,7 +51,34 @@ const reply = (status: number, body: unknown): ApiReply => ({ status, body });
 const GONE: ApiReply = { status: 0, body: null };
 
 const pick = <T extends object, K extends keyof T>(value: T, keys: K[]): Pick<T, K> => Object.fromEntries(keys.map((key) => [key, value[key]])) as Pick<T, K>;
-const objectiveOf = (value: unknown): 'ttk' | 'dps' | 'kpm' | 'group' => (value === 'dps' || value === 'kpm' || value === 'group' ? value : 'ttk');
+const objectiveOf = (value: unknown): Objective => (value === 'dps' || value === 'kpm' || value === 'group' || value === 'mission' ? value : 'ttk');
+
+/** The Riven tab's objectives: the room is priced per build by the searches, not per riven. */
+const rivenObjectiveOf = (value: unknown): 'ttk' | 'dps' | 'kpm' | 'group' => {
+  const objective = objectiveOf(value);
+  if (objective === 'mission') throw new InputError('the riven picker does not support the mission objective (use ttk, dps, kpm or group)', 'invalid_argument');
+  return objective;
+};
+
+/**
+ * The mission fields of a body: `missionCount`, `missionRespawn` (a number of seconds, or null for no respawns) and
+ * `missionSeed`. Absent or an empty string is "not given"; anything else is checked later (InputError `invalid_argument`).
+ */
+function missionFieldsFrom(body: JsonBody): MissionFields {
+  const given = (value: unknown): boolean => value !== undefined && value !== '';
+  // A number, or a string that is one: a boolean or a list is not "1".
+  const number = (value: unknown, name: string): number | undefined => {
+    if (!given(value) || value === null) return undefined;
+    if (typeof value === 'number' || (typeof value === 'string' && value.trim() !== '')) return Number(value);
+    throw new InputError(`${name} must be a number`, 'invalid_argument');
+  };
+  return {
+    missionCount: number(body.missionCount, 'missionCount'),
+    // null is no respawns, absent is the default (3 s).
+    missionRespawn: body.missionRespawn === null ? null : number(body.missionRespawn, 'missionRespawn'),
+    missionSeed: number(body.missionSeed, 'missionSeed'),
+  };
+}
 
 /** A list field: a JSON list, or a comma-separated string. */
 function asList(value: unknown): string[] {
@@ -145,6 +173,7 @@ function bruteForceRequestFrom(body: JsonBody): BruteForceRequest | NotFound {
   return {
     weapon: weapon.name,
     objective: objectiveOf(body.objective),
+    ...missionFieldsFrom(body),
     ...enemyFrom(body),
     capacity: numberOr(body.capacity, 60),
     maxForma: body.maxForma === null ? null : numberOr(body.maxForma, null),
@@ -182,7 +211,7 @@ function rivenRequestFrom(body: JsonBody): RivenPickerRequest | NotFound {
     fixed: fixedModsFrom(body.fixed),
     base: { ...build, incarnon, mods: [] },
     ...pick(enemyFrom(body), ['enemy', 'level', 'steelPath', 'eximus']),
-    objective: objectiveOf(body.objective),
+    objective: rivenObjectiveOf(body.objective),
     limit: body.limit !== undefined ? Math.max(1, Math.min(1000, Number(body.limit))) : 200,
     stats: isList(body.stats) ? body.stats.map(String).slice(0, 3) : undefined,
     malus: typeof body.malus === 'string' && body.malus ? body.malus : undefined,
@@ -206,13 +235,15 @@ function targetOf(body: JsonBody, build: Build, resolved: Resolved) {
   if (!enemy) return { error: `enemy not found: ${text(body.enemy)}`, suggestions };
   const { level, eximus, overguard, steelPath, attenuation } = enemyFrom(body);
   const scaled = scaleEnemy(snapshot, enemy, level, { eximus, overguard, steelPath });
-  const hit = hitEnemy(snapshot, resolved, scaled, {
+  const mission = missionAsked(missionFieldsFrom(body));
+  // The room is priced over at least 10 kills, as the searches price it; the rest of the reply keeps the kills asked for.
+  const hit = hitWithRoom((priced) => hitEnemy(snapshot, resolved, scaled, {
     attenuation,
     targets: numberOr(body.targets, undefined),
     simulate: body.simulate !== false,
     input: build,
-    kills: numberOr(body.kills, DEFAULT_KILLS),
-  });
+    ...priced,
+  }), numberOr(body.kills, undefined), mission);
   hit.warnings.push(...enemyWarnings(enemy));
   return { target: { name: enemy.name, faction: enemy.faction, pools: scaled.pools, ...hit }, warnings: hit.warnings };
 }
@@ -348,6 +379,7 @@ function searchOptions(body: JsonBody, base: Build): Omit<SearchRequest, 'weapon
   const chooseIncarnon = Boolean(body.chooseIncarnon) || body.incarnon === 'auto';
   return {
     objective: objectiveOf(body.objective),
+    ...missionFieldsFrom(body),
     ...enemyFrom(body),
     capacity: numberOr(body.capacity, 60),
     maxForma: body.maxForma === null ? null : numberOr(body.maxForma, undefined),
