@@ -28,6 +28,7 @@ import { exaltedInfo } from './engine/exalted.ts';
 import { handleDropsApi } from './drops/api.ts';
 import { lookup } from './lookup.ts';
 import { hitWithRoom, missionAsked, type MissionFields, type Objective } from './engine/mission.ts';
+import { MISSION_MOVES, type MissionMove } from './engine/room.ts';
 
 export const snapshot = loadSnapshot();
 
@@ -62,7 +63,7 @@ const rivenObjectiveOf = (value: unknown): 'ttk' | 'dps' | 'kpm' | 'group' => {
 
 /**
  * The mission fields of a body: `missionCount`, `missionRespawn` (a number of seconds, or null for no respawns) and
- * `missionSeed`. Absent or an empty string is "not given"; anything else is checked later (InputError `invalid_argument`).
+ * `missionSeed` and `missionMove` (auto, on or off). Absent or an empty string is "not given"; anything else is checked later (InputError `invalid_argument`).
  */
 function missionFieldsFrom(body: JsonBody): MissionFields {
   const given = (value: unknown): boolean => value !== undefined && value !== '';
@@ -72,11 +73,16 @@ function missionFieldsFrom(body: JsonBody): MissionFields {
     if (typeof value === 'number' || (typeof value === 'string' && value.trim() !== '')) return Number(value);
     throw new InputError(`${name} must be a number`, 'invalid_argument');
   };
+  const moveOf = (value: unknown): MissionMove => {
+    if (typeof value === 'string' && (MISSION_MOVES as readonly string[]).includes(value)) return value as MissionMove;
+    throw new InputError('missionMove must be auto, on or off', 'invalid_argument');
+  };
   return {
     missionCount: number(body.missionCount, 'missionCount'),
     // null is no respawns, absent is the default (3 s).
     missionRespawn: body.missionRespawn === null ? null : number(body.missionRespawn, 'missionRespawn'),
     missionSeed: number(body.missionSeed, 'missionSeed'),
+    missionMove: given(body.missionMove) ? moveOf(body.missionMove) : undefined,
   };
 }
 

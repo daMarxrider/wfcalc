@@ -28,13 +28,13 @@ function withoutRange(name: string): Snapshot {
 /** The setup the room of a hit is priced from. */
 function setupOf(data: Snapshot, build: Build): { setup: RoomSetup; warnings: string[] } {
   let made = null as RoomSetup | null;
-  const hit = hitEnemy(data, resolveBuild(data, build), crewman, { mission: missionOptions({ layouts: 1 }), missionHook: { setup: (setup) => { made = setup; } } });
+  const hit = hitEnemy(data, resolveBuild(data, build), crewman, { mission: missionOptions({ layouts: 1, move: 'off' }), missionHook: { setup: (setup) => { made = setup; } } });
   return { setup: defined(made), warnings: hit.warnings };
 }
 
 const east = (distance: number): Spot => ({ x: ROOM_PLAYER.x + distance, y: ROOM_PLAYER.y });
 /** The same room with two hand-placed enemies at 20 m and 40 m and no respawn. */
-const twoEnemies = (setup: RoomSetup): RoomSetup => ({ ...setup, options: missionOptions({ count: 2, respawn: null, layouts: 1 }), spots: [east(20), east(40)] });
+const twoEnemies = (setup: RoomSetup): RoomSetup => ({ ...setup, options: missionOptions({ count: 2, respawn: null, layouts: 1, move: 'off' }), spots: [east(20), east(40)] });
 
 void test('the reach of the weapon data reaches the room: Ignis Wraith 27 m, Skana 2.5 m, Hek none', () => {
   // Mutation: rangeOf ignores mode.range, or reads it from the wrong mode.
@@ -63,7 +63,7 @@ void test('the same two enemies both die when the data has no range (the test co
 void test('a melee weapon standing in the room reaches only the enemies within its MeleeRange', () => {
   // Skana 2.5 m: an enemy at 2 m dies, one at 3 m does not. Mutation: the melee range read as a radius of 5, or not read.
   const { setup } = setupOf(snapshot, skana);
-  const run = runLayout({ ...setup, options: missionOptions({ count: 2, respawn: null, layouts: 1 }), spots: [east(2), east(3)] }, 1);
+  const run = runLayout({ ...setup, options: missionOptions({ count: 2, respawn: null, layouts: 1, move: 'off' }), spots: [east(2), east(3)] }, 1);
   assert.equal(run.kills, 1);
   assert.equal(run.outOfReach, 1);
 });

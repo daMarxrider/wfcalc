@@ -2,7 +2,7 @@
  * Movement abilities and the travel plan (#269, part H of #261): how fast a Warframe covers a
  * distance on foot, with Slash Dash, or with Wrathful Advance.
  *
- * Pure functions, no fight and no room in here: the room wiring is part I (#270). Energy is
+ * Pure functions, no fight and no room in here: the room loop (room.ts, #270) calls them. Energy is
  * unlimited for now (owner decision 2026-12-13): an ability is usable whenever it is off cooldown.
  * Energy upkeep is #272, the abilities' own damage #273, more abilities #275 (add a table entry).
  */
@@ -179,6 +179,7 @@ function castsOf(ctx: Context, node: Node, index: number): Cast[] {
   const out: Cast[] = [];
   if (ability.lock && node.left + ctx.stop <= ability.lock.range * range + EPS) out.push({ seconds: node.time + node.left / ability.lock.speed, next: null });
   const hop = ability.teleport ? Math.min(node.left, ability.teleport.range * range) : 0;
+  // A search-size guard: a hop of a rounding sliver would add a node at every step and gain nothing.
   if (hop > EPS) out.push(after(hop, 0));
   if (ability.dash) {
     const speed = ability.dash.speed * range;
@@ -234,10 +235,12 @@ function solve(ctx: Context, node: Node, depth: number, upper: number): Outcome 
  * Optimality is checked by brute force (tests/movement-brute.test.ts) for Wrathful Advance alone
  * and for Slash Dash alone, i.e. teleports and a lock plus a dash without a cooldown. It is NOT
  * claimed in general: a dash with a cooldown, or a dash combined with a teleport, can beat the
- * result (known cases are pinned in tests/movement.test.ts as upper bounds), because the search
+ * result (known cases are pinned in tests/movement-known-gaps.test.ts as upper bounds), because the search
  * only tries a dash at full length, cut to the lock range, or cut to the target. A new ability
  * shape (#275) needs the candidates extended. The search is capped at `MAX_NODES` nodes (no wall
  * clock), after which the best plan found so far is returned; it is never slower than sprinting.
+ * Once the cap is hit the fewer-casts tie rule no longer holds (two no-cooldown 10 m and 20 m
+ * teleports over 600 m give 51 casts where 30 would do); the real table cannot reach the cap.
  *
  * - `trip.cooldowns`: seconds each ability (by name) still has to wait at the start; negative counts as 0.
  * - `trip.stopWithin`: the trip ends this many metres short of the target (the room's engage distance).

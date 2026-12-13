@@ -18,7 +18,7 @@ async function post(path: string, body: unknown): Promise<Record<string, unknown
   return reply.body as Record<string, unknown>;
 }
 
-const ROW_FIELDS = ['killsPerMinute', 'kills', 'clearTime', 'cleared', 'spreadKills', 'outOfReach'];
+const ROW_FIELDS = ['killsPerMinute', 'kills', 'clearTime', 'cleared', 'spreadKills', 'outOfReach', 'moving', 'moved', 'travelSeconds', 'casts'];
 const search = { weapon: 'Soma Prime', form: 'normal', enemy: 'Crewman', level: 40, simulate: false, limit: 2 };
 const brute = { ...search, pool: 10, workers: 1, fixed: ['Serration', 'Split Chamber', 'Point Strike', 'Vital Sense', 'Speed Trigger'] };
 

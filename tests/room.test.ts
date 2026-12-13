@@ -54,7 +54,7 @@ void test('seeded spots are pinned, deterministic, a prefix of a bigger room, an
 });
 
 void test('room defaults are 50 enemies, respawn after 3 s (#271), seed 1, 8 layouts; values the room cannot use are refused', () => {
-  assert.deepEqual(missionOptions({}), { count: 50, respawn: 3, seed: 1, layouts: 8, move: false });
+  assert.deepEqual(missionOptions({}), { count: 50, respawn: 3, seed: 1, layouts: 8, move: 'auto' });
   assert.equal(missionOptions({ respawn: null }).respawn, null);
   assert.equal(missionOptions({ count: 500, layouts: 32 }).count, 500);
   for (const bad of [{ count: 0 }, { count: 501 }, { count: 2.5 }, { count: NaN }, { respawn: -1 }, { respawn: NaN }, { layouts: 0 }, { layouts: 33 }, { seed: -1 }]) {

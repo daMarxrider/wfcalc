@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { bruteRoute, enemyRoomText, missionChips, missionRequestFields, resultScore, withMissionAsked } from '../src/web/mission.js';
 import type { MissionRow } from '../src/engine/mission.ts';
 
-const row: MissionRow = { killsPerMinute: 87.44, kills: 87.4, clearTime: null, cleared: false, spreadKills: 0, outOfReach: 0 };
+const row: MissionRow = { killsPerMinute: 87.44, kills: 87.4, clearTime: null, cleared: false, spreadKills: 0, outOfReach: 0, moving: false, moved: 0, travelSeconds: 0, casts: {} };
 const texts = (value: MissionRow | null, noRespawn?: boolean, timeToKill?: number | null): string[] => missionChips(value, noRespawn, timeToKill).map((chip) => chip.text);
 
 void test('request fields: sent only for the mission objective', () => {
