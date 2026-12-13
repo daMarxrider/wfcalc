@@ -106,6 +106,12 @@ export interface BruteForceRequest {
   pool?: number;
   /** Sizes the first shortlist (the most candidates whose combinations fit it); mods of builds that beat every seed may then push the count past it. */
   maxEvaluations?: number;
+  /**
+   * Safety ceiling on the planned combinations (default PLANNED_CEILING, far above any normal
+   * extension): a plan past it is cut by dropping mods, and the result says it is not proven best.
+   * Not part of the API or the CLI.
+   */
+  plannedCeiling?: number;
   /** Every candidate mod, no shortlist, however many combinations that is. */
   allCombinations?: boolean;
   /** Single-enemy searches with no mode in `base`: one brute force per attack (fireModeChoices), the best kept. */
@@ -154,6 +160,12 @@ export interface BruteForcePlan {
   leftOut: string[];
   /** Mods added to the first shortlist past the budget (0 with `pool`). */
   added: number;
+  /** The mods that count is of, best-ranked first. */
+  extensionMods: string[];
+  /** The combination budget that sized the shortlist; null when none applied (`allCombinations`, `pool`). */
+  budget: number | null;
+  /** True when the plan was cut at the safety ceiling: the search is then not proven best. */
+  ceilingCut: boolean;
   /** Damage types every build must carry. */
   requireStatus: DamageType[];
   base: Partial<Build>;
@@ -267,6 +279,10 @@ export interface BruteForceResult {
   exhaustive: boolean;
   candidates: string[];
   leftOut: string[];
+  /** Leaves of the tree the search planned (the bound `combinations` is counted against), however far past `budget` the extension took it. */
+  plannedCombinations: number;
+  /** The combination budget that sized the shortlist; null when none applied (`allCombinations`, `pool`). */
+  budget: number | null;
   builds: BruteForceBuild[];
   /** All-rounder searches: the set, and how the ratios were combined. `enemy` and the pools above are its first enemy. */
   set?: { aggregate: Aggregate; enemies: ResultEnemy[] };
@@ -641,6 +657,28 @@ export function extensionMods(context: PlanContext, scoreOf: ModScorer, seeds: s
   return [...betterAnchored(context, scoreOf, seeds, plain), ...betterAnchored(context, scoreOf, seeds, twin)].flat();
 }
 
+/**
+ * The most combinations a plan may hold, whatever the budget, the extension or `allCombinations`
+ * ask for (#228): about the 64-candidate, 8-slot tree of the GPU, so no GPU search is touched.
+ * The extension past a budget is on purpose and ends far below this; only an enormous
+ * allCombinations or budget request can reach it.
+ */
+export const PLANNED_CEILING = 5_000_000_000;
+
+/**
+ * Drops mods from `candidates` (in place) until the tree fits `ceiling`: the extension's mods
+ * first, lowest-ranked first, then the lowest-ranked of the rest. True when it dropped any.
+ */
+function capToCeiling(candidates: string[], extension: Set<string>, slots: number, ceiling: number): boolean {
+  let cut = false;
+  while (combinationBound(candidates.length, slots) > ceiling && candidates.length > 1) {
+    const index = candidates.findLastIndex((name) => extension.has(name));
+    candidates.splice(index >= 0 ? index : candidates.length - 1, 1);
+    cut = true;
+  }
+  return cut;
+}
+
 /** A kept drawback twin (Heavy Caliber) is only usable next to its clean mod (Serration): keep both. */
 function addTwins(candidates: string[], all: ModData[]): void {
   const shortlistTwins = drawbackTwins(all);
@@ -700,20 +738,28 @@ function settingAssumptions(context: PlanContext, requireStatus: DamageType[]): 
 const arcaneName = (entry: string | { name: string }): string => (typeof entry === 'string' ? entry : entry.name);
 
 /** Notes on the shortlist and assumptions on the Exilus slot and aiming, in the order the result shows them. */
-function closingLines(context: PlanContext, shortlisted: { candidates: string[]; ranked: string[]; exhaustive: boolean; maxEvaluations: number; added: number }, aimingOnly: string[]): void {
+function closingLines(context: PlanContext, shortlisted: { candidates: string[]; ranked: string[]; exhaustive: boolean; maxEvaluations: number; added: number; ceilingCut: boolean; ceiling: number }, aimingOnly: string[]): void {
   const { assumptions, notes, exilus, base } = context;
-  const { candidates, ranked, exhaustive, maxEvaluations, added } = shortlisted;
-  if (!exhaustive) {
+  const { candidates, ranked, exhaustive, maxEvaluations, added, ceilingCut, ceiling } = shortlisted;
+  const count = (value: number): string => value.toLocaleString('en-US');
+  const planned = combinationBound(candidates.length, context.freeSlots);
+  if (!exhaustive && !ceilingCut) {
     notes.push(
       `Exhaustive over the ${String(candidates.length)} best-ranked of ${String(ranked.length)} candidate mods `
-      + `(budget ${maxEvaluations.toLocaleString('en-US')}); raise --max-evals or --pool to widen it.`,
+      + `(budget ${count(maxEvaluations)}); raise --max-evals or --pool to widen it.`,
     );
-    if (added > 0) {
-      notes.push(
-        `${String(added)} ${added === 1 ? 'of them was' : 'of them were'} added past the budget, because builds that beat every plain seed use them: `
-        + `${combinationBound(candidates.length, context.freeSlots).toLocaleString('en-US')} combinations in all.`,
-      );
-    }
+  }
+  if (added > 0) {
+    notes.push(
+      `${String(added)} ${added === 1 ? 'of them was' : 'of them were'} added past the budget, because builds that beat every plain seed use them: `
+      + `${count(planned)} combinations planned against the budget of ${count(maxEvaluations)}, ${count(planned - maxEvaluations)} (${(planned / maxEvaluations).toFixed(1)}x) over.`,
+    );
+  }
+  if (ceilingCut) {
+    notes.push(
+      `NOT PROVEN BEST: the plan was cut to ${String(candidates.length)} of ${String(ranked.length)} candidate mods (${count(planned)} combinations) `
+      + `because the full search is past the safety ceiling of ${count(ceiling)} combinations. A build with a mod that was dropped is not searched.`,
+    );
   }
   if (context.exilusPicked && exilus) assumptions.push(`Exilus: ${exilus.name} R${String(exilus.rank)}, the best Exilus mod on the greedy builds; pin one with --fixed to choose`);
   else if (!exilus) notes.push('No Exilus mod adds damage here, so the Exilus slot stays empty.');
@@ -880,16 +926,21 @@ function finishPlan(setup: PlanSetup, head: PlanHead, shortlisted: { candidates:
   const { context, all, aimingOnly, maxEvaluations } = setup;
   const { weapon, objective, base, requireStatus, request } = context;
   const { ranked } = head;
-  const { candidates, exhaustive } = shortlisted;
+  const { exhaustive: shortlistExhaustive } = shortlisted;
+  const { candidates } = shortlisted;
   // The first shortlist with its drawback twins, to count what the extension adds past it.
   const withTwins = [...head.first.candidates];
   addTwins(withTwins, all);
   addTwins(candidates, all);
-  const added = candidates.length - withTwins.length;
+  const ceiling = request.plannedCeiling ?? PLANNED_CEILING;
+  const ceilingCut = capToCeiling(candidates, new Set(candidates.filter((name) => !withTwins.includes(name))), context.freeSlots, ceiling);
+  const extensionMods = candidates.filter((name) => !withTwins.includes(name));
+  const added = extensionMods.length;
   const leftOut = ranked.filter((name) => !candidates.includes(name));
 
   context.assumptions.push(...settingAssumptions(context, requireStatus));
-  closingLines(context, { candidates, ranked, exhaustive, maxEvaluations, added }, aimingOnly);
+  const exhaustive = shortlistExhaustive && !ceilingCut;
+  closingLines(context, { candidates, ranked, exhaustive, maxEvaluations, added, ceilingCut, ceiling }, aimingOnly);
 
   return {
     weapon: weapon.name,
@@ -906,6 +957,9 @@ function finishPlan(setup: PlanSetup, head: PlanHead, shortlisted: { candidates:
     exhaustive,
     leftOut,
     added,
+    extensionMods,
+    budget: request.allCombinations || request.pool !== undefined ? null : maxEvaluations,
+    ceilingCut,
     requireStatus,
     base,
     simulate: request.simulate !== false,
@@ -1714,11 +1768,34 @@ function scoreInWorkers(plan: BruteForcePlan, run: WorkerRun, combinations: stri
     { kind: 'combinations', plan, limit, combinations: combinations.slice(shard * size, (shard + 1) * size) })), signal);
 }
 
+/**
+ * The candidates of a GPU search over more than GPU_CANDIDATES mods: the extension's mods (the
+ * ones the CPU search adds past its shortlist because builds that beat every seed need them, #220)
+ * always stay, and the best-ranked of the others fill the rest. A plain cut by rank would drop
+ * them, and with them the best build. The CPU's extension is planned for a budget of exactly the
+ * 64-candidate tree, so it only adds mods the cut would otherwise lose.
+ */
+function gpuCandidates(snapshot: Snapshot, request: BruteForceRequest, plan: BruteForcePlan): string[] {
+  if (plan.candidates.length <= GPU_CANDIDATES) return plan.candidates;
+  const { extensionMods } = planBruteForce(snapshot, { ...request, allCombinations: false, maxEvaluations: combinationBound(GPU_CANDIDATES, plan.freeSlots) });
+  return cutForGpu(plan.candidates, extensionMods);
+}
+
+/** `ranked` (best first) cut to `limit` mods: the extension's mods stay (best-ranked of them if they alone are too many), the best-ranked of the others fill the rest. */
+export function cutForGpu(ranked: string[], extension: string[], limit = GPU_CANDIDATES): string[] {
+  const kept = new Set(ranked.filter((name) => extension.includes(name)).slice(0, limit));
+  for (const name of ranked) {
+    if (kept.size >= limit) break;
+    kept.add(name);
+  }
+  return ranked.filter((name) => kept.has(name));
+}
+
 /** The plan a GPU search runs on: every candidate (no shortlist), at most 64 of them (two 32-bit masks). */
 export function gpuPlan(snapshot: Snapshot, request: BruteForceRequest): BruteForcePlan {
   const plan = planBruteForce(snapshot, { ...request, allCombinations: true });
-  const kept = plan.candidates.slice(0, GPU_CANDIDATES);
-  const dropped = plan.candidates.slice(GPU_CANDIDATES);
+  const kept = gpuCandidates(snapshot, request, plan);
+  const dropped = plan.candidates.filter((name) => !kept.includes(name));
   return {
     ...plan,
     candidates: kept,
@@ -1921,6 +1998,8 @@ function report(
     exhaustive: plan.exhaustive,
     candidates: plan.candidates,
     leftOut: plan.leftOut,
+    plannedCombinations: plan.plannedCombinations,
+    budget: plan.budget,
     builds: winners.map((winner) => describe(snapshot, plan, { scaled, set }, winner)),
     ...(plan.set && set ? { set: resultSet(plan.set, set) } : {}),
     ...(!plan.set && best ? { best } : {}),

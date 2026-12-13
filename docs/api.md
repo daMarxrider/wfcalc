@@ -205,7 +205,7 @@ arcanes, riven), plus:
 | `steelPath` | `true`: target health and shields x2.5 (`level` is the actual enemy level) |
 | `requireStatus` | damage types every build must carry, e.g. `["blast"]`; others are dropped |
 | `fixed` | Mods always equipped: `["Serration", {"name": "Hunter Munitions", "rank": 3}]` |
-| `maxEvaluations` | Combination budget that sizes the shortlist (default 2,000,000); builds that beat every plain seed may add mods, so the count can end above it |
+| `maxEvaluations` | Combination budget that sizes the shortlist (default 2,000,000); builds that beat every plain seed may add mods, so the count can end above it; the answer carries `plannedCombinations` and `budget` (null with `allCombinations` or `pool`) and a note says by how much. A plan past a safety ceiling of 5,000,000,000 combinations is cut and its notes say it is not proven best |
 | `pool` | A shortlist of this many candidate mods (never fewer than the seed builds' mods); nothing is added past it |
 | `limit` | Builds to return (default 5) |
 | `factionMods` | `true`: also search faction mods (Bane, Cleanse, Expel). Off by default; `/api/search` takes it too |

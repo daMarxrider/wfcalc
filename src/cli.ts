@@ -1010,6 +1010,9 @@ async function main(): Promise<void> {
         break;
       }
       console.log(bruteForceHeader(result, target));
+      if (result.budget !== null && result.plannedCombinations > result.budget) {
+        console.log(`planned ${num(result.plannedCombinations, 0)} combinations against a budget of ${num(result.budget, 0)} (${num(result.plannedCombinations / result.budget, 1)}x): the extension past it is deliberate, see the notes`);
+      }
       console.log(`${num(result.combinations, 0)} combinations, ${num(result.evaluated, 0)} builds scored on ${String(result.workers)} thread(s) in ${(result.elapsedMs / 1000).toFixed(1)}s`
         + ` — ${result.exhaustive ? `exhaustive over all ${String(result.candidates.length)} candidate mods` : `exhaustive over a shortlist of ${String(result.candidates.length)}`}\n`);
       result.builds.forEach((build, index) => {
@@ -1361,7 +1364,7 @@ buffs, --strength, --incarnon and --arcane are fixed inputs, not searched):
          --require-status blast,viral   only builds that deal these damage types
          --top N               how many builds to return (default 5)
          --max-evals N         combination budget; sizes the shortlist (default 2000000); builds that
-                               beat every plain seed may add mods past it
+                               beat every plain seed may add mods past it (the result says by how much)
          --all-combinations    no shortlist: every candidate mod, however long it takes
          --pool N              a shortlist of N candidate mods (never fewer than the seed builds' mods); nothing is added past it
          --workers N           threads (default: every core)
