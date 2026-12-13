@@ -1,7 +1,7 @@
 /** The Find tab's mission objective (#266): request fields, result chips and the GPU route (src/web/mission.js). */
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { bruteRoute, missionChips, missionRequestFields, resultScore, withMissionAsked } from '../src/web/mission.js';
+import { bruteRoute, enemyRoomText, missionChips, missionRequestFields, resultScore, withMissionAsked } from '../src/web/mission.js';
 import type { MissionRow } from '../src/engine/mission.ts';
 
 const row: MissionRow = { killsPerMinute: 87.44, kills: 87.4, clearTime: null, cleared: false, spreadKills: 0, outOfReach: 0 };
@@ -25,7 +25,7 @@ void test('request fields: an empty field is left to the server default; 0 respa
 });
 
 void test('chips: room kills only (the headline is the room rate), nothing for a row without a room', () => {
-  assert.deepEqual(texts(row), ['87.4 room kills']);
+  assert.deepEqual(texts(row), ['87 room kills']);
   assert.ok(!texts(row, false, 1.22).some((text) => text.includes('kills/min')), 'no chip repeats the headline');
   assert.deepEqual(missionChips(null), []);
   assert.deepEqual(missionChips(undefined), []);
@@ -89,4 +89,15 @@ void test('resultScore: the other objectives keep their score', () => {
   assert.equal(resultScore({ objective: 'group', builds }), -4);
   assert.equal(resultScore({ objective: 'ttk', builds }), -2);
   assert.equal(resultScore({ objective: 'ttk', builds: [{ ...builds[0], timeToKill: null }] }), -Infinity);
+});
+
+void test('chips: room kills are whole kills, the partial progress stays in the rate', () => {
+  assert.deepEqual(texts({ ...row, kills: 40.9, killsPerMinute: 40.9 }), ['40 room kills']);
+  assert.deepEqual(texts({ ...row, kills: 41, killsPerMinute: 41 }), ['41 room kills']);
+});
+
+void test('all-rounder per-enemy result: the room rate when priced in the room, else nothing (the card shows the time to kill)', () => {
+  assert.equal(enemyRoomText({ mission: row }), '87.4 room kills/min');
+  assert.equal(enemyRoomText({ mission: null }), null);
+  assert.equal(enemyRoomText({}), null);
 });

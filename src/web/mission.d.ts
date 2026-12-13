@@ -6,3 +6,4 @@ export function withMissionAsked<T extends object>(result: T, fields: { missionR
 export function missionChips(row: MissionRow | null | undefined, noRespawn?: boolean, timeToKill?: number | null): { text: string; title: string; warn?: true }[];
 export function bruteRoute(objective: string, gpuWanted: boolean): { gpu: boolean; note: string | null };
 export function resultScore(result: { objective?: string; builds?: { killsPerMinute?: number; missionScore?: number | null; groupTimeToKill?: number | null; totalDps: number; timeToKill: number | null }[] }): number;
+export function enemyRoomText(entry: { mission?: MissionRow | null }): string | null;

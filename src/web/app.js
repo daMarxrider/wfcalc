@@ -11,7 +11,7 @@ import { initDropsTab, showDropsTab, showRecipe } from './drops.js';
 import { showPrimesTab } from './primes.js';
 import { RENAMED_MODS } from './renamed-mods.js';
 import { ARCANE_SET_TRIES, arcaneCandidates, bestSetResult } from './all-rounder.js';
-import { bruteRoute, missionChips, missionRequestFields, resultScore, withMissionAsked } from './mission.js';
+import { bruteRoute, enemyRoomText, missionChips, missionRequestFields, resultScore, withMissionAsked } from './mission.js';
 
 /** Artwork: the server caches it under img/ and card/; the GitHub Pages build ships the same folders (tools/build-pages.ts). */
 // Relative, so the same paths work from the Node server (/) and the Pages build (/wfcalc/).
@@ -2465,7 +2465,7 @@ async function enemyBest(entry, finish, post) {
 function setChips(build) {
   if (!build.enemies) return '';
   const each = build.enemies.map((entry) => {
-    const ttk = entry.mission ? `${fmt(entry.mission.killsPerMinute, 1)} room kills/min` : entry.timeToKill === null ? 'no kill' : `${fmt(entry.timeToKill, 2)}s`;
+    const ttk = enemyRoomText(entry) ?? (entry.timeToKill === null ? 'no kill' : `${fmt(entry.timeToKill, 2)}s`);
     return `<span class="chip subtle" title="${escapeHtml(entry.enemy)}: ${pct(1 / entry.ratio)} of the best build's speed there">`
       + `${escapeHtml(entry.enemy)} ${ttk} · ${pct(1 / entry.ratio)}</span>`;
   });

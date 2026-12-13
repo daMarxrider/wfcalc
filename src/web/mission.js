@@ -33,7 +33,8 @@ export function missionChips(row, noRespawn, timeToKill) {
   if (!row) return [];
   const chips = [];
   if (timeToKill !== undefined) chips.push({ text: timeToKill === null ? 'ttk: no kill' : `ttk ${number(timeToKill, 2)}s`, title: 'Time to kill one enemy with this weapon alone, outside the room' });
-  chips.push({ text: `${number(row.kills, 1)} room kills`, title: 'Enemies killed in the 60 s of the room' });
+  // Whole kills: the engine's count includes the progress on the enemy being killed; the rate has the exact value.
+  chips.push({ text: `${String(Math.floor(row.kills))} room kills`, title: 'Enemies killed in the 60 s of the room' });
   if (row.clearTime !== null) chips.push({ text: `cleared in ${number(row.clearTime, 1)} s`, title: 'Mean time to empty the room (no respawns)' });
   else if (noRespawn) chips.push({ text: 'not cleared', warn: true, title: 'Some layouts were not emptied within the room time' });
   if (row.spreadKills > 0) chips.push({ text: `${number(row.spreadKills, 1)} by spread`, title: 'Kills made by pellets and splash, not by the aimed shot' });
@@ -56,4 +57,9 @@ export function resultScore(result) {
   if (result.objective === 'group') return build.groupTimeToKill ? -build.groupTimeToKill : -Infinity;
   if (result.objective === 'dps') return build.totalDps;
   return build.timeToKill === null ? -Infinity : -build.timeToKill;
+}
+
+/** An all-rounder build's result on one enemy when it was priced in the room: its room kills/min; null without one (the card then shows the time to kill). */
+export function enemyRoomText(entry) {
+  return entry.mission ? `${number(entry.mission.killsPerMinute, 1)} room kills/min` : null;
 }

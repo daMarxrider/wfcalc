@@ -13,7 +13,7 @@ export const MISSION = `(async () => {
   const real = window.fetch;
   let refuse = false;
   const answers = new Map();
-  const row = { killsPerMinute: 40.5, kills: 40.5, clearTime: null, cleared: false, spreadKills: 2, outOfReach: 1 };
+  const row = { killsPerMinute: 40.5, kills: 40.2, clearTime: null, cleared: false, spreadKills: 2, outOfReach: 1 };
   const build = { mods: [{ name: 'Serration', rank: 10 }], timeToKill: 1.22, killsPerMinute: 49, totalDps: 100, sustainedDps: 90, critChance: 0.1, critMultiplier: 2, statusChance: 0.1, multishot: 1, capacityUsed: 10, capacity: 60, formaNeeded: 0, mission: row, missionScore: 40.5 };
   const canned = (extra) => ({ objective: 'mission', weapon: 'Soma Prime', enemy: 'Bombard', level: 100, health: 1000, shield: 0, armor: 0, evaluated: 10, elapsedMs: 5, builds: [build], ...extra });
   window.fetch = (url, options) => {
@@ -89,7 +89,16 @@ export const MISSION = `(async () => {
   const before = bodies.length;
   await search('mission brute force');
   const brute = { chips: chips(), requests: bodies.slice(before).map((entry) => entry.url), request: bodies.slice(before).find((entry) => entry.url.includes('/api/bruteforce')), notes: document.getElementById('find-out').textContent };
-  return { shown, summaries, quick, respawnDisabled, noRespawnQuick, dps, parts, ttkRequests, brute };
+  // an all-rounder (canned): every enemy's chip shows its room rate, not its time to kill
+  click('find-all-rounder', true);
+  document.getElementById('find-enemies').value = 'Bombard, Corpus Tech';
+  const entries = ['Bombard', 'Corpus Tech'].map((enemy, index) => ({ enemy, timeToKill: 1.5, ratio: 1.25, mission: { ...row, killsPerMinute: 30 + index } }));
+  answers.set('/api/bruteforce', () => canned({ set: { enemies: entries }, builds: [{ ...build, mission: undefined, aggregateRatio: 1.25, enemies: entries }], candidates: ['Serration'], combinations: 10, plannedCombinations: 10, workers: 1, exhaustive: true, notes: [] }));
+  await search('mission all-rounder');
+  const allRounder = { enemyChips: [...document.querySelectorAll('#find-out .chip.subtle')].map((chip) => chip.textContent.trim()) };
+  // switched off again: its box overflows at 320 px with 1.3x text (on main too, filed separately), and the scans should cover the mission fields
+  click('find-all-rounder', false);
+  return { shown, summaries, allRounder, quick, respawnDisabled, noRespawnQuick, dps, parts, ttkRequests, brute };
 })()`;
 
 interface Sent { url: string; body: Record<string, unknown> }
@@ -102,6 +111,7 @@ export interface MissionRun {
   noRespawnQuick: Seen;
   dps: Seen & { hidden: boolean[] };
   parts: Seen;
+  allRounder: { enemyChips: string[] };
   ttkRequests: string[];
   brute: Seen & { requests: string[]; notes: string };
 }
@@ -136,6 +146,8 @@ export function assertMission(run: MissionRun | undefined): void {
   assert.equal(run.parts.request?.body.objective, 'mission');
   assert.deepEqual(missionKeys(run.parts.request), [50, null, 1], 'part search sends the mission fields as they were when it started');
   assert.ok(run.parts.chips.includes('not cleared'), `part search, started without respawns: ${run.parts.chips.join(' | ')}`);
+  // the all-rounder's per-enemy chips show the room rate
+  assert.deepEqual(run.allRounder.enemyChips.filter((chip) => chip.includes('Bombard') || chip.includes('Corpus')).map((chip) => chip.split(' · ')[0]), ['Bombard 30 room kills/min', 'Corpus Tech 31 room kills/min']);
   // the brute force: GPU for another objective, CPU with a note for the mission
   assert.ok(run.ttkRequests.some((url) => url.includes('/gpu-model')), `the stub GPU is used by another objective: ${run.ttkRequests.join(', ')}`);
   assert.match(run.brute.notes, /mission sim runs on the CPU/i, 'the GPU note');
