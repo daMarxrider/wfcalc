@@ -63,6 +63,8 @@ function started(child: ChildProcess, ready: RegExp): Promise<void> {
 /**
  * Ties at the TopList's last place (#247): the shader hands back ties at the bar, and the TopList keeps
  * the name-ordered ones, whatever order the batches arrive in. Float32 scores tie exactly, as in the shader.
+ * Kuva Bramma also guards the bar handed to later batches (justBelow(top.threshold)). Lex Prime does not: it was
+ * tried at ten keeps from 32 to 132 and at 312, and none catches a plain top.threshold, so it only covers the name-order rule.
  */
 async function expectTieOrder(browser: Browser, appPort: number): Promise<void> {
   const requests = [
@@ -83,9 +85,11 @@ async function expectTieOrder(browser: Browser, appPort: number): Promise<void> 
       const byName = (a, b) => { for (let i = 0; i < a.length; i++) { if (a[i] !== b[i]) return a[i] < b[i] ? -1 : 1; } return 0; };
       const ranked = every.winners.map(({ score, combo }) => ({ score, names: combo.map((i) => model.candidates[i]).sort() }))
         .sort((a, b) => b.score - a.score || byName(a.names, b.names));
-      return { gpu: names(found.winners), expected: ranked.slice(0, ${String(keep)}).map(({ names }) => names), combinations: model.combinations };
-    })()`) as { gpu: string[][]; expected: string[][]; combinations: number };
-    assert.ok(ties.combinations > keep, `${body.weapon}: keep ${String(keep)} is below the ${String(ties.combinations)} combinations`);
+      return { gpu: names(found.winners), expected: ranked.slice(0, ${String(keep)}).map(({ names }) => names), winners: ranked.length, tied: ranked.length > ${String(keep)} && ranked[${String(keep)} - 1].score === ranked[${String(keep)}].score };
+    })()`) as { gpu: string[][]; expected: string[][]; winners: number; tied: boolean };
+    assert.ok(ties.winners > keep, `${body.weapon}: keep ${String(keep)} is not below the ${String(ties.winners)} combinations scored`);
+    // Without an exact float32 tie across the cut the test would pass whatever the tie rule does.
+    assert.ok(ties.tied, `${body.weapon}: no score tie straddles the cut at keep ${String(keep)}; pick a keep where places ${String(keep - 1)} and ${String(keep)} tie`);
     assert.equal(ties.gpu.length, keep, `${body.weapon}: keeps ${String(keep)} combinations`);
     // Element by element, as TopList orders them: a '|'-joined name string would hide which mod differs.
     ties.expected.forEach((names, place) => { assert.deepEqual(ties.gpu[place], names, `${body.weapon}: place ${String(place)} of the ${String(keep)} kept combinations`); });
