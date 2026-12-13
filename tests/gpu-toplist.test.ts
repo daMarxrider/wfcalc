@@ -99,6 +99,7 @@ void test('raisedThreshold: the strict K-th best when the float below it does no
 
 void test('raisedThreshold: a small bump when the K-th best is not above the bar, and always above it', () => {
   assert.equal(raisedThreshold(8, [9, 8, 3], 3) > 8, true);
+  assert.ok(raisedThreshold(0, [0], 1) > 0, 'a zero bar with a zero K-th best still moves up');
   assert.equal(raisedThreshold(8, [9, 8, 3], 3), 8 * 1.0001);
   for (const bar of [0, 1e-35, 4, 7.5]) assert.ok(raisedThreshold(bar, [7.5, 7.5, 7.5, 7.5], 2) > bar);
   assert.equal(raisedThreshold(0, [5, 5, 5], 5), justBelow(5), 'fewer hits than keep uses the lowest');

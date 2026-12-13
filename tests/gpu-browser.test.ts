@@ -71,22 +71,24 @@ async function expectTieOrder(browser: Browser, appPort: number): Promise<void> 
   ];
   for (const { body, keep } of requests) {
     const ties = await browser.evaluate(`http://127.0.0.1:${String(appPort)}/`, `(async () => {
-      const { gpuSearch, proxyScore } = await import('/gpu-search.js');
+      const { gpuSearch } = await import('/gpu-search.js');
       const post = (path, body) => fetch(path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }).then((r) => r.json());
       const model = await post('/api/bruteforce/gpu-model', { ...${JSON.stringify(body)}, keep: ${String(keep)} });
+      const names = (winners) => winners.map(({ combo }) => combo.map((i) => model.candidates[i]).sort());
       const found = await gpuSearch({ ...model, keep: ${String(keep)} }, { allowFallback: true });
-      const key = (combo) => combo.map((i) => model.candidates[i]).sort().join('|');
-      const all = [];
-      const combo = [];
-      const walk = (start) => {
-        if (combo.length === model.slots) { all.push({ score: Math.fround(proxyScore(model, combo)), key: key(combo) }); return; }
-        for (let i = start; i < model.candidates.length; i++) { combo.push(i); walk(i + 1); combo.pop(); }
-      };
-      walk(0);
-      all.sort((a, b) => b.score - a.score || (a.key < b.key ? -1 : Number(a.key > b.key)));
-      return { gpu: found.winners.map(({ combo }) => key(combo)), expected: all.slice(0, ${String(keep)}).map(({ key }) => key) };
-    })()`) as { gpu: string[]; expected: string[] };
-    assert.deepEqual(ties.gpu, ties.expected, `${body.weapon}: the ${String(keep)} kept combinations are the name-ordered best`);
+      // The reference keeps every combination, so the shader's own float32 scores order it (no JS rescoring that
+      // another adapter's rounding could disagree with); its top slice is what the small keep must return.
+      const every = await gpuSearch({ ...model, keep: model.combinations }, { allowFallback: true });
+      // Ordered here by score, then name element by element (code units), not by the TopList under test.
+      const byName = (a, b) => { for (let i = 0; i < a.length; i++) { if (a[i] !== b[i]) return a[i] < b[i] ? -1 : 1; } return 0; };
+      const ranked = every.winners.map(({ score, combo }) => ({ score, names: combo.map((i) => model.candidates[i]).sort() }))
+        .sort((a, b) => b.score - a.score || byName(a.names, b.names));
+      return { gpu: names(found.winners), expected: ranked.slice(0, ${String(keep)}).map(({ names }) => names), combinations: model.combinations };
+    })()`) as { gpu: string[][]; expected: string[][]; combinations: number };
+    assert.ok(ties.combinations > keep, `${body.weapon}: keep ${String(keep)} is below the ${String(ties.combinations)} combinations`);
+    assert.equal(ties.gpu.length, keep, `${body.weapon}: keeps ${String(keep)} combinations`);
+    // Element by element, as TopList orders them: a '|'-joined name string would hide which mod differs.
+    ties.expected.forEach((names, place) => { assert.deepEqual(ties.gpu[place], names, `${body.weapon}: place ${String(place)} of the ${String(keep)} kept combinations`); });
   }
 }
 
