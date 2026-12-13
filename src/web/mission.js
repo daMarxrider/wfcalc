@@ -31,7 +31,7 @@ export function missionChips(row, noRespawn) {
     { text: `${number(row.killsPerMinute, 1)} room kills/min`, title: 'Kills per minute in the room (mean over its layouts)' },
     { text: `${number(row.kills, 1)} room kills`, title: 'Enemies killed in the 60 s of the room' },
   ];
-  if (row.cleared && row.clearTime !== null) chips.push({ text: `cleared in ${number(row.clearTime, 1)} s`, title: 'Mean time to empty the room (no respawns)' });
+  if (row.clearTime !== null) chips.push({ text: `cleared in ${number(row.clearTime, 1)} s`, title: 'Mean time to empty the room (no respawns)' });
   else if (noRespawn) chips.push({ text: 'not cleared', warn: true, title: 'Some layouts were not emptied within the room time' });
   if (row.spreadKills > 0) chips.push({ text: `${number(row.spreadKills, 1)} by spread`, title: 'Kills made by pellets and splash, not by the aimed shot' });
   if (row.outOfReach > 0) chips.push({ text: `${number(row.outOfReach, 1)} out of reach`, warn: true, title: 'Live enemies the weapon cannot reach at the end' });
