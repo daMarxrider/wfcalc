@@ -1,8 +1,8 @@
-/** The planned combination count against the budget, the safety ceiling, and the GPU cut that keeps the extension (#228). */
+/** The planned combination count against the budget and the GPU cut that keeps the extension (#228). */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { loadSnapshot } from '../src/data.ts';
-import { bruteForce, cutForGpu, gpuPlan, planBruteForce } from '../src/engine/bruteforce.ts';
+import { bruteForce, cutForGpu, gpuPlan, planBruteForce, scoreCombinations } from '../src/engine/bruteforce.ts';
 import type { EnemyData } from '../src/types.ts';
 import { mod, snapshot as makeSnapshot, weapon } from './builders.ts';
 
@@ -27,7 +27,6 @@ void test('the plan reports its planned count and budget, and the notes say how 
   assert.ok(note, plan.notes.join(' | '));
   assert.ok(note.includes(`${count(plan.plannedCombinations)} combinations planned against the budget of ${count(200_000)}`), note);
   assert.ok(note.includes(`${count(plan.plannedCombinations - 200_000)} (${(plan.plannedCombinations / 200_000).toFixed(1)}x) over`), note);
-  assert.equal(plan.ceilingCut, false);
 });
 
 void test('extensionMods are the mods past the first shortlist: a pool of the first shortlist size lacks exactly them', () => {
@@ -55,43 +54,6 @@ void test('the result carries the planned count and the budget', async () => {
   assert.ok(result.combinations <= result.plannedCombinations);
 });
 
-void test('the safety ceiling cuts the extension first, keeps the first shortlist, and says the search is not proven best', () => {
-  const plan = planBruteForce(snapshot, request);
-  const first = planBruteForce(snapshot, { ...request, pool: plan.candidates.length - plan.added });
-  const ceiling = Math.floor((first.plannedCombinations + plan.plannedCombinations) / 2);
-  const cut = planBruteForce(snapshot, { ...request, plannedCeiling: ceiling });
-  assert.ok(cut.ceilingCut && !cut.exhaustive);
-  assert.ok(cut.plannedCombinations <= ceiling && cut.added < plan.added, `${String(cut.plannedCombinations)} / ${String(ceiling)}`);
-  for (const name of first.candidates) assert.ok(cut.candidates.includes(name), `${name} was cut with the extension`);
-  // The extension mods that go are the lowest-ranked ones.
-  const dropped = plan.extensionMods.filter((name) => !cut.candidates.includes(name));
-  const kept = plan.extensionMods.filter((name) => cut.candidates.includes(name));
-  assert.ok(dropped.length > 0);
-  for (const name of dropped) for (const other of kept) assert.ok(plan.candidates.indexOf(name) > plan.candidates.indexOf(other), `${name} before ${other}`);
-  assert.ok(cut.notes.some((line) => line.startsWith('NOT PROVEN BEST') && line.includes(count(ceiling))), cut.notes.join(' | '));
-  assert.ok(!cut.notes.some((line) => line.startsWith('Exhaustive over')));
-});
-
-void test('a ceiling that fits the plan changes nothing', () => {
-  const plan = planBruteForce(snapshot, request);
-  const same = planBruteForce(snapshot, { ...request, plannedCeiling: plan.plannedCombinations });
-  assert.deepEqual(same.candidates, plan.candidates);
-  assert.ok(!same.ceilingCut && !same.notes.some((line) => line.includes('NOT PROVEN')));
-});
-
-void test('allCombinations is cut at the ceiling by rank, lowest first', () => {
-  const full = planBruteForce(snapshot, { ...request, allCombinations: true });
-  assert.ok(full.exhaustive && !full.ceilingCut);
-  const cut = planBruteForce(snapshot, { ...request, allCombinations: true, plannedCeiling: 100_000 });
-  assert.ok(cut.ceilingCut && !cut.exhaustive && cut.plannedCombinations <= 100_000);
-  assert.deepEqual(cut.candidates, full.candidates.slice(0, cut.candidates.length));
-  assert.ok(cut.notes.some((line) => line.startsWith('NOT PROVEN BEST')));
-});
-
-void test('the default ceiling leaves the largest GPU tree (64 mods, 8 slots) alone', () => {
-  assert.ok(choose(64, 8) < 5_000_000_000);
-});
-
 void test('cutForGpu keeps every extension mod and fills the rest by rank', () => {
   const ranked = Array.from({ length: 100 }, (_, i) => `M${String(i)}`);
   const cut = cutForGpu(ranked, ['M80', 'M97', 'M10']);
@@ -114,21 +76,63 @@ const heavy: EnemyData = {
   toxinBypassesShields: true,
 };
 
-/** Seventy distinct mods of falling worth: more candidates than the GPU takes. */
-function wideSnapshot() {
-  const mods = Array.from({ length: 70 }, (_, i) => mod(`Wide ${String(i)}`, 5, [`+${String(200 - i * 2)}% Damage`], { polarity: null as never }));
-  return makeSnapshot([weapon({}, { modClasses: ['Rifle'], name: 'Test Weapon' })], mods, [heavy]);
+/**
+ * `damage` Damage mods of falling worth and a critical pair that only pays off together: the
+ * weapon has next to no crit, so each alone is worth little and the pair ranks last.
+ */
+function pairSnapshot(damage: number) {
+  const mods = Array.from({ length: damage }, (_, i) => mod(`Wide ${String(i)}`, 5, [`+${String(200 - i * 2)}% Damage`], { polarity: null as never }));
+  mods.push(mod('Pair CC', 5, ['+5000% Critical Chance'], { polarity: null as never }), mod('Pair CD', 5, ['+400% Critical Damage'], { polarity: null as never }));
+  const stats = { impact: 100, critChance: 0.01, critMultiplier: 1 };
+  return makeSnapshot([weapon(stats, { modClasses: ['Rifle'], name: 'Test Weapon' })], mods, [heavy]);
 }
 
-void test('a GPU plan over more than 64 mods holds 64, the best-ranked, and the extension mods of the CPU plan', () => {
-  const wide = wideSnapshot();
-  const gpuRequest = { weapon: 'Test Weapon', enemy: 'Heavy', level: 100, objective: 'ttk' as const, simulate: false, capacity: 400, plannedCeiling: Infinity };
-  const all = planBruteForce(wide, { ...gpuRequest, allCombinations: true });
-  assert.ok(all.candidates.length > 64);
-  const plan = gpuPlan(wide, gpuRequest);
+const pairRequest = { weapon: 'Test Weapon', enemy: 'Heavy', level: 100, objective: 'ttk' as const, simulate: false, capacity: 400 };
+const PAIR = ['Pair CC', 'Pair CD'];
+
+void test('a GPU plan over more than 64 mods keeps the mods only the extension finds, which a rank cut drops', () => {
+  const wide = pairSnapshot(70);
+  const all = planBruteForce(wide, { ...pairRequest, allCombinations: true });
+  assert.equal(all.candidates.length, 72);
+  // The pair ranks last of the 72: a plain cut by rank loses it.
+  for (const name of PAIR) assert.ok(!all.candidates.slice(0, 64).includes(name), `${name} ranks inside the first 64`);
+  const plan = gpuPlan(wide, pairRequest);
   assert.equal(plan.candidates.length, 64);
-  assert.ok(!plan.exhaustive && plan.leftOut.length === all.candidates.length - 64);
-  const extension = planBruteForce(wide, { ...gpuRequest, maxEvaluations: choose(64, plan.freeSlots) }).extensionMods;
-  for (const name of extension) assert.ok(plan.candidates.includes(name), `${name} was cut from the GPU plan`);
-  assert.deepEqual(plan.candidates, cutForGpu(all.candidates, extension));
+  for (const name of PAIR) assert.ok(plan.candidates.includes(name), `${name} was cut from the GPU plan`);
+  assert.ok(!plan.exhaustive);
+  assert.equal(plan.leftOut.length, 8);
+  // The best build of the cut set uses the pair: with the pair cut it cannot be reached.
+  const best = scoreCombinations(wide, plan, [[...PAIR, ...plan.candidates.filter((name) => !PAIR.includes(name)).slice(0, plan.freeSlots - 2)]], 1).top[0];
+  const without = scoreCombinations(wide, plan, [plan.candidates.filter((name) => !PAIR.includes(name)).slice(0, plan.freeSlots)], 1).top[0];
+  assert.ok(best.score > without.score, `${String(best.score)} (pair) vs ${String(without.score)}`);
+});
+
+void test('the GPU plan plans its extension for the 64-candidate tree whatever budget the request names', () => {
+  const wide = pairSnapshot(70);
+  // A budget of 1 leaves the CPU shortlist at its floor (the seeds fill it), so the CPU plan has no anchors and no extension.
+  const floor = planBruteForce(wide, { ...pairRequest, maxEvaluations: 1 });
+  assert.deepEqual(floor.extensionMods, []);
+  const tree = planBruteForce(wide, { ...pairRequest, maxEvaluations: choose(64, floor.freeSlots) });
+  assert.ok(PAIR.every((name) => tree.extensionMods.includes(name)), tree.extensionMods.join(', '));
+  for (const budget of [1, undefined]) {
+    const plan = gpuPlan(wide, { ...pairRequest, maxEvaluations: budget });
+    for (const name of PAIR) assert.ok(plan.candidates.includes(name), `${name} was cut from the GPU plan at budget ${String(budget)}`);
+  }
+  assert.deepEqual(gpuPlan(wide, pairRequest).candidates, cutForGpu(planBruteForce(wide, { ...pairRequest, allCombinations: true }).candidates, tree.extensionMods));
+});
+
+void test('an extension that makes the shortlist exhaustive is noted, with what was added', () => {
+  const plan = planBruteForce(pairSnapshot(26), pairRequest);
+  assert.ok(plan.exhaustive && plan.added === 2, `exhaustive ${String(plan.exhaustive)}, added ${String(plan.added)}`);
+  const note = plan.notes.find((line) => line.startsWith('Shortlist extended past the budget'));
+  assert.ok(note?.includes('2 mods were added'), plan.notes.join(' | '));
+  assert.ok(!plan.notes.some((line) => line.startsWith('Exhaustive over')));
+});
+
+void test('a shortlist past the budget by its seeds alone is noted without claiming an extension', () => {
+  const plan = planBruteForce(snapshot, { ...request, weapon: 'Boltor Prime', maxEvaluations: 300 });
+  assert.equal(plan.added, 0);
+  assert.ok(plan.plannedCombinations > 300);
+  assert.ok(plan.notes.some((line) => line.startsWith("The shortlist holds the seed builds' mods") && line.includes(`${count(plan.plannedCombinations)} combinations planned`)), plan.notes.join(' | '));
+  assert.ok(!plan.notes.some((line) => line.includes('extended past the budget')));
 });

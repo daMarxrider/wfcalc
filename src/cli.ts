@@ -1011,7 +1011,7 @@ async function main(): Promise<void> {
       }
       console.log(bruteForceHeader(result, target));
       if (result.budget !== null && result.plannedCombinations > result.budget) {
-        console.log(`planned ${num(result.plannedCombinations, 0)} combinations against a budget of ${num(result.budget, 0)} (${num(result.plannedCombinations / result.budget, 1)}x): the extension past it is deliberate, see the notes`);
+        console.log(`planned ${num(result.plannedCombinations, 0)} combinations against a budget of ${num(result.budget, 0)} (${num(result.plannedCombinations / result.budget, 1)}x), see the notes`);
       }
       console.log(`${num(result.combinations, 0)} combinations, ${num(result.evaluated, 0)} builds scored on ${String(result.workers)} thread(s) in ${(result.elapsedMs / 1000).toFixed(1)}s`
         + ` — ${result.exhaustive ? `exhaustive over all ${String(result.candidates.length)} candidate mods` : `exhaustive over a shortlist of ${String(result.candidates.length)}`}\n`);

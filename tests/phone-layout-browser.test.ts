@@ -207,6 +207,8 @@ const FILL = `(async () => {
   document.getElementById('find-out').innerHTML = '';
   document.getElementById('find-run').click();
   await until(() => document.querySelector('#find-out .build-card'), 'brute force result', 90000);
+  // the shortlist is past the 2000 budget by its seeds: the result says so
+  if (![...document.querySelectorAll('#find-out .chip')].some((chip) => chip.textContent.trim().startsWith('planned'))) throw new Error('no planned-vs-budget chip');
   // the other tabs
   tab('abilities'); document.getElementById('ability-run').click(); await until(() => document.getElementById('ability-out').children.length, 'ability result');
   tab('compare'); document.getElementById('compare-run').click(); await until(() => document.getElementById('compare-out').children.length, 'compare result');

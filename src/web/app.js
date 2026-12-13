@@ -2483,7 +2483,7 @@ function renderFind(result) {
       ? `<div class="stat-line">
           <span class="chip">${fmt(result.combinations, 0)} combinations</span>
           ${result.budget && result.plannedCombinations > result.budget
-            ? `<span class="chip" title="The extension past the budget is deliberate: builds that beat every plain seed need those mods">planned ${fmt(result.plannedCombinations, 0)}, budget ${fmt(result.budget, 0)} (${fmt(result.plannedCombinations / result.budget, 1)}x)</span>` : ''}
+            ? `<span class="chip" title="More combinations than the budget: the seed builds' mods or the extension for builds that beat every plain seed; see the notes">planned ${fmt(result.plannedCombinations, 0)}, budget ${fmt(result.budget, 0)} (${fmt(result.plannedCombinations / result.budget, 1)}x)</span>` : ''}
           <span class="chip">${fmt(result.evaluated, 0)} builds scored</span>
           <span class="chip">${result.device ?? `${result.workers} threads`}</span>
           <span class="chip">${(result.elapsedMs / 1000).toFixed(1)}s</span>
