@@ -24,6 +24,33 @@ void test('request fields: an empty field is left to the server default; 0 respa
   assert.deepEqual(missionRequestFields({ objective: 'mission', count: '50', respawn: '0', noRespawn: false, seed: '0' }), { missionCount: 50, missionRespawn: 0, missionSeed: 0 });
 });
 
+void test('request fields: Move and Stand are sent as missionMove; Auto, empty or unknown are left out; never for another objective', () => {
+  const base = { objective: 'mission', count: '', respawn: '', noRespawn: false, seed: '' };
+  assert.deepEqual(missionRequestFields({ ...base, move: 'on' }), { missionMove: 'on' });
+  assert.deepEqual(missionRequestFields({ ...base, move: 'off' }), { missionMove: 'off' });
+  for (const move of ['auto', '', undefined, 'sideways']) assert.deepEqual(missionRequestFields({ ...base, move }), {}, String(move));
+  for (const objective of ['ttk', 'dps', 'kpm', 'group']) assert.deepEqual(missionRequestFields({ ...base, objective, move: 'on' }), {}, objective);
+});
+
+void test('chips: a moving row shows the metres, the travel time and every cast', () => {
+  const moving = { ...row, moving: true, moved: 312.4, travelSeconds: 8.44, casts: { 'Slash Dash': 12, 'Wrathful Advance': 3 } };
+  const all = texts(moving);
+  assert.deepEqual(all.slice(-4), ['moved 312 m', 'travel 8.4 s', 'Slash Dash ×12', 'Wrathful Advance ×3']);
+  assert.equal(texts({ ...moving, travelSeconds: 8, casts: {} }).at(-1), 'travel 8 s');
+});
+
+void test('chips: a cast that rounds to 0 is hidden; 0.6 shows as x1', () => {
+  const moving = { ...row, moving: true, moved: 10, travelSeconds: 1, casts: { None: 0, Few: 0.4, Some: 0.6 } };
+  const all = texts(moving);
+  assert.ok(!all.some((text) => text.startsWith('None') || text.startsWith('Few')), all.join(' | '));
+  assert.ok(all.includes('Some ×1'));
+});
+
+void test('chips: a standing row has no movement chips, even with stale movement fields', () => {
+  assert.ok(!texts(row).some((text) => /moved|travel|×/.test(text)));
+  assert.ok(!texts({ ...row, moved: 50, travelSeconds: 2, casts: { 'Slash Dash': 4 } }).some((text) => /moved|travel|×/.test(text)));
+});
+
 void test('chips: room kills only (the headline is the room rate), nothing for a row without a room', () => {
   assert.deepEqual(texts(row), ['87 room kills']);
   assert.ok(!texts(row, false, 1.22).some((text) => text.includes('kills/min')), 'no chip repeats the headline');

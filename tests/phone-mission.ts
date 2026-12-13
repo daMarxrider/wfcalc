@@ -14,7 +14,7 @@ export const MISSION = `(async () => {
   const real = window.fetch;
   let refuse = false;
   const answers = new Map();
-  const row = { killsPerMinute: 40.5, kills: 40.2, clearTime: null, cleared: false, spreadKills: 2, outOfReach: 1 };
+  const row = { killsPerMinute: 40.5, kills: 40.2, clearTime: null, cleared: false, spreadKills: 2, outOfReach: 1, moving: true, moved: 312.4, travelSeconds: 8.44, casts: { 'Slash Dash': 12 } };
   const build = { mods: [{ name: 'Serration', rank: 10 }], timeToKill: 1.22, killsPerMinute: 49, totalDps: 100, sustainedDps: 90, critChance: 0.1, critMultiplier: 2, statusChance: 0.1, multishot: 1, capacityUsed: 10, capacity: 60, formaNeeded: 0, mission: row, missionScore: 40.5 };
   const canned = (extra) => ({ objective: 'mission', weapon: 'Soma Prime', enemy: 'Bombard', level: 100, health: 1000, shield: 0, armor: 0, evaluated: 10, elapsedMs: 5, builds: [build], ...extra });
   window.fetch = (url, options) => {
@@ -26,7 +26,7 @@ export const MISSION = `(async () => {
   };
   const click = (id, checked) => { const box = document.getElementById(id); box.checked = checked; box.dispatchEvent(new Event('change', { bubbles: true })); };
   const choose = (objective) => { const select = document.getElementById('find-objective'); select.value = objective; select.dispatchEvent(new Event('change', { bubbles: true })); };
-  const fieldsShown = () => ['find-mission-count', 'find-mission-respawn', 'find-mission-norespawn', 'find-mission-seed'].map((id) => document.getElementById(id).checkVisibility());
+  const fieldsShown = () => ['find-mission-count', 'find-mission-respawn', 'find-mission-norespawn', 'find-mission-seed', 'find-mission-move'].map((id) => document.getElementById(id).checkVisibility());
   const chips = () => [...document.querySelectorAll('#find-out .build-card .chip')].map((chip) => chip.textContent.trim());
   const headline = () => document.querySelector('#find-out .build-head b').textContent;
   const summary = () => document.querySelector('[data-sum^="find-objective"]').textContent;
@@ -46,6 +46,7 @@ export const MISSION = `(async () => {
   summaries.mission = summary();
   // the real quick search
   await search('mission quick search');
+  const moveDefault = document.getElementById('find-mission-move').value;
   const quick = { headline: headline(), chips: chips(), request: bodies.at(-1) };
   // a quick search without respawns (canned): the mark on its result
   click('find-mission-norespawn', true);
@@ -97,15 +98,19 @@ export const MISSION = `(async () => {
   const ttkRequests = bodies.slice(beforeTtk).map((entry) => entry.url);
   choose('mission');
   answers.set('/api/bruteforce', () => canned({ candidates: ['Serration'], combinations: 10, plannedCombinations: 10, workers: 1, exhaustive: true, notes: [] }));
+  const moveSelect = document.getElementById('find-mission-move');
+  moveSelect.value = 'on';
+  moveSelect.dispatchEvent(new Event('change', { bubbles: true }));
   const before = bodies.length;
   await search('mission brute force');
   const brute = { chips: chips(), requests: bodies.slice(before).map((entry) => entry.url), request: bodies.slice(before).find((entry) => entry.url.includes('/api/bruteforce')), notes: document.getElementById('find-out').textContent };
-  return { shown, summaries, allRounder, quick, respawnDisabled, noRespawnQuick, dps, parts, ttkRequests, brute };
+  return { moveDefault, shown, summaries, allRounder, quick, respawnDisabled, noRespawnQuick, dps, parts, ttkRequests, brute };
 })()`;
 
 interface Sent { url: string; body: Record<string, unknown> }
 interface Seen { chips: string[]; request?: Sent }
 export interface MissionRun {
+  moveDefault: string;
   shown: { other: boolean[]; mission: boolean[] };
   summaries: { dps: string; mission: string; dpsAgain: string };
   quick: Seen & { headline: string };
@@ -123,7 +128,7 @@ const missionKeys = (sent?: Sent): unknown[] => [sent?.body.missionCount, sent?.
 /** What the mission run saw: the fields only with the objective, the request fields, the chips, the CPU route. */
 export function assertMission(run: MissionRun | undefined): void {
   assert.ok(run, 'the mission run did not happen');
-  assert.deepEqual(run.shown.mission, [true, true, true, true], 'the mission fields show for the mission objective');
+  assert.deepEqual(run.shown.mission, [true, true, true, true, true], 'the mission fields show for the mission objective');
   assert.ok(run.shown.other.every((shown) => !shown), 'the mission fields are hidden for another objective');
   assert.ok(run.dps.hidden.every((shown) => !shown), 'the mission fields are hidden again after leaving the mission objective');
   // the Goal summary names the room only for the mission
@@ -137,6 +142,10 @@ export function assertMission(run: MissionRun | undefined): void {
   assert.ok(!run.quick.chips.some((chip) => chip.endsWith('kills/min')), 'no chip repeats the room rate or shows the unlabelled weapon rate');
   assert.ok(run.quick.chips.some((chip) => chip.endsWith('room kills')));
   assert.ok(!run.quick.chips.includes('not cleared'), 'a room with respawns is never "not cleared"');
+  assert.equal(run.moveDefault, 'auto', 'the Movement field starts on Auto');
+  assert.ok(!('missionMove' in (run.quick.request?.body ?? {})), 'Auto leaves missionMove out of the request');
+  assert.ok(!('missionMove' in (run.noRespawnQuick.request?.body ?? {})));
+  assert.ok(!('missionMove' in (run.dps.request?.body ?? {})), 'no missionMove for another objective');
   assert.ok(run.respawnDisabled, 'the respawn field is disabled with "no respawns"');
   // no respawns: sent as null, and the result says "not cleared" in every kind of search
   assert.equal(run.noRespawnQuick.request?.body.missionRespawn, null);
@@ -156,5 +165,7 @@ export function assertMission(run: MissionRun | undefined): void {
   assert.ok(run.brute.request, 'the brute force went to /api/bruteforce');
   assert.equal(run.brute.request.body.missionRespawn, null);
   assert.ok(!run.brute.requests.some((url) => url.includes('/gpu-')), `no GPU route for the mission: ${run.brute.requests.join(', ')}`);
+  assert.equal(run.brute.request.body.missionMove, 'on', 'Move is sent as missionMove');
+  for (const chip of ['moved 312 m', 'travel 8.4 s', 'Slash Dash ×12']) assert.ok(run.brute.chips.includes(chip), `${chip} in ${run.brute.chips.join(' | ')}`);
   assert.ok(run.brute.chips.includes('not cleared'), `brute force: ${run.brute.chips.join(' | ')}`);
 }
