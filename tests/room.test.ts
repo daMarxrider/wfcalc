@@ -365,3 +365,18 @@ void test('refused options name the mission option', () => {
   assert.throws(() => missionOptions({ layouts: 0 }), /missionLayouts/);
   assert.throws(() => missionOptions({ seed: -1 }), /missionSeed/);
 });
+
+void test('range falloff: a target is priced from the knots around its falloff at the magazine phase the room stands at', () => {
+  // Cycle 4 s, two phases per knot (0 and 2). Knot 1: 1.6 s / 3 s per enemy's worth; knot 4: 2 s / 8 s. The near enemy (falloff 1, scale 1) is
+  // fought from phase 0 by knot 1's phase-0 fight: 1.6 s, which leaves the cycle at 1.6, nearer to phase 2 (0.4) than to phase 0 (1.6).
+  // The far enemy (falloff 0.5: scale 2, x = 2) is fought from phase 1.6: knot 4's phase-2 fight takes 8 * 2 = 16 s, knot 1's 3 * 2 = 6 s, and
+  // scale 2 is half way between the knots in log scale: 11 s. Mutations: the phase passed to the curves fixed at 0 (4 s and 3.2 s: 3.6 s),
+  // and the scale passed fixed at 1 (knot 1 alone: 6 s).
+  const knot = (scale: number, [fresh, late]: [number, number]) => ({ scale, curves: [fake(fresh, [], { phase: 0 }), fake(late, [], { phase: 2 })] });
+  const curve = new KnotCurve([knot(1, [1.6, 3]), knot(4, [2, 8])], 4);
+  const setup = setupOf({ count: 2, curves: [curve], cycle: 4, spots: [east(10), east(20)], falloff: (distance) => (distance < 15 ? 1 : 0.5) });
+  const { kills } = log(setup);
+  assert.deepEqual(kills.map((kill) => kill.index), [0, 1]);
+  close(kills[0].at, 1.6);
+  close(kills[1].at, 1.6 + 11);
+});

@@ -162,7 +162,7 @@ export class LinearCurve implements FightCurve {
   }
 }
 
-/** The pool scales the room runs a fight against: 1, then geometric steps to `xMax` (each at most 1.7x the last, at most 6 of them). */
+/** The pool scales the room runs a fight against: 1, then geometric steps to `xMax` (each at most 1.7x the last, but at most 6 of them: past an xMax of about 11 the cap wins and the steps are wider, 2.39x for Felarx at 188). */
 export function knotScales(xMax: number): number[] {
   if (xMax <= 1 + 1e-9) return [1];
   const steps = Math.min(6, Math.max(1, Math.ceil(Math.log(xMax) / Math.log(1.7))));
