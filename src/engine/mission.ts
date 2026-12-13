@@ -5,7 +5,7 @@
  */
 import { InputError } from '../errors.ts';
 import { missionOptions, ROOM_SECONDS, ROOM_SIDE } from './room.ts';
-import type { MissionOptions, MissionResult } from './room.ts';
+import type { MissionMove, MissionOptions, MissionResult } from './room.ts';
 import { DEFAULT_KILLS, type EnemyHit } from './damage.ts';
 
 /** What a search or brute force can rank builds by. `mission` is the 100 m room, the others the weapon alone. */
@@ -16,6 +16,8 @@ export interface MissionFields {
   missionCount?: number;
   missionRespawn?: number | null;
   missionSeed?: number;
+  /** `auto` (default): move with melee and short-reach weapons, stand with guns; `on`, `off`. */
+  missionMove?: MissionMove;
 }
 
 /**
@@ -45,14 +47,17 @@ export function hitWithRoom(price: (options: { kills?: number; mission?: Mission
   return { ...plain, ...(room.mission ? { mission: room.mission } : {}), warnings: [...plain.warnings, ...added] };
 }
 
-/** The three fields of a request, to hand on to the searches it starts. */
+const isGiven = (request: MissionFields): boolean =>
+  request.missionCount !== undefined || request.missionRespawn !== undefined || request.missionSeed !== undefined || request.missionMove !== undefined;
+
+/** The fields of a request, to hand on to the searches it starts. */
 export const missionFieldsOf = (request: MissionFields): MissionFields =>
-  ({ missionCount: request.missionCount, missionRespawn: request.missionRespawn, missionSeed: request.missionSeed });
+  ({ missionCount: request.missionCount, missionRespawn: request.missionRespawn, missionSeed: request.missionSeed, missionMove: request.missionMove });
 
 /** The room's options with their defaults; a value it cannot use is an InputError `invalid_argument`. */
 function checkedOptions(request: MissionFields): MissionOptions {
   try {
-    return missionOptions({ count: request.missionCount, respawn: request.missionRespawn, seed: request.missionSeed });
+    return missionOptions({ count: request.missionCount, respawn: request.missionRespawn, seed: request.missionSeed, move: request.missionMove });
   } catch (error) {
     if (error instanceof InputError) throw new InputError(error.message, 'invalid_argument');
     throw error;
@@ -64,7 +69,7 @@ function checkedOptions(request: MissionFields): MissionOptions {
  * objective, so a bad value is refused before any scoring.
  */
 export function missionFrom(request: MissionFields, objective: Objective | undefined): MissionOptions | undefined {
-  const given = request.missionCount !== undefined || request.missionRespawn !== undefined || request.missionSeed !== undefined;
+  const given = isGiven(request);
   if (!given && objective !== 'mission') return undefined;
   const checked = checkedOptions(request);
   return objective === 'mission' ? checked : undefined;
@@ -72,7 +77,7 @@ export function missionFrom(request: MissionFields, objective: Objective | undef
 
 /** The options of a request that asked for a room report (`calc`): any given field asks. */
 export function missionAsked(request: MissionFields): MissionOptions | undefined {
-  const given = request.missionCount !== undefined || request.missionRespawn !== undefined || request.missionSeed !== undefined;
+  const given = isGiven(request);
   return given ? checkedOptions(request) : undefined;
 }
 
@@ -87,12 +92,19 @@ export interface MissionRow {
   spreadKills: number;
   /** Live enemies the weapon cannot reach at the end. */
   outOfReach: number;
+  /** The player moved; the three below are 0 and empty for a standing player. */
+  moving: boolean;
+  /** Metres travelled and seconds spent travelling (mean over the layouts). */
+  moved: number;
+  travelSeconds: number;
+  /** Casts per movement ability (mean over the layouts). */
+  casts: Record<string, number>;
 }
 
 export function missionRow(result: MissionResult | undefined): MissionRow | null {
   if (!result) return null;
-  const { killsPerMinute, kills, clearTime, cleared, spreadKills, outOfReach } = result;
-  return { killsPerMinute, kills, clearTime, cleared, spreadKills, outOfReach };
+  const { killsPerMinute, kills, clearTime, cleared, spreadKills, outOfReach, moving, moved, travelSeconds, casts } = result;
+  return { killsPerMinute, kills, clearTime, cleared, spreadKills, outOfReach, moving, moved, travelSeconds, casts };
 }
 
 /** The score a row ranks by; null when the build never kills in the room (-Infinity, which JSON cannot carry). */
@@ -100,15 +112,18 @@ export function missionScoreOf(result: MissionResult | undefined): number | null
   return result && Number.isFinite(result.score) ? result.score : null;
 }
 
+/** What the movement setting adds to the objective's text; nothing for `off`, which is the standing room of before. */
+const moveNote = (options: MissionOptions): string => (options.move === 'off' ? '' : `, movement ${options.move}`);
+
 /** The room's settings, as the objective lines name them. */
 export function missionSettings(options: MissionOptions): string {
   const respawn = options.respawn === null ? 'no respawns: scored by the clear rate' : `respawn ${String(options.respawn)} s`;
-  return `${String(ROOM_SIDE)} m x ${String(ROOM_SIDE)} m room of ${String(options.count)}, ${respawn}, seed ${String(options.seed)}, mean of ${String(options.layouts)} layouts`;
+  return `${String(ROOM_SIDE)} m x ${String(ROOM_SIDE)} m room of ${String(options.count)}, ${respawn}, seed ${String(options.seed)}, mean of ${String(options.layouts)} layouts${moveNote(options)}`;
 }
 
 /** The objective as a sentence. */
 export function missionAssumption(enemy: string, level: number, options: MissionOptions): string {
   const respawn = options.respawn === null ? 'no respawns: scored by the clear rate' : `respawn ${String(options.respawn)} s`;
   return `Objective: most kills in a ${String(ROOM_SIDE)} m x ${String(ROOM_SIDE)} m room of ${String(options.count)} ${enemy} at level ${String(level)} over ${String(ROOM_SECONDS)} s `
-    + `(player in the centre, nearest first, ${respawn}; seed ${String(options.seed)}, mean of ${String(options.layouts)} layouts; fights priced over at least ${String(MISSION_MIN_KILLS)} kills in a row)`;
+    + `(${options.move === 'off' ? 'player in the centre' : `player starts in the centre and moves to the targets (movement ${options.move})`}, nearest first, ${respawn}; seed ${String(options.seed)}, mean of ${String(options.layouts)} layouts; fights priced over at least ${String(MISSION_MIN_KILLS)} kills in a row)`;
 }

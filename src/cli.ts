@@ -47,7 +47,7 @@ import { SHARD_BONUSES, type ShardColor, type ShardSpec } from './engine/shards.
 import type { ModularKind, Snapshot } from './types.ts';
 import { lookup } from './lookup.ts';
 import { hitWithRoom, missionAsked, type MissionFields, type MissionRow, type Objective } from './engine/mission.ts';
-import type { MissionResult } from './engine/room.ts';
+import { MISSION_MOVES, type MissionMove, type MissionResult } from './engine/room.ts';
 
 interface Args {
   command: string;
@@ -328,7 +328,7 @@ function bruteForceTarget(result: BruteForceResult): string {
 }
 
 /** The brute force's first line: the target with its pools, or the all-rounder set. */
-/** `--mission-count N`, `--mission-respawn S|off`, `--mission-seed N`: the room of the mission objective. */
+/** `--mission-count N`, `--mission-respawn S|off`, `--mission-seed N`, `--mission-move auto|on|off`: the room of the mission objective. */
 function missionFieldsFromArgs(args: Args): MissionFields {
   const number = (name: string): number | undefined => {
     const raw = flag(args, name);
@@ -338,10 +338,16 @@ function missionFieldsFromArgs(args: Args): MissionFields {
     return value;
   };
   const respawn = flag(args, 'mission-respawn');
+  const move = flag(args, 'mission-move');
+  const moveOf = (value: string): MissionMove => {
+    if ((MISSION_MOVES as readonly string[]).includes(value)) return value as MissionMove;
+    throw new CliError('--mission-move must be auto, on or off', 'invalid_argument');
+  };
   return {
     missionCount: number('mission-count'),
     missionRespawn: respawn === 'off' ? null : number('mission-respawn'),
     missionSeed: number('mission-seed'),
+    missionMove: move === undefined ? undefined : moveOf(move),
   };
 }
 
@@ -359,7 +365,9 @@ function missionLine(row: MissionRow, extra = ''): string {
   const rate = `${num(row.killsPerMinute, 1)} kills/min`;
   const head = row.cleared && row.clearTime !== null ? `cleared in ${num(row.clearTime, 2)} s (${rate}` : `${rate} over 60 s (${num(row.kills, 1)} kills`;
   const reach = row.outOfReach > 0 ? `, ${num(row.outOfReach, 1)} out of reach` : '';
-  return `${head}, ${num(row.spreadKills, 1)} by spread${reach}${extra})`;
+  const casts = Object.entries(row.casts).map(([name, count]) => `${name} ${num(count, 1)}`).join(', ');
+  const travel = row.moving ? `, moved ${num(row.moved, 0)} m in ${num(row.travelSeconds, 1)} s${casts ? `, casts ${casts}` : ', no casts'}` : '';
+  return `${head}, ${num(row.spreadKills, 1)} by spread${reach}${travel}${extra})`;
 }
 
 /** The mission of a `calc`, with its room. */
@@ -1403,6 +1411,7 @@ Search options:
          --mission-count N     enemies in the 100 m room (default 50, 1 to 500)
          --mission-respawn S|off  seconds until a killed enemy is replaced (default 3); off: no respawns, scored by the clear rate
          --mission-seed N      seed of the room layouts (default 1; the score is the mean of 8 layouts)
+         --mission-move auto|on|off  the player walks, dashes or teleports to the targets (default auto: melee and short-reach weapons move, guns stand; the warframe's sprint and movement abilities are used)
          --capacity 30|60      (default 60, i.e. with an Orokin Catalyst)
          --forma N             maximum Forma the search may spend
          --must "A,B"          mods that must be in the build

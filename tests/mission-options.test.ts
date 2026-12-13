@@ -32,11 +32,11 @@ void test('the mission runs the fights over at least 10 kills, whatever the requ
 });
 
 void test('mission options: defaults, null for no respawns, and only the mission objective carries them', () => {
-  assert.deepEqual(missionFrom({}, 'mission'), { count: 50, respawn: 3, seed: 1, layouts: 8, move: false });
+  assert.deepEqual(missionFrom({}, 'mission'), { count: 50, respawn: 3, seed: 1, layouts: 8, move: 'auto' });
   assert.equal(missionFrom({ missionRespawn: null }, 'mission')?.respawn, null);
   assert.deepEqual(
     missionFrom({ missionCount: 20, missionRespawn: 2.5, missionSeed: 9 }, 'mission'),
-    { count: 20, respawn: 2.5, seed: 9, layouts: 8, move: false },
+    { count: 20, respawn: 2.5, seed: 9, layouts: 8, move: 'auto' },
   );
   assert.equal(missionFrom({}, 'ttk'), undefined);
   assert.equal(missionFrom({ missionCount: 20 }, 'kpm'), undefined);
@@ -45,8 +45,8 @@ void test('mission options: defaults, null for no respawns, and only the mission
 });
 
 void test('the fields handed on to the searches a request starts are the three it was given, null respawn included', () => {
-  assert.deepEqual(missionFieldsOf({ missionCount: 3, missionRespawn: null, missionSeed: 2 }), { missionCount: 3, missionRespawn: null, missionSeed: 2 });
-  assert.deepEqual(missionFieldsOf({}), { missionCount: undefined, missionRespawn: undefined, missionSeed: undefined });
+  assert.deepEqual(missionFieldsOf({ missionCount: 3, missionRespawn: null, missionSeed: 2 }), { missionCount: 3, missionRespawn: null, missionSeed: 2, missionMove: undefined });
+  assert.deepEqual(missionFieldsOf({}), { missionCount: undefined, missionRespawn: undefined, missionSeed: undefined, missionMove: undefined });
 });
 
 void test('the riven picker engine refuses the mission objective', async () => {

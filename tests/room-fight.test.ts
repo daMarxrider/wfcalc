@@ -31,12 +31,12 @@ const soma: Build = { weapon: 'Soma Prime', mods: ['Serration', 'Split Chamber',
 
 const steady = (build: Build, kills = 1): HitOptions => ({ steadyStatus: true, kills, input: build });
 const simulated = (build: Build, kills = 1): HitOptions => ({ simulate: true, kills, input: build });
-const roomOf = (build: Build, enemy: ScaledEnemy, options: HitOptions, room = missionOptions({})): MissionResult => defined(hitEnemy(snapshot, resolveBuild(snapshot, build), enemy, { ...options, mission: room }).mission, 'room');
+const roomOf = (build: Build, enemy: ScaledEnemy, options: HitOptions, room = missionOptions({ move: 'off' })): MissionResult => defined(hitEnemy(snapshot, resolveBuild(snapshot, build), enemy, { ...options, mission: room }).mission, 'room');
 
 /** The curves the room of a hit was priced from. */
 function curvesOf(build: Build, enemy: ScaledEnemy, options: HitOptions): FightCurve[] {
   let curves: FightCurve[] = [];
-  hitEnemy(snapshot, resolveBuild(snapshot, build), enemy, { ...options, mission: missionOptions({ layouts: 1 }), missionHook: { curves: (made) => { curves = made; } } });
+  hitEnemy(snapshot, resolveBuild(snapshot, build), enemy, { ...options, mission: missionOptions({ layouts: 1, move: 'off' }), missionHook: { curves: (made) => { curves = made; } } });
   return curves;
 }
 
@@ -155,7 +155,7 @@ void test('asking for the room changes no other number of the hit, and the simul
     const optionSets: HitOptions[] = [{}, { targets: GROUP_SIZE }, steady(build, 10), { ...steady(build, 10), targets: GROUP_SIZE }, simulated(build, 3), { ...simulated(build, 3), targets: GROUP_SIZE }];
     for (const options of optionSets) {
       const without = hitEnemy(snapshot, resolved, crewman, options);
-      const withRoom = hitEnemy(snapshot, resolved, crewman, { ...options, mission: missionOptions({}) });
+      const withRoom = hitEnemy(snapshot, resolved, crewman, { ...options, mission: missionOptions({ move: 'off' }) });
       assert.ok(withRoom.mission, `${build.weapon}: a room`);
       assert.deepEqual(strip(withRoom), without, `${build.weapon} ${JSON.stringify(Object.keys(options))}`);
       assert.equal('mission' in without, false);
@@ -197,7 +197,7 @@ void test('the simulated room score is within a measured band of the steady one,
     for (const [enemyName, level] of targets) {
       const enemy = enemyAt(enemyName, level);
       for (const [count, respawn] of settings) {
-        const room = missionOptions({ count, respawn });
+        const room = missionOptions({ count, respawn, move: 'off' });
         const fast = roomOf(build, enemy, steady(build, 10), room);
         const slow = roomOf(build, enemy, simulated(build, 10), room);
         assert.equal(fast.idle, 0, `${name} vs ${enemyName} ${String(level)}: respawns limit the kills, the ratio proves nothing`);
@@ -216,7 +216,7 @@ void test('the steady estimate orders Hek plain and Hek Blast as the simulation 
   for (const [enemyName, level] of [['Crewman', 40], ['Crewman', 150], ['Bombard', 150]] as const) {
     const enemy = enemyAt(enemyName, level);
     for (const count of [100, 300]) {
-      const room = missionOptions({ count });
+      const room = missionOptions({ count, move: 'off' });
       const sign = (path: (build: Build) => HitOptions): number => Math.sign(roomOf(hekBlast, enemy, path(hekBlast), room).score - roomOf(hekPlain, enemy, path(hekPlain), room).score);
       const [fast, slow] = [sign((build) => steady(build, 10)), sign((build) => simulated(build, 10))];
       assert.equal(fast, slow, `${enemyName} ${String(level)}, ${String(count)} enemies`);
@@ -231,7 +231,7 @@ void test('spread is worth something only where enemies stand within its radius 
   // with every radius 0 it has none. Mutation: spread applied to every live enemy whatever the distance (the radii-0 room would then still gain).
   const crewman = enemyAt('Crewman', 40);
   const resolved = resolveBuild(snapshot, hekBlast);
-  const price = (radii?: number[]): MissionResult => defined(hitEnemy(snapshot, resolved, crewman, { ...steady(hekBlast, 10), mission: missionOptions({ count: 100, respawn: 0 }), missionHook: { radii } }).mission);
+  const price = (radii?: number[]): MissionResult => defined(hitEnemy(snapshot, resolved, crewman, { ...steady(hekBlast, 10), mission: missionOptions({ count: 100, respawn: 0, move: 'off' }), missionHook: { radii } }).mission);
   const spreading = price();
   const standing = price(SPREADS.map(() => 0));
   assert.ok(spreading.spreadKills > 1, `${String(spreading.spreadKills)} spread kills`);
@@ -242,10 +242,10 @@ void test('spread is worth something only where enemies stand within its radius 
 void test('a plain hit prices a room too, and a melee mode without a reach says it is not modelled (#262, #265: the swing has one now, the slam none)', () => {
   // Mutation: no room from the plain hit, or the warning dropped (reach data comes in a later part).
   const crewman = enemyAt('Crewman', 80);
-  const plain = hitEnemy(snapshot, resolveBuild(snapshot, hekPlain), crewman, { mission: missionOptions({ layouts: 2 }) });
+  const plain = hitEnemy(snapshot, resolveBuild(snapshot, hekPlain), crewman, { mission: missionOptions({ layouts: 2, move: 'off' }) });
   assert.ok(defined(plain.mission).score > 0);
   assert.equal(plain.mission?.layouts, 2);
-  const skana = hitEnemy(snapshot, resolveBuild(snapshot, { weapon: 'Skana', mods: [], mode: 'Slam Attack' }), crewman, { mission: missionOptions({ layouts: 1 }) });
+  const skana = hitEnemy(snapshot, resolveBuild(snapshot, { weapon: 'Skana', mods: [], mode: 'Slam Attack' }), crewman, { mission: missionOptions({ layouts: 1, move: 'off' }) });
   assert.ok(skana.warnings.some((warning) => warning.startsWith('reach is not modelled for Skana')), skana.warnings.join(' | '));
   assert.equal(plain.warnings.some((warning) => warning.startsWith('reach is not modelled')), false);
 });

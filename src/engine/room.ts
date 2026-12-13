@@ -5,6 +5,8 @@
  * room-fight.ts builds the curves from the steady estimate, the simulation or the plain hit.
  */
 import { InputError } from '../errors.ts';
+import { cooldownsAfter, travelPlan } from './movement.ts';
+import type { MovementAbility, TravelStats } from './movement.ts';
 
 export const ROOM_SIDE = 100;
 export const ROOM_SECONDS = 60;
@@ -21,7 +23,7 @@ export const ROOM_MAX_COUNT = 500;
 export const ROOM_MAX_LAYOUTS = 32;
 /** A run stops here whatever the clock says (instant respawns of a very fast build). */
 export const ROOM_MAX_KILLS = 20000;
-/** The player stands in the centre; movement is a later part. */
+/** The player starts in the centre (and stays there unless the room moves, #270). */
 export const ROOM_PLAYER = { x: ROOM_SIDE / 2, y: ROOM_SIDE / 2 };
 /** Weight of the idle seconds in the score: orders builds that tie on kills, never reorders builds whose kills differ. */
 const IDLE_NUDGE = 1e-4;
@@ -35,18 +37,22 @@ export interface MissionOptions {
   seed: number;
   /** Layouts the result is the mean of: seeds `seed` ... `seed + layouts - 1`. */
   layouts: number;
-  /** The player walks to the targets (a later part; the loop stands still). */
-  move: boolean;
+  /** Whether the player walks, dashes or teleports to the targets: `auto` moves with melee and short-reach weapons (room-fight.ts decides). */
+  move: MissionMove;
 }
 
+export type MissionMove = 'auto' | 'on' | 'off';
+export const MISSION_MOVES: readonly MissionMove[] = ['auto', 'on', 'off'];
+
 /** The room's options with their defaults; a value the room cannot use is an InputError. */
-export function missionOptions(input: { count?: number; respawn?: number | null; seed?: number; layouts?: number; move?: boolean } = {}): MissionOptions {
-  const { count = ROOM_COUNT, respawn = ROOM_RESPAWN, seed = ROOM_SEED, layouts = ROOM_LAYOUTS, move = false } = input;
+export function missionOptions(input: { count?: number; respawn?: number | null; seed?: number; layouts?: number; move?: MissionMove } = {}): MissionOptions {
+  const { count = ROOM_COUNT, respawn = ROOM_RESPAWN, seed = ROOM_SEED, layouts = ROOM_LAYOUTS, move = 'auto' } = input;
   const whole = (value: number, low: number, high: number, name: string): number => {
     if (!Number.isInteger(value) || value < low || value > high) throw new InputError(`${name} must be a whole number from ${String(low)} to ${String(high)}`, 'invalid_mission');
     return value;
   };
   if (respawn !== null && !(Number.isFinite(respawn) && respawn >= 0)) throw new InputError('missionRespawn must be 0 or more seconds, or null for no respawns', 'invalid_mission');
+  if (!MISSION_MOVES.includes(move)) throw new InputError(`missionMove must be auto, on or off, got ${String(move)}`, 'invalid_mission');
   return {
     count: whole(count, 1, ROOM_MAX_COUNT, 'missionCount'),
     respawn,
@@ -111,6 +117,17 @@ export interface FightCurve {
   spreadAt: (seconds: number, at?: FightAt) => number[];
 }
 
+/**
+ * How the player gets to the targets (#270). Present in a RoomSetup only when the room moves: without it the player
+ * stands in the centre and the loop is the standing one, to the bit.
+ */
+export interface Movement {
+  stats: TravelStats;
+  abilities: readonly MovementAbility[];
+  /** Metres from a target at which the weapon deals full damage and the player stops: min(reach, falloff start). */
+  engage: number;
+}
+
 export interface RoomSetup {
   options: MissionOptions;
   curves: FightCurve[];
@@ -131,6 +148,8 @@ export interface RoomSetup {
   health: number;
   /** Hand-placed spawn spots by spawn number (tests); later spawns come from the seed. */
   spots?: Spot[];
+  /** The player walks, dashes or teleports to the targets (`options.move` resolved); absent: stands in the centre. */
+  movement?: Movement;
 }
 
 export interface MissionResult {
@@ -156,6 +175,14 @@ export interface MissionResult {
   outOfReach: number;
   /** The run hit ROOM_MAX_KILLS and stopped. */
   capped: boolean;
+  /** The player moved (the setup had a movement); false for a standing room, whose three fields below are then 0. */
+  moving: boolean;
+  /** Metres walked, dashed or teleported to the stop points of the trips that arrived. */
+  moved: number;
+  /** Seconds spent travelling (nothing is fired meanwhile). */
+  travelSeconds: number;
+  /** Casts per movement ability (mean over the layouts in a room). */
+  casts: Record<string, number>;
 }
 
 /** One kill of a run. */
@@ -186,9 +213,10 @@ export function curveAt(curves: FightCurve[], phase: number, cycle: number): Fig
 }
 
 /**
- * One layout's run: the clock, the live enemies, the respawn queue and the tallies. The player never moves, so the live
+ * One layout's run: the clock, the live enemies, the respawn queue and the tallies. A standing player never moves, so the live
  * enemies are kept in target order (distance, then spawn number) and on a grid of cells for the spread's neighbours:
- * both answer exactly what a scan of every enemy would.
+ * both answer exactly what a scan of every enemy would. A moving player (#270) has no fixed order: the live enemies are
+ * scanned for the nearest each time (at most ROOM_MAX_COUNT of them), and the cells still serve the spread.
  */
 class Layout {
   readonly setup: RoomSetup;
@@ -213,11 +241,20 @@ class Layout {
   ended = false;
   /** Every kill in order (tests). */
   log: KillLog[] | undefined;
+  /** Moving player (setup.movement): where they stand, the live enemies (unordered), cooldowns, and what travel cost. */
+  readonly movement: Movement | undefined;
+  player: Spot = ROOM_PLAYER;
+  live: Enemy[] = [];
+  cooldowns: Record<string, number> = {};
+  moved = 0;
+  travelSeconds = 0;
+  casts: Record<string, number> = {};
 
   constructor(setup: RoomSetup, seed: number, log?: KillLog[]) {
     this.setup = setup;
     this.seed = seed;
     this.log = log;
+    this.movement = setup.movement;
     this.nextSpawn = setup.options.count;
     for (let index = 0; index < setup.options.count; index++) this.spawn(index);
   }
@@ -230,6 +267,12 @@ class Layout {
   spawn(index: number): void {
     const spot = this.setup.spots?.[index] ?? spotAt(this.seed, index);
     const enemy: Enemy = { index, spot, distance: distanceBetween(spot, ROOM_PLAYER), left: 1, alive: true };
+    if (this.movement) {
+      this.live.push(enemy);
+      this.cells[this.cellOf(spot)].push(enemy);
+      this.alive++;
+      return;
+    }
     // A new spawn has the highest number: it goes after every enemy at the same distance.
     let low = this.head;
     let high = this.order.length;
@@ -248,6 +291,7 @@ class Layout {
     this.alive--;
     const cell = this.cells[this.cellOf(enemy.spot)];
     cell.splice(cell.indexOf(enemy), 1);
+    if (this.movement) this.live.splice(this.live.indexOf(enemy), 1);
     this.kills++;
     this.log?.push({ index: enemy.index, at: this.t, bySpread });
     if (this.setup.options.respawn !== null) this.due.push(this.t + this.setup.options.respawn);
@@ -255,6 +299,7 @@ class Layout {
 
   /** The nearest live enemy in reach (ties: the lower spawn number). */
   nearest(): Enemy | null {
+    if (this.movement) return this.nearestToPlayer();
     while (this.head < this.order.length && !this.order[this.head].alive) this.head++;
     // The dead in front are dropped now and then, so the list does not grow with the respawns.
     if (this.head > 256) {
@@ -263,6 +308,20 @@ class Layout {
     }
     const first = this.order[this.head];
     return first !== undefined && first.distance <= this.setup.reach ? first : null;
+  }
+
+  /** The nearest live enemy to where the player stands, in reach or not (ties: the lower spawn number). */
+  nearestToPlayer(): Enemy | null {
+    let best: Enemy | null = null;
+    let bestDistance = Infinity;
+    for (const enemy of this.live) {
+      const distance = distanceBetween(enemy.spot, this.player);
+      if (distance < bestDistance || (distance === bestDistance && best !== null && enemy.index < best.index)) {
+        best = enemy;
+        bestDistance = distance;
+      }
+    }
+    return best;
   }
 
   /** The live enemies other than `target` within `radius` of it. */
@@ -292,6 +351,7 @@ class Layout {
     if (next < ROOM_SECONDS) {
       this.idle += next - this.t;
       if (next - this.t >= this.setup.reloadTime) this.phase = 0;
+      this.cooldowns = cooldownsAfter(this.cooldowns, next - this.t);
       this.t = next;
       return;
     }
@@ -328,6 +388,70 @@ class Layout {
     }
   }
 
+  /**
+   * Moving (#270): shoots the target from where the player stands, or walks to its engage distance first, whichever kills
+   * sooner (a fast-killing shotgun keeps shooting from afar, a slow one walks up). Travel reads no fight, so the steady
+   * estimate and the simulation travel alike; only this choice compares two fight times. The player stays where the kill was.
+   */
+  fightMoving(target: Enemy, movement: Movement): void {
+    const { setup } = this;
+    const distance = distanceBetween(this.player, target.spot);
+    const engage = Math.min(movement.engage, setup.reach);
+    const asked = (left: number, scale: number, phase: number): { x: number; curve: FightCurve; at: FightAt; need: number | null } => {
+      const x = left / Math.max(1e-9, scale);
+      const curve = curveAt(setup.curves, phase, setup.cycle);
+      const at = { scale: 1 / Math.max(1e-9, scale), phase };
+      const seconds = curve.timeFor(x, at);
+      return { x, curve, at, need: seconds === null ? null : Math.max(seconds, setup.minSeconds) };
+    };
+    const stand = distance <= setup.reach ? asked(target.left, setup.falloff(distance), this.phase) : null;
+    let plan: ReturnType<typeof travelPlan> | null = null;
+    let walk: ReturnType<typeof asked> | null = null;
+    if (distance > engage) {
+      plan = travelPlan(distance, movement.stats, movement.abilities, { cooldowns: this.cooldowns, stopWithin: engage });
+      walk = asked(target.left, setup.falloff(engage), plan.seconds >= setup.reloadTime ? 0 : this.phase);
+    }
+    // The shorter of the two; a tie stands. Out of reach, the walk is the only one.
+    const total = (option: { need: number | null } | null, trip: number): number => (option?.need == null ? Infinity : trip + option.need);
+    const standTotal = total(stand, 0);
+    const walkTotal = total(walk, plan?.seconds ?? 0);
+    const walking = plan !== null && (stand === null || walkTotal < standTotal);
+    const chosen = walking ? walk : stand;
+    if (chosen === null) return;
+    if (walking && plan) {
+      if (this.t + plan.seconds >= ROOM_SECONDS) {
+        this.travelSeconds += ROOM_SECONDS - this.t;
+        this.t = ROOM_SECONDS;
+        this.ended = true;
+        return;
+      }
+      this.t += plan.seconds;
+      this.travelSeconds += plan.seconds;
+      this.moved += distance - engage;
+      for (const [name, count] of Object.entries(plan.casts)) this.casts[name] = (this.casts[name] ?? 0) + count;
+      this.cooldowns = plan.cooldowns;
+      this.phase = plan.seconds >= setup.reloadTime ? 0 : this.phase;
+      const keep = engage / distance;
+      this.player = { x: target.spot.x + (this.player.x - target.spot.x) * keep, y: target.spot.y + (this.player.y - target.spot.y) * keep };
+    }
+    const { x, curve, at, need } = chosen;
+    if (need === null || this.t + need > ROOM_SECONDS + 1e-9) {
+      this.progress = Math.min(1 - 1e-9, Math.max(0, curve.dealtBy(ROOM_SECONDS - this.t, at) / x));
+      this.t = ROOM_SECONDS;
+      this.ended = true;
+      return;
+    }
+    this.t += need;
+    this.phase = Number.isFinite(setup.cycle) ? (this.phase + need) % setup.cycle : 0;
+    this.cooldowns = cooldownsAfter(this.cooldowns, need);
+    this.kill(target);
+    this.spread(target, curve.spreadAt(need, at), setup.falloff(walking ? engage : distance));
+    if (this.kills >= ROOM_MAX_KILLS) {
+      this.capped = true;
+      this.ended = true;
+    }
+  }
+
   /** What the dead target's fight dealt the neighbours in each source's radius; whoever runs out of health dies, spreading nothing. */
   spread(target: Enemy, spread: number[], scale: number): void {
     const { radii, shared, health } = this.setup;
@@ -358,6 +482,7 @@ class Layout {
       }
       const target = this.nearest();
       if (target === null) this.wait();
+      else if (this.movement) this.fightMoving(target, this.movement);
       else this.fight(target);
     }
     return this.result();
@@ -369,12 +494,15 @@ class Layout {
     const cleared = this.alive === 0 && options.respawn === null && !this.capped;
     // A run that hit the kill cap stopped early: its rate is over the seconds it took, so faster builds do not tie at the cap.
     const killsPerMinute = cleared || this.capped ? (kills * 60) / t : kills + progress;
-    const outOfReach = this.order.filter((enemy) => enemy.alive && enemy.distance > reach).length;
+    const outOfReach = this.movement
+      ? this.live.filter((enemy) => distanceBetween(enemy.spot, this.player) > reach).length
+      : this.order.filter((enemy) => enemy.alive && enemy.distance > reach).length;
     return {
       count: options.count, respawn: options.respawn, seed: this.seed, layouts: 1, seconds: ROOM_SECONDS, kills, progress,
       elapsed: cleared || this.capped ? t : ROOM_SECONDS, cleared, clearTime: cleared ? t : null, killsPerMinute,
       score: killsPerMinute > 0 ? killsPerMinute * (1 + (IDLE_NUDGE * idle) / ROOM_SECONDS) : -Infinity,
       idle, spreadKills: this.spreadKills, outOfReach, capped: this.capped,
+      moving: this.movement !== undefined, moved: this.moved, travelSeconds: this.travelSeconds, casts: { ...this.casts },
     };
   }
 }
@@ -399,7 +527,15 @@ export function runRoom(setup: RoomSetup): MissionResult {
     score: runs.some((run) => run.score === -Infinity) ? -Infinity : mean((run) => run.score),
     idle: mean((run) => run.idle), spreadKills: mean((run) => run.spreadKills), outOfReach: mean((run) => run.outOfReach),
     capped: runs.some((run) => run.capped),
+    moving: setup.movement !== undefined, moved: mean((run) => run.moved), travelSeconds: mean((run) => run.travelSeconds),
+    casts: meanCasts(runs.map((run) => run.casts)),
   };
+}
+
+/** The mean casts per ability over the layouts (an ability missing from a layout cast 0 there). */
+function meanCasts(layouts: Record<string, number>[]): Record<string, number> {
+  const names = [...new Set(layouts.flatMap((casts) => Object.keys(casts)))];
+  return Object.fromEntries(names.map((name) => [name, layouts.reduce((sum, casts) => sum + (casts[name] ?? 0), 0) / layouts.length]));
 }
 
 /** The room of a buff's uptime: the buffed and the plain fight blended by time, as the other per-run numbers are. */
@@ -414,5 +550,7 @@ export function blendRoom(on: MissionResult, off: MissionResult, uptime: number)
     killsPerMinute: blend(on.killsPerMinute, off.killsPerMinute), score: blend(finite(on.score), finite(off.score)),
     idle: blend(on.idle, off.idle), spreadKills: blend(on.spreadKills, off.spreadKills), outOfReach: blend(on.outOfReach, off.outOfReach),
     capped: on.capped || off.capped,
+    moving: on.moving || off.moving, moved: blend(on.moved, off.moved), travelSeconds: blend(on.travelSeconds, off.travelSeconds),
+    casts: Object.fromEntries([...new Set([...Object.keys(on.casts), ...Object.keys(off.casts)])].map((name) => [name, blend(on.casts[name] ?? 0, off.casts[name] ?? 0)])),
   };
 }

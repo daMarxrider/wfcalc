@@ -565,7 +565,7 @@ function steadyRoom(input: SteadyRoomInput, collected: CollectedFight[]): { room
     });
     curves = [new KnotCurve(knots, cycle)];
   }
-  return priceRoom(options, { curves, build, health: scaled.health, gasProcs: gasProcsOf(hit.dot), cycle });
+  return priceRoom(options, { curves, build, snapshot, health: scaled.health, gasProcs: gasProcsOf(hit.dot), cycle });
 }
 
 /** The curves of a simulated run of kills: the first fight (which may not kill) and the ones after it. */
@@ -602,7 +602,7 @@ function simulatedRoom(context: HitContext, shot: { run: SimulationOptions; firs
     });
     curves = [new KnotCurve(knots, cycle)];
   }
-  return priceRoom(options, { curves, build, health: scaled.health, gasProcs: gasProcsOf(hitDot(context)), cycle });
+  return priceRoom(options, { curves, build, snapshot, health: scaled.health, gasProcs: gasProcsOf(hitDot(context)), cycle });
 }
 
 /** The room of a plain hit (no statuses over time): a target needs `x` kill times, and the spread of the settled fight grows in proportion. */
@@ -615,7 +615,7 @@ function plainRoom(context: HitContext, hit: { kill: Kill; dot: DotEntry[]; tota
   const extrasAt = extrasOf(snapshot, build, scaled);
   const spread = (at: number): number[] => [rate('electricity') * at, rate('gas') * at, blastPendingOf(build, dot, at), ...(extrasAt ? extrasAt(at) : [0, 0, 0])];
   const curve = new LinearCurve(seconds, hit.totalDps / poolsOf(scaled), spread);
-  return priceRoom(options, { curves: [curve], build, health: scaled.health, gasProcs: gasProcsOf(dot), cycle: magazineCycle(build) });
+  return priceRoom(options, { curves: [curve], build, snapshot, health: scaled.health, gasProcs: gasProcsOf(dot), cycle: magazineCycle(build) });
 }
 
 /** What a fight is about: the build, the target and the hit options. */

@@ -8,7 +8,10 @@
 import { falloffFactor } from './build.ts';
 import type { ResolvedBuild } from './build.ts';
 import { curveAt, ROOM_SIDE, runRoom } from './room.ts';
-import type { FightAt, FightCurve, MissionOptions, MissionResult, RoomSetup } from './room.ts';
+import type { FightAt, FightCurve, MissionOptions, MissionResult, Movement, RoomSetup } from './room.ts';
+import { movementAbilitiesOf } from './movement.ts';
+import { findWarframe } from '../data.ts';
+import type { Snapshot } from '../types.ts';
 
 /** One source whose damage a kill spreads to the enemies around the dying target. */
 export interface SpreadSource { source: string; radius: number; shared?: boolean }
@@ -230,7 +233,14 @@ export function nextPhase(phase: number, seconds: number | null, cycle: number):
 }
 
 /** Range falloff of the attack fired and its reach: what the distance to the player does to the damage. */
-export interface Range { falloff: (distance: number) => number; reach: number; /** `x` of the farthest target in reach. */ xMax: number }
+export interface Range {
+  falloff: (distance: number) => number;
+  reach: number;
+  /** `x` of the farthest target in reach. */
+  xMax: number;
+  /** Metres from a target within which the weapon deals full damage: min(reach, falloff start); the reach alone without range falloff. */
+  engage: number;
+}
 
 /**
  * The falloff of the mode fired (`build.mode`, else the weapon's first) when it is not an AoE mode: an AoE mode's falloff is
@@ -242,7 +252,7 @@ export function rangeOf(build: ResolvedBuild): Range {
   const reach = mode?.range ?? Infinity;
   const far = Math.min(reach, Math.hypot(ROOM_SIDE / 2, ROOM_SIDE / 2));
   const factor = (distance: number): number => (falloff ? falloffFactor(falloff, distance) : 1);
-  return { falloff: factor, reach, xMax: 1 / Math.max(1e-3, factor(far)) };
+  return { falloff: factor, reach, xMax: 1 / Math.max(1e-3, factor(far)), engage: Math.min(reach, falloff?.start ?? Infinity) };
 }
 
 /** The room of a run of curves: this build's spread radii and range, the enemy's health, the magazine cycle. */
@@ -257,24 +267,57 @@ export interface RoomInput {
   cycle: number;
   /** Radii instead of SPREADS' (tests). */
   radii?: number[];
+  /** The snapshot, for the frame's movement abilities (#270); without it a moving room has none. */
+  snapshot?: Snapshot;
 }
 
-export function roomSetupOf(input: RoomInput): RoomSetup {
+/** An `auto` room moves for a weapon that engages within this many metres (melee, shotguns, flamethrowers, short beams): a 30 m circle covers 28% of the room. */
+export const SHORT_REACH = 30;
+/** The sprint a build without a frame walks at: 7.5 m/s at the stat 1.0 (docs/formulas.md). */
+export const DEFAULT_SPRINT = 7.5;
+const DEFAULT_ACCELERATION = 12;
+
+/** Whether `auto` moves: a melee weapon, or one whose full damage ends within SHORT_REACH. */
+export const movesInAuto = (build: ResolvedBuild): boolean => build.weapon.category.includes('melee') || rangeOf(build).engage <= SHORT_REACH;
+
+/**
+ * The movement of a room, or none when the player stands: `off`, `auto` with a gun, or a weapon that needs no walking
+ * (unlimited reach and no falloff). Without a frame in the build: sprint 7.5 m/s, no abilities, and a warning.
+ */
+export function movementOf(input: Pick<RoomInput, 'options' | 'build' | 'snapshot'>): { movement: Movement | undefined; warnings: string[] } {
+  const { options, build, snapshot } = input;
+  const on = options.move === 'on' || (options.move === 'auto' && movesInAuto(build));
+  const { engage } = rangeOf(build);
+  if (!on || !Number.isFinite(engage)) return { movement: undefined, warnings: [] };
+  const stats = build.frameStats;
+  if (!stats) {
+    return {
+      movement: { stats: { metersPerSecond: DEFAULT_SPRINT, acceleration: DEFAULT_ACCELERATION, abilityRange: 1 }, abilities: [], engage },
+      warnings: [`mission movement: the build has no warframe (or an unknown one); sprint ${String(DEFAULT_SPRINT)} m/s and no movement abilities assumed`],
+    };
+  }
+  const known = snapshot && stats ? findWarframe(snapshot, stats.frame).item : null;
+  return { movement: { stats, abilities: movementAbilitiesOf(known?.abilities ?? []), engage }, warnings: [] };
+}
+
+export function roomSetupOf(input: RoomInput, movement?: Movement): RoomSetup {
   const { options, curves, build, health, cycle } = input;
   const range = rangeOf(build);
   const radii = input.radii ?? SPREADS.map((spread) => (spread.source === 'gas' ? gasRadius(input.gasProcs) : spread.radius));
   return {
     options, curves, cycle, reloadTime: Math.max(0, build.reloadTime), minSeconds: 1 / Math.max(0.01, build.fireRate),
     falloff: range.falloff, reach: range.reach, radii, shared: SPREADS.map((spread) => spread.shared === true), health,
+    ...(movement ? { movement } : {}),
   };
 }
 
 /** The room of the curves, and what it leaves out for this build. */
 export function roomOf(input: RoomInput, onSetup?: (setup: RoomSetup) => void): { room: MissionResult; warnings: string[] } {
-  const setup = roomSetupOf(input);
+  const moves = movementOf(input);
+  const setup = roomSetupOf(input, moves.movement);
   onSetup?.(setup);
   const room = runRoom(setup);
-  const warnings: string[] = [];
+  const warnings: string[] = [...moves.warnings];
   const { weapon } = input.build;
   // A beam: the weapon's trigger is Held, or the mode is named Held (Basmu's), since a mode's `trigger` holds the shot type.
   const beam = weapon.trigger === 'Held' || (input.build.mode ?? weapon.modes.at(0))?.name === 'Held';

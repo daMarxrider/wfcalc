@@ -46,8 +46,8 @@ void test('objectiveScore ranks by the mission score, not by kills per minute or
 });
 
 void test('a search for the mission returns the builds best room score first, and each score is the engine\'s own', () => {
-  const mission = missionOptions({ count: 30 });
-  const result = search(snapshot, { weapon: 'Hek', objective: 'mission', enemy: 'Corpus Tech', level: 150, simulate: false, limit: 4, budget: 1500, missionCount: 30 });
+  const mission = missionOptions({ count: 30, move: 'off' });
+  const result = search(snapshot, { weapon: 'Hek', objective: 'mission', enemy: 'Corpus Tech', level: 150, simulate: false, limit: 4, budget: 1500, missionCount: 30, missionMove: 'off' });
   assert.equal(result.objective, 'mission');
   const scores = result.builds.map((build) => defined(build.missionScore));
   assert.deepEqual([...scores].sort((a, b) => b - a), scores);
