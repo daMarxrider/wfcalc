@@ -25,7 +25,11 @@ void test('only a push looks for a recorded tree, by its own tree hash', () => {
 void test('a fork run or an expired artifact never counts', () => {
   const tested = job('tested');
   assert.match(tested, /\.expired \| not/);
-  assert.match(tested, /\.workflow_run\.head_repository_id == \.workflow_run\.repository_id/);
+  assert.match(tested, /\.workflow_run != null and \.workflow_run\.head_repository_id == \.workflow_run\.repository_id/);
+});
+
+void test('the workflow may list artifacts, or every push run on main fails', () => {
+  assert.match(workflow, /^permissions:\n {2}contents: read\n {2}actions: read\n/m);
 });
 
 void test('the tree is recorded only by a pull_request run after every test job passed', () => {
@@ -34,4 +38,5 @@ void test('the tree is recorded only by a pull_request run after every test job 
   assert.match(record, /if: success\(\) && github\.event_name == 'pull_request'/);
   assert.match(record, /git rev-parse 'HEAD\^\{tree\}'/);
   assert.match(record, /name: tested-tree-\$\{\{ env\.TREE \}\}/);
+  assert.match(record, /overwrite: true/);
 });

@@ -33,7 +33,7 @@ jobs:
             tree=$(gh api "repos/$REPO/git/commits/$GITHUB_SHA" --jq .tree.sha)
             # Forks run their own copy of this file, so only artifacts from runs in this repo count.
             found=$(gh api "repos/$REPO/actions/artifacts?name=tested-tree-$tree" --jq \
-              '[.artifacts[] | select((.expired | not) and .workflow_run.head_repository_id == .workflow_run.repository_id)] | length')
+              '[.artifacts[] | select((.expired | not) and .workflow_run != null and .workflow_run.head_repository_id == .workflow_run.repository_id)] | length')
             if [ "$found" != 0 ]; then skip=true; echo "::notice::tree $tree already passed in a pull_request run, skipping the suite"; fi
           fi
           echo "skip=$skip" >> "$GITHUB_OUTPUT"
@@ -89,3 +89,5 @@ jobs:
           name: tested-tree-${{ env.TREE }}
           path: tested.txt
           retention-days: 14
+          # A re-run of a green run uploads the same name again.
+          overwrite: true
