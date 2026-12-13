@@ -417,7 +417,8 @@ class Layout {
     const walkTotal = total(walk, plan?.seconds ?? 0);
     const walking = plan !== null && (stand === null || walkTotal < standTotal);
     const chosen = walking ? walk : stand;
-    if (chosen === null) return;
+    // Unreachable: a target in reach can be shot, one out of reach has a walk. Returning here would loop for ever.
+    if (chosen === null) throw new Error('room: a target that can neither be shot nor walked to');
     if (walking && plan) {
       if (this.t + plan.seconds >= ROOM_SECONDS) {
         this.travelSeconds += ROOM_SECONDS - this.t;
