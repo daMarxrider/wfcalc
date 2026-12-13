@@ -39,6 +39,13 @@ void test('chips: a moving row shows the metres, the travel time and every cast'
   assert.equal(texts({ ...moving, travelSeconds: 8, casts: {} }).at(-1), 'travel 8 s');
 });
 
+void test('chips: a cast that rounds to 0 is hidden; 0.6 shows as x1', () => {
+  const moving = { ...row, moving: true, moved: 10, travelSeconds: 1, casts: { None: 0, Few: 0.4, Some: 0.6 } };
+  const all = texts(moving);
+  assert.ok(!all.some((text) => text.startsWith('None') || text.startsWith('Few')), all.join(' | '));
+  assert.ok(all.includes('Some ×1'));
+});
+
 void test('chips: a standing row has no movement chips, even with stale movement fields', () => {
   assert.ok(!texts(row).some((text) => /moved|travel|×/.test(text)));
   assert.ok(!texts({ ...row, moved: 50, travelSeconds: 2, casts: { 'Slash Dash': 4 } }).some((text) => /moved|travel|×/.test(text)));

@@ -44,7 +44,7 @@ export function missionChips(row, noRespawn, timeToKill) {
   if (row.moving) {
     chips.push({ text: `moved ${number(row.moved, 0)} m`, title: 'Distance the player walked in the room' });
     chips.push({ text: `travel ${number(row.travelSeconds, 1)} s`, title: 'Seconds of the room spent walking between enemies' });
-    for (const [name, count] of Object.entries(row.casts ?? {})) if (count > 0) chips.push({ text: `${name} ×${String(Math.round(count))}`, title: `Casts of ${name} in the room` });
+    for (const [name, count] of Object.entries(row.casts ?? {})) if (Math.round(count) > 0) chips.push({ text: `${name} ×${String(Math.round(count))}`, title: `Casts of ${name} in the room` });
   }
   return chips;
 }
