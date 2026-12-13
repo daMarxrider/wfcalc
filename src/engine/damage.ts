@@ -110,6 +110,29 @@ export interface BlastFight {
 
 /** One stretch of a fight: its Blast procs per second and the burst of one proc (300%) at the state of the stretch. */
 interface BlastSegment { from: number; to: number; procs: number; burst: number }
+interface BlastRate { procs: number; burst: number; perPull: number }
+
+/**
+ * Blast procs per second and the burst of one proc (300% of its damage, through the state's armour and Viral) in a stretch
+ * of a fight. The trigger's `firing` share scales the procs; a beam's ramp share (`beam`) scales only the burst, as the
+ * simulation does: its procs are unscaled, its damage weight carries the ramp (simulate.ts addProcs).
+ */
+export function blastStretchOf(entry: Pick<DotEntry, 'procsPerSecond' | 'damagePerProc'>, firing: number, beam: number, sustained: number): BlastRate {
+  return { procs: entry.procsPerSecond * firing, burst: 10 * entry.damagePerProc * beam, perPull: entry.procsPerSecond / sustained };
+}
+
+/**
+ * The Blast of a fight from its stretches (SteadyFight.blastAt). Every proc of the fight bursts at the state of its own stretch
+ * (`bursting`, what 10-stack bursts deal). The pending stacks are the pulls fired in the last fuse (`pulls`, never fewer than
+ * one whole pull: a killing blow with a Blast proc sets off the full explosion, wiki), and they burst at the kill, through the
+ * state of the kill (`killBurst`, the burst of one proc there), as the simulation does.
+ */
+export function blastFightOf(segments: BlastSegment[], seconds: number, { perPull, pulls, killBurst }: { perPull: number; pulls: number; killBurst: number }): BlastFight {
+  let all = 0;
+  for (const { from, to, procs, burst } of segments) all += Math.max(0, Math.min(to, seconds) - from) * procs * burst;
+  const stacks = perPull * Math.max(1, pulls);
+  return { stacks, pending: stacks * killBurst, bursting: all };
+}
 
 export interface EnemyHit {
   level: number;
@@ -401,6 +424,16 @@ function singleFight(snapshot: Snapshot, build: ResolvedBuild, scaled: ScaledEne
   return new SteadyFight({ snapshot, build, scaled, options }, { ...full, timeToKill }).run();
 }
 
+/** A steady fight's Blast (SteadyFight.blastAt) with the seconds it took, for tests: null when it has no kill or no Blast. */
+export function fightBlast(snapshot: Snapshot, build: ResolvedBuild, scaled: ScaledEnemy, options: HitOptions): { seconds: number; blast: BlastFight } | null {
+  const full = hitOnce(snapshot, build, scaled, { ...options, at: Infinity });
+  if (full.timeToKill === null || full.timeToKill <= 0) return null;
+  const fight = new SteadyFight({ snapshot, build, scaled, options }, { ...full, timeToKill: full.timeToKill });
+  const { timeToKill: seconds } = fight.run();
+  const blast = seconds === null ? null : fight.blastAt(seconds);
+  return seconds === null || blast === null ? null : { seconds, blast };
+}
+
 /** What a fight is about: the build, the target and the hit options. */
 interface FightInput { snapshot: Snapshot; build: ResolvedBuild; scaled: ScaledEnemy; options: HitOptions }
 
@@ -433,7 +466,9 @@ class SteadyFight {
   chainRate = 0;
   /** The Blast stretches up to `chainAt`, and the one since (Blast priced per step like the chain, #249). */
   blastSegments: BlastSegment[] = [];
-  blastRate: { procs: number; burst: number; perPull: number } | null = null;
+  blastRate: BlastRate | null = null;
+  /** The last Blast rate seen: a step without procs does not erase the stretches before it. */
+  blastLast: BlastRate | null = null;
   step: number;
   skipped = false;
   settledRates: LayerDps | null = null;
@@ -488,35 +523,25 @@ class SteadyFight {
     return hitOnce(snapshot, build, scaled, { ...options, at: seconds / 2, fight: { seconds, chainDamage, blast } }).groupTimeToKill;
   }
 
-  /** The Blast of a fight that took `seconds`: each step's procs burst through the armour and Viral of that step; the fuse's stacks are the ones fired in the kill's last fuse (blastPendingOf). */
+  /** The Blast of a fight that took `seconds`: each step's procs burst through the armour and Viral of that step (blastFightOf); the fuse's stacks are the pulls fired in the kill's last fuse, as blastPendingOf counts them. */
   blastAt(seconds: number): BlastFight | null {
     const { build } = this.input;
     const rate = this.blastRate;
-    if (!rate) return null;
-    const segments = seconds > this.chainAt ? [...this.blastSegments, { from: this.chainAt, to: seconds, procs: rate.procs, burst: rate.burst }] : this.blastSegments;
+    // A step without Blast procs ends the tail; the stretches before it still count.
+    const known = rate ?? this.blastLast;
+    if (!known) return null;
+    const tail = rate && seconds > this.chainAt ? [{ from: this.chainAt, to: seconds, procs: rate.procs, burst: rate.burst }] : [];
     const fuse = 1.5 * (1 + Math.max(-0.9, build.statusDurationBonus));
-    const within = (lo: number): { stacks: number; burst: number } => {
-      let stacks = 0;
-      let burst = 0;
-      for (const { from, to, procs, burst: each } of segments) {
-        const share = Math.max(0, to - Math.max(from, lo)) * procs;
-        stacks += share;
-        burst += share * each;
-      }
-      return { stacks, burst };
-    };
-    const all = within(0);
-    const last = within(Math.max(0, seconds - fuse));
-    // A kill is at least one whole pull's procs (wiki, #244).
-    const stacks = Math.max(last.stacks, rate.perPull);
-    return { stacks, pending: Math.max(last.burst, rate.perPull * rate.burst), bursting: all.burst };
+    const pulls = pullsBy(build, seconds) - pullsBy(build, Math.max(0, seconds - fuse));
+    return blastFightOf([...this.blastSegments, ...tail], seconds, { perPull: known.perPull, pulls, killBurst: known.burst });
   }
 
-  /** Blast procs per second and the burst of one proc (300%, through this state's armour and Viral) in a step or settled stretch. */
-  blastRateOf(hit: Pick<EnemyHit, 'dot'>, share: number): { procs: number; burst: number; perPull: number } | null {
+  /** The Blast of a step or settled stretch (blastStretchOf), remembered for the stretches after a step without procs. */
+  blastRateOf(hit: Pick<EnemyHit, 'dot'>, firing: number, beam: number): BlastRate | null {
     const entry = hit.dot.find((candidate) => candidate.type === 'blast');
     if (!entry) return null;
-    return { procs: entry.procsPerSecond * share, burst: 10 * entry.damagePerProc, perPull: entry.procsPerSecond / this.sustained };
+    this.blastLast = blastStretchOf(entry, firing, beam, this.sustained);
+    return this.blastLast;
   }
 
   /**
@@ -529,7 +554,7 @@ class SteadyFight {
     const hit = hitOnce(snapshot, build, scaled, { ...options, at: (a + b) / 2, firing, beam: beamShare(build, a, b) });
     this.after = { ...this.pools };
     this.chainRate = (options.targets ?? 1) > 1 ? beamed(hit.dot, beamShare(build, a, b)) : 0;
-    this.blastRate = (options.targets ?? 1) > 1 ? this.blastRateOf(hit, firing * beamShare(build, a, b)) : null;
+    this.blastRate = (options.targets ?? 1) > 1 ? this.blastRateOf(hit, firing, beamShare(build, a, b)) : null;
     return spendLayers(this.after, b - a, hit.layerDps);
   }
 
@@ -555,7 +580,7 @@ class SteadyFight {
     if (left === null) return false;
     const skip = Math.max(0, Math.floor(left / this.cycle) - 1) * this.cycle;
     this.chainRate = (this.input.options.targets ?? 1) > 1 ? beamed(this.full.dot, beamShare(this.input.build, Infinity)) : 0;
-    this.blastRate = (this.input.options.targets ?? 1) > 1 ? this.blastRateOf(this.full, beamShare(this.input.build, Infinity)) : null;
+    this.blastRate = (this.input.options.targets ?? 1) > 1 ? this.blastRateOf(this.full, 1, beamShare(this.input.build, Infinity)) : null;
     if (skip > 0) {
       spendLayers(this.pools, skip, this.settledRates);
       this.chain += this.chainRate * (this.t + skip - this.chainAt);
@@ -1112,7 +1137,7 @@ export function blastPendingOf(build: ResolvedBuild, dot: DotEntry[], timeToKill
 }
 
 /** The pending stacks burst at 300% each below 10; at 10 or more every proc of the fight does: blended by the share of fuse windows reaching 10 (#245). */
-function blendBlast({ stacks, pending, bursting }: BlastFight): number {
+export function blendBlast({ stacks, pending, bursting }: BlastFight): number {
   const reach = atLeastTen(stacks);
   return (1 - reach) * pending + reach * Math.max(pending, bursting);
 }
