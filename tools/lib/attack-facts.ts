@@ -12,24 +12,41 @@
  *   magazine mods do not lengthen that burst.
  * - `range`: the farthest target the attack reaches, in metres (#265): a hit-scan beam's own `Range`
  *   when it is below the universal 300 m hit-scan limit (Ignis Wraith 27), and a melee swing's weapon-wide
- *   `MeleeRange`. Explosions, projectiles and thrown weapons have none: their `Range` is a radius or a
- *   flight limit, and the wiki says nothing of a reach for them. Mods that stretch it (Reach, Primed Reach)
+ *   `MeleeRange`, or a wave or disc a melee attack sends out, by its own `Range` (see `meleeReachOf`).
+ *   Explosions and thrown weapons have none; neither do projectiles of ranged weapons: left out for now, though the wiki
+ *   Range page gives a flight limit for some (Arca Plasmor 60 m/s x 0.5 s = 30 m). Mods that stretch it (Reach, Primed Reach)
  *   are not modelled.
  */
 export interface AttackFacts { ammoCost?: number; parent?: string; chargeTime?: number; burstCount?: number; burstDelay?: number; range?: number }
 interface Attack {
   AttackIndex?: number | string; AttackParentIndex?: number | string; AttackName?: string; AmmoCost?: number;
-  ChargeTime?: number; FireRate?: number; BurstCount?: number; BurstDelay?: number; Trigger?: string; Range?: number; ShotType?: string;
+  ChargeTime?: number; FireRate?: number; BurstCount?: number; BurstDelay?: number; Trigger?: string; Range?: number; ShotType?: string; Falloff?: unknown;
 }
 interface Entry { Attacks?: unknown; Magazine?: number; CalcIgnoresFireRate?: boolean; MeleeRange?: number }
 
 /** The wiki's universal limit of a hit-scan shot (Damage Falloff, Update 22.0): a `Range` at or above it is no reach. */
 export const HITSCAN_LIMIT = 300;
 
+/** The plain swings of a melee weapon, the only attacks that reach as far as its `MeleeRange` (Orvius' Hover Attack, Telos' Stormpath Slide and Zenistar's disc attacks do not). */
+const SWING = /^(normal|heavy|slide|aerial|wall) attack$/i;
+
+/**
+ * A melee attack with no shot type. With a `Range` of its own it is something the swing sends out: a wave, a fireball, a
+ * thrown disc (Exalted Blade 40, Verdilac 35, Nepheri 20; wiki Zenistar: the disc is launched 9 m), and that flight limit is
+ * its reach when it is longer than the swing. A shorter `Range`, or one with a falloff, is a radius around the hit (Verdilac's
+ * explosion 2, Zenistar's aura 4), and an attack that is not a plain swing has no reach in the data: neither gets one.
+ */
+function meleeReachOf(attack: Attack, melee: number): Pick<AttackFacts, 'range'> {
+  if (attack.AttackParentIndex !== undefined) return {};
+  const own = Number(attack.Range);
+  if (own > 0) return own > melee && attack.Falloff === undefined ? { range: own } : {};
+  return SWING.test(attack.AttackName ?? '') ? { range: melee } : {};
+}
+
 /** The reach of one attack: see `AttackFacts.range`. */
 export function reachOf(attack: Attack, entry: Entry | undefined): Pick<AttackFacts, 'range'> {
   const melee = Number(entry?.MeleeRange);
-  if (melee > 0 && attack.ShotType === undefined) return { range: melee };
+  if (melee > 0 && attack.ShotType === undefined) return meleeReachOf(attack, melee);
   const beam = Number(attack.Range);
   if (attack.ShotType === 'Hit-Scan' && attack.AttackParentIndex === undefined && beam > 0 && beam < HITSCAN_LIMIT) return { range: beam };
   return {};

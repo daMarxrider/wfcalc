@@ -260,7 +260,7 @@ tools that write what build-data does not build: `public-export.ts` (DE's weapon
 into the snapshot from the cached wiki modules without a rebuild; `build-data.ts` computes the same values through
 `tools/lib/attack-facts.ts`, so a rebuild keeps them and the tool is only the shortcut (`--check` exits 1 when the
 snapshot would change; `--raw=DIR` points at another checkout's `data/raw`). After a data update run
-`node tools/patch-weapon-reach.ts --check`; a weapon module that is not cached (archwing) keeps its old values.
+`node tools/patch-weapon-reach.ts --check`; a weapon module that is not cached (archwing) keeps its old values. Once `module-weapons-archwing.lua` is fetched, the snapshot comparison in `tests/weapon-reach-data.test.ts` fails until a rebuild or this tool has run.
 `tools/sync.ts` runs the same patch list after its rebuild. Running `build-data.ts` on its own
 leaves those sections out, so always follow it with `npm run patch`.
 

@@ -32,6 +32,7 @@ import {
   type WeaponStats,
 } from '../types.ts';
 import { byExactName, findWarframe, modFitter, normalizeName } from '../data.ts';
+import { frameStatsOf, isMovementEffect, type FrameStats } from './frame-stats.ts';
 import { abilityStrengthFromMods, buffById, buffEffects, ownAbilityWeapon, type BuffContext, type BuffDefinition } from './buffs.ts';
 import { shardEffects, type ShardSpec } from './shards.ts';
 import { hasRivenSlot, rivenEffects, type RivenSpec } from './riven.ts';
@@ -334,6 +335,8 @@ export interface ResolvedBuild {
   abilityStrength: number;
   /** True when abilityStrength came from the frame mods and arcanes, not the typed-in figure. */
   strengthFromFrame: boolean;
+  /** Sprint speed, Ability Range/Duration/Efficiency and Energy Max of `build.frame`; null without a known frame. Never feeds the weapon maths. */
+  frameStats: FrameStats | null;
   /** Status debuffs kept up on the target (viral/corrosive stacks). */
   debuffs: {
     viralStacks?: number; corrosiveStacks?: number; armorStrip?: number;
@@ -1587,6 +1590,9 @@ function collectEffects(r: Resolving): { conditional: Map<string, ConditionalSou
 
 /** One effect into the pools, or onto the inactive list; true when it reads the status-type count. */
 function collectEffect(r: Resolving, conditional: Map<string, ConditionalSource>, source: Source, effect: Effect): boolean {
+  // Sprint Speed and Energy Max belong to the Warframe (frame-stats.ts): not in the pools, and not in
+  // the conditional or inactive lists either, so weapon-only output stays what it was.
+  if (isMovementEffect(effect)) return false;
   const stacks = effectStacks(r, source, effect);
   const { condition } = effect;
   if (condition) noteConditional(r, conditional, source, { effect: { ...effect, condition }, stacks });
@@ -2239,6 +2245,9 @@ function resolveOnce(snapshot: Snapshot, build: Build): ResolvedBuild {
   const { collected } = r;
   const { fireRate, damage, projectileTotal } = modded;
 
+  const frameStats = frameStatsOf(snapshot, build, (effect, source) => conditionStacks(effect, r.conditions, { mode: build.stackMode ?? 'custom', override: build.sourceStacks?.[source], hit: hitZoneOf(build) }));
+  if (!frameStats && build.frame?.trim()) collected.warnings.push(`frame stats: unknown frame "${build.frame.trim()}"`);
+
   return {
     weapon,
     mode: r.mode,
@@ -2310,6 +2319,7 @@ function resolveOnce(snapshot: Snapshot, build: Build): ResolvedBuild {
     forcedProcs: collected.forcedProcs,
     abilityStrength,
     strengthFromFrame,
+    frameStats,
     debuffs: build.debuffs ?? {},
     elements: elementsOf(modded),
     unsupportedMods: collected.unsupported,

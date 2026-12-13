@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
 import { loadSnapshot } from '../src/data.ts';
-import type { WeaponData, WeaponMode } from '../src/types.ts';
+import type { Snapshot, WeaponData, WeaponMode } from '../src/types.ts';
 import { attackFactsFrom, reachOf } from '../tools/lib/attack-facts.ts';
 import { applyReach, cachedFacts } from '../tools/patch-weapon-reach.ts';
 
@@ -40,6 +40,20 @@ void test('a melee swing has its weapon\'s MeleeRange; the slams, whose Range is
   assert.equal(modeNamed('Ack & Brunt', 'Spectral Axe').range, undefined);
 });
 
+void test('melee attacks that are not the plain swing keep their own reach or none, not the swing\'s MeleeRange (#265 review)', () => {
+  // Exalted Blade's default mode sends a wave 40 m (module Range).
+  // Mutation: meleeReachOf returns MeleeRange for every attack again.
+  for (const name of ['Exalted Blade', 'Exalted Prime Blade', 'Exalted Umbra Blade']) assert.equal(modeNamed(name, 'Normal Attack').range, 40, name);
+  assert.equal(modeNamed('Nepheri', 'Fireballs').range, 20);
+  assert.equal(modeNamed('Verdilac', 'Energy Wave').range, 35);
+  assert.equal(modeNamed('Verdilac', 'Energy Wave Explosion').range, undefined);
+  assert.equal(modeNamed('Zenistar', 'Disc Impact').range, 9);
+  assert.equal(modeNamed('Zenistar', 'Disc Aura').range, undefined);
+  assert.equal(modeNamed('Zenistar', 'Attacks While Disc Deployed').range, undefined);
+  assert.equal(modeNamed('Orvius', 'Hover Attack').range, undefined);
+  assert.equal(modeNamed('Telos Boltace', 'Stormpath Slide Attack').range, undefined);
+});
+
 void test('no mode has a range of 0 or below, and an explosion never has one', () => {
   for (const weapon of Object.values(snapshot.weapons)) {
     for (const mode of weapon.modes) {
@@ -59,8 +73,19 @@ void test('reachOf: each attack kind of a module entry', () => {
   assert.deepEqual(reachOf({ ShotType: 'Hit-Scan', Range: 20, AttackParentIndex: 1 }, {}), {});
   assert.deepEqual(reachOf({ ShotType: 'AoE', Range: 7 }, {}), {});
   assert.deepEqual(reachOf({ ShotType: 'Projectile', Range: 12 }, {}), {});
-  assert.deepEqual(reachOf({}, { MeleeRange: 2.5 }), { range: 2.5 });
-  assert.deepEqual(reachOf({ Range: 9 }, { MeleeRange: 2.5 }), { range: 2.5 });
+  assert.deepEqual(reachOf({ AttackName: 'Normal Attack' }, { MeleeRange: 2.5 }), { range: 2.5 });
+  assert.deepEqual(reachOf({ AttackName: 'Normal Attack' }, { MeleeRange: 2.5 }), { range: 2.5 });
+  assert.deepEqual(reachOf({ AttackName: 'Heavy Attack' }, { MeleeRange: 2.5 }), { range: 2.5 });
+  assert.deepEqual(reachOf({ AttackName: 'Hover Attack' }, { MeleeRange: 1.3 }), {});
+  assert.deepEqual(reachOf({ AttackName: 'Stormpath Slide Attack' }, { MeleeRange: 2.5 }), {});
+  assert.deepEqual(reachOf({ AttackName: 'Normal Attack', AttackParentIndex: 1 }, { MeleeRange: 2.5 }), {});
+  // An attack with its own Range: a wave or disc longer than the swing reaches that far; a radius, a shorter Range or a falloff does not count.
+  assert.deepEqual(reachOf({ AttackName: 'Normal Attack', Range: 40 }, { MeleeRange: 2.8 }), { range: 40 });
+  assert.deepEqual(reachOf({ AttackName: 'Energy Wave', Range: 35 }, { MeleeRange: 3 }), { range: 35 });
+  assert.deepEqual(reachOf({ AttackName: 'Energy Wave Explosion', Range: 2 }, { MeleeRange: 3 }), {});
+  assert.deepEqual(reachOf({ AttackName: 'Disc Aura', Range: 4, Falloff: { EndRange: 4 } }, { MeleeRange: 2.6 }), {});
+  assert.deepEqual(reachOf({ AttackName: 'Normal Attack', Range: 5 }, { MeleeRange: 10 }), {});
+  assert.deepEqual(reachOf({ AttackName: 'Normal Attack', Range: 3 }, { MeleeRange: 3 }), {});
   assert.deepEqual(reachOf({ ShotType: 'AoE', Range: 7 }, { MeleeRange: 2.5 }), {});
   assert.deepEqual(reachOf({ ShotType: 'Thrown', Range: 30 }, { MeleeRange: 2.5 }), {});
   assert.deepEqual(reachOf({}, { MeleeRange: 0 }), {});
@@ -102,4 +127,30 @@ void test('the patch tool puts back what is missing or stale, and a second run c
   assert.equal(copy.weapons.Skana.modes[0].range, 2.5);
   assert.equal('range' in copy.weapons.Skana.modes[1], false);
   assert.deepEqual(applyReach(copy, facts), []);
+});
+
+/** A one-weapon snapshot whose modes carry the given ranges: what applyReach is run on without data/raw. */
+function tiny(name: string, ranges: (number | undefined)[]): Snapshot {
+  const base = weaponNamed('Ignis Wraith');
+  const modes = ranges.map((range, index) => ({ ...base.modes[0], range: undefined, name: `Mode ${String(index)}`, ...(range === undefined ? {} : { range }) }));
+  return { weapons: { [name]: { ...base, name, modes } } } as unknown as Snapshot;
+}
+const facts = (name: string, ranges: (number | undefined)[]): ReturnType<typeof attackFactsFrom> => attackFactsFrom([{ Weapons: { [name]: { Attacks: ranges.map((range, index) => ({
+  AttackName: `Mode ${String(index)}`, ShotType: 'Hit-Scan', ...(range === undefined ? {} : { Range: range }) })) } } }]);
+
+void test('applyReach sets a missing range, replaces a stale one, removes one the facts do not have, and a second run changes nothing (no data/raw needed)', () => {
+  // Mutation: stale ranges kept (`continue` for undefined), writes without comparing, or the set branch dropped.
+  const snap = tiny('Beam', [undefined, 99, 5]);
+  const wiki = facts('Beam', [27, 40, undefined]);
+  assert.equal(applyReach(snap, wiki).length, 3);
+  assert.deepEqual(snap.weapons.Beam.modes.map((mode) => mode.range), [27, 40, undefined]);
+  assert.equal('range' in snap.weapons.Beam.modes[2], false);
+  assert.deepEqual(applyReach(snap, wiki), []);
+});
+
+void test('applyReach leaves a weapon alone that the cached modules do not have (an uncached module keeps its snapshot values)', () => {
+  // Mutation: a weapon missing from the facts has its ranges wiped (the archwing path).
+  const snap = tiny('Arch Gun', [12, undefined]);
+  assert.deepEqual(applyReach(snap, facts('Other', [27])), []);
+  assert.deepEqual(snap.weapons['Arch Gun'].modes.map((mode) => mode.range), [12, undefined]);
 });

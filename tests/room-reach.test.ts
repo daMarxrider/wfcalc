@@ -74,6 +74,12 @@ void test('the "reach is not modelled" warning goes away for a weapon with a ran
   assert.equal(says(setupOf(snapshot, ignis).warnings), false);
   assert.equal(says(setupOf(snapshot, skana).warnings), false);
   assert.equal(says(setupOf(withoutRange('Skana'), skana).warnings), true);
+  // A beam without a range is unlimited too and says so: the weapon's trigger is Held (a mode's `trigger` holds the shot type, never Held).
+  // Mutation: the Held test back on mode.trigger, or deleted.
+  assert.equal(says(setupOf(withoutRange('Ignis Wraith'), ignis).warnings), true);
+  assert.equal(says(setupOf(snapshot, { weapon: 'Verglas', mods: [] }).warnings), true);
+  assert.equal(says(setupOf(snapshot, { weapon: 'Basmu', mods: [], mode: 'Held' }).warnings), true);
+  assert.equal(says(setupOf(snapshot, hek).warnings), false);
   assert.equal(says(setupOf(snapshot, { ...skana, mode: 'Slam Attack' }).warnings), true);
 });
 
