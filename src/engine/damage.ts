@@ -416,19 +416,24 @@ function magazineFireTime(build: ResolvedBuild): number {
   return cost > 1e-9 ? Math.max(1, build.magazineSize) / cost / Math.max(0.01, build.fireRate) : Infinity;
 }
 
-/** One target's fight (fightLengthHit), from the trigger state `build.startPhase` says. */
-function singleFight(snapshot: Snapshot, build: ResolvedBuild, scaled: ScaledEnemy, options: HitOptions): EnemyHit {
+/** The fight of one target (fightLengthHit) before it runs, or the settled hit when it cannot kill. */
+function openFight(snapshot: Snapshot, build: ResolvedBuild, scaled: ScaledEnemy, options: HitOptions): SteadyFight | EnemyHit {
   const full = hitOnce(snapshot, build, scaled, { ...options, at: Infinity });
   const { timeToKill } = full;
   if (timeToKill === null || timeToKill <= 0) return full;
-  return new SteadyFight({ snapshot, build, scaled, options }, { ...full, timeToKill }).run();
+  return new SteadyFight({ snapshot, build, scaled, options }, { ...full, timeToKill });
+}
+
+/** One target's fight (fightLengthHit), from the trigger state `build.startPhase` says. */
+function singleFight(snapshot: Snapshot, build: ResolvedBuild, scaled: ScaledEnemy, options: HitOptions): EnemyHit {
+  const fight = openFight(snapshot, build, scaled, options);
+  return fight instanceof SteadyFight ? fight.run() : fight;
 }
 
 /** A steady fight's Blast (SteadyFight.blastAt) with the seconds it took, for tests: null when it has no kill or no Blast. */
 export function fightBlast(snapshot: Snapshot, build: ResolvedBuild, scaled: ScaledEnemy, options: HitOptions): { seconds: number; blast: BlastFight } | null {
-  const full = hitOnce(snapshot, build, scaled, { ...options, at: Infinity });
-  if (full.timeToKill === null || full.timeToKill <= 0) return null;
-  const fight = new SteadyFight({ snapshot, build, scaled, options }, { ...full, timeToKill: full.timeToKill });
+  const fight = openFight(snapshot, build, scaled, options);
+  if (!(fight instanceof SteadyFight)) return null;
   const { timeToKill: seconds } = fight.run();
   const blast = seconds === null ? null : fight.blastAt(seconds);
   return seconds === null || blast === null ? null : { seconds, blast };
@@ -467,8 +472,6 @@ class SteadyFight {
   /** The Blast stretches up to `chainAt`, and the one since (Blast priced per step like the chain, #249). */
   blastSegments: BlastSegment[] = [];
   blastRate: BlastRate | null = null;
-  /** The last Blast rate seen: a step without procs does not erase the stretches before it. */
-  blastLast: BlastRate | null = null;
   step: number;
   skipped = false;
   settledRates: LayerDps | null = null;
@@ -527,21 +530,20 @@ class SteadyFight {
   blastAt(seconds: number): BlastFight | null {
     const { build } = this.input;
     const rate = this.blastRate;
-    // A step without Blast procs ends the tail; the stretches before it still count.
-    const known = rate ?? this.blastLast;
-    if (!known) return null;
-    const tail = rate && seconds > this.chainAt ? [{ from: this.chainAt, to: seconds, procs: rate.procs, burst: rate.burst }] : [];
+    // Blast procs depend on the build alone, so a step has them or none does.
+    if (!rate) return null;
+    const known = rate;
+    const tail = seconds > this.chainAt ? [{ from: this.chainAt, to: seconds, procs: rate.procs, burst: rate.burst }] : [];
     const fuse = 1.5 * (1 + Math.max(-0.9, build.statusDurationBonus));
     const pulls = pullsBy(build, seconds) - pullsBy(build, Math.max(0, seconds - fuse));
     return blastFightOf([...this.blastSegments, ...tail], seconds, { perPull: known.perPull, pulls, killBurst: known.burst });
   }
 
-  /** The Blast of a step or settled stretch (blastStretchOf), remembered for the stretches after a step without procs. */
+  /** The Blast of a step or settled stretch (blastStretchOf). */
   blastRateOf(hit: Pick<EnemyHit, 'dot'>, firing: number, beam: number): BlastRate | null {
     const entry = hit.dot.find((candidate) => candidate.type === 'blast');
     if (!entry) return null;
-    this.blastLast = blastStretchOf(entry, firing, beam, this.sustained);
-    return this.blastLast;
+    return blastStretchOf(entry, firing, beam, this.sustained);
   }
 
   /**

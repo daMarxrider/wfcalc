@@ -73,6 +73,12 @@ void test('the steady group clear of a Blast build follows the simulation (#249)
   assert.deepEqual(outside(cases, 0.94, 1.08), []);
 });
 
+void test('the steady group clear of a Blast build follows the simulation from Bombard 100 to 150, where the pending stacks burst at the kill\'s state (#249)', () => {
+  // Pending stacks priced at a mid-fight state instead of the kill's: 0.933, 0.946, 0.940 (now 0.987-1.010).
+  const cases: [typeof hekBlast, string, number][] = [100, 120, 150].map((level) => [hekBlast, 'Bombard', level]);
+  assert.deepEqual(outside(cases, 0.96, 1.08), []);
+});
+
 void test('a Blast build with reloads inside the fuse follows the simulation: pending stacks are the pulls fired (#249)', () => {
   // Step-averaged firing put the fuse's stacks at the sustained mean through the reload: Braton Prime vs Corpus Tech 100 0.913, Crewman 150 0.953.
   const cases: [typeof hekBlast, string, number][] = [['Corpus Tech', 100], ['Bombard', 100], ['Charger', 120], ['Crewman', 150]].map(([enemy, level]) => [bratonBlast, enemy as string, level as number]);
@@ -111,6 +117,18 @@ void test('every Blast proc bursts at the armour and Viral of the step that fire
   }
   assert.ok(last / first > 3, `a proc is worth ${(last / first).toFixed(1)} times as much at the end`);
   assert.ok(Math.abs(fight.blast.bursting / reference - 1) < 0.01, `${fight.blast.bursting.toFixed(0)} vs ${reference.toFixed(0)}`);
+});
+
+void test('the pending Blast stacks burst through the state of the kill step, not the fight\'s middle (#249)', () => {
+  // Bombard 150: a proc is worth 1.8 times as much at the kill as halfway through (the armour strips over the fight).
+  const resolved = resolveBuild(snapshot, hekBlast);
+  const on = scaledAt('Bombard', 150);
+  const fight = defined(fightBlast(snapshot, resolved, on, options));
+  const perProc = fight.blast.pending / fight.blast.stacks;
+  const atKill = 10 * defined(hitEnemy(snapshot, resolved, on, { ...options, at: fight.seconds - 0.05, firing: 1 }).dot.find((dot) => dot.type === 'blast')).damagePerProc;
+  const atMiddle = 10 * defined(hitEnemy(snapshot, resolved, on, { ...options, at: fight.seconds / 2, firing: 1 }).dot.find((dot) => dot.type === 'blast')).damagePerProc;
+  assert.ok(atKill / atMiddle > 1.5, `kill ${atKill.toFixed(0)} vs middle ${atMiddle.toFixed(0)} per proc`);
+  assert.ok(Math.abs(perProc / atKill - 1) < 0.1, `pending burst per proc ${perProc.toFixed(0)}, the kill's state ${atKill.toFixed(0)}`);
 });
 
 void test('a beam\'s ramp share scales the Blast burst, not its procs, as the simulation does (#249)', () => {
