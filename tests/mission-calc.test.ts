@@ -64,3 +64,30 @@ void test('CLI calc with a mission flag and --kills 1 prices the room over 10 ki
   // The premise: kills 10 changes the rest of the reply.
   assert.notEqual(strip(out('10', [])), strip(out('1', [])));
 });
+
+void test('API calc without kills is calc with kills 10 and not kills 1, with and without a mission field', async () => {
+  for (const extra of [{}, { missionCount: 30 }]) {
+    const unasked = await calc(extra);
+    assert.deepEqual(unasked, await calc({ ...extra, kills: 10 }), JSON.stringify(extra));
+    assert.notDeepEqual(unasked, await calc({ ...extra, kills: 1 }), JSON.stringify(extra));
+  }
+  // The Crewman case of the review: the default is the 10-kill figure.
+  const hek = { weapon: 'Hek', enemy: 'Crewman', level: 40, mods: [] };
+  const unasked = await calc(hek);
+  assert.equal(unasked.timeToKill, (await calc({ ...hek, kills: 10 })).timeToKill);
+  assert.notEqual(unasked.timeToKill, (await calc({ ...hek, kills: 1 })).timeToKill);
+});
+
+void test('CLI calc without --kills is calc with --kills 10 and not --kills 1, with and without a mission flag', () => {
+  const args = ['calc', 'Soma Prime', '--mod', MODS.join(','), '--enemy', 'Bombard', '--level', '100'];
+  const out = (extra: string[]): string => {
+    const run = cli([...args, ...extra]);
+    assert.equal(run.status, 0, run.stderr);
+    return run.stdout;
+  };
+  for (const room of [[], ['--mission-count', '30']]) {
+    const unasked = out(room);
+    assert.equal(unasked, out([...room, '--kills', '10']), room.join(' '));
+    assert.notEqual(unasked, out([...room, '--kills', '1']), room.join(' '));
+  }
+});

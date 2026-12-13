@@ -6,7 +6,7 @@
 import { InputError } from '../errors.ts';
 import { missionOptions, ROOM_SECONDS, ROOM_SIDE } from './room.ts';
 import type { MissionOptions, MissionResult } from './room.ts';
-import type { EnemyHit } from './damage.ts';
+import { DEFAULT_KILLS, type EnemyHit } from './damage.ts';
 
 /** What a search or brute force can rank builds by. `mission` is the 100 m room, the others the weapon alone. */
 export type Objective = 'ttk' | 'dps' | 'kpm' | 'group' | 'mission';
@@ -34,9 +34,11 @@ export function killsFor(objective: Objective | undefined, kills: number | undef
  * A single hit as calc reports it: everything as asked (`kills` as given), and with a mission only the room priced at
  * least MISSION_MIN_KILLS (a second hit then, its `mission` and the warnings it adds are taken over).
  */
-export function hitWithRoom(price: (options: { kills?: number; mission?: MissionOptions }) => EnemyHit, kills: number | undefined, mission: MissionOptions | undefined): EnemyHit {
+export function hitWithRoom(price: (options: { kills?: number; mission?: MissionOptions }) => EnemyHit, asked: number | undefined, mission: MissionOptions | undefined): EnemyHit {
+  // calc's own default is DEFAULT_KILLS (hitEnemy's is 1), with or without a mission.
+  const kills = asked ?? DEFAULT_KILLS;
   if (!mission) return price({ kills });
-  if (kills !== undefined && kills >= MISSION_MIN_KILLS) return price({ kills, mission });
+  if (kills >= MISSION_MIN_KILLS) return price({ kills, mission });
   const plain = price({ kills });
   const room = price({ kills: MISSION_MIN_KILLS, mission });
   const added = room.warnings.filter((warning) => !plain.warnings.includes(warning));
