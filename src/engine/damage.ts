@@ -104,7 +104,7 @@ export interface HitOptions {
    */
   mission?: MissionOptions;
   /** Test hooks into the room: spread radii instead of SPREADS' (all 0 shows what the spread is worth), and the curves it was priced from. */
-  missionHook?: { radii?: number[]; curves?: (curves: FightCurve[]) => void; setup?: (setup: RoomSetup) => void };
+  missionHook?: { radii?: number[]; curves?: (curves: FightCurve[]) => void; setup?: (setup: RoomSetup) => void; /** The radial hit switched off (tests, #264). */ noAoe?: boolean };
   /** Internal: receives every steady fight of the run, for the room's curves. */
   collect?: CollectedFight[];
 }
@@ -522,10 +522,10 @@ function extrasOf(snapshot: Snapshot, build: ResolvedBuild, scaled: ScaledEnemy)
 }
 
 /** The room of these curves, with the test hooks of the hit options. */
-function priceRoom(options: HitOptions, input: Omit<RoomInput, 'options' | 'radii'>): { room: MissionResult; warnings: string[] } {
+function priceRoom(options: HitOptions, input: Omit<RoomInput, 'options' | 'radii' | 'noAoe'>): { room: MissionResult; warnings: string[] } {
   if (!options.mission) throw new Error('priceRoom without room options');
   options.missionHook?.curves?.(input.curves);
-  return roomOf({ ...input, options: options.mission, radii: options.missionHook?.radii }, options.missionHook?.setup);
+  return roomOf({ ...input, options: options.mission, radii: options.missionHook?.radii, noAoe: options.missionHook?.noAoe }, options.missionHook?.setup);
 }
 
 /** What a steady room needs besides the fights: the build, the target, the hit options and the hit of the run. */

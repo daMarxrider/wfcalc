@@ -7,6 +7,8 @@
 import { InputError } from '../errors.ts';
 import { cooldownsAfter, travelPlan } from './movement.ts';
 import type { MovementAbility, TravelStats } from './movement.ts';
+import { aoeShare } from './room-aoe.ts';
+import type { Aoe } from './room-aoe.ts';
 
 export const ROOM_SIDE = 100;
 export const ROOM_SECONDS = 60;
@@ -150,6 +152,8 @@ export interface RoomSetup {
   spots?: Spot[];
   /** The player walks, dashes or teleports to the targets (`options.move` resolved); absent: stands in the centre. */
   movement?: Movement;
+  /** The explosion of the attack fired (#264): each kill takes `spent x centre x falloff(distance)` off the live enemies within its radius. Absent: no radial hit. */
+  aoe?: Aoe;
 }
 
 export interface MissionResult {
@@ -467,11 +471,28 @@ class Layout {
         hurt.add(enemy);
       }
     });
+    this.explode(target, hurt);
     // Only the hurt can have run out of health; they die in spawn order.
     const dying = [...hurt].filter((enemy) => enemy.left <= 1e-12).sort((a, b) => a.index - b.index);
     for (const enemy of dying) {
       this.kill(enemy, true);
       this.spreadKills++;
+    }
+  }
+
+  /**
+   * The radial hit (#264): the dead target was the blast centre, so each other live enemy within the explosion's radius loses
+   * `spent x centre x falloff(distance to the target)`, `spent` being the share of its health the fight took off the target.
+   * Neither the range falloff nor the magazine matter here: the target's own distance only decided how long the fight took.
+   */
+  explode(target: Enemy, hurt: Set<Enemy>): void {
+    const { aoe } = this.setup;
+    if (!aoe || aoe.radius <= 0 || target.left <= 0) return;
+    for (const enemy of this.around(target, aoe.radius)) {
+      const share = aoeShare(aoe, distanceBetween(enemy.spot, target.spot));
+      if (share <= 0) continue;
+      enemy.left -= target.left * share;
+      hurt.add(enemy);
     }
   }
 

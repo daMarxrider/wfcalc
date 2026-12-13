@@ -45,9 +45,9 @@ import { InputError } from '../errors.ts';
 import { overloadMultiplies } from './overload.ts';
 import { EXALTED, exaltedDefaultMode, exaltedSetup, hasAbilityCombo, hasFixedRate, type ChromaticElement } from './exalted.ts';
 import { lookup } from '../lookup.ts';
-import { attackModes, baseSum, incarnonFormRate, isFireMode, radialChildren, radialOf, statsForMode } from './attacks.ts';
+import { attackModes, baseSum, incarnonFormRate, isFireMode, pairedRadial, radialChildren, radialOf, statsForMode } from './attacks.ts';
 
-export { attackModes, radialOf, statsForMode } from './attacks.ts';
+export { attackModes, pairedRadial, radialOf, statsForMode } from './attacks.ts';
 import { isPositive } from '../numbers.ts';
 
 export interface BuildMod {
@@ -297,6 +297,8 @@ export interface ResolvedBuild {
   irradiateShare: number;
   /** Exodia Force's share of the weapon's damage a status event deals to enemies within 6m (50% chance), 0 when none. */
   exodiaForceShare: number;
+  /** The modded blast radius over the weapon's (Firestorm, Volatile Quick Return; Primary Compression while aiming): scales the explosion's radius and falloff in the mission room. */
+  blastRadiusMultiplier: number;
   /** Residual Malodor/Viremia: the zone a kitgun kill leaves (20% chance), its damage type, damage per second and seconds; null when none. */
   residualZone: { type: DamageType; dps: number; seconds: number } | null;
   /**
@@ -1504,6 +1506,9 @@ function routeOverload(r: Resolving, effect: Effect, value: number): boolean {
   return true;
 }
 
+/** Targets whose flat values (no %) have a pool of their own: base damage, blast radius in metres (Volatile Quick Return, #264). */
+const FLAT_POOLS = new Set<string>(['baseDamage', 'blastRadius']);
+
 /**
  * An additive effect into its pool. A base element joins the elemental combination; "+60% Impact"
  * boosts that physical type alone, not the whole base; any other element (e.g. "+90% Radiation",
@@ -1516,8 +1521,8 @@ function routeAdd(collected: Collected, effect: Effect, value: number): void {
     if ((BASE_ELEMENTS as readonly string[]).includes(element)) collected.elementBonuses.push({ element: element as BaseElement, amount: value });
     else if ((PHYSICAL_TYPES as readonly string[]).includes(element)) addTo(collected.byTarget, element, value);
     else addTo(collected.byTarget, `element:${element}`, value);
-  } else if (effect.target === 'baseDamage' && effect.flat) {
-    addTo(collected.byTarget, 'baseDamageFlat', value);
+  } else if (effect.flat && FLAT_POOLS.has(effect.target)) {
+    addTo(collected.byTarget, `${effect.target}Flat`, value);
   } else if (effect.target === 'forcedProc' && element) {
     // Hunter Munitions wording: the proc only happens on critical hits.
     collected.forcedProcs.push({ type: element, chance: value, requiresCrit: /critical|crit/i.test(effect.raw) });
@@ -1585,7 +1590,19 @@ function collectEffects(r: Resolving): { conditional: Map<string, ConditionalSou
   for (const { source, effect } of pairs.sort((a, b) => late(a) - late(b))) {
     if (collectEffect(r, conditional, source, effect)) usesStatusTypes = true;
   }
+  flatBlastRadius(r);
   return { conditional, usesStatusTypes };
+}
+
+/**
+ * Flat blast radius (Volatile Quick Return: "+3 Blast Radius", metres; wiki, hotfix 29.5.3 changed it from +100%) as a
+ * share of the fired attack's radius, so it widens the blast like a percentage bonus does (#176, #264).
+ */
+function flatBlastRadius(r: Resolving): void {
+  const flat = r.collected.byTarget.get('blastRadiusFlat') ?? 0;
+  const area = r.incarnonFormActive ? r.weapon.incarnonFormExtra?.at(0) : radialOf(r.weapon, r.mode) ?? pairedRadial(r.weapon, r.mode);
+  const end = area?.falloff?.end ?? 0;
+  if (flat !== 0 && end > 0) addTo(r.collected.byTarget, 'blastRadius', flat / end);
 }
 
 /** One effect into the pools, or onto the inactive list; true when it reads the status-type count. */
@@ -1637,7 +1654,8 @@ function applyBaseAdds(r: Resolving): void {
 
 /** The explosion radius Primary Compression reads for the attack fired. */
 function compressionEntry(r: Resolving): NonNullable<Snapshot['compression']>[string][number] | undefined {
-  const entries = r.snapshot.compression?.[r.weapon.name] ?? [];
+  // The Incarnon form's attacks have rows of their own (Braton's "Incarnon Form + AoE"); Torid's form has none (wiki: 0%, Doesn't Work).
+  const entries = (r.snapshot.compression?.[r.weapon.name] ?? []).filter((entry) => /incarnon/i.test(entry.attack) === r.incarnonFormActive);
   const wanted = normalizeName(r.mode?.name ?? '');
   return (wanted ? entries.find((candidate) => normalizeName(candidate.attack).includes(wanted)) : undefined) ?? entries[0];
 }
@@ -1648,8 +1666,8 @@ function compressionEntry(r: Resolving): NonNullable<Snapshot['compression']>[st
  * (Firestorm), read through the wiki's per-attack table; on most weapons the bonus multiplies
  * with Serration-type bonuses, on a few it adds to them.
  */
-function compressionOf(r: Resolving, rank: number | null, bonus: Bonus): { multiplier: number; add: number } {
-  const none = { multiplier: 1, add: 0 };
+function compressionOf(r: Resolving, rank: number | null, bonus: Bonus): { multiplier: number; add: number; radius: number } {
+  const none = { multiplier: 1, add: 0, radius: 1 };
   if (rank === null) return none;
   const aiming: Effect = { target: 'baseDamage', op: 'add', value: 0, condition: 'aiming', raw: 'Primary Compression: on aim' };
   const active = conditionStacks(aiming, r.conditions, {
@@ -1671,7 +1689,7 @@ function compressionOf(r: Resolving, rank: number | null, bonus: Bonus): { multi
   const value = (0.5 + 0.1 * rank) * 0.8 * radius * entry.effectiveness;
   // +3% Ammo Efficiency per metre lost, +0.5% per rank, whatever the damage bonus does (wiki).
   r.collected.byTarget.set('ammoEfficiency', bonus('ammoEfficiency') + (0.03 + 0.005 * rank) * 0.8 * radius);
-  return entry.stacking === 'adds' ? { multiplier: 1, add: value } : { multiplier: 1 + value, add: 0 };
+  return entry.stacking === 'adds' ? { multiplier: 1, add: value, radius: 0.2 } : { multiplier: 1 + value, add: 0, radius: 0.2 };
 }
 
 interface Firing { fireRate: number; magazineSize: number; reloadTime: number; shells: ReturnType<typeof shellReload> }
@@ -1938,6 +1956,8 @@ interface Modded extends Firing, DamageScale {
   flatBase: number;
   finalFactor: number;
   sniperComboMultiplier: number;
+  /** The modded blast radius over the weapon's (Firestorm, Volatile Quick Return; Primary Compression shrinks it to 20% while aiming). */
+  blastRadiusMultiplier: number;
   /** What a Tau mod combined into (pairTau), for the trait lines. */
   tauLine: string | null;
 }
@@ -1970,7 +1990,8 @@ function moddedDamage(r: Resolving, bonus: Bonus, { compressionRank, shards, sni
   if (flatBase > 0) spreadFlatBase(damage, flatBase * damageBonus);
   applyElementMultipliers(damage, r.collected.elementMultipliers);
   const projectileTotal = Object.values(damage).reduce((sum, value) => sum + value, 0);
-  return { ...firing, baseTotal, damageBonus, damage, projectileTotal, flatBase, finalFactor, sniperComboMultiplier, tauLine };
+  const blastRadiusMultiplier = Math.max(0, 1 + bonus('blastRadius')) * compression.radius;
+  return { ...firing, baseTotal, damageBonus, damage, projectileTotal, flatBase, finalFactor, sniperComboMultiplier, blastRadiusMultiplier, tauLine };
 }
 
 /**
@@ -2303,6 +2324,7 @@ function resolveOnce(snapshot: Snapshot, build: Build): ResolvedBuild {
     impactProcs: impactProcsOf(r, bonus, fireRate, shot.critChance),
     irradiateShare: bonus('irradiate'),
     exodiaForceShare: bonus('exodiaForce'),
+    blastRadiusMultiplier: modded.blastRadiusMultiplier,
     residualZone: residualZoneOf(build, bonus),
     ammo: shot.ammo,
     timedBuff: collected.timed ?? undefined,

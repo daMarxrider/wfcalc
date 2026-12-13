@@ -98,6 +98,19 @@ export function radialOf(weapon: WeaponData, mode: WeaponMode | null): WeaponMod
 }
 
 /**
+ * A gun's default attack's radial hit when the arsenal lists it apart, right after the direct hit and not summed into the
+ * weapon's stats (Acceltra's rocket, Opticor's charged shot, Trumna, Zhuge Prime, Staticor): null otherwise. A melee weapon's
+ * second mode is its slam (a glaive's its throw), not the swing's. Ported from PR #174 (#119) for the mission room (#264).
+ */
+export function pairedRadial(weapon: WeaponData, mode: WeaponMode | null): WeaponMode | null {
+  const { category, modes } = weapon;
+  const [direct, radial] = [modes.at(0), modes.at(1)];
+  if (category.includes('melee')) return null;
+  if (!direct || (mode && mode !== direct) || direct.trigger === 'AoE') return null;
+  return radial?.trigger === 'AoE' && radial.falloff ? radial : null;
+}
+
+/**
  * A direct mode with its explosion: both damages in one profile.
  * shortcut: crit and status are the damage-weighted average of the two parts, so a shot counts one
  * status roll per pellet, as for the arsenal's summed explosion (summedRadial); the game rolls each part.
