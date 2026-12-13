@@ -9,6 +9,7 @@ import { enemyWarnings, scaleEnemy } from './engine/enemy.ts';
 import type { AttenuationProfile } from './engine/attenuation.ts';
 import { DEFAULT_KILLS, hitEnemy, statusProcs } from './engine/damage.ts';
 import { availableBuffs } from './engine/buffs.ts';
+import { isMovementEffect } from './engine/frame-stats.ts';
 import { search, type SearchRequest } from './engine/search.ts';
 import { modularParts } from './engine/modular.ts';
 import { partSearch } from './engine/part-search.ts';
@@ -228,7 +229,7 @@ function contributionsOf(build: Build, resolved: Resolved) {
     const delta = resolved.burstDps - without.burstDps;
     // A mod whose only effects are conditional is worth 0 until its condition is active;
     // flagging it avoids it looking like a bug.
-    const conditional = lookup(snapshot.mods, name)?.effects.every((effect) => effect.condition) ?? false;
+    const conditional = lookup(snapshot.mods, name)?.effects.filter((effect) => !isMovementEffect(effect)).every((effect) => effect.condition) ?? false;
     return {
       name,
       deltaDps: delta,
@@ -298,6 +299,7 @@ function calculate(body: JsonBody) {
     factionBonus: resolved.factionBonus,
     activeBuffs: resolved.activeBuffs,
     abilityStrength: resolved.abilityStrength,
+    ...(resolved.frameStats ? { frameStats: resolved.frameStats } : {}),
     riven: resolved.rivenLines,
     traits: resolved.traitLines,
     incarnon: resolved.incarnonLines,
@@ -612,7 +614,7 @@ const ROUTES: Record<string, Route> = {
   // The frame-mods field counts Ability Strength mods, and auras that buff the weapon (build.ts
   // addAuraSources: Elemental Focus, Worthy Comradery). `strength`: the mod sets Ability Strength.
   '/api/frame-mods': () => reply(200, Object.values(snapshot.mods)
-    .map((mod) => ({ name: mod.name, strength: mod.effects.some((effect) => effect.target === 'abilityStrength'), aura: mod.classes.includes('Aura') && mod.effects.length > 0 }))
+    .map((mod) => ({ name: mod.name, strength: mod.effects.some((effect) => effect.target === 'abilityStrength'), aura: mod.classes.includes('Aura') && mod.effects.some((effect) => !isMovementEffect(effect)) }))
     .filter((mod) => mod.strength || mod.aura)
     .map(({ name, strength }) => ({ name, strength }))
     .sort((a, b) => (a.name < b.name ? -1 : Number(a.name > b.name)))),

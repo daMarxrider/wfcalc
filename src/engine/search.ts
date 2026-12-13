@@ -10,6 +10,7 @@
  * do is stated in `notes` rather than hidden: the stance slot and Exilus slot are not searched,
  * and a mod marked `partial` makes the result a lower bound.
  */
+import { isMovementEffect } from './frame-stats.ts';
 import type { Build, ResolvedBuild } from './build.ts';
 import { arcaneGroupOf, arcaneSlotsOf, COMPRESSION_NOT_AIMING, fireModeChoices, needsAiming, resolveBuild } from './build.ts';
 import { arcaneEffectsAt, RESIDUAL_ARCANE_ELEMENT } from './arcanes.ts';
@@ -749,7 +750,7 @@ class ModSearch {
       multishot: resolved.multishot,
       warnings: [...resolved.warnings, ...hit.warnings],
       arcanes: (this.setup.base.arcanes ?? []).map((entry) => (typeof entry === 'string' ? { name: entry } : { name: entry.name, rank: entry.rank })),
-      conditionalMods: names.filter((name) => (modOf(name)?.effects ?? []).some((effect) => effect.condition)),
+      conditionalMods: names.filter((name) => (modOf(name)?.effects ?? []).some((effect) => effect.condition && !isMovementEffect(effect))),
       incarnon: [...this.incarnonSelection],
       incarnonNames: this.incarnonNames(),
       partialMods: names.filter((name) => modOf(name)?.partial),

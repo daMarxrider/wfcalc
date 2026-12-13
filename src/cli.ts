@@ -26,6 +26,7 @@ import { loadSnapshot, findEnemy, findMod, findWeapon, modsForWeapon } from './d
 import { RESIDUAL_ELEMENTS } from './engine/arcanes.ts';
 import { CHROMATIC_ELEMENTS } from './engine/exalted.ts';
 import { resolveBuild, type Build, type BuildMod, type HitZone, type StackMode } from './engine/build.ts';
+import { frameStatsLine } from './engine/frame-stats.ts';
 import { search, type SearchRequest } from './engine/search.ts';
 import { modularParts } from './engine/modular.ts';
 import { partSearch } from './engine/part-search.ts';
@@ -522,6 +523,7 @@ function report(snapshot: Snapshot, args: Args, mods: BuildMod[], label: string)
           statusTypes: resolved.usesStatusTypes ? resolved.statusTypes : null,
           activeBuffs: resolved.activeBuffs,
           abilityStrength: resolved.abilityStrength,
+          ...(resolved.frameStats ? { frameStats: resolved.frameStats } : {}),
           riven: resolved.rivenLines,
           incarnon: resolved.incarnonLines,
           comboMultiplier: resolved.comboMultiplier,
@@ -604,6 +606,7 @@ function report(snapshot: Snapshot, args: Args, mods: BuildMod[], label: string)
     console.log(`  arcane       ${build.arcanes.map((entry) => (typeof entry === 'string' ? entry : `${entry.name}${entry.rank !== undefined ? ` R${String(entry.rank)}` : ''}`)).join(', ')}`);
   }
   if (resolved.activeBuffs.length) console.log(`  buffs        ${resolved.activeBuffs.join(', ')} @ ${num(resolved.abilityStrength)}% strength`);
+  if (resolved.frameStats) console.log(`  frame        ${frameStatsLine(resolved.frameStats)}`);
   if (resolved.rivenLines.length) console.log(`  riven        ${resolved.rivenLines.join(', ')}`);
   if (resolved.traitLines.length) console.log(`  traits       ${resolved.traitLines.join(' · ')}`);
   if (resolved.incarnonLines.length) console.log(`  incarnon     ${resolved.incarnonLines.join(' / ')}`);
