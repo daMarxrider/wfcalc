@@ -275,7 +275,10 @@ export function roomOf(input: RoomInput, onSetup?: (setup: RoomSetup) => void): 
   onSetup?.(setup);
   const room = runRoom(setup);
   const warnings: string[] = [];
-  if (!Number.isFinite(rangeOf(input.build).reach) && (input.build.weapon.category.includes('melee') || input.build.weapon.modes.some((mode) => mode.trigger === 'Held'))) {
+  const { weapon } = input.build;
+  // A beam: the weapon's trigger is Held, or the mode is named Held (Basmu's), since a mode's `trigger` holds the shot type.
+  const beam = weapon.trigger === 'Held' || (input.build.mode ?? weapon.modes.at(0))?.name === 'Held';
+  if (!Number.isFinite(rangeOf(input.build).reach) && (weapon.category.includes('melee') || beam)) {
     warnings.push(`reach is not modelled for ${input.build.weapon.name}: every enemy in the room counts as in range`);
   }
   if (room.capped) warnings.push('room: the run stopped at 20,000 kills');
