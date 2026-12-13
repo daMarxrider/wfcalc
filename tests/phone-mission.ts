@@ -78,7 +78,7 @@ export function assertMission(run: MissionRun | undefined): void {
   assert.ok(run.dps.hidden.every((shown) => !shown), 'the mission fields are hidden again after leaving the mission objective');
   assert.equal(run.withRespawn.request.body.objective, 'mission');
   assert.deepEqual([run.withRespawn.request.body.missionCount, run.withRespawn.request.body.missionRespawn, run.withRespawn.request.body.missionSeed], [50, 3, 1]);
-  assert.match(run.withRespawn.headline, /^[\d.,]+ room kills\/min$/, 'the card headline is the room result');
+  assert.match(run.withRespawn.headline, /^1\. [\d.,]+ room kills\/min$/, 'the card headline is the room result');
   assert.ok(run.withRespawn.chips.some((chip) => chip.endsWith('room kills/min')), `room chip in ${run.withRespawn.chips.join(' | ')}`);
   assert.ok(run.withRespawn.chips.some((chip) => chip.endsWith('room kills')));
   assert.ok(!run.withRespawn.chips.includes('not cleared'), 'a room with respawns is never "not cleared"');
