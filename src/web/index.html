@@ -418,7 +418,7 @@
         </div>
       </details>
       <details class="stage " open>
-        <summary><span class="ic"><svg class="i"><use href="#i-flame"/></svg></span><span class="txt"><span class="tt">Goal</span><span class="vv" data-sum="find-objective,find-kills:×"></span></span><svg class="i chev"><use href="#i-chev"/></svg></summary>
+        <summary><span class="ic"><svg class="i"><use href="#i-flame"/></svg></span><span class="txt"><span class="tt">Goal</span><span class="vv" data-sum="find-objective,find-kills:×,find-mission-count:room "></span></span><svg class="i chev"><use href="#i-chev"/></svg></summary>
         <div class="fields">
           <label class="field"><span>Objective</span>
             <select id="find-objective">
@@ -426,9 +426,17 @@
               <option value="dps">highest dps</option>
               <option value="kpm">most kills/min</option>
               <option value="group">fastest group clear (5 enemies)</option>
+              <option value="mission">Mission sim (in-game)</option>
             </select></label>
           <label class="field"><span>Kills</span>
             <input id="find-kills" type="number" min="1" max="100" value="10" /></label>
+          <label class="field mission-only"><span>Enemies in the room</span>
+            <input id="find-mission-count" type="number" min="1" max="500" value="50" inputmode="numeric" /></label>
+          <label class="field mission-only"><span>Respawn (s)</span>
+            <input id="find-mission-respawn" type="number" min="0" step="0.5" value="3" inputmode="decimal" /></label>
+          <label class="switch mission-only"><input type="checkbox" id="find-mission-norespawn" /> No respawns</label>
+          <label class="field mission-only"><span>Seed</span>
+            <input id="find-mission-seed" type="number" min="0" step="1" value="1" inputmode="numeric" /></label>
           <div class="field brute-only full"><span>Required status (every build carries it)</span>
                   <div id="find-status" class="status-picks">
                       <label class="switch"><input type="checkbox" value="impact" /> Impact</label>
