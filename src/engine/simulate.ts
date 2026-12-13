@@ -953,9 +953,8 @@ class KillSimulation {
    */
   markKillBlast(pulls: number): void {
     const weight = this.blastWeight * this.blastSeed;
-    const burst = atLeastTen(this.blastStacks.total + this.blastProcs);
-    this.blastBurst += burst * weight * this.blastMod * 10 * this.blastFactor;
-    this.killStepBlast = (1 - burst) * weight;
+    // All of the killing step's procs are pending: at the kill the pending stacks burst at 300% each, so splitting a share off to `blastBurst` only double counted it when the whole-pull floor of `pendingBlast` applies (#249).
+    this.killStepBlast = weight;
     this.killPullBlast = pulls > 0 ? weight / pulls : 0;
   }
 
