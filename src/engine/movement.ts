@@ -61,6 +61,7 @@ export interface MovementAbility {
  * affected by Casting Speed") is not modelled, the wiki gives no number for it; the wiki does not say
  * how much speed a teleport keeps, so every cast is taken to leave the Warframe standing (it states
  * that on the ground Slash Dash's "momentum is stopped at the end of the cast"), the slower reading;
+ * a roll that cuts the dash short is taken to cost 0 s (the wiki gives no recovery time);
  * the Wrathful Advance wind-up of a tap on an enemy is not modelled (hold-cast only); Slash Dash's
  * chain range is for damage, not travel.
  */
@@ -103,6 +104,8 @@ export function sprintSeconds(distance: number, top: number, acceleration: numbe
 const EPS = 1e-9;
 /** Depth cap of the search: casts in one plan. Far past any room distance; the rest is walked. */
 const MAX_CASTS = 60;
+/** Search nodes per plan. Past it the best plan found so far is returned: an upper bound, never slower than sprinting. */
+const MAX_NODES = 20_000;
 
 /** Where the walk stands (always from a standstill, every cast leaves it): metres to the stop point, clock, and when each ability is ready again (table order). */
 interface Node {
@@ -123,6 +126,8 @@ interface Context {
   abilities: readonly MovementAbility[];
   /** Metres from the target at which the trip ends. */
   stop: number;
+  /** Search nodes left: a deterministic cap on the work of one plan (no wall clock). */
+  budget: { nodes: number };
 }
 
 /** A finite number, above 0 or (with `allowZero`) from 0, or a thrown error naming it. */
@@ -142,7 +147,7 @@ function advance(ctx: Context, node: Node, seconds: number): Node {
   return { left: node.left - metres, time: node.time + seconds, ready: node.ready };
 }
 
-/** The distances to the stop point within which a lock or a teleport can end the trip (a dash is never better held back, so it has no reach). */
+/** The distances to the stop point within which a lock or a teleport can end the trip (a dash has none: with no cooldown it is never better held back). */
 function reaches(ctx: Context, ability: MovementAbility): number[] {
   const range = ctx.stats.abilityRange;
   const out: number[] = [];
@@ -173,7 +178,8 @@ function castsOf(ctx: Context, node: Node, index: number): Cast[] {
   const after = (metres: number, seconds: number): Cast => ({ seconds: node.time + seconds, next: { left: node.left - metres, time: node.time + seconds, ready } });
   const out: Cast[] = [];
   if (ability.lock && node.left + ctx.stop <= ability.lock.range * range + EPS) out.push({ seconds: node.time + node.left / ability.lock.speed, next: null });
-  if (ability.teleport) out.push(after(Math.min(node.left, ability.teleport.range * range), 0));
+  const hop = ability.teleport ? Math.min(node.left, ability.teleport.range * range) : 0;
+  if (hop > EPS) out.push(after(hop, 0));
   if (ability.dash) {
     const speed = ability.dash.speed * range;
     const full = speed * ability.dash.seconds;
@@ -200,13 +206,13 @@ function afterCast(ctx: Context, option: Cast, castAt: Node, limits: { index: nu
 function solve(ctx: Context, node: Node, depth: number, upper: number): Outcome {
   const walkSeconds = sprintSeconds(node.left, ctx.stats.metersPerSecond, ctx.stats.acceleration);
   let best: Outcome = { seconds: node.time + walkSeconds, counts: ctx.abilities.map(() => 0), ready: node.ready };
-  if (depth >= MAX_CASTS) return best;
+  if (depth >= MAX_CASTS || ctx.budget.nodes-- <= 0) return best;
   let bound = Math.min(upper, best.seconds);
   for (let index = 0; index < ctx.abilities.length; index++) {
     for (const time of castTimes(ctx, node, index, walkSeconds)) {
       const castAt = advance(ctx, node, time - node.time);
       for (const option of castsOf(ctx, castAt, index)) {
-        if (option.seconds >= bound - EPS) continue;
+        if (option.seconds > bound + EPS) continue;
         const candidate = afterCast(ctx, option, castAt, { index, depth, bound });
         if (better(candidate, best)) {
           best = candidate;
@@ -220,10 +226,18 @@ function solve(ctx: Context, node: Node, depth: number, upper: number): Outcome 
 
 /**
  * The fastest way to cover `distance` metres to a target, from a standstill: sprint with
- * acceleration, or cast the frame's movement `abilities` when that is faster. Optimal under the
- * model in the table's comment (a search over when to cast: as soon as ready, or when the target
- * comes within reach), not a greedy rule: a hop that waits to finish the trip beats an early hop.
- * Ties go to the plan with fewer casts, so no ability is cast that saves no time.
+ * acceleration, or cast the frame's movement `abilities` when that is faster. A search over when to
+ * cast (as soon as ready, or when the target comes within reach), not a greedy rule: a hop that
+ * waits to finish the trip beats an early hop. Ties in time go to the plan with the fewer casts
+ * (then to the earlier table entry), so no ability is cast that saves no time.
+ *
+ * Optimality is checked by brute force (tests/movement-brute.test.ts) for Wrathful Advance alone
+ * and for Slash Dash alone, i.e. teleports and a lock plus a dash without a cooldown. It is NOT
+ * claimed in general: a dash with a cooldown, or a dash combined with a teleport, can beat the
+ * result (known cases are pinned in tests/movement.test.ts as upper bounds), because the search
+ * only tries a dash at full length, cut to the lock range, or cut to the target. A new ability
+ * shape (#275) needs the candidates extended. The search is capped at `MAX_NODES` nodes (no wall
+ * clock), after which the best plan found so far is returned; it is never slower than sprinting.
  *
  * - `trip.cooldowns`: seconds each ability (by name) still has to wait at the start; negative counts as 0.
  * - `trip.stopWithin`: the trip ends this many metres short of the target (the room's engage distance).
@@ -239,7 +253,7 @@ export function travelPlan(distance: number, stats: TravelStats, abilities: read
   need(stats.metersPerSecond, 'metersPerSecond');
   need(stats.acceleration, 'acceleration');
   need(stats.abilityRange, 'abilityRange', true);
-  const ctx: Context = { stats, abilities, stop: stopWithin };
+  const ctx: Context = { stats, abilities, stop: stopWithin, budget: { nodes: MAX_NODES } };
   const ready = abilities.map((ability) => cooldowns[ability.name] ?? 0);
   const result = solve(ctx, { left: Math.max(0, distance - stopWithin), time: 0, ready }, 0, Infinity);
   const casts: Record<string, number> = {};

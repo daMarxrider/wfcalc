@@ -76,6 +76,53 @@ function bruteSlash(distance: number, range: number, step: number): number {
   return best;
 }
 
+/**
+ * A dash with a cooldown (30 m/s, up to 0.5 s, cooldown 2 s from its start), a wider search than the
+ * plan makes: two dashes, each with its own wait (sprint from a standstill, grid) and any length on a grid.
+ */
+function bruteLunge(distance: number, step: number): number {
+  const speed = 30;
+  const full = 15;
+  const cooldown = 2;
+  let best = timeFor(distance);
+  const lengths: number[] = [];
+  for (let m = 1; m < full; m += 1) lengths.push(m);
+  lengths.push(full);
+  for (let w1 = 0; w1 <= 3; w1 += step) {
+    for (const a of lengths) {
+      const left1 = distance - metresIn(w1) - a;
+      const t1 = w1 + a / speed;
+      if (left1 <= 0) {
+        if (distance - metresIn(w1) > 0) best = Math.min(best, w1 + (distance - metresIn(w1)) / speed);
+        continue;
+      }
+      best = Math.min(best, t1 + timeFor(left1), secondDash(left1, t1, w1 + cooldown, step));
+    }
+  }
+  return best;
+}
+
+/** After a first dash ended at `t1` with `left` m to go: wait on a grid (not before `readyAt`), then one dash that reaches the target. */
+function secondDash(left: number, t1: number, readyAt: number, step: number): number {
+  let best = Infinity;
+  for (let wait = 0; wait <= 3; wait += step) {
+    const rest = left - metresIn(wait);
+    if (t1 + wait >= readyAt - 1e-9 && rest > 0 && rest <= 15) best = Math.min(best, t1 + wait + rest / 30);
+  }
+  return best;
+}
+
+void test('a dash with a cooldown: where one dash does it the plan equals the wider search, and over 40 m the wider search shows the known gap', () => {
+  const lunge = { name: 'Lunge', energyCost: 1, cooldown: 2, dash: { speed: 30, seconds: 0.5 } };
+  for (const distance of [6, 12, 15]) {
+    assert.ok(travelPlan(distance, stats(), [lunge]).seconds <= bruteLunge(distance, 0.05) + 1e-9, `${String(distance)} m`);
+  }
+  const plan = travelPlan(40, stats(), [lunge]).seconds;
+  const brute = bruteLunge(40, 0.05);
+  assert.ok(brute < plan - 0.2, `the wider search (${String(brute)}) finds a plan the search misses (${String(plan)}): the gap is still open`);
+  assert.ok(brute > 2.64, 'and it is no better than the hand-worked dash, walk 10 m, dash (2.6458 s)');
+});
+
 void test('Wrathful Advance: the plan is never slower than the brute force over hop times, and is within one grid step of it', () => {
   const step = 0.05;
   for (const distance of [20, 30, 45, 60, 75, 90]) {
