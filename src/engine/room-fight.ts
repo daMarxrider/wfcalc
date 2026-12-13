@@ -10,6 +10,7 @@ import type { ResolvedBuild } from './build.ts';
 import { curveAt, ROOM_SIDE, runRoom } from './room.ts';
 import type { FightAt, FightCurve, MissionOptions, MissionResult, Movement, RoomSetup } from './room.ts';
 import { movementAbilitiesOf } from './movement.ts';
+import { aoeOf } from './room-aoe.ts';
 import { findWarframe } from '../data.ts';
 import type { Snapshot } from '../types.ts';
 
@@ -267,6 +268,8 @@ export interface RoomInput {
   cycle: number;
   /** Radii instead of SPREADS' (tests). */
   radii?: number[];
+  /** Leave the radial hit out of the room (tests, #264). */
+  noAoe?: boolean;
   /** The snapshot, for the frame's movement abilities (#270); without it a moving room has none. */
   snapshot?: Snapshot;
 }
@@ -304,10 +307,13 @@ export function roomSetupOf(input: RoomInput, movement?: Movement): RoomSetup {
   const { options, curves, build, health, cycle } = input;
   const range = rangeOf(build);
   const radii = input.radii ?? SPREADS.map((spread) => (spread.source === 'gas' ? gasRadius(input.gasProcs) : spread.radius));
+  const aoe = input.noAoe ? null : aoeOf(build);
   return {
     options, curves, cycle, reloadTime: Math.max(0, build.reloadTime), minSeconds: 1 / Math.max(0.01, build.fireRate),
     falloff: range.falloff, reach: range.reach, radii, shared: SPREADS.map((spread) => spread.shared === true), health,
     ...(movement ? { movement } : {}),
+    // Absent without a radial hit: the setup of a weapon with none is the setup it always was.
+    ...(aoe ? { aoe } : {}),
   };
 }
 
