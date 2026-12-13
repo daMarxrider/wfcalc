@@ -45,6 +45,8 @@ import { RIVEN_ATTRIBUTES, type RivenSpec } from './engine/riven.ts';
 import { SHARD_BONUSES, type ShardColor, type ShardSpec } from './engine/shards.ts';
 import type { ModularKind, Snapshot } from './types.ts';
 import { lookup } from './lookup.ts';
+import { missionAsked, type MissionFields, type MissionRow, type Objective } from './engine/mission.ts';
+import type { MissionResult } from './engine/room.ts';
 
 interface Args {
   command: string;
@@ -325,6 +327,46 @@ function bruteForceTarget(result: BruteForceResult): string {
 }
 
 /** The brute force's first line: the target with its pools, or the all-rounder set. */
+/** `--mission-count N`, `--mission-respawn S|off`, `--mission-seed N`: the room of the mission objective. */
+function missionFieldsFromArgs(args: Args): MissionFields {
+  const number = (name: string): number | undefined => {
+    const raw = flag(args, name);
+    if (raw === undefined) return undefined;
+    const value = Number(raw);
+    if (raw.trim() === '' || !Number.isFinite(value)) throw new CliError(`--${name} expects a number`, 'invalid_argument');
+    return value;
+  };
+  const respawn = flag(args, 'mission-respawn');
+  return {
+    missionCount: number('mission-count'),
+    missionRespawn: respawn === 'off' ? null : number('mission-respawn'),
+    missionSeed: number('mission-seed'),
+  };
+}
+
+const OBJECTIVES: Objective[] = ['ttk', 'dps', 'kpm', 'group', 'mission'];
+
+/** `--objective`, checked. */
+function objectiveFromArgs(args: Args): Objective {
+  const objective = flag(args, 'objective') ?? 'ttk';
+  if (!(OBJECTIVES as string[]).includes(objective)) throw new CliError('--objective must be ttk, dps, kpm, group or mission', 'invalid_argument');
+  return objective as Objective;
+}
+
+/** What a build reports of its room, in one line. */
+function missionLine(row: MissionRow, extra = ''): string {
+  const rate = `${num(row.killsPerMinute, 1)} kills/min`;
+  const head = row.cleared && row.clearTime !== null ? `cleared in ${num(row.clearTime, 2)} s (${rate}` : `${rate} over 60 s (${num(row.kills, 1)} kills`;
+  const reach = row.outOfReach > 0 ? `, ${num(row.outOfReach, 1)} out of reach` : '';
+  return `${head}, ${num(row.spreadKills, 1)} by spread${reach}${extra})`;
+}
+
+/** The mission of a `calc`, with its room. */
+function calcMissionLine(mission: MissionResult): string {
+  const respawn = mission.respawn === null ? 'no respawns' : `respawn ${String(mission.respawn)} s`;
+  return missionLine(mission, `, ${String(mission.count)} enemies, ${respawn}, ${String(mission.layouts)} layouts`);
+}
+
 function bruteForceHeader(result: BruteForceResult, target: string): string {
   if (result.set) return `${result.weapon} vs ${target}`;
   const overguard = result.overguard > 0 ? `  overguard ${num(result.overguard, 0)}` : '';
@@ -456,6 +498,7 @@ function report(snapshot: Snapshot, args: Args, mods: BuildMod[], label: string)
     simulate: !args.flags.has('no-sim'),
     input: build,
     kills: flag(args, 'kills') ? Number(flag(args, 'kills')) : DEFAULT_KILLS,
+    mission: missionAsked(missionFieldsFromArgs(args)),
   });
   hit.warnings.push(...enemyWarnings(enemy));
   const allWarnings = [...resolved.warnings, ...hit.warnings];
@@ -595,6 +638,7 @@ function report(snapshot: Snapshot, args: Args, mods: BuildMod[], label: string)
   if (hit.groupTimeToKill !== null) {
     console.log(`  group clear   ${num(hit.groupTimeToKill, 2)} s for ${String(hit.multiTargetTargets)} enemies (${num(hit.groupTimeToKill / hit.multiTargetTargets, 2)} s each, spread counted)`);
   }
+  if (hit.mission) console.log(`  mission       ${calcMissionLine(hit.mission)}`);
   if (hit.attenuation) {
     console.log(`  attenuation  ${hit.attenuation.id}  caps ${num(hit.attenuation.mdpi)}/hit · ${num(hit.attenuation.mdps)}/s`
       + (hit.attenuation.flatDr ? ` · ${(hit.attenuation.flatDr * 100).toFixed(0)}% DR` : ''));
@@ -684,7 +728,8 @@ function searchOptionsFromArgs(snapshot: Snapshot, args: Args): Omit<SearchReque
   const commaList = (name: string): string[] =>
     flagAll(args, name).flatMap((entry) => entry.split(',')).map((entry) => entry.trim()).filter(Boolean);
   return {
-    objective: (flag(args, 'objective') as 'ttk' | 'dps' | 'kpm' | 'group' | undefined) ?? 'ttk',
+    objective: objectiveFromArgs(args),
+    ...missionFieldsFromArgs(args),
     enemy: flag(args, 'enemy') ?? 'Bombard',
     level: flag(args, 'level') ? Number(flag(args, 'level')) : 150,
     capacity: flag(args, 'capacity') ? Number(flag(args, 'capacity')) : 60,
@@ -893,6 +938,7 @@ async function main(): Promise<void> {
             `${num(build.totalDps)} dps`,
             ...(result.overguard > 0 ? [`overguard ${num(result.overguard)}`] : []),
             ...(result.attenuation ? [`attenuation ${result.attenuation.id}`] : []),
+            ...(build.mission ? [`mission ${missionLine(build.mission)}`] : []),
             ...(build.arcanes.length ? [`arcane ${build.arcanes.map((arcane) => arcane.name).join(' + ')}`] : []),
             ...(build.conditionalMods.length ? [`conditional ${build.conditionalMods.join(', ')}`] : []),
             ...(build.incarnonNames.length ? [`incarnon ${build.incarnonNames.join(' + ')}`] : []),
@@ -909,6 +955,7 @@ async function main(): Promise<void> {
       result.builds.forEach((build, index) => {
         const ttk = build.timeToKill === null ? 'cannot kill' : `${build.timeToKill.toFixed(2)}s (${String(Math.ceil(build.shotsToKill ?? 0))} shots)`;
         console.log(`${String(index + 1)}. ${build.timeToKill === null ? '' : `${ttk}  ${num(build.killsPerMinute, 1)} kills/min  `}${num(build.totalDps, 0)} dps on target (${num(build.sustainedDps, 0)} direct)  crit ${pct(build.critChance)}x${num(build.critMultiplier, 1)}  status ${pct(build.statusChance)}  multishot ${num(build.multishot, 2)}`);
+        if (build.mission) console.log(`   Mission: ${missionLine(build.mission)}`);
         if (build.arcanes.length) console.log(`   Arcane: ${build.arcanes.map((arcane) => arcane.name).join(', ')}`);
         if (build.conditionalMods.length) console.log(`   Conditional: ${build.conditionalMods.join(', ')} (activate with --stacks/--aiming)`);
         if (build.incarnonNames.length) console.log(`   Incarnon: ${build.incarnonNames.join(' | ')}`);
@@ -957,8 +1004,7 @@ async function main(): Promise<void> {
         if (!Number.isFinite(value) || value < 0) throw new CliError(`--${name} expects a non-negative number`, 'invalid_argument');
         return value;
       };
-      const objective = flag(args, 'objective') ?? 'ttk';
-      if (objective !== 'ttk' && objective !== 'dps' && objective !== 'kpm' && objective !== 'group') throw new CliError('--objective must be ttk, dps, kpm or group', 'invalid_argument');
+      const objective = objectiveFromArgs(args);
       if (commaList('incarnon').includes('auto')) {
         throw new CliError('bruteforce takes the Incarnon evolutions as input: --incarnon "EVO2:0,EVO4:1" (see `wfcalc incarnon`)', 'invalid_argument');
       }
@@ -966,6 +1012,7 @@ async function main(): Promise<void> {
       const result = await bruteForce(snapshot, {
         weapon: item.name,
         objective,
+        ...missionFieldsFromArgs(args),
         enemy: resolveEnemy(snapshot, args).enemy.name,
         ...enemySetFromArgs(args),
         level: numeric('level') ?? 150,
@@ -1018,6 +1065,7 @@ async function main(): Promise<void> {
       result.builds.forEach((build, index) => {
         const ttk = build.timeToKill === null ? 'cannot kill' : `${build.timeToKill.toFixed(2)}s (${String(Math.ceil(build.shotsToKill ?? 0))} shots)`;
         console.log(`${String(index + 1)}. ${ttk}${build.timeToKill === null ? '' : `  ${num(build.killsPerMinute, 1)} kills/min`}  ${num(build.totalDps, 0)} dps on target (${num(build.sustainedDps, 0)} direct)  crit ${pct(build.critChance)}x${num(build.critMultiplier, 1)}  status ${pct(build.statusChance)}  multishot ${num(build.multishot, 2)}`);
+        if (build.mission) console.log(`   mission ${missionLine(build.mission)}`);
         console.log(`   elements ${build.elements.slice(0, 4).map((entry) => `${entry.type} ${pct(entry.share)}`).join(', ')}`);
         console.log(`   capacity ${String(build.capacityUsed)}/${String(build.capacity)}${build.formaNeeded ? ` — ${String(build.formaNeeded)} forma` : ''}`);
         if (build.enemies && build.aggregateRatio !== undefined) console.log(`   all-rounder ${pct(1 / build.aggregateRatio)} of the best: ${perEnemyLine(build)}`);
@@ -1347,7 +1395,10 @@ Ability options:
 
 Search options:
          --kills N                (kills the time to kill is averaged over, one target after another: default 10, 1 = a single kill)
-         --objective ttk|dps|kpm|group  (default ttk: kill the target fastest; kpm: most kills per minute, one target after another; group: fastest clear of 5 enemies in range, Electricity/Gas/Blast spreading)
+         --objective ttk|dps|kpm|group|mission  (default ttk: kill the target fastest; kpm: most kills per minute, one target after another; group: fastest clear of 5 enemies in range, Electricity/Gas/Blast spreading; mission: most kills in a 100 m room, see --mission-*)
+         --mission-count N     enemies in the 100 m room (default 100, 1 to 500)
+         --mission-respawn S|off  seconds until a killed enemy is replaced (default 0); off: no respawns, the fastest clear wins
+         --mission-seed N      seed of the room layouts (default 1; the score is the mean of 8 layouts)
          --capacity 30|60      (default 60, i.e. with an Orokin Catalyst)
          --forma N             maximum Forma the search may spend
          --must "A,B"          mods that must be in the build

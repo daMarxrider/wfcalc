@@ -44,13 +44,15 @@ import { elementalOrders, innateElements, modElement, tauRoles } from './element
 import { byCodeUnit, byScore } from '../sort.ts';
 import { simulateUntilSafe, unprovenNote, type Kept } from './rerank.ts';
 import { isPositive } from '../numbers.ts';
+import { killsFor, missionAssumption, missionFieldsOf, missionFrom, missionRow, missionScoreOf, type MissionFields, type MissionRow, type Objective } from './mission.ts';
+import type { MissionOptions } from './room.ts';
 
 /** The eight standard mod slots. */
 const STANDARD_SLOTS = 8;
 
-export type Objective = 'ttk' | 'dps' | 'kpm' | 'group';
+export type { Objective };
 
-export interface BruteForceRequest {
+export interface BruteForceRequest extends MissionFields {
   weapon: string;
   enemy?: string;
   /**
@@ -134,6 +136,8 @@ export interface BruteForcePlan {
   objective: Objective;
   /** Kills in the run the time to kill is averaged over (HitOptions.kills). */
   kills: number;
+  /** The room of the `mission` objective; null for the others. */
+  mission: MissionOptions | null;
   enemy: string;
   level: number;
   capacity: number;
@@ -209,6 +213,9 @@ export interface BruteForceBuild {
   killsPerMinute: number;
   /** Seconds to clear GROUP_SIZE enemies in range (only for the group objective). */
   groupTimeToKill: number | null;
+  /** The `mission` objective only: the room's result (mean over its layouts) and the score the builds are ranked by (null: never kills). */
+  mission?: MissionRow | null;
+  missionScore?: number | null;
   critChance: number;
   critMultiplier: number;
   statusChance: number;
@@ -238,6 +245,8 @@ export interface BuildOnEnemy {
   totalDps: number;
   killsPerMinute: number;
   groupTimeToKill: number | null;
+  /** The `mission` objective only: this enemy's room. */
+  mission?: MissionRow | null;
   /** Best score over this build's score: 1 is as good as the best build on this enemy, 1.25 is 25% slower. */
   ratio: number;
 }
@@ -314,6 +323,8 @@ export interface PlanContext {
   weapon: WeaponData;
   enemy: Snapshot['enemies'][string];
   objective: Objective;
+  /** The room of the `mission` objective. */
+  mission: MissionOptions | null;
   level: number;
   capacity: number;
   maxForma: number | null;
@@ -442,7 +453,7 @@ function greedyBuilds(context: PlanContext, excluded: Set<string>, target: { ene
   return search(snapshot, {
     weapon: weapon.name, objective, enemy: target.enemy, level: target.level, capacity, maxForma,
     exclude: [...excluded], mustInclude, eximus: request.eximus, overguard: request.overguard, steelPath: target.steelPath,
-    attenuation: request.attenuation, base, limit, factionMods: request.factionMods,
+    attenuation: request.attenuation, base, limit, factionMods: request.factionMods, ...missionFieldsOf(request),
     ...(model ? { simulate: request.simulate !== false, kills: request.kills ?? DEFAULT_KILLS } : {}),
   }).builds;
 }
@@ -658,16 +669,17 @@ function addTwins(candidates: string[], all: ModData[]): void {
   }
 }
 
-function objectiveAssumption(objective: Objective, enemy: string, level: number): string {
+function objectiveAssumption(objective: Objective, enemy: string, level: number, mission: MissionOptions | null): string {
+  if (mission) return missionAssumption(enemy, level, mission);
   return {
     ttk: `Objective: kill ${enemy} at level ${String(level)} as fast as possible`,
     dps: `Objective: highest damage per second against ${enemy} at level ${String(level)}, status damage included`,
     group: `Objective: fastest clear of ${String(GROUP_SIZE)} ${enemy} at level ${String(level)} in range of each other (Electricity, Gas and Blast spread to the others)`,
     kpm: `Objective: most kills per minute of ${enemy} at level ${String(level)}, one after the other (reloads between kills count)`,
-  }[objective];
+  }[objective as Exclude<Objective, 'mission'>];
 }
 
-const OBJECTIVE_NAMES: Record<Objective, string> = { ttk: 'time to kill', dps: 'damage per second', kpm: 'kills per minute', group: 'group clear time' };
+const OBJECTIVE_NAMES: Record<Objective, string> = { ttk: 'time to kill', dps: 'damage per second', kpm: 'kills per minute', group: 'group clear time', mission: 'mission score' };
 
 function setAssumption(objective: Objective, set: PlanSet): string {
   const equal = set.enemies.every((entry) => entry.weight === set.enemies[0].weight);
@@ -687,7 +699,7 @@ function capacityAssumption(capacity: number, maxForma: number | null): string {
 /** The target, and what the player fixed: mods, buffs, Incarnon, arcanes. */
 function settingAssumptions(context: PlanContext, requireStatus: DamageType[]): string[] {
   const { request } = context;
-  const objective = context.set ? setAssumption(context.objective, context.set) : objectiveAssumption(context.objective, context.enemy.name, context.level);
+  const objective = context.set ? setAssumption(context.objective, context.set) : objectiveAssumption(context.objective, context.enemy.name, context.level, context.mission);
   const lines = [capacityAssumption(context.capacity, context.maxForma), objective];
   if (context.set ? context.set.enemies.some((entry) => entry.steelPath) : request.steelPath) lines.push('Steel Path: target health and shields x2.5 (armour unchanged)');
   if (request.eximus) lines.push('Eximus target: raised base health/shields and Overguard');
@@ -768,6 +780,7 @@ export function planContext(snapshot: Snapshot, request: BruteForceRequest): Pla
   return {
     snapshot, request, weapon, enemy, base, fixed, exilus, rivenMod, freeSlots, requireStatus, assumptions, set,
     objective: request.objective ?? 'ttk',
+    mission: missionFrom(request, request.objective) ?? null,
     level: set?.enemies[0].level ?? request.level ?? 150,
     capacity: request.capacity ?? 60,
     maxForma: request.maxForma ?? null,
@@ -782,7 +795,7 @@ function planningScorer(context: PlanContext): ModScorer {
   const steelPath = set?.enemies[0].steelPath ?? request.steelPath;
   const scaled = scaleTarget(snapshot, { ...request, steelPath }, context.enemy, context.level);
   return makeScorer(snapshot, context.weapon.name, context.base, {
-    scaled, objective: context.objective, attenuation: request.attenuation, mode: request.simulate === false ? 'plain' : 'steady', kills: request.kills ?? DEFAULT_KILLS,
+    scaled, objective: context.objective, attenuation: request.attenuation, mode: request.simulate === false ? 'plain' : 'steady', kills: killsFor(context.objective, request.kills, DEFAULT_KILLS), mission: context.mission ?? undefined,
     set: setTargets(snapshot, { set, eximus: Boolean(request.eximus), overguard: request.overguard }, 'ranking'),
   });
 }
@@ -925,7 +938,8 @@ function finishPlan(setup: PlanSetup, head: PlanHead, shortlisted: { candidates:
     requireStatus,
     base,
     simulate: request.simulate !== false,
-    kills: request.kills ?? DEFAULT_KILLS,
+    kills: killsFor(objective, request.kills, DEFAULT_KILLS),
+    mission: context.mission,
     steelPath: Boolean(context.set?.enemies[0].steelPath ?? request.steelPath),
     eximus: Boolean(request.eximus),
     overguard: request.overguard,
@@ -1112,6 +1126,8 @@ export interface ScorerTarget {
   mode?: 'steady' | 'simulate' | 'plain';
   requireStatus?: DamageType[];
   kills?: number;
+  /** The room of the `mission` objective (required for it). */
+  mission?: MissionOptions;
   /** An all-rounder set: scored on each of its enemies against their best (enemy-set.ts setScore); `scaled` is then unused. */
   set?: { targets: SetTarget[]; aggregate: Aggregate };
 }
@@ -1119,6 +1135,7 @@ export interface ScorerTarget {
 /** A hit's score for the objective, `tie` applied; -Infinity when it never kills. */
 function objectiveValue(hit: ReturnType<typeof hitEnemy>, objective: Objective, tie: number): number {
   if (objective === 'dps') return hit.totalDps * tie;
+  if (objective === 'mission') return hit.mission && hit.mission.score > 0 ? hit.mission.score * tie : -Infinity;
   if (objective === 'kpm') return hit.killsPerMinute > 0 ? hit.killsPerMinute * tie : -Infinity;
   if (objective === 'group') return hit.groupTimeToKill ? tie / hit.groupTimeToKill : -Infinity;
   if (hit.timeToKill === null) return -Infinity;
@@ -1142,8 +1159,9 @@ export function makeScorer(snapshot: Snapshot, weapon: string, base: Partial<Bui
 type ModValuer = (mods: BuildMod[], exilus: BuildMod | null) => number[] | null;
 
 function makeValuer(snapshot: Snapshot, weapon: string, base: Partial<Build>, target: Omit<ScorerTarget, 'scaled' | 'set'> & { enemies: ScaledEnemy[] }): ModValuer {
-  const { objective, attenuation, mode = 'plain', requireStatus = [], kills = 1, enemies } = target;
-  const options = { attenuation, steadyStatus: mode === 'steady', simulate: mode === 'simulate', kills, targets: objective === 'group' ? GROUP_SIZE : undefined };
+  const { objective, attenuation, mode = 'plain', requireStatus = [], kills = 1, enemies, mission } = target;
+  if (objective === 'mission' && !mission) throw new Error('the mission objective is scored without its room options');
+  const options = { attenuation, steadyStatus: mode === 'steady', simulate: mode === 'simulate', kills, targets: objective === 'group' ? GROUP_SIZE : undefined, mission };
   return (mods, exilus) => {
     try {
       const input = { ...base, weapon, mods: exilus ? [...mods, exilus] : mods };
@@ -1258,7 +1276,7 @@ function leafScorer(snapshot: Snapshot, plan: BruteForcePlan) {
   const enemy = snapshot.enemies[plan.enemy];
   const scaled = scaleTarget(snapshot, plan, enemy, plan.level);
   const set = setTargets(snapshot, plan, 'ranking');
-  const scoreOf = makeScorer(snapshot, weapon.name, plan.base, { scaled, objective: plan.objective, attenuation: plan.attenuation, mode: plan.simulate ? 'steady' : 'plain', requireStatus: plan.requireStatus, kills: plan.kills, set });
+  const scoreOf = makeScorer(snapshot, weapon.name, plan.base, { scaled, objective: plan.objective, attenuation: plan.attenuation, mode: plan.simulate ? 'steady' : 'plain', requireStatus: plan.requireStatus, kills: plan.kills, mission: plan.mission ?? undefined, set });
   const innate = innateElements(weapon, plan.base);
   const exilusDrain = exilusCost(snapshot, weapon, plan.exilus, plan.maxForma).drain;
 
@@ -1349,6 +1367,7 @@ function onEnemies(snapshot: Snapshot, build: { resolved: ReturnType<typeof reso
     return {
       enemy: scaled.enemy.name, level: scaled.level, steelPath: scaled.steelPath, ratio: ratios[i],
       timeToKill: hit.timeToKill, totalDps: hit.totalDps, killsPerMinute: hit.killsPerMinute, groupTimeToKill: hit.groupTimeToKill,
+      ...(hit.mission ? { mission: missionRow(hit.mission) } : {}),
     };
   });
   return { enemies, aggregateRatio: aggregateRatio(ratios, set.targets, set.aggregate) };
@@ -1361,7 +1380,7 @@ function describe(snapshot: Snapshot, plan: BruteForcePlan, target: { scaled: Sc
   const fixedNames = new Set(plan.fixed.map((mod) => mod.name));
   const input = { ...plan.base, weapon: weapon.name, mods: plan.exilus ? [...combination.mods, plan.exilus] : combination.mods };
   const resolved = resolveBuild(snapshot, input);
-  const options: HitOptions = { attenuation: plan.attenuation, simulate: plan.simulate, input, kills: plan.kills, targets: plan.objective === 'group' ? GROUP_SIZE : undefined };
+  const options: HitOptions = { attenuation: plan.attenuation, simulate: plan.simulate, input, kills: plan.kills, targets: plan.objective === 'group' ? GROUP_SIZE : undefined, mission: plan.mission ?? undefined };
   const hit = hitEnemy(snapshot, resolved, scaled, options);
   const { fit, exilusDrain, exilusForma } = combinationFit(snapshot, plan, combination);
   return {
@@ -1380,6 +1399,7 @@ function describe(snapshot: Snapshot, plan: BruteForcePlan, target: { scaled: Sc
     shotsToKill: Number.isFinite(hit.shotsToKill) ? hit.shotsToKill : null,
     killsPerMinute: hit.killsPerMinute,
     groupTimeToKill: hit.groupTimeToKill,
+    ...(plan.mission ? { mission: missionRow(hit.mission), missionScore: missionScoreOf(hit.mission) } : {}),
     critChance: resolved.critChance,
     critMultiplier: resolved.critMultiplier,
     statusChance: resolved.statusChance,
@@ -1450,7 +1470,7 @@ export function arcaneSetsFor(snapshot: Snapshot, request: BruteForceRequest, ke
     steelPath: request.steelPath, eximus: request.eximus, overguard: request.overguard, attenuation: request.attenuation,
     capacity: request.capacity, maxForma: request.maxForma, exclude: request.exclude, factionMods: request.factionMods,
     mustInclude: (request.fixed ?? []).map((entry) => (typeof entry === 'string' ? entry : entry.name)),
-    simulate: request.simulate, kills: request.kills, base: request.base, limit: 1, chooseArcane: true,
+    simulate: request.simulate, kills: request.kills, base: request.base, limit: 1, chooseArcane: true, ...missionFieldsOf(request),
   }).slice(0, keep).map((set) => set.arcanes);
 }
 
@@ -1812,7 +1832,7 @@ export interface SetRow { mods: BuildMod[]; value: number[] | null }
 /** Each kept build's row, against the bests as they were: the builds are independent, so slices of `ranked` can be rowed apart. */
 function setRows(snapshot: Snapshot, plan: BruteForcePlan, ranked: ScoredCombination[], set: SetTargets): SetRow[] {
   const valuesOf = makeValuer(snapshot, plan.weapon, plan.base, {
-    objective: plan.objective, attenuation: plan.attenuation, mode: plan.simulate ? 'simulate' : 'plain', requireStatus: plan.requireStatus, kills: plan.kills,
+    objective: plan.objective, attenuation: plan.attenuation, mode: plan.simulate ? 'simulate' : 'plain', requireStatus: plan.requireStatus, kills: plan.kills, mission: plan.mission ?? undefined,
     enemies: set.targets.map((target) => target.scaled),
   });
   const ordersOf = slotOrdersOf(snapshot, plan);
@@ -1855,7 +1875,7 @@ function rerankSet(snapshot: Snapshot, plan: BruteForcePlan, ranked: ScoredCombi
 /** Each kept build in the slot order a simulated fight likes best, scored by that fight (a single enemy's final pass). */
 export function orderSimulated(snapshot: Snapshot, plan: BruteForcePlan, ranked: ScoredCombination[]): ScoredCombination[] {
   const scaled = scaleTarget(snapshot, plan, snapshot.enemies[plan.enemy], plan.level);
-  const simulated = makeScorer(snapshot, plan.weapon, plan.base, { scaled, objective: plan.objective, attenuation: plan.attenuation, mode: 'simulate', requireStatus: plan.requireStatus, kills: plan.kills });
+  const simulated = makeScorer(snapshot, plan.weapon, plan.base, { scaled, objective: plan.objective, attenuation: plan.attenuation, mode: 'simulate', requireStatus: plan.requireStatus, kills: plan.kills, mission: plan.mission ?? undefined });
   const ordersOf = slotOrdersOf(snapshot, plan);
   return ranked.map((winner) => bestOrder(ordersOf(winner.mods), (mods) => simulated(mods, plan.exilus)));
 }

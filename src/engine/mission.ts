@@ -1,0 +1,92 @@
+/**
+ * The `mission` objective's request fields and result rows (#263, part B of #261): what a search,
+ * a brute force, the CLI and the API share. The room itself is room.ts; this file only reads the
+ * options, applies the kills floor and shapes what a build reports.
+ */
+import { InputError } from '../errors.ts';
+import { missionOptions, ROOM_SECONDS, ROOM_SIDE } from './room.ts';
+import type { MissionOptions, MissionResult } from './room.ts';
+
+/** What a search or brute force can rank builds by. `mission` is the 100 m room, the others the weapon alone. */
+export type Objective = 'ttk' | 'dps' | 'kpm' | 'group' | 'mission';
+
+/** The mission options a request can carry. `missionRespawn: null` is no respawns; absent is the default (0, at once). */
+export interface MissionFields {
+  missionCount?: number;
+  missionRespawn?: number | null;
+  missionSeed?: number;
+}
+
+/**
+ * Kills of the run the fights are priced over, at least this for the mission: with one kill every fight of the room
+ * would start from a fresh magazine (docs/formulas.md, Room), and the room's fights are the run's.
+ */
+export const MISSION_MIN_KILLS = 10;
+
+/** The kills the objective runs: the request's (default `fallback`), at least MISSION_MIN_KILLS for the mission. */
+export function killsFor(objective: Objective | undefined, kills: number | undefined, fallback: number): number {
+  const asked = kills ?? fallback;
+  return objective === 'mission' ? Math.max(asked, MISSION_MIN_KILLS) : asked;
+}
+
+/** The three fields of a request, to hand on to the searches it starts. */
+export const missionFieldsOf = (request: MissionFields): MissionFields =>
+  ({ missionCount: request.missionCount, missionRespawn: request.missionRespawn, missionSeed: request.missionSeed });
+
+/** The room's options with their defaults; a value it cannot use is an InputError `invalid_argument`. */
+function checkedOptions(request: MissionFields): MissionOptions {
+  try {
+    return missionOptions({ count: request.missionCount, respawn: request.missionRespawn, seed: request.missionSeed });
+  } catch (error) {
+    if (error instanceof InputError) throw new InputError(error.message, 'invalid_argument');
+    throw error;
+  }
+}
+
+/**
+ * The room's options of a request: undefined unless the objective is `mission`. Any given field is checked, whatever the
+ * objective, so a bad value is refused before any scoring.
+ */
+export function missionFrom(request: MissionFields, objective: Objective | undefined): MissionOptions | undefined {
+  const given = request.missionCount !== undefined || request.missionRespawn !== undefined || request.missionSeed !== undefined;
+  if (!given && objective !== 'mission') return undefined;
+  const checked = checkedOptions(request);
+  return objective === 'mission' ? checked : undefined;
+}
+
+/** The options of a request that asked for a room report (`calc`): any given field asks. */
+export function missionAsked(request: MissionFields): MissionOptions | undefined {
+  const given = request.missionCount !== undefined || request.missionRespawn !== undefined || request.missionSeed !== undefined;
+  return given ? checkedOptions(request) : undefined;
+}
+
+/** What a build reports of its room (the mean over the layouts). */
+export interface MissionRow {
+  killsPerMinute: number;
+  kills: number;
+  /** Mean seconds to empty the room (no respawns, every layout cleared); null otherwise. */
+  clearTime: number | null;
+  cleared: boolean;
+  /** Kills the spread did, not aimed ones. */
+  spreadKills: number;
+  /** Live enemies the weapon cannot reach at the end. */
+  outOfReach: number;
+}
+
+export function missionRow(result: MissionResult | undefined): MissionRow | null {
+  if (!result) return null;
+  const { killsPerMinute, kills, clearTime, cleared, spreadKills, outOfReach } = result;
+  return { killsPerMinute, kills, clearTime, cleared, spreadKills, outOfReach };
+}
+
+/** The score a row ranks by; null when the build never kills in the room (-Infinity, which JSON cannot carry). */
+export function missionScoreOf(result: MissionResult | undefined): number | null {
+  return result && Number.isFinite(result.score) ? result.score : null;
+}
+
+/** The objective as a sentence. */
+export function missionAssumption(enemy: string, level: number, options: MissionOptions): string {
+  const respawn = options.respawn === null ? 'no respawns: the fastest clear' : `respawn ${String(options.respawn)} s`;
+  return `Objective: most kills in a ${String(ROOM_SIDE)} m x ${String(ROOM_SIDE)} m room of ${String(options.count)} ${enemy} at level ${String(level)} over ${String(ROOM_SECONDS)} s `
+    + `(player in the centre, nearest first, ${respawn}; seed ${String(options.seed)}, mean of ${String(options.layouts)} layouts; fights priced over at least ${String(MISSION_MIN_KILLS)} kills in a row)`;
+}
