@@ -5,7 +5,8 @@ import assert from 'node:assert/strict';
  * request body. One real quick search checks the page against the server; the brute force and the part search are answered
  * with a canned mission result in the page (the test needs the route, the request body, the note and the chips, not a
  * search that costs 3 GB), so every kind of search is checked for its fields and for what it marks on its result.
- * Ends on a mission brute-force result with no respawns, so the scans that follow cover the fields and the chips.
+ * Ends on the canned mission brute-force result with no respawns (all-rounder off, its box overflows on main), so the scans
+ * that follow cover the fields and every chip: ttk, room kills, not cleared, by spread, out of reach.
  */
 export const MISSION = `(async () => {
   localStorage.setItem('wfcalc.gpu', '1');
@@ -76,6 +77,16 @@ export const MISSION = `(async () => {
   click('find-mission-norespawn', true);
   // the brute force (canned): another objective asks for the GPU first (the page pretends to have one), the mission does not
   method('bruteforce');
+  // an all-rounder (canned): every enemy's chip shows its room rate, not its time to kill
+  click('find-all-rounder', true);
+  document.getElementById('find-enemies').value = 'Bombard, Corpus Tech';
+  const entries = ['Bombard', 'Corpus Tech'].map((enemy, index) => ({ enemy, timeToKill: 1.5, ratio: 1.25, mission: { ...row, killsPerMinute: 30 + index } }));
+  answers.set('/api/bruteforce', () => canned({ set: { enemies: entries }, builds: [{ ...build, aggregateRatio: 1.25, enemies: entries }], candidates: ['Serration'], combinations: 10, plannedCombinations: 10, workers: 1, exhaustive: true, notes: [] }));
+  await search('mission all-rounder');
+  const allRounder = { enemyChips: [...document.querySelectorAll('#find-out .chip.subtle')].map((chip) => chip.textContent.trim()) };
+  // switched off again: its box overflows at 320 px with 1.3x text (on main too, filed separately)
+  click('find-all-rounder', false);
+  answers.delete('/api/bruteforce');
   const beforeTtk = bodies.length;
   choose('ttk');
   refuse = true;
@@ -89,15 +100,6 @@ export const MISSION = `(async () => {
   const before = bodies.length;
   await search('mission brute force');
   const brute = { chips: chips(), requests: bodies.slice(before).map((entry) => entry.url), request: bodies.slice(before).find((entry) => entry.url.includes('/api/bruteforce')), notes: document.getElementById('find-out').textContent };
-  // an all-rounder (canned): every enemy's chip shows its room rate, not its time to kill
-  click('find-all-rounder', true);
-  document.getElementById('find-enemies').value = 'Bombard, Corpus Tech';
-  const entries = ['Bombard', 'Corpus Tech'].map((enemy, index) => ({ enemy, timeToKill: 1.5, ratio: 1.25, mission: { ...row, killsPerMinute: 30 + index } }));
-  answers.set('/api/bruteforce', () => canned({ set: { enemies: entries }, builds: [{ ...build, mission: undefined, aggregateRatio: 1.25, enemies: entries }], candidates: ['Serration'], combinations: 10, plannedCombinations: 10, workers: 1, exhaustive: true, notes: [] }));
-  await search('mission all-rounder');
-  const allRounder = { enemyChips: [...document.querySelectorAll('#find-out .chip.subtle')].map((chip) => chip.textContent.trim()) };
-  // switched off again: its box overflows at 320 px with 1.3x text (on main too, filed separately), and the scans should cover the mission fields
-  click('find-all-rounder', false);
   return { shown, summaries, allRounder, quick, respawnDisabled, noRespawnQuick, dps, parts, ttkRequests, brute };
 })()`;
 

@@ -310,6 +310,18 @@ async function scanEverySetting(session: Session, view: { label: string; tabs: s
   return all;
 }
 
+/** Screenshots of the mission fields and the first result card at the first size, dark theme, normal text. */
+async function shootMission(session: Session, shots: string, firstSize: () => Promise<unknown>): Promise<void> {
+  await firstSize();
+  await session.run(SCALE_TEXT(1));
+  await session.run("document.documentElement.dataset.theme = 'dark'");
+  for (const [name, selector] of [['fields', '#find-mission-count'], ['result', '#find-out .build-card']]) {
+    await session.run(`document.querySelector(${JSON.stringify(selector)}).scrollIntoView({ block: 'center', behavior: 'instant' })`);
+    const shot = await session.send('Page.captureScreenshot', { format: 'png' });
+    writeFileSync(join(shots, `mission_${name}_${String(SIZES[0].width)}.png`), Buffer.from(shot?.data ?? '', 'base64'));
+  }
+}
+
 /** One line per element and kind, with the views it showed up in. */
 function describeFindings(findings: Finding[]): string[] {
   const grouped = new Map<string, { finding: Finding; views: string[] }>();
@@ -359,15 +371,7 @@ void test('phone layout: no text overflows its parent, no sideways page scroll (
     }
     // the mission objective: fields, requests and chips (#266); the scans below show its fields and result
     mission = await session.run(MISSION) as MissionRun;
-    if (shots) {
-      await setSize(SIZES[0]); // the first size, not the last the scans left
-      // The mission fields and the first result card, scrolled into view.
-      for (const [name, selector] of [['fields', '#find-mission-count'], ['result', '#find-out .build-card']]) {
-        await session.run(`document.querySelector(${JSON.stringify(selector)}).scrollIntoView({ block: 'center', behavior: 'instant' })`);
-        const shot = await session.send('Page.captureScreenshot', { format: 'png' });
-        writeFileSync(join(shots, `mission_${name}_${String(SIZES[0].width)}.png`), Buffer.from(shot?.data ?? '', 'base64'));
-      }
-    }
+    if (shots) await shootMission(session, shots, () => setSize(SIZES[0]));
     for (const size of SIZES) {
       await setSize(size);
       findings.push(...await scanEverySetting(session, { label: `${String(size.width)}x${String(size.height)} mission`, tabs: ['find'], scales: size.scales, shots }));
