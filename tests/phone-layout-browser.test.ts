@@ -360,6 +360,7 @@ void test('phone layout: no text overflows its parent, no sideways page scroll (
     // the mission objective: fields, requests and chips (#266); the scans below show its fields and result
     mission = await session.run(MISSION) as MissionRun;
     if (shots) {
+      await setSize(SIZES[0]); // the first size, not the last the scans left
       // The mission fields and the first result card, scrolled into view.
       for (const [name, selector] of [['fields', '#find-mission-count'], ['result', '#find-out .build-card']]) {
         await session.run(`document.querySelector(${JSON.stringify(selector)}).scrollIntoView({ block: 'center', behavior: 'instant' })`);

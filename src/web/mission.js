@@ -24,13 +24,16 @@ export function withMissionAsked(result, fields) {
 
 const number = (value, digits) => value.toFixed(digits).replace(/\.0+$/, '');
 
-/** The chips of a build's room result, as [{ text, title, warn? }]; none for a row without one. */
-export function missionChips(row, noRespawn) {
+/**
+ * The chips of a build's room result, as [{ text, title, warn? }]; none for a row without one. The card's headline is the
+ * room's kills per minute, so there is no chip for it; `timeToKill` (the weapon alone on one enemy, null = never) gets a
+ * labelled chip, since the headline no longer shows it.
+ */
+export function missionChips(row, noRespawn, timeToKill) {
   if (!row) return [];
-  const chips = [
-    { text: `${number(row.killsPerMinute, 1)} room kills/min`, title: 'Kills per minute in the room (mean over its layouts)' },
-    { text: `${number(row.kills, 1)} room kills`, title: 'Enemies killed in the 60 s of the room' },
-  ];
+  const chips = [];
+  if (timeToKill !== undefined) chips.push({ text: timeToKill === null ? 'ttk: no kill' : `ttk ${number(timeToKill, 2)}s`, title: 'Time to kill one enemy with this weapon alone, outside the room' });
+  chips.push({ text: `${number(row.kills, 1)} room kills`, title: 'Enemies killed in the 60 s of the room' });
   if (row.clearTime !== null) chips.push({ text: `cleared in ${number(row.clearTime, 1)} s`, title: 'Mean time to empty the room (no respawns)' });
   else if (noRespawn) chips.push({ text: 'not cleared', warn: true, title: 'Some layouts were not emptied within the room time' });
   if (row.spreadKills > 0) chips.push({ text: `${number(row.spreadKills, 1)} by spread`, title: 'Kills made by pellets and splash, not by the aimed shot' });
@@ -42,4 +45,15 @@ export function missionChips(row, noRespawn) {
 export function bruteRoute(objective, gpuWanted) {
   if (objective !== 'mission') return { gpu: gpuWanted, note: null };
   return { gpu: false, note: gpuWanted ? 'The mission sim runs on the CPU: the GPU brute force does not support it yet.' : null };
+}
+
+/** A search result's best build on its objective, higher is better (search.ts objectiveScore); -Infinity when there is none. */
+export function resultScore(result) {
+  const build = result.builds?.[0];
+  if (!build) return -Infinity;
+  if (result.objective === 'kpm') return build.killsPerMinute || -Infinity;
+  if (result.objective === 'mission') return build.missionScore ?? -Infinity;
+  if (result.objective === 'group') return build.groupTimeToKill ? -build.groupTimeToKill : -Infinity;
+  if (result.objective === 'dps') return build.totalDps;
+  return build.timeToKill === null ? -Infinity : -build.timeToKill;
 }

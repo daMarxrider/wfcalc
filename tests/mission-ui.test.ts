@@ -1,11 +1,11 @@
 /** The Find tab's mission objective (#266): request fields, result chips and the GPU route (src/web/mission.js). */
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { bruteRoute, missionChips, missionRequestFields, withMissionAsked } from '../src/web/mission.js';
+import { bruteRoute, missionChips, missionRequestFields, resultScore, withMissionAsked } from '../src/web/mission.js';
 import type { MissionRow } from '../src/engine/mission.ts';
 
 const row: MissionRow = { killsPerMinute: 87.44, kills: 87.4, clearTime: null, cleared: false, spreadKills: 0, outOfReach: 0 };
-const texts = (value: MissionRow | null, noRespawn?: boolean): string[] => missionChips(value, noRespawn).map((chip) => chip.text);
+const texts = (value: MissionRow | null, noRespawn?: boolean, timeToKill?: number | null): string[] => missionChips(value, noRespawn, timeToKill).map((chip) => chip.text);
 
 void test('request fields: sent only for the mission objective', () => {
   const form = { count: '80', respawn: '2.5', noRespawn: false, seed: '7' };
@@ -24,10 +24,17 @@ void test('request fields: an empty field is left to the server default; 0 respa
   assert.deepEqual(missionRequestFields({ objective: 'mission', count: '50', respawn: '0', noRespawn: false, seed: '0' }), { missionCount: 50, missionRespawn: 0, missionSeed: 0 });
 });
 
-void test('chips: kills per minute and kills, nothing for a row without a room', () => {
-  assert.deepEqual(texts(row), ['87.4 room kills/min', '87.4 room kills']);
+void test('chips: room kills only (the headline is the room rate), nothing for a row without a room', () => {
+  assert.deepEqual(texts(row), ['87.4 room kills']);
+  assert.ok(!texts(row, false, 1.22).some((text) => text.includes('kills/min')), 'no chip repeats the headline');
   assert.deepEqual(missionChips(null), []);
   assert.deepEqual(missionChips(undefined), []);
+});
+
+void test('chips: the labelled time to kill, "no kill" for null, none when not given', () => {
+  assert.equal(texts(row, false, 1.2234)[0], 'ttk 1.22s');
+  assert.equal(texts(row, false, null)[0], 'ttk: no kill');
+  assert.ok(!texts(row).some((text) => text.startsWith('ttk')));
 });
 
 void test('chips: cleared in t s only for a cleared room; "not cleared" only without respawns', () => {
@@ -64,4 +71,22 @@ void test('GPU route: the mission objective never uses the GPU, and says so when
     assert.deepEqual(bruteRoute(objective, true), { gpu: true, note: null }, objective);
     assert.deepEqual(bruteRoute(objective, false), { gpu: false, note: null }, objective);
   }
+});
+
+void test('resultScore: a mission result is ranked by its mission score, not by the time to kill', () => {
+  const build = (missionScore: number | null, timeToKill: number) => ({ missionScore, timeToKill, totalDps: 1, killsPerMinute: 1 });
+  const slowKiller = { objective: 'mission', builds: [build(90, 5)] };
+  const fastKiller = { objective: 'mission', builds: [build(60, 1)] };
+  assert.ok(resultScore(slowKiller) > resultScore(fastKiller));
+  assert.equal(resultScore({ objective: 'mission', builds: [build(null, 1)] }), -Infinity);
+  assert.equal(resultScore({ objective: 'mission', builds: [] }), -Infinity);
+});
+
+void test('resultScore: the other objectives keep their score', () => {
+  const builds = [{ totalDps: 500, timeToKill: 2, killsPerMinute: 30, groupTimeToKill: 4 }];
+  assert.equal(resultScore({ objective: 'dps', builds }), 500);
+  assert.equal(resultScore({ objective: 'kpm', builds }), 30);
+  assert.equal(resultScore({ objective: 'group', builds }), -4);
+  assert.equal(resultScore({ objective: 'ttk', builds }), -2);
+  assert.equal(resultScore({ objective: 'ttk', builds: [{ ...builds[0], timeToKill: null }] }), -Infinity);
 });
