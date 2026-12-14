@@ -1,6 +1,6 @@
 /**
  * The Find tab's `mission` objective (#266, part E of #261): what its fields put into a request,
- * the chips of a result row, and when brute force may use the GPU. Plain JS, so the browser loads
+ * and the chips of a result row. Plain JS, so the browser loads
  * it as is; types in mission.d.ts.
  */
 
@@ -47,12 +47,6 @@ export function missionChips(row, noRespawn, timeToKill) {
     for (const [name, count] of Object.entries(row.casts ?? {})) if (Math.round(count) > 0) chips.push({ text: `${name} ×${String(Math.round(count))}`, title: `Casts of ${name} in the room` });
   }
   return chips;
-}
-
-/** Where a brute force runs. The GPU path refuses `mission` (until #267), so it goes to the CPU, with a note when the GPU was wanted. */
-export function bruteRoute(objective, gpuWanted) {
-  if (objective !== 'mission') return { gpu: gpuWanted, note: null };
-  return { gpu: false, note: gpuWanted ? 'The mission sim runs on the CPU: the GPU brute force does not support it yet.' : null };
 }
 
 /** A search result's best build on its objective, higher is better (search.ts objectiveScore); -Infinity when there is none. */

@@ -1,7 +1,7 @@
-/** The Find tab's mission objective (#266): request fields, result chips and the GPU route (src/web/mission.js). */
+/** The Find tab's mission objective (#266): request fields, result chips (src/web/mission.js). */
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { bruteRoute, enemyRoomText, missionChips, missionRequestFields, resultScore, withMissionAsked } from '../src/web/mission.js';
+import { enemyRoomText, missionChips, missionRequestFields, resultScore, withMissionAsked } from '../src/web/mission.js';
 import type { MissionRow } from '../src/engine/mission.ts';
 
 const row: MissionRow = { killsPerMinute: 87.44, kills: 87.4, clearTime: null, cleared: false, spreadKills: 0, outOfReach: 0, moving: false, moved: 0, travelSeconds: 0, casts: {} };
@@ -87,17 +87,6 @@ void test('the noRespawn mark follows the request, not a default', () => {
   assert.equal(withMissionAsked({ a: 1 }, { missionRespawn: null }).missionNoRespawn, true);
   assert.equal(withMissionAsked({ a: 1 }, { missionRespawn: 3 }).missionNoRespawn, undefined);
   assert.equal(withMissionAsked({ a: 1 }, {}).missionNoRespawn, undefined);
-});
-
-void test('GPU route: the mission objective never uses the GPU, and says so when the GPU was wanted', () => {
-  const wanted = bruteRoute('mission', true);
-  assert.equal(wanted.gpu, false);
-  assert.match(wanted.note ?? '', /CPU/);
-  assert.deepEqual(bruteRoute('mission', false), { gpu: false, note: null });
-  for (const objective of ['ttk', 'dps', 'kpm', 'group']) {
-    assert.deepEqual(bruteRoute(objective, true), { gpu: true, note: null }, objective);
-    assert.deepEqual(bruteRoute(objective, false), { gpu: false, note: null }, objective);
-  }
 });
 
 void test('resultScore: a mission result is ranked by its mission score, not by the time to kill', () => {

@@ -76,7 +76,7 @@ export const MISSION = `(async () => {
   const parts = { chips: chips(), request: bodies.findLast((entry) => entry.url.includes('/api/part-search')) };
   answers.delete('/api/part-search');
   click('find-mission-norespawn', true);
-  // the brute force (canned): another objective asks for the GPU first (the page pretends to have one), the mission does not
+  // the brute force (canned): every objective asks for the GPU first, the mission too (the page pretends to have one)
   method('bruteforce');
   // an all-rounder (canned): every enemy's chip shows its room rate, not its time to kill
   click('find-all-rounder', true);
@@ -103,7 +103,7 @@ export const MISSION = `(async () => {
   moveSelect.dispatchEvent(new Event('change', { bubbles: true }));
   const before = bodies.length;
   await search('mission brute force');
-  const brute = { chips: chips(), requests: bodies.slice(before).map((entry) => entry.url), request: bodies.slice(before).find((entry) => entry.url.includes('/api/bruteforce')), notes: document.getElementById('find-out').textContent };
+  const brute = { chips: chips(), requests: bodies.slice(before).map((entry) => entry.url), bodies: bodies.slice(before), request: bodies.slice(before).find((entry) => entry.url.includes('/api/bruteforce')), notes: document.getElementById('find-out').textContent };
   return { moveDefault, shown, summaries, allRounder, quick, respawnDisabled, noRespawnQuick, dps, parts, ttkRequests, brute };
 })()`;
 
@@ -120,7 +120,7 @@ export interface MissionRun {
   parts: Seen;
   allRounder: { enemyChips: string[] };
   ttkRequests: string[];
-  brute: Seen & { requests: string[]; notes: string };
+  brute: Seen & { requests: string[]; bodies: Sent[]; notes: string };
 }
 
 const missionKeys = (sent?: Sent): unknown[] => [sent?.body.missionCount, sent?.body.missionRespawn, sent?.body.missionSeed];
@@ -159,12 +159,14 @@ export function assertMission(run: MissionRun | undefined): void {
   assert.ok(run.parts.chips.includes('not cleared'), `part search, started without respawns: ${run.parts.chips.join(' | ')}`);
   // the all-rounder's per-enemy chips show the room rate
   assert.deepEqual(run.allRounder.enemyChips.filter((chip) => chip.includes('Bombard') || chip.includes('Corpus')).map((chip) => chip.split(' · ')[0]), ['Bombard 30 room kills/min', 'Corpus Tech 31 room kills/min']);
-  // the brute force: GPU for another objective, CPU with a note for the mission
+  // the brute force: GPU first for another objective and for the mission, with no note that it is left out
   assert.ok(run.ttkRequests.some((url) => url.includes('/gpu-model')), `the stub GPU is used by another objective: ${run.ttkRequests.join(', ')}`);
-  assert.match(run.brute.notes, /mission sim runs on the CPU/i, 'the GPU note');
+  assert.ok(!/mission sim runs on the CPU|does not support it yet/i.test(run.brute.notes), `no note that the GPU is left out: ${run.brute.notes}`);
   assert.ok(run.brute.request, 'the brute force went to /api/bruteforce');
   assert.equal(run.brute.request.body.missionRespawn, null);
-  assert.ok(!run.brute.requests.some((url) => url.includes('/gpu-')), `no GPU route for the mission: ${run.brute.requests.join(', ')}`);
+  const model = run.brute.bodies.find((sent) => sent.url.includes('/gpu-model'));
+  assert.ok(model, `the mission asks the GPU route first: ${run.brute.requests.join(', ')}`);
+  assert.deepEqual([model.body.objective, model.body.missionRespawn, model.body.missionMove], ['mission', null, 'on'], 'the GPU model request carries the mission fields');
   assert.equal(run.brute.request.body.missionMove, 'on', 'Move is sent as missionMove');
   for (const chip of ['moved 312 m', 'travel 8.4 s', 'Slash Dash ×12']) assert.ok(run.brute.chips.includes(chip), `${chip} in ${run.brute.chips.join(' | ')}`);
   assert.ok(run.brute.chips.includes('not cleared'), `brute force: ${run.brute.chips.join(' | ')}`);

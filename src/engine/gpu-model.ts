@@ -18,8 +18,10 @@ import { rivenAsMod, type RivenSpec } from './riven.ts';
 import { beamStart } from './simulate.ts';
 import { spoolSeconds } from './traits.ts';
 import { BASE_ELEMENTS, DAMAGE_TYPES, type BaseElement, type EnemyData, type Snapshot, type WeaponData } from '../types.ts';
-import { AMMO_FIELDS, AMMO_SLOTS, CH, CHANNELS, P, RELOAD_FIELDS, RELOAD_FOREVER, RELOAD_SLOTS, SET_VECTOR, STRIDE, UP, UP_FIELDS, UP_SLOTS, binomial } from '../web/gpu-search.js';
+import { AMMO_FIELDS, AMMO_SLOTS, CH, CHANNELS, P, RELOAD_FIELDS, RELOAD_FOREVER, RELOAD_SLOTS, ROOM, SET_VECTOR, STRIDE, UP, UP_FIELDS, UP_SLOTS, binomial } from '../web/gpu-search.js';
 import { lookup } from '../lookup.ts';
+import type { MissionOptions } from './room.ts';
+import { bonusRange, roomNear, roomTable } from './gpu-room.ts';
 
 export interface GpuModel {
   candidates: string[];
@@ -50,7 +52,8 @@ export function gpuModel(snapshot: Snapshot, request: BruteForceRequest, keep = 
 
 /** What a model needs from a plan: the target, the fixed loadout and the capacity. */
 export type ModelPlan = Pick<BruteForcePlan, 'weapon' | 'enemy' | 'fixed' | 'exilus' | 'base' | 'level' | 'eximus'
-  | 'overguard' | 'steelPath' | 'simulate' | 'objective' | 'kills' | 'requireStatus' | 'capacity' | 'maxForma' | 'freeSlots'>;
+  | 'overguard' | 'steelPath' | 'simulate' | 'objective' | 'kills' | 'requireStatus' | 'capacity' | 'maxForma' | 'freeSlots'>
+  & { /** The mission objective's room: its table joins the parameters. */ mission?: MissionOptions | null };
 
 /** One vector of the model: a mod, or a riven stat (as a one-stat riven with the given value). */
 export interface ModelItem {
@@ -64,7 +67,7 @@ export interface ModelItem {
 /** Bonus totals copied channel for channel. */
 const SUMMED_CHANNELS = ['baseDamage', 'overloadAdd', 'directDamage', 'critChance', 'critChanceFlat', 'critDamage', 'critDamageFlat',
   'statusChance', 'statusChanceFlat', 'multishot', 'fireRate', 'fireRateLock', 'reloadSpeed', 'magazine', 'statusDamage',
-  'statusDuration', 'weakPointDamage', 'headshotMultiplier', 'bodyshotMultiplier', 'weakPointCritChance', 'baseDamageFlat', 'heavyAttackSpeed',
+  'statusDuration', 'weakPointDamage', 'headshotMultiplier', 'bodyshotMultiplier', 'weakPointCritChance', 'baseDamageFlat', 'heavyAttackSpeed', 'blastRadius',
   'physicalMod:impact', 'physicalMod:puncture', 'physicalMod:slash', 'punctureStacks'];
 
 type Resolved = ReturnType<typeof resolveBuild>;
@@ -328,6 +331,17 @@ function capacityParams({ snapshot, plan, weapon, params }: ParamSource): void {
   params[P.kills] = Math.min(MAX_KILLS, Math.max(1, Math.floor(plan.kills)));
 }
 
+/**
+ * The mission room (gpu-search.js ROOM): the flag, the neighbours within each spread radius and Exodia Force's share. The table
+ * itself follows the other parameters (roomParams's caller appends it), since only a mission model has one.
+ */
+function roomParams({ plan, zero, params }: ParamSource): void {
+  if (!plan.mission) return;
+  params[P.room] = 1;
+  params.splice(P.roomNear, ROOM.near, ...roomNear(plan.mission));
+  params[P.exodia] = 0.5 * zero.exodiaForceShare;
+}
+
 /** A build-up arcane's slot fields (gpu-search.js UP_FIELDS): kind, status type, chance, seconds, stacks. */
 function upFields(up: BuildUpSource): number[] {
   const { trigger } = up;
@@ -457,12 +471,13 @@ export function vectorModel(snapshot: Snapshot, plan: ModelPlan, items: ModelIte
   });
   const scaled = scaleEnemy(snapshot, enemy, plan.level, { eximus: plan.eximus, overguard: plan.overguard, steelPath: plan.steelPath });
   const source: ParamSource = { snapshot, plan, weapon, enemy, zero, scaled, params: new Array<number>(P.size).fill(0) };
-  for (const fill of [damageParams, weaponParams, ammoParams, extraParams, targetParams, statusParams, capacityParams]) fill(source);
+  for (const fill of [damageParams, weaponParams, ammoParams, extraParams, targetParams, statusParams, capacityParams, roomParams]) fill(source);
   ups.forEach((up, i) => { source.params.splice(P.buildUp + i * UP_FIELDS, UP_FIELDS, ...upFields(up)); });
   source.params[P.setThreshold] = amplifySet?.threshold ?? 0;
   reloads.forEach((slot, j) => { source.params.splice(P.reload + j * RELOAD_FIELDS, RELOAD_FIELDS, 1, slot.item, slot.seconds, slot.share); });
   // Pruning the second pass needs a slot that only adds; a kill buff's spacing or a timed trait's blend can raise it.
-  source.params[P.upPrune] = ups.length && upVectors.flat().every((value) => value >= 0) && !(source.params[P.killBuffs] > 0) && !(source.params[P.timedSeconds] > 0) ? 1 : 0;
+  // The room divides each order's score by its own work, so a slot that only adds no longer only raises the score: no pruning with it.
+  source.params[P.upPrune] = !plan.mission && ups.length && upVectors.flat().every((value) => value >= 0) && !(source.params[P.killBuffs] > 0) && !(source.params[P.timedSeconds] > 0) ? 1 : 0;
 
   const slots = Math.min(plan.freeSlots, items.length);
   const params = [...source.params, ...baseA.map((value, c) => upVectors.reduce((sum, up) => sum + up[c], value)),
@@ -470,6 +485,14 @@ export function vectorModel(snapshot: Snapshot, plan: ModelPlan, items: ModelIte
     ...Array.from({ length: RELOAD_SLOTS }, (_, j) => reloads.at(j)?.vector ?? new Array<number>(2 * NC).fill(0)).flat(),
     ...(amplifySet ? amplifyVector(amplifySet, baseMods, channels) : new Array<number>(2 * NC).fill(0))];
   if (params.length !== SET_VECTOR + 2 * NC) throw new Error('gpu model: params layout mismatch');
+  // The room's table last (gpu-search.js ROOM_TABLE): the engine's own room over a grid of fights.
+  if (plan.mission) {
+    const deltas = items.map((_, i) => vectors[i * STRIDE + CH.blastRadius]);
+    const range = bonusRange(params[P.size + CH.blastRadius], deltas, slots);
+    params[P.roomBonusFrom] = range.from;
+    params[P.roomBonusStep] = range.step;
+    params.push(...roomTable(snapshot, plan.mission, zero, range));
+  }
   return {
     candidates: names,
     slots,

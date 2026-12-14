@@ -1775,8 +1775,6 @@ export function cutForGpu(ranked: string[], extension: string[], limit = GPU_CAN
 
 /** The plan a GPU search runs on: every candidate (no shortlist), at most 64 of them (two 32-bit masks). */
 export function gpuPlan(snapshot: Snapshot, request: BruteForceRequest): BruteForcePlan {
-  // The pre-filter ranks by single-target time to kill and keeps 20,000 of up to 4.4e9 combinations: it missed the mission's winner by 8.8% (#282 review). Part F (#267) models the room.
-  if (request.objective === 'mission') throw new InputError('the mission objective does not run on the GPU yet (#267): use the CPU brute force', 'invalid_argument');
   const plan = planBruteForce(snapshot, { ...request, allCombinations: true });
   const kept = gpuCandidates(snapshot, request, plan);
   const dropped = plan.candidates.filter((name) => !kept.includes(name));
