@@ -40,6 +40,11 @@ const SOURCES: SpawnSources = {
     SolNode15: { value: 'Wing (Mars)', enemy: 'Grineer', type: 'Extermination (Archwing)' },
     SolNode16: { value: 'Duvi (Mars)', enemy: 'Duviri', type: 'Capture' },
     SolNode17: { value: 'Tenno Spot (Mars)', enemy: 'Tenno', type: 'Capture' },
+    SolNode18: { value: 'Orph (Mars)', enemy: 'Grineer', type: 'Orphix' },
+    SolNode19: { value: 'Vola (Mars)', enemy: 'Grineer', type: 'Volatile' },
+    // one name, one planet, two mission types: two nodes, not one
+    SolNode20: { value: 'Twin (Jupiter)', enemy: 'Corpus', type: 'Capture' },
+    SolNode21: { value: 'Twin (Jupiter)', enemy: 'Corpus', type: 'Survival' },
     // Ganymede is listed again as event nodes; the first copy has no levels
     EventNode30: { value: 'Ganymede (Jupiter)', enemy: 'Corpus', type: 'Disruption' },
     SolNode87: { value: 'Ganymede (Jupiter)', enemy: 'Corpus', type: 'Disruption' },
@@ -153,6 +158,18 @@ void test('a node listed twice (event nodes) is one node, the copy with levels',
   assert.deepEqual(ganymede[0].levelRange, [30, 35]);
   // so a table can pick it: a name two copies shared used to be ambiguous
   assert.deepEqual(names('Ganymede Guest', 'picks'), ['Ganymede']);
+});
+
+void test('nodes that share a planet and a name but not a mission type are both kept', () => {
+  assert.deepEqual(built.nodes.filter((node) => node.node === 'Twin').map((node) => node.missionType).sort((a, b) => a.localeCompare(b)), ['Capture', 'Survival']);
+});
+
+void test('Orphix and Volatile nodes exist, but no area holds them', () => {
+  assert.deepEqual(built.nodes.filter((node) => ['Orph', 'Vola', 'Skirm', 'Wing'].includes(node.node)).length, 4);
+  for (const found of Object.values(built.enemies)) {
+    for (const at of found.area) assert.doesNotMatch(built.nodes[at].missionType, /Skirmish|Volatile|Orphix|Archwing/);
+  }
+  assert.deepEqual(names('Arid Heavy Gunner', 'area'), ['Ara', 'Olympus']);
 });
 
 void test('area keeps ground nodes of the enemy\'s faction: no Skirmish, Archwing, other factions or unplaceable factions', () => {
