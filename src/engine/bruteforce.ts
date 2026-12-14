@@ -123,9 +123,10 @@ export interface BruteForceRequest extends MissionFields {
   snapshotPath?: string;
   /**
    * Called with (combinations evaluated, combinations planned) while the search runs, and before
-   * that with (greedy searches run, planned, 'planning') while the shortlist is planned (#220).
+   * that with (greedy searches run, planned, 'planning') while the shortlist is planned (#220), and once
+   * with 'simulating' when the walk is done and the best builds are simulated.
    */
-  onProgress?: (done: number, total: number, phase?: 'planning') => void;
+  onProgress?: (done: number, total: number, phase?: BruteForcePhase) => void;
   /** Aborting it stops the worker threads; the search then rejects with the signal's reason. */
   signal?: AbortSignal;
 }
@@ -1636,6 +1637,7 @@ async function bruteForceOnce(snapshot: Snapshot, request: BruteForceRequest): P
       });
     // An in-thread walk cannot be interrupted (it is small: under 2,000 leaves), so check after it.
     request.signal?.throwIfAborted();
+    if (!first) onProgress?.(plan.plannedCombinations, plan.plannedCombinations, 'simulating');
     first ??= shards;
     return { top: mergeTop(shards, keep), complete: shards.reduce((sum, shard) => sum + shard.top.length, 0) < keep };
   };
@@ -1681,10 +1683,14 @@ export async function bruteForceFromCombinations(
   // About 35 µs a build: below a few thousand combinations a thread's start-up costs more than it saves.
   const workers = workersCanLoad(snapshot, request) ? Math.max(1, Math.min(request.workers ?? availableParallelism(), 64, Math.ceil(usable.length / 1500))) : 1;
   let first: { evaluated: number }[] | undefined;
+  const { onProgress } = request;
   const walk = async (keep: number): Promise<Kept> => {
+    // Only the first walk reports: a re-rank walk that goes on repeats the same builds.
+    const progress = first || !onProgress ? undefined : (done: number) => { onProgress(Math.min(done, usable.length), usable.length); };
     const parts = workers === 1
-      ? [scoreCombinations(snapshot, plan, usable, keep)]
-      : await scoreInWorkers(plan, { snapshotPath: request.snapshotPath, workers, limit: keep, signal: request.signal }, usable);
+      ? [scoreCombinations(snapshot, plan, usable, keep, progress)]
+      : await scoreInWorkers(plan, { snapshotPath: request.snapshotPath, workers, limit: keep, signal: request.signal }, usable, progress);
+    if (!first) onProgress?.(usable.length, usable.length, 'simulating');
     first ??= parts;
     return { top: mergeTop(parts.map((part) => ({ ...part, combinations: 0 })), keep), complete: parts.reduce((sum, part) => sum + part.top.length, 0) < keep };
   };
@@ -1723,13 +1729,21 @@ function candidateIndex(index: Map<string, number>, name: string): number {
   return found;
 }
 
+/** What a progress call is about, besides the walk itself. */
+export type BruteForcePhase = 'planning' | 'simulating';
+
+/** Builds between two progress calls of scoreCombinations (about 20 ms of work). */
+const PROGRESS_EVERY = 512;
+
 /** Scores a list of combinations (candidate names) exactly; infeasible ones are skipped. */
-export function scoreCombinations(snapshot: Snapshot, plan: BruteForcePlan, combinations: string[][], limit: number): { top: ScoredCombination[]; evaluated: number } {
+export function scoreCombinations(snapshot: Snapshot, plan: BruteForcePlan, combinations: string[][], limit: number, onProgress?: (done: number) => void): { top: ScoredCombination[]; evaluated: number } {
   const index = new Map(plan.candidates.map((name, i) => [name, i]));
   const { clashes, fits, scoreSet, twinsOk } = leafScorer(snapshot, plan);
   const top: ScoredCombination[] = [];
   let evaluated = 0;
+  let seen = 0;
   for (const names of combinations) {
+    if (onProgress && seen++ % PROGRESS_EVERY === 0) onProgress(seen - 1);
     const picked = names.map((name) => candidateIndex(index, name)).sort((a, b) => a - b);
     if (picked.some((i) => picked.some((j) => clashes[i].has(j))) || !twinsOk(picked) || !fits(picked)) continue;
     const { best, orders } = scoreSet(picked);
@@ -1743,11 +1757,13 @@ export function scoreCombinations(snapshot: Snapshot, plan: BruteForcePlan, comb
 export { runOnPool, warmExactPool };
 
 /** scoreCombinations split across warm worker threads, one slice of the list each. */
-function scoreInWorkers(plan: BruteForcePlan, run: WorkerRun, combinations: string[][]) {
+function scoreInWorkers(plan: BruteForcePlan, run: WorkerRun, combinations: string[][], onProgress?: (done: number) => void) {
   const { snapshotPath, workers, limit, signal } = run;
   const size = Math.ceil(combinations.length / workers);
+  const counts = new Array<number>(workers).fill(0);
   return runOnPool<{ top: ScoredCombination[]; evaluated: number }>(snapshotPath, Array.from({ length: workers }, (_, shard) => (
-    { kind: 'combinations', plan, limit, combinations: combinations.slice(shard * size, (shard + 1) * size) })), signal);
+    { kind: 'combinations', plan, limit, combinations: combinations.slice(shard * size, (shard + 1) * size), progress: Boolean(onProgress) })), signal,
+  onProgress && ((shard, done) => { counts[shard] = done; onProgress(counts.reduce((sum, count) => sum + count, 0)); }));
 }
 
 /**

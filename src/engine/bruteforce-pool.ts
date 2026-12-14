@@ -86,12 +86,15 @@ export function queued<T>(work: () => Promise<T>): Promise<T> {
  * Runs one job per warm worker and collects the results. A stopped search (signal) does not start
  * when its turn comes, and one already running has its workers terminated and replaced.
  */
-export function runOnPool<T>(snapshotPath: string | undefined, jobs: object[], signal?: AbortSignal): Promise<T[]> {
+/** Called with a job's index and its count so far, for jobs that post `{ type: 'progress', done }` messages. */
+export type JobProgress = (job: number, done: number) => void;
+
+export function runOnPool<T>(snapshotPath: string | undefined, jobs: object[], signal?: AbortSignal, onProgress?: JobProgress): Promise<T[]> {
   return queued(async () => {
     signal?.throwIfAborted();
     running++;
     try {
-      return await runJobs<T>(snapshotPath, jobs, signal);
+      return await runJobs<T>(snapshotPath, jobs, signal, onProgress);
     } finally {
       running--;
       scheduleRelease();
@@ -99,7 +102,7 @@ export function runOnPool<T>(snapshotPath: string | undefined, jobs: object[], s
   });
 }
 
-async function runJobs<T>(snapshotPath: string | undefined, jobs: object[], signal?: AbortSignal): Promise<T[]> {
+async function runJobs<T>(snapshotPath: string | undefined, jobs: object[], signal?: AbortSignal, onProgress?: JobProgress): Promise<T[]> {
   const pool = warmExactPool(snapshotPath, jobs.length);
   const used = pool.slice(0, jobs.length);
   // A thread cannot be interrupted mid-job: it is terminated (its 'exit' rejects the job below) and leaves the pool.
@@ -111,14 +114,15 @@ async function runJobs<T>(snapshotPath: string | undefined, jobs: object[], sign
     const settled = await Promise.allSettled(jobs.map((job, shard) => new Promise<T>((resolve, reject) => {
       const worker = used[shard];
       const detach = (): void => { worker.off('message', done); worker.off('error', failed); worker.off('exit', exited); };
-      const done = (message: { type: 'done'; result: T } | { type: 'error'; message: string }): void => {
+      const done = (message: { type: 'done'; result: T } | { type: 'error'; message: string } | { type: 'progress'; done: number }): void => {
+        if (message.type === 'progress') { onProgress?.(shard, message.done); return; }
         detach();
         if (message.type === 'done') resolve(message.result);
         else reject(new Error(message.message));
       };
       const failed = (error: Error): void => { detach(); reject(error); };
       const exited = (): void => { detach(); reject(signal?.aborted ? abortReason(signal) : new Error('worker thread exited during a job')); };
-      worker.once('message', done);
+      worker.on('message', done);
       worker.once('error', failed);
       worker.once('exit', exited);
       worker.postMessage(job);

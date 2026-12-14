@@ -14,7 +14,7 @@ import { search, type SearchRequest } from './engine/search.ts';
 import { modularParts } from './engine/modular.ts';
 import { partSearch } from './engine/part-search.ts';
 import type { ModularKind, WeaponData } from './types.ts';
-import { arcaneSetsFor, bruteForce, bruteForceFromCombinations, warmExactPool, type BruteForceRequest } from './engine/bruteforce.ts';
+import { arcaneSetsFor, bruteForce, bruteForceFromCombinations, warmExactPool, type BruteForcePhase, type BruteForceRequest } from './engine/bruteforce.ts';
 import { gpuModel } from './engine/gpu-model.ts';
 import { ALL_ROUNDER_ENEMIES, type Aggregate, type EnemyEntry } from './engine/enemy-set.ts';
 import { rivenGpuModel, rivenPicker, type RivenPickerRequest } from './engine/riven-picker.ts';
@@ -505,12 +505,20 @@ async function gpuFinishRoute(api: ApiRequest): Promise<ApiReply> {
   const request = bruteForceRequestFrom(body);
   if ('error' in request) return reply(404, request);
   const { gpu, elapsedMs, adapter } = gpuRunOf(body);
-  return reply(200, await bruteForceFromCombinations(snapshot, { ...request, signal: io.signal }, body.combinations, {
-    combinations: Number(gpu.combinations) || 0,
-    elapsedMs,
-    adapter,
-    drift: numberOr(gpu.drift, undefined),
-  }));
+  // `stream: true`: progress lines (builds scored of the total, then the simulation), then the result.
+  const stream = body.stream === true;
+  try {
+    const result = await bruteForceFromCombinations(snapshot, { ...request, signal: io.signal, onProgress: stream ? progressReporter(io) : undefined }, body.combinations, {
+      combinations: Number(gpu.combinations) || 0,
+      elapsedMs,
+      adapter,
+      drift: numberOr(gpu.drift, undefined),
+    });
+    return stream ? { status: 200, body: { result }, stream } : reply(200, result);
+  } catch (error) {
+    if (!stream || io.signal?.aborted) throw error;
+    return { status: 200, body: { error: messageOf(error), ...(error instanceof InputError ? { code: error.code } : {}) }, stream };
+  }
 }
 
 /** The rivens the GPU found best, as { stats, malus }. */
@@ -554,10 +562,11 @@ async function rivenPickerRoute({ url, body, io }: ApiRequest): Promise<ApiReply
 /** Brute force progress for `stream: true`: at most every 200 ms, and the final count once. */
 function progressReporter(io: ApiIo) {
   let lastSent = 0;
-  return (done: number, total: number, phase?: 'planning'): void => {
+  return (done: number, total: number, phase?: BruteForcePhase): void => {
     const now = Date.now();
     const finished = done >= total && !phase;
-    if (finished ? lastSent === Infinity : now - lastSent < 200) return;
+    // A phase change is always news; the counts between are throttled.
+    if (!phase && (finished ? lastSent === Infinity : now - lastSent < 200)) return;
     lastSent = finished ? Infinity : now;
     io.progress?.(phase ? { progress: done, total, phase } : { progress: done, total });
   };
