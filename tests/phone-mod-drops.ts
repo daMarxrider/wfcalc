@@ -93,7 +93,12 @@ export const MOD_DROPS = `(async () => {
   out.arcane.size = { width: arcaneBox.width, height: arcaneBox.height, inside: arcaneBox.right <= arcaneInput.closest('.field').getBoundingClientRect().right + 1 };
   document.getElementById('drops-result').hidden = true;
   document.getElementById('drops-name').textContent = '';
+  out.arcane.labelWhenEmpty = (() => { arcaneInput.value = ''; arcaneInput.dispatchEvent(new Event('input', { bubbles: true })); const label = arcaneButton.getAttribute('aria-label'); arcaneInput.value = arcaneName; arcaneInput.dispatchEvent(new Event('input', { bubbles: true })); return label; })();
+  // a tap focuses the button first, then clicks: the arcane handler does not stop the click reaching the document
+  arcaneButton.focus();
   arcaneButton.click();
+  await sleep(50);
+  { const bubble = document.querySelector('.tip-bubble'); out.arcane.bubbleShown = Boolean(bubble && !bubble.hidden); }
   try { await until(() => !document.getElementById('drops-result').hidden && document.getElementById('drops-name').textContent !== '', 'x', 8000); } catch { out.arcane.timedOut = JSON.stringify({ hidden: arcaneButton.hidden, tab: document.querySelector('.tab.active').dataset.tab, name: arcaneName, value: arcaneInput.value }); }
   out.arcane.active = document.querySelector('.tab.active').dataset.tab;
   out.arcane.search = document.getElementById('drops-q').value;
@@ -119,7 +124,7 @@ export interface ModDropsRun {
   drag: { before: boolean; pressed: boolean; after: boolean };
   target: { width: number; height: number; gap: number };
   bubble: { exists: boolean; shown: boolean } | null;
-  arcane: { name: string; emptyHidden: boolean; filledShown: boolean; label: string | null; size: { width: number; height: number; inside: boolean }; hiddenAgain: boolean; shownByState: boolean; active: string; search: string };
+  arcane: { name: string; emptyHidden: boolean; filledShown: boolean; label: string | null; size: { width: number; height: number; inside: boolean }; labelWhenEmpty: string | null; bubbleShown: boolean; hiddenAgain: boolean; shownByState: boolean; active: string; search: string };
   fromBaro: string;
   rename: boolean;
   rank: { mod: string; text: string; tab: string } | null;
@@ -161,6 +166,8 @@ export function assertModDrops(run: ModDropsRun | undefined): void {
   assert.ok(run.arcane.size.width >= 24 && run.arcane.size.height >= 24 && run.arcane.size.inside, JSON.stringify(run.arcane.size));
   assert.equal(run.arcane.hiddenAgain, true, 'clearing an arcane field leaves its drops button');
   assert.equal(run.arcane.shownByState, true, 'an arcane set from state has no drops button');
+  assert.equal(run.arcane.labelWhenEmpty, '', 'a hidden arcane button keeps a label');
+  assert.equal(run.arcane.bubbleShown, false, 'the tip bubble shows on the Drops tab after an arcane jump');
   assert.equal(run.arcane.active, 'drops');
   assert.equal(run.arcane.search, run.arcane.name);
   assert.equal(run.rename, true, 'an empty slot no longer opens the rename input');

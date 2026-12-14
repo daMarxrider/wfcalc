@@ -77,3 +77,11 @@ void test('an empty arcane field hides its button again', () => {
     assert.equal(button.hidden, true, String(empty));
   }
 });
+
+void test('an emptied arcane field leaves its button without a label or title', () => {
+  const button = fakeButton();
+  syncDropsButton(button, 'Primary Merciless');
+  syncDropsButton(button, '');
+  assert.equal(button.attributes['aria-label'], '');
+  assert.equal(button.title, '');
+});

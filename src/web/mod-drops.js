@@ -23,8 +23,9 @@ export function modDropsButton(name, riven, index) {
 export function syncDropsButton(button, name) {
   const typed = (name ?? '').trim();
   button.hidden = !typed;
-  button.setAttribute('aria-label', dropsLabel(typed));
-  button.title = dropsLabel(typed);
+  // A hidden button keeps no label: "Where  drops" would be read out for nothing.
+  button.setAttribute('aria-label', typed ? dropsLabel(typed) : '');
+  button.title = typed ? dropsLabel(typed) : '';
 }
 
 /** Opens the Drops tab on `name` (kind item); does nothing for an empty slot or a riven. Returns whether it did. */

@@ -2839,9 +2839,13 @@ function applyTips() {
     bubble.hidden = true;
     document.body.append(bubble);
     let timer;
+    // A click that switched tabs (a jump button) must not show its control's title on the tab it landed on.
+    const activeTab = () => document.querySelector('.tab.active')?.dataset.tab;
+    let tabAtClick;
+    document.addEventListener('click', () => { tabAtClick = activeTab(); }, true);
     const show = (event) => {
       const owner = event.target.closest?.('[title]');
-      if (!owner) { bubble.hidden = true; return; }
+      if (!owner || (event.type === 'click' && activeTab() !== tabAtClick)) { bubble.hidden = true; return; }
       const box = owner.getBoundingClientRect();
       bubble.textContent = owner.title;
       bubble.hidden = false;
