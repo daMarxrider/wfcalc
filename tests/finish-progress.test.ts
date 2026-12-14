@@ -2,7 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { handleApi, snapshot, type ApiIo, type ApiReply } from '../src/api.ts';
-import { bruteForce, bruteForceFromCombinations, scoreCombinations, planBruteForce } from '../src/engine/bruteforce.ts';
+import { bruteForce, bruteForceFromCombinations, scoreCombinations, planBruteForce, runShard } from '../src/engine/bruteforce.ts';
 
 const QUICK = { weapon: 'Braton', enemy: 'Butcher', level: 30, pool: 6, simulate: false, limit: 2, form: 'normal' };
 const gpu = { combinations: 1234, elapsedMs: 5 };
@@ -54,7 +54,8 @@ void test('the exact pass on worker threads sums their counts and never passes t
   const counts = calls.filter(([, , phase]) => phase === undefined);
   assert.ok(counts.length >= 2, 'progress came from the threads');
   assert.ok(counts.every(([done, total]) => done <= total && total === 4000));
-  assert.ok(counts.some(([done]) => done > 512), 'the two threads add up');
+  // Each thread has 2000 builds: only the sum of both can pass that, and neither thread alone reaches the total.
+  assert.ok(Math.max(...counts.map(([done]) => done)) > 2000, 'the two threads add up');
   assert.deepEqual(calls.at(-1), [4000, 4000, 'simulating']);
 });
 
@@ -81,4 +82,52 @@ void test('the stream sends a phase change even right after the finished count',
   const last = lines[lines.length - 1];
   assert.equal(last.phase, 'simulating');
   assert.equal(last.progress, last.total);
+});
+
+/** A simulated search whose winner is far down the estimate order, so the re-rank walks again and again (bruteforce-rerank-margin.test.ts). */
+const far = { weapon: 'Amprex', enemy: 'Bombard', level: 200, pool: 11, objective: 'group' as const, simulate: true, limit: 1, rerank: 5, workers: 1 };
+
+const assertQuietRewalks = (calls: Call[]): void => {
+  const phases = calls.filter(([, , phase]) => phase !== undefined);
+  assert.deepEqual(phases.map(([, , phase]) => phase), ['simulating'], 'the simulation is announced once, not per re-walk');
+  const counts = calls.filter(([, , phase]) => phase === undefined).map(([done]) => done);
+  assert.ok(counts.length >= 1);
+  assert.deepEqual(counts, counts.toSorted((a, b) => a - b), 'progress never goes backwards');
+  assert.equal(calls.at(-1)?.[2], 'simulating');
+};
+
+void test('a GPU exact pass that re-walks for the simulation reports the first walk only, once', async () => {
+  const plan = planBruteForce(snapshot, far);
+  const candidates = new Set(plan.candidates);
+  const combinations = runShard(snapshot, plan, { limit: 1500 }).top.map((top) => top.mods.map((mod) => mod.name).filter((name) => candidates.has(name)));
+  const { calls, onProgress } = recorder();
+  const result = await bruteForceFromCombinations(snapshot, { ...far, onProgress }, combinations, { combinations: combinations.length, elapsedMs: 0 });
+  assert.ok(Number(/the best (\d+) were simulated/.exec(result.notes.join('\n'))?.[1]) > 5, 'the search did re-walk past the first chunk');
+  assertQuietRewalks(calls);
+});
+
+void test('a CPU brute force that re-walks for the simulation reports the first walk only, once', async () => {
+  const { calls, onProgress } = recorder();
+  const result = await bruteForce(snapshot, { ...far, onProgress });
+  assert.ok(Number(/the best (\d+) were simulated/.exec(result.notes.join('\n'))?.[1]) > 5, 'the search did re-walk past the first chunk');
+  assertQuietRewalks(calls);
+});
+
+void test('the build count never passes the total, even when a thread reports more than it was given', () => {
+  const plan = planBruteForce(snapshot, QUICK);
+  const seen: number[] = [];
+  scoreCombinations(snapshot, plan, repeated(1100), 2, (done) => seen.push(done));
+  assert.deepEqual(seen, [0, 512, 1024]);
+});
+
+void test('a stopped streamed exact pass sends nothing more and no {error}', async () => {
+  const stop = new AbortController();
+  stop.abort();
+  const reply = await api(finishUrl, { ...QUICK, stream: true, combinations: repeated(10), gpu }, { signal: stop.signal });
+  assert.deepEqual(reply, { status: 0, body: null });
+});
+
+void test('a streamed error keeps its code', async () => {
+  const reply = await api(finishUrl, { ...QUICK, stream: true, combinations: [['Not A Mod']], gpu });
+  assert.equal((reply.body as { code: string }).code, 'invalid_argument');
 });
