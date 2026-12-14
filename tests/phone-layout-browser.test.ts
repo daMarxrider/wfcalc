@@ -20,6 +20,7 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { browserName, launchBrowser, type Browser } from './browser.ts';
 import { assertMission, MISSION, type MissionRun } from './phone-mission.ts';
+import { SPAWN_VIEWS } from './phone-spawns.ts';
 
 // Larger text (Android font scale 1.3) is tried on the narrow phones, where it hurts; the wider ones keep the run short.
 const ALL_SIZES = [
@@ -322,6 +323,28 @@ async function shootMission(session: Session, shots: string, firstSize: () => Pr
   }
 }
 
+/** The Drops tab's spawn lists and where-lines (#302), in every theme and text size; with `shots`, the section itself at the first size. */
+async function scanSpawnViews(session: Session, setSize: (size: (typeof SIZES)[number]) => Promise<unknown>, shots?: string): Promise<Finding[]> {
+  const findings: Finding[] = [];
+  for (const view of SPAWN_VIEWS) {
+    if (shots) {
+      // scrolled into view: the scans below start each tab from its top
+      await setSize(SIZES[0]);
+      await session.run(SCALE_TEXT(1));
+      await session.run("document.documentElement.dataset.theme = 'dark'");
+      await session.run(view.script);
+      const shot = await session.send('Page.captureScreenshot', { format: 'png' });
+      writeFileSync(join(shots, `${view.name}_${String(SIZES[0].width)}.png`), Buffer.from(shot?.data ?? '', 'base64'));
+    }
+    await session.run(view.script);
+    for (const size of SIZES) {
+      await setSize(size);
+      findings.push(...await scanEverySetting(session, { label: `${String(size.width)}x${String(size.height)} ${view.name}`, tabs: ['drops'], scales: size.scales, shots }));
+    }
+  }
+  return findings;
+}
+
 /** One line per element and kind, with the views it showed up in. */
 function describeFindings(findings: Finding[]): string[] {
   const grouped = new Map<string, { finding: Finding; views: string[] }>();
@@ -376,6 +399,7 @@ void test('phone layout: no text overflows its parent, no sideways page scroll (
       await setSize(size);
       findings.push(...await scanEverySetting(session, { label: `${String(size.width)}x${String(size.height)} mission`, tabs: ['find'], scales: size.scales, shots }));
     }
+    findings.push(...await scanSpawnViews(session, setSize, shots));
     // the progress bar of a running brute force, in every theme and text size
     await session.run(FREEZE_PROGRESS);
     for (const size of SIZES) {

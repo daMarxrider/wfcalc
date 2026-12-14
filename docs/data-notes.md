@@ -261,6 +261,12 @@ into the snapshot from the cached wiki modules without a rebuild; `build-data.ts
 `tools/lib/attack-facts.ts`, so a rebuild keeps them and the tool is only the shortcut (`--check` exits 1 when the
 snapshot would change; `--raw=DIR` points at another checkout's `data/raw`). After a data update run
 `node tools/patch-weapon-reach.ts --check`; a weapon module that is not cached (archwing) keeps its old values. Once `module-weapons-archwing.lua` is fetched, the snapshot comparison in `tests/weapon-reach-data.test.ts` fails until a rebuild or this tool has run.
+`data/enemy-spawns.json` (#302, where each drop-table enemy spawns, for the Drops tab) is not built by `build-data.ts`
+and a rebuild does not touch it. It comes from the wiki's enemy modules and "Farming Locations" tables, WFCD's solNodes
+and DE's ExportRegions: `npm run drops` runs `tools/fetch-enemy-spawns.ts` (downloads them into `data/raw/enemy-spawns`)
+and `tools/patch-enemy-spawns.ts` (writes the file). After a data update, a new `drops.json` or a wiki change run
+`node tools/patch-enemy-spawns.ts --check` (exit 1 = stale; `--raw=DIR` for a checkout without `data/raw`) and re-run
+without `--check` to refresh. Coverage was 341 of 1086 enemies on 2026-12-14; check the count after a refresh.
 `tools/sync.ts` runs the same patch list after its rebuild. Running `build-data.ts` on its own
 leaves those sections out, so always follow it with `npm run patch`.
 
