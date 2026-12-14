@@ -8,7 +8,7 @@
 
 import { gpuAdapter, adapterName, gpuSearch, gpuRivenSearch } from './gpu-search.js';
 import { initDropsTab, openItemDrops, showDropsTab, showRecipe } from './drops.js';
-import { modDropsButton, openModDrops } from './mod-drops.js';
+import { modDropsButton, openModDrops, syncDropsButton } from './mod-drops.js';
 import { showPrimesTab } from './primes.js';
 import { RENAMED_MODS } from './renamed-mods.js';
 import { ARCANE_SET_TRIES, arcaneCandidates, bestSetResult } from './all-rounder.js';
@@ -542,6 +542,7 @@ function showTab(name) {
     if (tab.dataset.tab === name) tab.scrollIntoView({ block: 'nearest', inline: 'nearest' });
   }
   for (const panel of document.querySelectorAll('.tab-panel')) panel.classList.toggle('active', panel.id === `tab-${name}`);
+  document.querySelector('.tip-bubble')?.setAttribute('hidden', '');
   if (name === 'find') renderFindForm();
   renderContext();
   renderStageSums();
@@ -1194,7 +1195,6 @@ function renderSlots() {
         <span class="rank-value">${mod.name && mod.name !== RIVEN ? `R${mod.rank ?? maxRank}` : ''}</span>
         <span class="drain${matches ? ' halved' : ''}">${mod.name && info ? realDrain : ''}</span>
         <span class="mod-share">${mod.name && share ? `+${(share * 100).toFixed(0)}%` : ''}</span>
-        ${modDropsButton(mod.name, mod.name === RIVEN, index)}
         <button class="remove" data-index="${index}" title="remove">×</button>
       </div>
       ${info
@@ -1202,7 +1202,8 @@ function renderSlots() {
         : `<div class="slot-glyph" style="color:${polarityColor(slotPolarityName)}">${glyph(slotPolarityName) || '·'}</div>`}
       <div class="mod-name${mod.name ? ' sr-only' : ''}" data-index="${index}" tabindex="0" role="button"
            aria-label="edit mod">${mod.name ? mod.name.replace(/</g, '&lt;') : `<span class="placeholder">${exilus ? 'exilus slot' : 'empty slot'}</span>`}</div>
-      ${mod.name && !info?.card && mod.name !== RIVEN ? `<div class="mod-desc">${description}</div>` : ''}`;
+      ${mod.name && !info?.card && mod.name !== RIVEN ? `<div class="mod-desc">${description}</div>` : ''}
+      ${modDropsButton(mod.name, mod.name === RIVEN, index)}`;
 
     // Drag a filled slot onto another to swap; drag it out of the grid to remove.
     if (mod.name) {
@@ -1275,9 +1276,12 @@ function renderSlots() {
       cycleForma(Number(button.dataset.forma));
     });
   });
-  // The drops button opens the mod's drop lines in the Drops tab; like forma it must not start a drag.
+  // The drops button opens the mod's drop lines in the Drops tab. The card is draggable, and a press on
+  // the button must not start that drag: the row is not draggable while the pointer is down on it.
   container.querySelectorAll('[data-drops]').forEach((button) => {
-    button.addEventListener('mousedown', (event) => event.stopPropagation());
+    const row = button.closest('.slot');
+    button.addEventListener('pointerdown', () => { row.draggable = false; });
+    for (const type of ['pointerup', 'pointercancel', 'pointerleave']) button.addEventListener(type, () => { row.draggable = true; });
     button.addEventListener('click', (event) => {
       event.stopPropagation();
       const mod = state.mods[Number(button.dataset.drops)];
@@ -1599,6 +1603,7 @@ function renderArcaneFields() {
   for (const [ids, name] of [[BUILD_ARCANE_IDS, state.weapon], [FIND_ARCANE_IDS, findName]]) {
     ids.forEach((id, index) => {
       $(id).value = arcaneInField(name, index);
+      if (ids === BUILD_ARCANE_IDS) syncDropsButton($(id).nextElementSibling, $(id).value);
       if (index > 0) $(id).closest('label').hidden = index >= arcaneFieldCount(name);
     });
   }
@@ -3136,6 +3141,9 @@ function bindEvents() {
     recalc();
   });
   for (const id of BUILD_ARCANE_IDS) {
+    const drops = $(id).nextElementSibling;
+    $(id).addEventListener('input', () => syncDropsButton(drops, $(id).value));
+    drops.addEventListener('click', () => openModDrops($(id).value.trim(), false, { showTab, openItemDrops }));
     $(id).addEventListener('change', () => setArcanes(BUILD_ARCANE_IDS.map((field) => $(field).value), state.weapon));
   }
   for (const id of FIND_ARCANE_IDS) {

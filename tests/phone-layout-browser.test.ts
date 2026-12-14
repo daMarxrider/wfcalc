@@ -364,6 +364,8 @@ void test('phone layout: no text overflows its parent, no sideways page scroll (
     await setSize(SIZES[0]);
     // A pretend GPU (MISSION switches it on): the brute force would use it (and fall back to the CPU) unless the objective forbids it (#266).
     await session.send('Page.addScriptToEvaluateOnNewDocument', { source: "Object.defineProperty(navigator, 'gpu', { value: { requestAdapter: () => Promise.resolve({ info: { vendor: 'test' } }) } });" });
+    // A touch screen (hover: none): the app then shows a tapped control's title in a bubble (#301 checks it does not outlive a tab switch).
+    await session.send('Page.addScriptToEvaluateOnNewDocument', { source: "const realMatchMedia = window.matchMedia.bind(window); window.matchMedia = (query) => (/hover:\\s*none/.test(query) ? { matches: true, media: query, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {} } : realMatchMedia(query));" });
     await session.send('Page.navigate', { url: `http://127.0.0.1:${String(appPort)}/` });
     await session.run(`(async () => { ${HELPERS} await until(() => document.readyState === 'complete' && location.pathname === '/' && document.querySelector('.tab') && document.getElementById('weapon-list'), 'page loaded'); })()`);
     await session.run(FILL);
@@ -386,6 +388,14 @@ void test('phone layout: no text overflows its parent, no sideways page scroll (
     }
     // the Build slot's drops button, rank, remove and rename (#301), on the build the fill loaded; last, because it removes a mod
     await setSize(SIZES[0]);
+    // The Build slots with a wide fallback font (a CI runner without the usual fonts): nothing may overflow (#301).
+    await setSize(SIZES[0]);
+    await session.run(`(() => { const style = document.createElement('style'); style.id = 'wide-font'; style.textContent = '* { font-family: monospace !important }'; document.head.append(style); })()`);
+    await session.run(SCALE_TEXT(1.3));
+    await session.run("document.documentElement.dataset.theme = 'dark'");
+    findings.push(...await scan(session, 'wide font 1.3x dark', ['build']));
+    await session.run("document.getElementById('wide-font').remove()");
+    await session.run(SCALE_TEXT(1));
     if (shots) {
       await session.run(SCALE_TEXT(1));
       await session.run("document.documentElement.dataset.theme = 'dark'; tab('build'); document.getElementById('slots').scrollIntoView({ block: 'start', behavior: 'instant' })");
