@@ -18,7 +18,7 @@ const snapshot = loadSnapshot();
 /** The engine's room for a linear fight: `seconds` per kill and a spread of `share` of a neighbour's health per kill (what one cell of the table is). */
 function engineScore(weapon: string, options: ReturnType<typeof missionOptions>, cell: { seconds: number; share: number; bonus: number }): number {
   const { seconds, share, bonus } = cell;
-  const build = resolveBuild(snapshot, { weapon, mods: [{ name: 'Serration' }] });
+  const build = resolveBuild(snapshot, { weapon, mods: [{ name: weapon === 'Hek' ? 'Point Blank' : 'Serration' }] });
   const curve = new LinearCurve(seconds, 1 / seconds, (at) => [(share * at) / seconds]);
   const setup = roomSetupOf({ options, curves: [curve], build, health: 1, gasProcs: 0, cycle: Infinity, radii: [ROOM.reach], noAoe: true }, movementOf({ options, build, snapshot }).movement);
   const aoe = aoeAtBonus(build, bonus);
@@ -26,8 +26,8 @@ function engineScore(weapon: string, options: ReturnType<typeof missionOptions>,
 }
 
 /** The model of a mission search with Serration fixed and a small pool, layouts cut to keep the table quick. */
-function missionModel(weapon: string, enemy: string, count: number, layouts = 2) {
-  const request = { weapon, enemy, level: 100, steelPath: true, objective: 'mission' as const, missionCount: count, pool: 8, fixed: ['Serration'], simulate: true };
+function missionModel(weapon: string, enemy: string, count: number, layouts = 2, pool = 8) {
+  const request = { weapon, enemy, level: 100, steelPath: true, objective: 'mission' as const, missionCount: count, pool, fixed: [weapon === 'Hek' ? 'Point Blank' : 'Serration'], simulate: true };
   const plan = planBruteForce(snapshot, { ...request, allCombinations: true });
   const mission = { ...defined(plan.mission), layouts };
   const model = vectorModel(snapshot, { ...plan, mission }, plan.candidates.map((name) => ({ name, mods: [{ name }] })), { keep: 10, requires: twinRequirements(snapshot, plan) });
@@ -66,8 +66,9 @@ void test('between grid points the proxy reads the engine room within 3%', () =>
 });
 
 void test('a weapon with an explosion has a row per blast radius bonus, and the rows differ (Kuva Zarr)', () => {
-  const { model, mission } = missionModel('Kuva Zarr', 'Heavy Gunner', 300);
-  const [low, high] = [2, 10];
+  const { model, mission } = missionModel('Kuva Zarr', 'Heavy Gunner', 100, 1, 60);
+  assert.ok(model.params[P.roomBonusStep] > 0, 'the premise: the pool has a blast radius mod, so the rows differ');
+  const [low, high] = [2, 8];
   const step = 12;
   for (const row of [low, high]) {
     const expected = Math.log(engineScore('Kuva Zarr', mission, { seconds: roomSeconds(step), share: roomShare(4), bonus: roomBonus(row, { from: model.params[P.roomBonusFrom], step: model.params[P.roomBonusStep] }) }));
@@ -94,7 +95,7 @@ void test('the neighbours within a radius are counted over the room the layouts 
 });
 
 void test('the table follows the room options: a bigger room and no respawns give another table', () => {
-  const build = resolveBuild(snapshot, { weapon: 'Hek', mods: [{ name: 'Serration' }] });
+  const build = resolveBuild(snapshot, { weapon: 'Hek', mods: [{ name: 'Point Blank' }] });
   const small = roomTable(snapshot, missionOptions({ count: 10, layouts: 1 }), build, NO_RANGE);
   const crowd = roomTable(snapshot, missionOptions({ count: 80, layouts: 1 }), build, NO_RANGE);
   const clear = roomTable(snapshot, missionOptions({ count: 10, layouts: 1, respawn: null }), build, NO_RANGE);
@@ -111,22 +112,23 @@ void test('the blast radius rows span what the pool can reach: the fixed bonus p
   // No mod moves the radius: one row at the fixed bonus.
   assert.deepEqual(bonusRange(0.2, [0, 0, 0], 2), { from: 0.2, step: 0 });
   // Only gains: the range starts at the fixed bonus; only losses: it ends there.
-  assert.deepEqual([bonusRange(0, [0.5], 1).from, bonusRange(0.3, [-0.2], 1).from], [0, 0.1]);
+  assert.equal(bonusRange(0, [0.5], 1).from, 0);
+  assert.ok(Math.abs(bonusRange(0.3, [-0.2], 1).from - 0.1) < 1e-12);
   assert.ok(Math.abs(bonusRange(0.3, [-0.2], 1).from + bonusRange(0.3, [-0.2], 1).step * (ROOM.rows - 1) - 0.3) < 1e-12);
 });
 
-void test('a pool with a blast radius mod gets rows to read it by (Kuva Zarr with Firestorm)', () => {
-  const request = { weapon: 'Kuva Zarr', enemy: 'Heavy Gunner', level: 100, objective: 'mission' as const, missionCount: 100, pool: 8, fixed: ['Serration'], mustInclude: ['Firestorm'], simulate: true };
+void test('a pool with a blast radius mod gets rows to read it by (Kuva Zarr with Primed Firestorm)', () => {
+  const request = { weapon: 'Kuva Zarr', enemy: 'Heavy Gunner', level: 100, objective: 'mission' as const, missionCount: 100, pool: 60, fixed: ['Serration'], simulate: true };
   const plan = planBruteForce(snapshot, { ...request, allCombinations: true });
-  assert.ok(plan.candidates.includes('Firestorm'), 'the premise: Firestorm is a candidate');
+  assert.ok(plan.candidates.includes('Primed Firestorm'), 'the premise: Primed Firestorm is a candidate');
   const model = vectorModel(snapshot, { ...plan, mission: { ...defined(plan.mission), layouts: 1 } }, plan.candidates.map((name) => ({ name, mods: [{ name }] })), { keep: 1, requires: twinRequirements(snapshot, plan) });
-  assert.ok(model.params[P.roomBonusStep] > 0, 'rows span the Firestorm bonus');
+  assert.ok(model.params[P.roomBonusStep] > 0, 'rows span the Primed Firestorm bonus');
   const last = ROOM.rows - 1;
   assert.ok(cell(model.params, last, 12, 4) > cell(model.params, 0, 12, 4), 'the widest blast reaches more of the room');
 });
 
 void test('the mission leaves the second-pass prune off: its score is the room\'s, which a slot that only adds does not only raise', () => {
-  const base = { weapon: 'Hek', enemy: 'Bombard', level: 100, pool: 8, fixed: ['Serration'], simulate: true, base: { stackMode: 'max' as const, arcanes: ['Primary Blight'] } };
+  const base = { weapon: 'Hek', enemy: 'Bombard', level: 100, pool: 8, fixed: ['Point Blank'], simulate: true, base: { stackMode: 'max' as const, arcanes: ['Primary Blight'] } };
   const upPrune = (objective: 'mission' | 'ttk'): number => {
     const plan = planBruteForce(snapshot, { ...base, objective, allCombinations: true });
     const room = plan.mission ? { mission: { ...plan.mission, layouts: 1 } } : {};
