@@ -20,12 +20,12 @@ const lookup = (name: string, after: string): string => `(async () => {
 export const SPAWN_VIEWS: { name: string; script: string }[] = [
   {
     name: 'spawns-long',
-    // 83 nodes in planet groups; "Show all" opens every one: the widest state of the section
+    // 70 nodes in planet groups; "Show all" opens every one: the widest state of the section
     script: lookup('Corpus Tech', `
       await until(() => document.querySelector('#drops-spawns .spawn-toggle'), 'the Show all button');
       document.querySelector('#drops-spawns .spawn-toggle').click();
       const shown = [...document.querySelectorAll('#drops-spawns .spawn-list li')].filter((li) => !li.hidden).length;
-      if (shown !== 83) throw new Error('expanded list shows ' + shown + ' of 83');
+      if (shown !== 70) throw new Error('expanded list shows ' + shown + ' of 70');
       document.getElementById('drops-spawns').scrollIntoView({ block: 'start', behavior: 'instant' });
       return shown;`),
   },

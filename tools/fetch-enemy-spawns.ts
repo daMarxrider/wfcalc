@@ -6,7 +6,9 @@
  *   regions.json    DE's Public Export ExportRegions: each star-chart node's enemy level range
  *   solNodes.json   WFCD warframe-worldstate-data: each node's name, planet, mission type and faction
  *   modules/*.lua   the wiki's Module:Enemies/data/<faction>: each enemy's Faction, Planets, Missions
- *   farming.json    the wiki enemy pages' "Farming Locations" sections ({{MissionTable|node|...}}), by page title
+ *   farming.json    the wiki enemy pages' "Farming Locations" sections ({{MissionTable|node|...}}) by the title asked for,
+ *                   with the page it resolved to (a redirect lands on another enemy's page) and its revision id
+ *   fetched.json    when it was all downloaded, and the Public Export file's version
  *
  * No source lists spawn nodes per enemy. DE publishes none; the wiki gives planets and mission types
  * per enemy (the modules) and, for common enemies, a few hand-picked nodes (the farming sections,
@@ -34,6 +36,9 @@ async function text(url: string): Promise<string> {
   return reply.text();
 }
 
+/** One downloaded page: where the title led, which revision, and its Farming Locations section. */
+interface FarmingPage { page: string; revision: number; section: string }
+
 /** The part of a page's wikitext from "Farming Locations" to the next section; '' if it has none. */
 function farmingSection(wikitext: string): string {
   const start = wikitext.search(/^==\s*Farming Locations\s*==/m);
@@ -44,16 +49,16 @@ function farmingSection(wikitext: string): string {
 }
 
 /** Wikitext of up to 40 pages in one request, by the title the page answers to (redirects followed). */
-async function pageTexts(titles: string[]): Promise<Record<string, string>> {
-  const url = `${WIKI}/api.php?action=query&prop=revisions&rvprop=content&rvslots=main&redirects=1&format=json&formatversion=2&titles=${encodeURIComponent(titles.join('|'))}`;
-  const reply = JSON.parse(await text(url)) as { query: { redirects?: { from: string; to: string }[]; normalized?: { from: string; to: string }[]; pages: { title: string; missing?: boolean; revisions?: { slots: { main: { content: string } } }[] }[] } };
-  const byTitle = new Map(reply.query.pages.filter((page) => !page.missing).map((page) => [page.title, page.revisions?.[0].slots.main.content ?? '']));
-  const result: Record<string, string> = {};
+async function pageTexts(titles: string[]): Promise<Record<string, FarmingPage>> {
+  const url = `${WIKI}/api.php?action=query&prop=revisions&rvprop=ids|content&rvslots=main&redirects=1&format=json&formatversion=2&titles=${encodeURIComponent(titles.join('|'))}`;
+  const reply = JSON.parse(await text(url)) as { query: { redirects?: { from: string; to: string }[]; normalized?: { from: string; to: string }[]; pages: { title: string; missing?: boolean; revisions?: { revid: number; slots: { main: { content: string } } }[] }[] } };
+  const byTitle = new Map(reply.query.pages.filter((page) => !page.missing).map((page) => [page.title, page]));
+  const result: Record<string, FarmingPage> = {};
   for (const title of titles) {
     let at = title;
     for (const hop of [reply.query.normalized, reply.query.redirects]) at = hop?.find((step) => step.from === at)?.to ?? at;
-    const content = byTitle.get(at);
-    if (content !== undefined) result[title] = farmingSection(content);
+    const found = byTitle.get(at);
+    if (found) result[title] = { page: found.title, revision: found.revisions?.[0].revid ?? 0, section: farmingSection(found.revisions?.[0].slots.main.content ?? '') };
   }
   return result;
 }
@@ -61,7 +66,9 @@ async function pageTexts(titles: string[]): Promise<Record<string, string>> {
 async function main(): Promise<void> {
   mkdirSync(join(OUT, 'modules'), { recursive: true });
   const index = await exportIndex();
-  writeFileSync(join(OUT, 'regions.json'), (await downloadExport(index, 'ExportRegions')).text);
+  const regions = await downloadExport(index, 'ExportRegions');
+  writeFileSync(join(OUT, 'regions.json'), regions.text);
+  writeFileSync(join(OUT, 'fetched.json'), `${JSON.stringify({ fetchedAt: new Date().toISOString().slice(0, 10), regions: regions.entry })}\n`);
   writeFileSync(join(OUT, 'solNodes.json'), await text(SOL_NODES));
   const modules: Record<string, unknown>[] = [];
   for (const faction of MODULE_FACTIONS) {
@@ -72,10 +79,10 @@ async function main(): Promise<void> {
   }
   const drops = JSON.parse(readFileSync(join(ROOT, 'data/drops.json'), 'utf8')) as DropData;
   const titles = enemyPages(drops, modules);
-  const farming: Record<string, string> = {};
+  const farming: Record<string, FarmingPage> = {};
   for (let at = 0; at < titles.length; at += 40) Object.assign(farming, await pageTexts(titles.slice(at, at + 40)));
   writeFileSync(join(OUT, 'farming.json'), `${JSON.stringify(farming, null, 1)}\n`);
-  const withTable = Object.values(farming).filter((section) => section.includes('MissionTable')).length;
+  const withTable = Object.values(farming).filter((found) => found.section.includes('MissionTable')).length;
   console.log(`${String(titles.length)} enemy pages read, ${String(withTable)} with a MissionTable. Saved in ${OUT}`);
 }
 

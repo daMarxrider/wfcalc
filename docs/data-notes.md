@@ -266,7 +266,7 @@ and a rebuild does not touch it. It comes from the wiki's enemy modules and "Far
 and DE's ExportRegions: `npm run drops` runs `tools/fetch-enemy-spawns.ts` (downloads them into `data/raw/enemy-spawns`)
 and `tools/patch-enemy-spawns.ts` (writes the file). After a data update, a new `drops.json` or a wiki change run
 `node tools/patch-enemy-spawns.ts --check` (exit 1 = stale; `--raw=DIR` for a checkout without `data/raw`) and re-run
-without `--check` to refresh. Coverage was 341 of 1086 enemies on 2026-12-14; check the count after a refresh.
+without `--check` to refresh. Coverage was 284 of 1086 enemies on 2026-12-14 (fetched that day); check the count after a refresh.
 `tools/sync.ts` runs the same patch list after its rebuild. Running `build-data.ts` on its own
 leaves those sections out, so always follow it with `npm run patch`.
 

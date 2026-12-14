@@ -34,12 +34,25 @@ const SOURCES: SpawnSources = {
     SolNode9: { value: 'Larunda Relay (Venus)', enemy: 'Corpus', type: 'Relay' },
     SolNode10: { value: 'Everview Arc (Zariman)', enemy: 'Crossfire', type: 'Void Flood' },
     SolNode11: { value: 'Tessera (Venus)', enemy: 'Corpus', type: 'Defense' },
+    SolNode12: { value: 'Kadesh (Mars)', enemy: 'Corpus', type: 'Capture' },
+    SolNode13: { value: 'Crossroad (Mars)', enemy: 'Crossfire', type: 'Capture' },
+    SolNode14: { value: 'Skirm (Venus)', enemy: 'Corpus', type: 'Skirmish' },
+    SolNode15: { value: 'Wing (Mars)', enemy: 'Grineer', type: 'Extermination (Archwing)' },
+    SolNode16: { value: 'Duvi (Mars)', enemy: 'Duviri', type: 'Capture' },
+    SolNode17: { value: 'Tenno Spot (Mars)', enemy: 'Tenno', type: 'Capture' },
+    // Ganymede is listed again as event nodes; the first copy has no levels
+    EventNode30: { value: 'Ganymede (Jupiter)', enemy: 'Corpus', type: 'Disruption' },
+    SolNode87: { value: 'Ganymede (Jupiter)', enemy: 'Corpus', type: 'Disruption' },
+    EventNode31: { value: 'Ganymede (Jupiter)', enemy: 'Corpus', type: 'Disruption' },
   },
   regions: [
     { uniqueName: 'SolNode1', factionIndex: 0, minEnemyLevel: 7, maxEnemyLevel: 9 },
     { uniqueName: 'SolNode5', factionIndex: 2, minEnemyLevel: 8, maxEnemyLevel: 10 },
     { uniqueName: 'SolNode7', factionIndex: 0, minEnemyLevel: 15, maxEnemyLevel: 20 },
     { uniqueName: 'SolNode8', factionIndex: 1, minEnemyLevel: 0, maxEnemyLevel: 0 },
+    // DE gives Zariman a faction; its enemies are nobody's, so the node stays out
+    { uniqueName: 'SolNode10', factionIndex: 0, minEnemyLevel: 5, maxEnemyLevel: 9 },
+    { uniqueName: 'SolNode87', factionIndex: 1, minEnemyLevel: 30, maxEnemyLevel: 35 },
   ],
   rows: moduleRows([{
     'Heavy Gunner': row({ Faction: 'Grineer', Link: 'Heavy Gunner' }),
@@ -51,14 +64,26 @@ const SOURCES: SpawnSources = {
     'Drift Crewman': row({ Faction: 'Corpus', Planets: array('Venus'), TileSets: array('Orb Vallis', 'Corpus Gas City') }),
     'Tech Crewman': row({ Faction: 'Corpus', Planets: array('Venus'), TileSets: array('Corpus Gas City') }),
     Lurker: row({ Faction: 'Infested', Link: 'Lurker' }),
+    'Kuva Lurker': row({ Faction: 'Infested', Link: 'Lurker#Kuva' }),
+    'Detron Lurker': row({ Faction: 'Infested', Link: 'Detron Lurker' }),
+    'Pick And Area': row({ Faction: 'Grineer', Planets: array('Mars') }),
+    'Named Node Guest': row({ Faction: 'Grineer', Missions: array('Elion') }),
+    'Deep Crewman': row({ Faction: 'Corpus', Planets: array('Venus'), Tilesets: array('Deepmines') }),
+    'String Crewman': row({ Faction: 'Corpus', Planets: array('Venus'), Tileset: 'Deepmines' }),
+    'Ganymede Guest': row({ Faction: 'Corpus' }),
   }]),
   farming: {
-    'Heavy Gunner': ";Normal Heavy Gunner\n{{MissionTable|Elion|Caloris|Lex}}\n;Kuva Heavy Gunner\n{{MissionTable|Ara}}",
-    Lurker: '{{MissionTable|Terminus|Nowhere Node}}',
+    'Heavy Gunner': { page: 'Heavy Gunner', section: ";Normal Heavy Gunner\n{{MissionTable|Elion|Caloris|Lex}}\n;Kuva Heavy Gunner\n{{MissionTable|Ara}}" },
+    Lurker: { page: 'Lurker', section: '{{MissionTable|Terminus|Nowhere Node}}' },
+    // a variant that redirects to another enemy's page: its title is the variant's, the page the base enemy's
+    'Detron Lurker': { page: 'Lurker', section: '{{MissionTable|Terminus|Nowhere Node}}' },
+    'Pick And Area': { page: 'Pick And Area', section: '{{MissionTable|Ara}}' },
+    'Ganymede Guest': { page: 'Ganymede Guest', section: '{{MissionTable|Ganymede}}' },
   },
 };
 
-const ENEMIES = ['Heavy Gunner', 'Arid Heavy Gunner', 'Demolisher Heavy Gunner', 'Vapos Crewman', 'Mission Guest', 'Railjack Lancer', 'Tech Crewman', 'Drift Crewman', 'Lurker', 'Unknown Eximus'];
+const ENEMIES = ['Heavy Gunner', 'Arid Heavy Gunner', 'Demolisher Heavy Gunner', 'Vapos Crewman', 'Mission Guest', 'Railjack Lancer', 'Tech Crewman', 'Drift Crewman', 'Lurker', 'Kuva Lurker',
+  'Detron Lurker', 'Pick And Area', 'Named Node Guest', 'Deep Crewman', 'String Crewman', 'Ganymede Guest', 'Unknown Eximus'];
 const drop = (source: string): Drop => ({ item: 'Vitality', source, section: 'modByAvatar', detail: '', rarity: 'Common', chance: 1, tableChance: 1 });
 const DROPS: DropData = packDrops(ENEMIES.map(drop), { source: 'test', fetchedAt: '', updated: '' });
 
@@ -108,6 +133,39 @@ void test('missionTables reads each {{MissionTable}} with the heading above it',
   assert.deepEqual(missionTables('no tables here'), []);
 });
 
+void test('a variant on a shared or redirected page does not inherit the base enemy\'s unlabelled table', () => {
+  assert.deepEqual(names('Lurker', 'picks'), ['Terminus']);
+  // Kuva Lurker links to Lurker#Kuva, Detron Lurker redirects to Lurker: the table is the Lurker's
+  for (const variant of ['Kuva Lurker', 'Detron Lurker']) assert.equal(built.enemies[variant], undefined, variant);
+  // an unlabelled table on the enemy's own page is its own
+  assert.deepEqual(names('Pick And Area', 'picks'), ['Ara']);
+});
+
+void test('area leaves out the picks, and picks come from the row\'s Missions when it names a node', () => {
+  assert.deepEqual(names('Pick And Area', 'area'), ['Olympus']);
+  assert.deepEqual(names('Named Node Guest', 'picks'), ['Elion']);
+  assert.deepEqual(names('Named Node Guest', 'area'), []);
+});
+
+void test('a node listed twice (event nodes) is one node, the copy with levels', () => {
+  const ganymede = built.nodes.filter((node) => node.node === 'Ganymede');
+  assert.equal(ganymede.length, 1);
+  assert.deepEqual(ganymede[0].levelRange, [30, 35]);
+  // so a table can pick it: a name two copies shared used to be ambiguous
+  assert.deepEqual(names('Ganymede Guest', 'picks'), ['Ganymede']);
+});
+
+void test('area keeps ground nodes of the enemy\'s faction: no Skirmish, Archwing, other factions or unplaceable factions', () => {
+  assert.deepEqual(names('Arid Heavy Gunner', 'area'), ['Ara', 'Olympus']);
+  assert.deepEqual(names('Tech Crewman', 'area'), ['Lex', 'Tessera']);
+  assert.equal(built.nodes.some((node) => ['Crossfire', 'Tenno', 'Duviri'].includes(node.faction)), false);
+  assert.equal(built.nodes.some((node) => node.planet === 'Zariman'), false);
+});
+
+void test('a tile set of a special place (Deepmines), spelled TileSets, Tilesets or Tileset, keeps the enemy off the planet\'s nodes', () => {
+  for (const enemy of ['Deep Crewman', 'String Crewman']) assert.equal(built.enemies[enemy], undefined, enemy);
+});
+
 // --- the shipped data, pinned against the sources it cites -------------------------------------
 
 const shipped = JSON.parse(readFileSync(join(ROOT, 'data/enemy-spawns.json'), 'utf8')) as EnemySpawnData;
@@ -143,6 +201,32 @@ void test('pin: Corpus Tech has no table, so it is its module row\'s planets onl
   for (const at of shipped.enemies['Corpus Tech'].area) assert.equal(shipped.nodes[at].faction, 'Corpus');
 });
 
+void test('shipped nodes are unique by planet, name and mission type, and not Zariman, Crossfire, Tenno or Duviri (runs in CI)', () => {
+  const keys = shipped.nodes.map((node) => `${node.planet}/${node.node} (${node.missionType})`);
+  assert.equal(new Set(keys).size, keys.length, 'a node is listed twice');
+  assert.equal(shipped.nodes.filter((node) => node.node === 'Ganymede').length, 1);
+  for (const node of shipped.nodes) {
+    assert.ok(!['Crossfire', 'Tenno', 'Duviri'].includes(node.faction), `${node.node}: ${node.faction}`);
+    assert.notEqual(node.planet, 'Zariman', node.node);
+  }
+});
+
+void test('shipped enemies index real nodes, once each, picks and area apart, and no area holds a Skirmish, Volatile, Orphix or Archwing node (runs in CI)', () => {
+  for (const [enemy, found] of Object.entries(shipped.enemies)) {
+    const all = [...found.picks, ...found.area];
+    assert.equal(new Set(all).size, all.length, `${enemy}: a node twice or in both lists`);
+    for (const at of all) assert.ok(Number.isInteger(at) && at >= 0 && at < shipped.nodes.length, `${enemy}: index ${String(at)}`);
+    for (const at of found.area) assert.doesNotMatch(shipped.nodes[at].missionType, /Skirmish|Volatile|Orphix|Archwing/, enemy);
+  }
+});
+
+void test('pin: variants on a base enemy\'s page get no table of their own (Kuva Drahk Master, Deimos Leaper, Detron Crewman)', () => {
+  assert.equal(shipped.enemies['Kuva Drahk Master'], undefined);
+  assert.deepEqual(shippedPlaces('Deimos Leaper', 'picks'), []);
+  // the base enemy keeps its table: Detron Crewman is the page's own
+  assert.deepEqual(shippedPlaces('Detron Crewman', 'picks'), ['Tessera (Venus, Defense)', 'Copernicus (Lua, Capture)', 'Tycho (Lua, Survival)']);
+});
+
 void test('every shipped enemy is a drop-table enemy with at least one place, and every index points at a node', () => {
   const drops = JSON.parse(readFileSync(join(ROOT, 'data/drops.json'), 'utf8')) as DropData;
   for (const [enemy, found] of Object.entries(shipped.enemies)) {
@@ -150,7 +234,7 @@ void test('every shipped enemy is a drop-table enemy with at least one place, an
     assert.ok(found.picks.length + found.area.length > 0, `${enemy} has no place`);
     for (const at of [...found.picks, ...found.area]) assert.ok(shipped.nodes[at], `${enemy}: node ${String(at)}`);
   }
-  assert.ok(Object.keys(shipped.enemies).length >= 300, 'coverage fell below the 341 of 1086 of 2026-12-14');
+  assert.ok(Object.keys(shipped.enemies).length >= 250, 'coverage fell below the 284 of 1086 of 2026-12-14');
 });
 
 // --- the tool's --check --------------------------------------------------------------------------
@@ -192,7 +276,7 @@ void test('--check exits 1 when the file is missing or stale, 0 once the tool ha
     assert.equal(fresh.status, 0);
     assert.match(fresh.stdout, /up to date/);
     // The wiki table grows a node: the written file is now stale.
-    writeFileSync(join(dir, 'raw/farming.json'), JSON.stringify({ ...SOURCES.farming, 'Heavy Gunner': ';Heavy Gunner\n{{MissionTable|Elion|Caloris|Ara}}' }));
+    writeFileSync(join(dir, 'raw/farming.json'), JSON.stringify({ ...SOURCES.farming, 'Heavy Gunner': { page: 'Heavy Gunner', section: ';Heavy Gunner\n{{MissionTable|Elion|Caloris|Ara}}' } }));
     const stale = runTool([...args, '--check']);
     assert.equal(stale.status, 1);
     assert.match(stale.stdout, /stale/);

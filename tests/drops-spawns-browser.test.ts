@@ -29,6 +29,9 @@ interface Spawns {
   subs: string[];
   visible: number;
   toggle: string | null;
+  groups: string[];
+  labels: number;
+  labelsExpected: number;
 }
 
 /** What the section shows after the lookup in the URL has finished. */
@@ -46,6 +49,9 @@ const READ = `(async () => { ${WAIT}
     linked: items.filter((item) => item.querySelector('button.spawn-node')).map((item) => item.querySelector('button').textContent),
     visible: items.filter((item) => !item.hidden && item.offsetParent !== null).length,
     toggle: section.querySelector('.spawn-toggle')?.textContent ?? null,
+    groups: [...section.querySelectorAll('h5')].map((h) => h.textContent),
+    labels: [...section.querySelectorAll('.spawn-planet')].filter((l) => !l.hidden && l.offsetParent !== null).length,
+    labelsExpected: new Set(items.filter((i) => !i.hidden && i.parentElement.previousElementSibling?.classList.contains('spawn-planet')).map((i) => i.parentElement.previousElementSibling?.textContent)).size,
     name: document.getElementById('drops-name').textContent,
   };
 })()`;
@@ -82,18 +88,46 @@ async function checkPicksAndLinks(app: App): Promise<void> {
 }
 
 async function checkCollapse(app: App): Promise<void> {
-  // a long area list: 8 shown, "Show all 83", all after the click, 8 again after the second
+  // a long area list: 8 shown, "Show all 70", all after the click, 8 again after the second
   const toggle = (clicks: number): string => `await until(() => document.querySelector('.spawn-toggle'), 'toggle'); ${'document.querySelector(\'.spawn-toggle\').click();'.repeat(clicks)}`;
   const tech = await open(app.browser, app.port, 'source=Corpus%20Tech') as Spawns;
-  assert.equal(tech.nodes.length, 83);
+  assert.equal(tech.nodes.length, 70);
   assert.equal(tech.visible, 8);
-  assert.equal(tech.toggle, 'Show all 83');
+  assert.equal(tech.toggle, 'Show all 70');
+  // a planet label shows only above entries that show: the 70 entries sit in several planets, the first 8 in fewer
+  assert.equal(tech.labels, tech.labelsExpected);
+  assert.ok(tech.labels >= 1 && tech.labels < 6, `${String(tech.labels)} planet labels`);
+  assert.match(tech.groups[0], /^On its planets \(70\)$/);
   const expanded = await open(app.browser, app.port, 'source=Corpus%20Tech', toggle(1)) as Spawns;
-  assert.equal(expanded.visible, 83);
+  assert.equal(expanded.visible, 70);
   assert.equal(expanded.toggle, 'Show fewer');
+  assert.equal(expanded.labels, 6);
   const again = await open(app.browser, app.port, 'source=Corpus%20Tech', toggle(2)) as Spawns;
   assert.equal(again.visible, 8);
-  assert.equal(again.toggle, 'Show all 83');
+  assert.equal(again.toggle, 'Show all 70');
+}
+
+async function checkGroupTitles(app: App): Promise<void> {
+  // picks and area: "Also on its planets"; picks alone: no area group
+  const lancer = await open(app.browser, app.port, 'source=Arid%20Lancer') as Spawns;
+  assert.match(lancer.groups[0], /^Best-known nodes \(\d+\)$/);
+  assert.match(lancer.groups[1], /^Also on its planets \(\d+\)$/);
+  const gunner = await open(app.browser, app.port, 'source=Heavy%20Gunner') as Spawns;
+  assert.equal(gunner.groups.length, 1);
+}
+
+/** Looks up two enemies one after the other on one page, as a visitor does: the second must not keep the first's nodes. */
+async function checkNoLeftovers(app: App): Promise<void> {
+  const second = await app.browser.evaluate(urlOf(app, 'source=Heavy%20Gunner'),
+    `(async () => { ${WAIT} await until(() => document.querySelector('#drops-spawns button.spawn-node'), 'the first lookup');
+      const q = document.getElementById('drops-q'); q.value = 'Lyon Allard'; q.dispatchEvent(new Event('input', { bubbles: true }));
+      await until(() => [...document.querySelectorAll('#drops-matches .nm')].some((el) => el.textContent === 'Lyon Allard'), 'a match');
+      [...document.querySelectorAll('#drops-matches .nm')].find((el) => el.textContent === 'Lyon Allard').closest('button').click();
+      await until(() => document.getElementById('drops-name').textContent === 'Lyon Allard', 'the second lookup');
+      return { nodes: document.querySelectorAll('#drops-spawns-lists > *').length, unknown: !document.getElementById('drops-spawns-unknown').hidden };
+    })()`) as { nodes: number; unknown: boolean };
+  assert.equal(second.nodes, 0, 'the first enemy\'s lists are cleared');
+  assert.equal(second.unknown, true);
 }
 
 async function checkUnknown(app: App): Promise<void> {
@@ -115,6 +149,8 @@ async function checkHints(app: App): Promise<void> {
   const hint = (name: string): string | null | undefined => hints.rows.find((row) => row.name === name)?.hint;
   assert.equal(hint('Heavy Gunner'), 'at Elion (Mercury), Caloris (Mercury), Lex (Ceres) +2 more');
   assert.equal(hint('Narmer Butcher'), 'spawn locations unknown');
+  // all of its places are named: no "+0 more"
+  assert.equal(hint('Jackal'), 'at Fossa (Venus)');
   assert.match(hint('Arid Butcher') ?? '', /^on Mars \(\d+ nodes\)$/);
 }
 
@@ -128,6 +164,8 @@ void test('Drops tab: Spawns at, links, collapse, unknown note and where-hints (
     const app = { browser, port };
     await checkPicksAndLinks(app);
     await checkCollapse(app);
+    await checkGroupTitles(app);
+    await checkNoLeftovers(app);
     await checkUnknown(app);
     await checkHints(app);
   } finally {

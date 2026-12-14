@@ -7,7 +7,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { handleDropsApi } from '../src/drops/api.ts';
 import { packDrops, type Drop } from '../src/drops/droptables.ts';
-import { HINT_NODES, missionSource, spawnHint, spawnsOf, type EnemySpawnData, type EnemySpawns, type SpawnNode } from '../src/drops/spawns.ts';
+import { HINT_NODES, missionSource, spawnHint, spawnsOf, type EnemySpawnData, type EnemySpawns, type SpawnNode, type SpawnPlace } from '../src/drops/spawns.ts';
 
 interface Body {
   total: number;
@@ -57,6 +57,14 @@ void test('spawnHint: the first picks, else the planets of the area, with the to
   assert.deepEqual(spawnHint({ picks: [], area }), { kind: 'area', places: ['Mars', 'Earth'], total: 3 });
   assert.equal(spawnHint({ picks: [], area: [] }), null);
   assert.equal(spawnHint(null), null);
+});
+
+void test('spawnHint prefers the picks over the area, and names at most three planets of an area', () => {
+  const at = (planet: string, node: string): SpawnPlace => ({ ...place(planet, node), source: null });
+  const both = spawnHint({ picks: [at('Mercury', 'Elion')], area: [at('Mars', 'Ara'), at('Earth', 'Cervantes')] });
+  assert.deepEqual(both, { kind: 'picks', places: ['Elion (Mercury)'], total: 1 });
+  const planets = ['Mars', 'Earth', 'Venus', 'Ceres'].map((planet) => at(planet, `${planet} node`));
+  assert.deepEqual(spawnHint({ picks: [], area: planets }), { kind: 'area', places: ['Mars', 'Earth', 'Venus'], total: 4 });
 });
 
 // DE's tables call Rusalka's Sabotage mission "Caches": the node has one table, so the link falls back to it.

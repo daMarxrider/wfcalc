@@ -22,8 +22,10 @@ export interface SpawnSources {
   regions: { uniqueName: string; factionIndex?: number; minEnemyLevel?: number; maxEnemyLevel?: number }[];
   /** Module rows (`General` tables), by lower-case enemy name. */
   rows: Map<string, LuaTable>;
-  /** "Farming Locations" wikitext by page title. */
-  farming: Record<string, string>;
+  /** "Farming Locations" wikitext by the title asked for, with the page it resolved to (a redirect lands on another enemy's page). */
+  farming: Record<string, { page: string; section: string }>;
+  /** When and from which export the downloads were made (data/raw/enemy-spawns/fetched.json). */
+  meta?: { fetchedAt: string; regions: string };
 }
 
 export const SPAWN_SOURCES = {
@@ -45,7 +47,14 @@ const NOT_FARMABLE = new Set(['Relay', 'Conclave', 'Ancient Retribution']);
 const OPEN_WORLDS = new Set(['Orb Vallis', 'Plains of Eidolon', 'Cambion Drift']);
 
 const byText = (a: string, b: string): number => a.localeCompare(b);
-const list = (value: unknown): string[] => (value && typeof value === 'object' ? Object.values(value as Record<string, unknown>).map(String) : []);
+function list(value: unknown): string[] {
+  if (typeof value === 'string') return [value];
+  return value && typeof value === 'object' ? Object.values(value as Record<string, unknown>).map(String) : [];
+}
+/** The row's tile sets. The modules spell the key TileSets, Tilesets (26 rows) and Tileset (7 rows). */
+const tileSetsOf = (row: LuaTable): string[] => [...list(row.TileSets), ...list(row.Tilesets), ...list(row.Tileset)];
+/** Node types that are not ground missions: an area list for a ground enemy leaves them out (picks the wiki names stay). */
+const NOT_GROUND = /Skirmish|Volatile|Orphix|Archwing/;
 
 /** DE's faction numbers of ExportRegions (checked against the world state: 0 Grineer, 1 Corpus, 2 Infested, 3 Orokin, 5 Sentient). */
 const REGION_FACTION: Record<number, string> = { 0: 'Grineer', 1: 'Corpus', 2: 'Infested', 3: 'Orokin', 5: 'Sentient' };
@@ -68,7 +77,21 @@ export function spawnNodes(sources: Pick<SpawnSources, 'solNodes' | 'regions'>):
     const range: [number, number] | undefined = region?.minEnemyLevel !== undefined && region.maxEnemyLevel !== undefined ? [region.minEnemyLevel, region.maxEnemyLevel] : undefined;
     nodes.push({ planet, node: entry.value.slice(0, open), missionType: entry.type, faction, ...(range && range[1] > 0 ? { levelRange: range } : {}) });
   }
-  return nodes.sort((x, y) => x.planet.localeCompare(y.planet) || x.node.localeCompare(y.node));
+  return uniqueNodes(nodes).sort((x, y) => x.planet.localeCompare(y.planet) || x.node.localeCompare(y.node));
+}
+
+/**
+ * One node per planet, name and mission type. The world state lists some nodes again as event nodes
+ * (Ganymede is SolNode87 and EventNode30 to 33); the copy with a level range wins.
+ */
+function uniqueNodes(nodes: SpawnNode[]): SpawnNode[] {
+  const unique = new Map<string, SpawnNode>();
+  for (const node of nodes) {
+    const key = `${node.planet}/${node.node} (${node.missionType})`;
+    const known = unique.get(key);
+    if (!known || (!known.levelRange && node.levelRange)) unique.set(key, node);
+  }
+  return [...unique.values()];
 }
 
 /** Tables of a "Farming Locations" section: the heading above each ({{MissionTable|Elion|Caloris}}) and its node names. */
@@ -142,7 +165,7 @@ function pickNodes(place: Place, names: string[]): number[] {
 
 /** Indices of nodes matching a module row's planets, mission types and faction; [] when the row cannot place the enemy. */
 function areaNodes(place: Place, row: LuaTable, missions: string[]): number[] {
-  const tileSets = list(row.TileSets);
+  const tileSets = tileSetsOf(row);
   const worlds = place.nodes.flatMap((node, at) => (node.missionType === 'Free Roam' && OPEN_WORLDS.has(node.node) && tileSets.includes(node.node) ? [at] : []));
   const rest = tileSets.filter((set) => !OPEN_WORLDS.has(set));
   const faction = NODE_FACTION[typeof row.Faction === 'string' ? row.Faction : ''];
@@ -156,18 +179,24 @@ function planetNodes(place: Place, planets: string[], faction: string, missions:
   const wanted = missions.filter((mission) => types.has(mission));
   // A row that names missions the world state has no type for (a quest, a bounty) cannot be placed by planet.
   if (missions.length && !wanted.length && !missions.every((mission) => place.index.has(mission.toLowerCase()))) return [];
-  return place.nodes.flatMap((node, at) => (node.missionType !== 'Free Roam' && planets.includes(node.planet) && node.faction === faction && (!wanted.length || wanted.includes(node.missionType)) ? [at] : []));
+  return place.nodes.flatMap((node, at) => (node.missionType !== 'Free Roam' && !NOT_GROUND.test(node.missionType) && planets.includes(node.planet) && node.faction === faction && (!wanted.length || wanted.includes(node.missionType)) ? [at] : []));
+}
+
+/** The tables of the enemy's page that are about this enemy: its own heading, or the page's one unlabelled table when the page is the enemy's own. */
+function ownTables(name: string, row: LuaTable | undefined, farming: SpawnSources['farming']): { heading: string; nodes: string[] }[] {
+  const wanted = name.toLowerCase();
+  const found = farming[pageOf(name, row)] as SpawnSources['farming'][string] | undefined;
+  const tables = missionTables(found?.section ?? '');
+  const own = tables.filter((table) => headingName(table.heading) === wanted);
+  // A variant on a shared or redirected page (Kuva Drahk Master on Drahk Master) is not the page's enemy: the table is not its own.
+  const isPage = found?.page.toLowerCase() === wanted;
+  return own.length || tables.length !== 1 || tables[0].heading || !isPage ? own : tables;
 }
 
 /** One enemy's picks and area nodes. */
-function placeEnemy(place: Place, name: string, row: LuaTable | undefined, farming: Record<string, string>): { picks: number[]; area: number[] } {
-  const wanted = name.toLowerCase();
-  const tables = missionTables(farming[pageOf(name, row)] ?? '');
-  const own = tables.filter((table) => headingName(table.heading) === wanted);
-  // A page with a single, unlabelled table is about the page's own enemy.
-  const named = own.length || tables.length !== 1 || tables[0].heading ? own : tables;
+function placeEnemy(place: Place, name: string, row: LuaTable | undefined, farming: SpawnSources['farming']): { picks: number[]; area: number[] } {
   const missions = row ? list(row.Missions) : [];
-  const picks = [...new Set([...named.flatMap((table) => pickNodes(place, table.nodes)), ...pickNodes(place, missions)])];
+  const picks = [...new Set([...ownTables(name, row, farming).flatMap((table) => pickNodes(place, table.nodes)), ...pickNodes(place, missions)])];
   const area = row ? areaNodes(place, row, missions).filter((at) => !picks.includes(at)) : [];
   return { picks, area };
 }
@@ -180,5 +209,5 @@ export function buildEnemySpawns(drops: DropData, sources: SpawnSources): EnemyS
     const found = placeEnemy(place, name, sources.rows.get(name.toLowerCase()), sources.farming);
     if (found.picks.length || found.area.length) enemies[name] = found;
   }
-  return { sources: SPAWN_SOURCES, nodes: place.nodes, enemies };
+  return { sources: sources.meta ? { ...SPAWN_SOURCES, fetchedAt: sources.meta.fetchedAt, regionsExport: sources.meta.regions } : SPAWN_SOURCES, nodes: place.nodes, enemies };
 }

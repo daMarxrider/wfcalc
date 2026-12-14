@@ -32,7 +32,8 @@ export function readSpawnSources(raw: string): SpawnSources {
     solNodes: JSON.parse(readFileSync(join(raw, 'solNodes.json'), 'utf8')) as SpawnSources['solNodes'],
     regions,
     rows: moduleRows(modules),
-    farming: JSON.parse(readFileSync(join(raw, 'farming.json'), 'utf8')) as Record<string, string>,
+    farming: JSON.parse(readFileSync(join(raw, 'farming.json'), 'utf8')) as SpawnSources['farming'],
+    meta: existsSync(join(raw, 'fetched.json')) ? JSON.parse(readFileSync(join(raw, 'fetched.json'), 'utf8')) as SpawnSources['meta'] : undefined,
   };
 }
 
