@@ -192,6 +192,7 @@ async function showDrops(name, kind) {
     more.textContent = `Showing the first ${number(reply.drops.length)} of ${number(reply.total)}.`;
   } catch (error) {
     byId('drops-name').textContent = name;
+    byId('drops-q').value = name;
     byId('drops-count').textContent = '';
     byId('drops-rows').replaceChildren();
     byId('drops-spawns').hidden = true;
@@ -348,6 +349,13 @@ function showView() {
     loaded[view] = null;
     byId(view === 'tables' ? 'drops-meta' : 'baro-meta').textContent = `Could not load: ${error.message}`;
   });
+}
+
+/** Shows the drop lines of an item on the "Drop tables" view (the Build tab's drops button, #301). */
+export function openItemDrops(name) {
+  document.querySelector('input[name="drops-view"][value="tables"]').checked = true;
+  showView();
+  return showDrops(name, 'item');
 }
 
 /** Called when the Drops tab is opened. */
