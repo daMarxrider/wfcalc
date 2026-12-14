@@ -187,6 +187,10 @@ input[type="number"] { padding: 6px 10px; }
 }
 .slot .rank-value { font-size: 9.5px; color: var(--muted); letter-spacing: 0.04em; }
 .slot .remove { padding: 0 2px; line-height: 1; font-size: 14px; color: var(--muted); background: transparent; border: 0; }
+.slot .slot-drops { display: inline-flex; padding: 0 2px; margin-right: 2px; background: transparent; border: 0; color: var(--accent); opacity: .75; cursor: pointer; }
+.slot .slot-drops:hover, .slot .slot-drops:focus-visible { opacity: 1; }
+.slot .slot-drops:disabled { color: var(--muted); opacity: .4; cursor: not-allowed; }
+.slot .slot-drops .i { width: 12px; height: 12px; }
 .slot .mod-desc { font-size: 10px; color: var(--muted); overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
 .arcane-slot { margin-top: 10px; }
 .arcane-slot .field { margin: 0; }
@@ -1128,9 +1132,9 @@ table.baro-table .baro-record td { padding: 10px 12px 14px; background: var(--pa
 :root[data-theme="retro-dark"] select,
 :root[data-theme="retro-light"] select,
 :root[data-theme="hacker"] select,
-:root[data-theme="retro-dark"] button:not(.star):not(.remove),
-:root[data-theme="retro-light"] button:not(.star):not(.remove),
-:root[data-theme="hacker"] button:not(.star):not(.remove) { border-width: var(--bw); border-color: var(--border-strong); }
+:root[data-theme="retro-dark"] button:not(.star):not(.remove):not(.slot-drops),
+:root[data-theme="retro-light"] button:not(.star):not(.remove):not(.slot-drops),
+:root[data-theme="hacker"] button:not(.star):not(.remove):not(.slot-drops) { border-width: var(--bw); border-color: var(--border-strong); }
 :root[data-theme="retro-dark"] .cx,
 :root[data-theme="retro-light"] .cx,
 :root[data-theme="hacker"] .cx,
@@ -1236,7 +1240,7 @@ table.baro-table .baro-record td { padding: 10px 12px 14px; background: var(--pa
   & button.primary:hover:not(:disabled) { filter: none; border-color: #1a4f1a; box-shadow: inset 0 0 0 2px #f9d23a; }
   & button.primary:disabled { filter: none; background: #c9c6b4; color: #5a574c; text-shadow: none; border-color: #aca899; }
   & .go { border-radius: 4px; }
-  & .star, & .remove, & .slot .remove { background: none; border: 0; box-shadow: none; }
+  & .star, & .remove, & .slot .remove, & .slot .slot-drops { background: none; border: 0; box-shadow: none; }
 
   /* taskbar: the nav, with a green Start pill for the brand */
   & .sidenav { background: var(--xp-task); border-right: 1px solid #0c2f87; box-shadow: 2px 0 6px rgb(0 0 0 / .35); }

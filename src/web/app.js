@@ -7,7 +7,8 @@
  */
 
 import { gpuAdapter, adapterName, gpuSearch, gpuRivenSearch } from './gpu-search.js';
-import { initDropsTab, showDropsTab, showRecipe } from './drops.js';
+import { initDropsTab, openItemDrops, showDropsTab, showRecipe } from './drops.js';
+import { modDropsButton, openModDrops } from './mod-drops.js';
 import { showPrimesTab } from './primes.js';
 import { RENAMED_MODS } from './renamed-mods.js';
 import { ARCANE_SET_TRIES, arcaneCandidates, bestSetResult } from './all-rounder.js';
@@ -1193,6 +1194,7 @@ function renderSlots() {
         <span class="rank-value">${mod.name && mod.name !== RIVEN ? `R${mod.rank ?? maxRank}` : ''}</span>
         <span class="drain${matches ? ' halved' : ''}">${mod.name && info ? realDrain : ''}</span>
         <span class="mod-share">${mod.name && share ? `+${(share * 100).toFixed(0)}%` : ''}</span>
+        ${modDropsButton(mod.name, mod.name === RIVEN, index)}
         <button class="remove" data-index="${index}" title="remove">×</button>
       </div>
       ${info
@@ -1271,6 +1273,15 @@ function renderSlots() {
     button.addEventListener('click', (event) => {
       event.stopPropagation();
       cycleForma(Number(button.dataset.forma));
+    });
+  });
+  // The drops button opens the mod's drop lines in the Drops tab; like forma it must not start a drag.
+  container.querySelectorAll('[data-drops]').forEach((button) => {
+    button.addEventListener('mousedown', (event) => event.stopPropagation());
+    button.addEventListener('click', (event) => {
+      event.stopPropagation();
+      const mod = state.mods[Number(button.dataset.drops)];
+      openModDrops(mod?.name, mod?.name === RIVEN, { showTab, openItemDrops });
     });
   });
   container.querySelectorAll('.mod-name').forEach((label) => {

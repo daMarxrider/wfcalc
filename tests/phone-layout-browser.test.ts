@@ -20,6 +20,7 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { browserName, launchBrowser, type Browser } from './browser.ts';
 import { assertMission, MISSION, type MissionRun } from './phone-mission.ts';
+import { assertModDrops, MOD_DROPS, type ModDropsRun } from './phone-mod-drops.ts';
 
 // Larger text (Android font scale 1.3) is tried on the narrow phones, where it hurts; the wider ones keep the run short.
 const ALL_SIZES = [
@@ -352,6 +353,7 @@ void test('phone layout: no text overflows its parent, no sideways page scroll (
   let browser: Browser | undefined;
   const findings: Finding[] = [];
   let mission: MissionRun | undefined;
+  let modDrops: ModDropsRun | undefined;
   try {
     await started(server, /wfcalc web UI/);
     browser = await launchBrowser();
@@ -382,12 +384,27 @@ void test('phone layout: no text overflows its parent, no sideways page scroll (
       await setSize(size);
       findings.push(...await scanEverySetting(session, { label: `${String(size.width)}x${String(size.height)} running`, tabs: ['find'], scales: size.scales, shots }));
     }
+    // the Build slot's drops button, rank, remove and rename (#301), on the build the fill loaded; last, because it removes a mod
+    await setSize(SIZES[0]);
+    if (shots) {
+      await session.run(SCALE_TEXT(1));
+      await session.run("document.documentElement.dataset.theme = 'dark'; tab('build'); document.getElementById('slots').scrollIntoView({ block: 'start', behavior: 'instant' })");
+      const shot = await session.send('Page.captureScreenshot', { format: 'png' });
+      writeFileSync(join(shots, `mod_drops_slots_${String(SIZES[0].width)}.png`), Buffer.from(shot?.data ?? '', 'base64'));
+    }
+    modDrops = await session.run(MOD_DROPS) as ModDropsRun;
+    if (shots) {
+      await session.run("tab('drops'); window.scrollTo({ top: 0, behavior: 'instant' })");
+      const shot = await session.send('Page.captureScreenshot', { format: 'png' });
+      writeFileSync(join(shots, `mod_drops_opened_${String(SIZES[0].width)}.png`), Buffer.from(shot?.data ?? '', 'base64'));
+    }
     session.close();
   } finally {
     await browser?.close();
     server.kill();
   }
   assertMission(mission);
+  assertModDrops(modDrops);
   const lines = describeFindings(findings);
   assert.equal(lines.length, 0, `${String(lines.length)} overflowing elements:\n${lines.join('\n')}`);
 });
