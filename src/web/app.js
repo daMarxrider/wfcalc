@@ -11,6 +11,7 @@ import { initDropsTab, showDropsTab, showRecipe } from './drops.js';
 import { showPrimesTab } from './primes.js';
 import { RENAMED_MODS } from './renamed-mods.js';
 import { ARCANE_SET_TRIES, arcaneCandidates, bestSetResult } from './all-rounder.js';
+import { createStatusLine, statusLineEnabled, STATUS_KEY } from './find-progress.js';
 import { bruteRoute, enemyRoomText, missionChips, missionRequestFields, resultScore, withMissionAsked } from './mission.js';
 
 /** Artwork: the server caches it under img/ and card/; the GitHub Pages build ships the same folders (tools/build-pages.ts). */
@@ -905,6 +906,9 @@ function renderRivenResult(result) {
 // A per-browser preference: storage can be missing (private windows), so every access is guarded.
 const gpuSetting = () => { try { return localStorage.getItem(GPU_KEY) === '1'; } catch { return false; } };
 const gpuReloadSetting = () => { try { return localStorage.getItem(GPU_RELOAD_KEY) === '1'; } catch { return false; } };
+const statusLineSetting = () => statusLineEnabled(safeStorage());
+/** localStorage, or null where it is blocked (private windows, some embedded browsers). */
+function safeStorage() { try { return localStorage; } catch { return null; } }
 let adapterLookup = null;
 const findAdapter = () => (adapterLookup ??= gpuAdapter());
 
@@ -915,6 +919,9 @@ async function initSettings() {
   const reloads = $('setting-gpu-reloads');
   reloads.checked = gpuReloadSetting();
   reloads.onchange = () => { try { localStorage.setItem(GPU_RELOAD_KEY, reloads.checked ? '1' : '0'); } catch { /* not remembered */ } };
+  const progressText = $('setting-progress-text');
+  progressText.checked = statusLineSetting();
+  progressText.onchange = () => { try { localStorage.setItem(STATUS_KEY, progressText.checked ? '1' : '0'); } catch { /* not remembered */ } };
   const adapter = await findAdapter();
   box.disabled = !adapter;
   reloads.disabled = !adapter;
@@ -2187,21 +2194,36 @@ async function runBruteForce(weapon) {
     <div class="progress" role="progressbar" aria-label="Brute-force progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" id="find-progress">
       <div class="progress-track"><div class="progress-fill" id="find-fill"></div></div><span class="progress-pct" id="find-pct">0%</span>
       <button id="find-stop" class="stop-button" type="button" title="Stop the brute force; the server stops working on it at once.">stop</button>
-    </div></div>`;
+    </div>${statusLineSetting() ? '<p class="find-status" id="find-progress-text" aria-live="off"></p>' : ''}</div>`;
   // Stop: dropping the request makes the server terminate its worker threads.
   const stopper = new AbortController();
   $('find-stop').addEventListener('click', () => stopper.abort());
-  const showProgress = (done, total, phase) => {
-    // Planning leaves the bar alone: the staged runs scale done and total, and the combinations restart it.
-    if (phase === 'planning') { $('find-phase').textContent = 'Ranking the candidate mods…'; return; }
+  // The opt-in status line (find-progress.js): with the setting off there is none, and no timer.
+  const status = statusLineSetting()
+    ? createStatusLine({ paint: (text) => { const line = $('find-progress-text'); if (line) line.textContent = text; } })
+    : null;
+  // `info` (optional) names what the numbers count: { label, done, total, unit } of one step, apart from the bar's scaled numbers.
+  const showProgress = (done, total, phase, info) => {
+    if (phase === 'planning' || phase === 'simulating') {
+      // These leave the bar alone: the staged runs scale done and total, and the combinations restart it.
+      $('find-phase').textContent = phase === 'planning' ? 'Ranking the candidate mods…' : 'Simulating the best builds over the fight…';
+      status?.update(phase === 'planning'
+        ? { label: 'Ranking the candidate mods', done, total, unit: 'steps' }
+        : { label: 'Simulating the best builds over the fight' });
+      return;
+    }
     const share = total > 0 ? Math.min(1, done / total) : 0;
     const percent = share * 100;
     $('find-fill').style.width = `${percent}%`;
     $('find-pct').textContent = `${percent < 10 && percent > 0 ? percent.toFixed(1) : Math.floor(percent)}%`;
     $('find-progress').setAttribute('aria-valuenow', String(Math.floor(percent)));
-    $('find-phase').textContent = label(done, total, share);
+    $('find-phase').textContent = label(done, total, share, info);
+    status?.update(info ?? (share >= 1
+      ? { label: 'Simulating the best builds over the fight' }
+      : { label: 'Walking the combinations', done, total, unit: 'combinations' }));
   };
-  const label = (done, total, share) => {
+  const label = (done, total, share, info) => {
+    if (info?.unit === 'builds') return `${fmt(info.done, 0)} of ${fmt(info.total, 0)} ${info.unit ?? 'combinations'}`;
     return share >= 1 ? 'Simulating the best builds over the fight…' : `${fmt(done, 0)} of ${fmt(total, 0)} combinations`;
   };
   const clock = setInterval(() => {
@@ -2235,12 +2257,12 @@ async function runBruteForce(weapon) {
     if ($('find-arcane-auto').checked && request.enemies) {
       const stages = (request.enemies.length + 1) * ARCANE_SET_TRIES;
       let stage = 0;
-      search.step = () => { const at = stage++; return (done, total, phase) => showProgress(at * total + done, stages * total, phase); };
+      search.step = () => { const at = stage++; return (done, total, phase, info) => showProgress(at * total + done, stages * total, phase, info); };
       return allRounderArcanes(request, search);
     }
     if ($('find-arcane-auto').checked) {
       let stage = 0;
-      search.step = () => { const at = stage++; return (done, total, phase) => showProgress(at * total + done, ARCANE_SET_TRIES * total, phase); };
+      search.step = () => { const at = stage++; return (done, total, phase, info) => showProgress(at * total + done, ARCANE_SET_TRIES * total, phase, info); };
       return arcaneBruteForce(request, search);
     }
     return runOne(request, showProgress);
@@ -2260,6 +2282,7 @@ async function runBruteForce(weapon) {
       : `<p class="error">${escapeHtml(error.message ?? error)}</p>`;
   } finally {
     clearInterval(clock);
+    status?.stop();
     button.disabled = false;
   }
 }
@@ -2356,7 +2379,14 @@ async function serverBruteForce(payload, signal, showProgress) {
     body: JSON.stringify(payload),
     signal,
   });
-  // Progress arrives as one JSON object per line; errors before the search starts come as plain JSON.
+  return readStream(response, showProgress);
+}
+
+/**
+ * The answer of a `stream: true` request: progress arrives as one JSON object per line, then the
+ * result (or an {error}); errors before the search starts come as plain JSON.
+ */
+async function readStream(response, showProgress) {
   if (!response.headers.get('content-type')?.includes('ndjson')) return response.json();
   let result = null;
   const reader = response.body.getReader();
@@ -2385,7 +2415,7 @@ async function findEnemySet() {
   return { enemies: enemies.length ? enemies : (await getJson('/api/bruteforce/all-rounder')).enemies };
 }
 
-/** The request without its streaming switch: the GPU endpoints answer in one piece. */
+/** The request without its streaming switch: the GPU model endpoint answers in one piece. */
 function withoutStream(payload) {
   const body = { ...payload };
   delete body.stream;
@@ -2397,13 +2427,21 @@ const postJson = (signal) => (path, data) => fetch(path, {
   method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(data), signal,
 }).then((response) => response.json());
 
+/** The exact pass on the GPU's shortlist, streaming builds scored of the total, then the simulation (#300). */
+async function gpuFinish(body, signal, showProgress, label) {
+  const response = await fetch('/api/bruteforce/gpu-finish', {
+    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ ...body, stream: true }), signal,
+  });
+  return readStream(response, (done, total, phase) => showProgress(done, total, phase, { label, done, total, unit: 'builds' }));
+}
+
 /** The GPU pre-filter for one request: the model from the server, then the GPU's shortlist (or the server's error). */
 async function gpuShortlist(body, signal, showProgress) {
   $('find-phase').textContent = 'Preparing the GPU model…';
   const model = await postJson(signal)('/api/bruteforce/gpu-model', { ...body, ...(gpuReloadSetting() ? { reloadTiming: true } : {}) });
   if (model.error) return { error: model };
   const started = performance.now();
-  const found = await gpuSearch(model, { signal, onProgress: showProgress });
+  const found = await gpuSearch(model, { signal, onProgress: (done, total) => showProgress(done, total, undefined, { label: 'Scanning on the GPU', done, total, unit: 'combinations' }) });
   return {
     combinations: found.winners.map(({ combo }) => combo.map((index) => model.candidates[index])),
     gpu: { combinations: model.combinations, elapsedMs: performance.now() - started, adapter: found.adapter, drift: found.drift },
@@ -2416,7 +2454,7 @@ async function gpuBruteForce(payload, signal, showProgress) {
   const shortlist = await gpuShortlist(body, signal, showProgress);
   if (shortlist.error) return shortlist.error;
   $('find-phase').textContent = `Scoring the best ${fmt(shortlist.combinations.length, 0)} exactly…`;
-  return postJson(signal)('/api/bruteforce/gpu-finish', { ...body, ...shortlist });
+  return gpuFinish({ ...body, ...shortlist }, signal, showProgress, 'Scoring the shortlist exactly');
 }
 
 /**
@@ -2425,7 +2463,6 @@ async function gpuBruteForce(payload, signal, showProgress) {
  */
 async function gpuAllRounder(payload, signal, showProgress) {
   const body = withoutStream(payload);
-  const post = postJson(signal);
   const started = performance.now();
   // The exact pass takes at most 100,000 combinations: the enemies share them.
   const keep = Math.floor(100_000 / body.enemies.length);
@@ -2436,10 +2473,10 @@ async function gpuAllRounder(payload, signal, showProgress) {
   for (const [index, entry] of body.enemies.entries()) {
     const enemy = typeof entry === 'string' ? entry : entry.enemy;
     const single = { ...body, enemies: [], enemy, keep, limit: 1 };
-    const progress = (done, total) => showProgress(index * total + done, body.enemies.length * total);
+    const progress = (done, total, phase, info) => showProgress(index * total + done, body.enemies.length * total, phase, info && { ...info, label: `${info.label}, enemy ${index + 1} of ${body.enemies.length}` });
     const shortlist = await gpuShortlist(single, signal, progress);
     if (shortlist.error) return shortlist.error;
-    const known = await enemyBest(entry, { ...single, ...shortlist }, post);
+    const known = await enemyBest(entry, { ...single, ...shortlist }, signal, showProgress);
     if (known.error) return known;
     entries.push(known);
     for (const combo of shortlist.combinations) union.set([...combo].sort().join('|'), combo);
@@ -2449,14 +2486,14 @@ async function gpuAllRounder(payload, signal, showProgress) {
   }
   $('find-phase').textContent = `Scoring ${fmt(union.size, 0)} builds on the whole set…`;
   gpu.elapsedMs = performance.now() - started;
-  return post('/api/bruteforce/gpu-finish', { ...body, enemies: entries, combinations: [...union.values()], gpu });
+  return gpuFinish({ ...body, enemies: entries, combinations: [...union.values()], gpu }, signal, showProgress, 'Scoring the shortlists on the whole set');
 }
 
 /** An enemy of the set with its best: as given, or from the exact pass on its own GPU shortlist. */
-async function enemyBest(entry, finish, post) {
+async function enemyBest(entry, finish, signal, showProgress) {
   if (typeof entry !== 'string' && entry.best) return entry;
   $('find-phase').textContent = `Scoring the best builds on ${finish.enemy} exactly…`;
-  const one = await post('/api/bruteforce/gpu-finish', finish);
+  const one = await gpuFinish(finish, signal, showProgress, `Scoring the best builds on ${finish.enemy}`);
   if (one.error) return one;
   if (!one.best) return { error: `no build fits and kills ${finish.enemy}, so it cannot be part of the set` };
   return { enemy: one.enemy, best: one.best };

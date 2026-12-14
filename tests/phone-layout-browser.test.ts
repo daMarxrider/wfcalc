@@ -235,11 +235,14 @@ const FREEZE_PROGRESS = `(async () => {
     }
     return real(url, options);
   };
+  // The status line is an opt-in setting (#300): on for these scans, with a long step name and big numbers.
+  localStorage.setItem('wfcalc.progressText', '1');
   tab('find');
   document.getElementById('find-run').click();
   await until(() => document.querySelector('#find-progress'), 'progress bar');
   await until(() => document.getElementById('find-phase').textContent.includes('combinations'), 'progress text');
-  return document.getElementById('find-phase').textContent;
+  await until(() => document.getElementById('find-progress-text')?.textContent.includes('last update'), 'status line');
+  return [document.getElementById('find-phase').textContent, document.getElementById('find-progress-text').textContent];
 })()`;
 
 interface Reply { id: number; error?: unknown; result?: { exceptionDetails?: unknown; result?: { value?: unknown }; data?: string } }
@@ -377,7 +380,9 @@ void test('phone layout: no text overflows its parent, no sideways page scroll (
       findings.push(...await scanEverySetting(session, { label: `${String(size.width)}x${String(size.height)} mission`, tabs: ['find'], scales: size.scales, shots }));
     }
     // the progress bar of a running brute force, in every theme and text size
-    await session.run(FREEZE_PROGRESS);
+    const [bar, statusLine] = await session.run(FREEZE_PROGRESS) as string[];
+    assert.match(bar, /combinations/);
+    assert.match(statusLine, /^Walking the combinations · 123,456,789 of 987,654,321 combinations · last update \ds ago$/);
     for (const size of SIZES) {
       await setSize(size);
       findings.push(...await scanEverySetting(session, { label: `${String(size.width)}x${String(size.height)} running`, tabs: ['find'], scales: size.scales, shots }));
