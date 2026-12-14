@@ -390,6 +390,13 @@ DE's official drop tables (`https://www.warframe.com/droptables`, fetched by `np
   number of lines), `{ "kind": "baro", "chance", "medianWait", "visitsAway", "ducats", "credits" }` for
   what only Baro Ki'Teer sells, or `null` for what neither lists (vendors, syndicates, quests, events).
 - At most 300 lines are sent; `total` is the full count. An unknown name is a 404 with `code: "unknown_drop"`.
+- Where enemies spawn (#302, `data/enemy-spawns.json`): a `source` lookup of an enemy adds `spawns`, either
+  `{ "picks": [place], "area": [place] }` or `null` (no source places this enemy: "spawn locations unknown").
+  A place is `{ "planet", "node", "missionType", "faction", "levelRange": [min, max], "source" }`; `source` is the
+  node's mission table in the drop tables (`Mercury/Elion (Capture)`, for the next `source` lookup) or `null`.
+  `picks` are the wiki editors' hand-picked nodes, `area` the nodes of the planets and faction the wiki gives the
+  enemy. Both are approximate: no source lists exact spawns. An `item` lookup adds `hints`, by enemy name, each
+  `{ "kind": "picks" | "area", "places": [at most 3 names], "total" }` or `null` for an enemy without locations.
 
 ## `GET /api/baro` and `GET /api/baro/backtest`
 

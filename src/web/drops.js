@@ -55,13 +55,114 @@ async function searchDrops() {
   if (byId('drops-q').value.trim() === query) showMatches(matches);
 }
 
+/* ---------- where an enemy spawns (#302) ---------- */
+
+/** Entries a "Spawns at" list shows before "Show all". */
+const SPAWN_LIMIT = 8;
+/** " · level 7–9" that wraps before the level, never inside it (no-break space and word joiners). */
+const levels = (range) => (range ? ` · level\u00a0${range[0]}\u2060–\u2060${range[1]}` : '');
+
+/** One node: a link to the mission's own drop lookup when the drop tables have it, else plain text. */
+function spawnEntry(place, withPlanet) {
+  const item = document.createElement('li');
+  const name = document.createElement(place.source ? 'button' : 'span');
+  name.className = place.source ? 'linkish spawn-node' : 'spawn-node';
+  name.textContent = place.node;
+  if (place.source) {
+    name.type = 'button';
+    name.onclick = () => showDrops(place.source, 'source');
+  }
+  const sub = document.createElement('span');
+  sub.className = 'sub';
+  const planet = withPlanet ? `${place.planet} · ` : '';
+  sub.textContent = `${planet}${place.missionType}${levels(place.levelRange)}`;
+  item.append(name, ' ', sub);
+  return item;
+}
+
+/** A titled list of nodes, its entries past SPAWN_LIMIT behind a "Show all" button; `byPlanet` groups them under planet names. */
+function spawnGroup(title, places, byPlanet) {
+  const group = document.createElement('div');
+  group.className = 'spawn-group';
+  const head = document.createElement('h5');
+  head.textContent = `${title} (${places.length})`;
+  const lists = [];
+  const holder = document.createElement('div');
+  const planets = byPlanet ? [...new Set(places.map((place) => place.planet))] : [''];
+  for (const planet of planets) {
+    const list = document.createElement('ul');
+    list.className = 'spawn-list';
+    const entries = places.filter((place) => !byPlanet || place.planet === planet);
+    list.append(...entries.map((place) => spawnEntry(place, !byPlanet)));
+    if (byPlanet) {
+      const label = document.createElement('div');
+      label.className = 'spawn-planet';
+      label.textContent = planet;
+      holder.append(label);
+    }
+    holder.append(list);
+    lists.push(list);
+  }
+  group.append(head, holder);
+  const items = lists.flatMap((list) => [...list.children]);
+  if (items.length > SPAWN_LIMIT) collapseSpawns(group, holder, items);
+  return group;
+}
+
+/** Hides the entries past SPAWN_LIMIT, and each planet label and list left empty, behind a toggle. */
+function collapseSpawns(group, holder, items) {
+  const toggle = document.createElement('button');
+  toggle.type = 'button';
+  toggle.className = 'chip spawn-toggle';
+  const apply = (expanded) => {
+    items.forEach((item, at) => { item.hidden = !expanded && at >= SPAWN_LIMIT; });
+    for (const list of holder.querySelectorAll('ul')) {
+      const empty = [...list.children].every((item) => item.hidden);
+      list.hidden = empty;
+      if (list.previousElementSibling?.classList.contains('spawn-planet')) list.previousElementSibling.hidden = empty;
+    }
+    toggle.textContent = expanded ? 'Show fewer' : `Show all ${items.length}`;
+    toggle.setAttribute('aria-expanded', String(expanded));
+  };
+  toggle.onclick = () => apply(toggle.getAttribute('aria-expanded') !== 'true');
+  apply(false);
+  group.append(toggle);
+}
+
+/** The "Spawns at" section of an enemy lookup: `spawns` is { picks, area }, or null when no source places the enemy. */
+function showSpawns(spawns) {
+  const section = byId('drops-spawns');
+  const lists = byId('drops-spawns-lists');
+  lists.replaceChildren();
+  section.hidden = false;
+  byId('drops-spawns-unknown').hidden = spawns !== null;
+  byId('drops-spawns-note').hidden = spawns === null;
+  if (!spawns) return;
+  if (spawns.picks.length) lists.append(spawnGroup('Best-known nodes', spawns.picks, false));
+  if (spawns.area.length) lists.append(spawnGroup(spawns.picks.length ? 'Also on its planets' : 'On its planets', spawns.area, true));
+}
+
+/** The compact "where" line under an enemy on an item lookup; `hint` is null for an enemy no source places. */
+function addSpawnHint(row, hint) {
+  const line = document.createElement('span');
+  line.className = 'spawn-hint';
+  if (!hint) line.textContent = 'spawn locations unknown';
+  else {
+    const more = hint.total - hint.places.length;
+    const rest = hint.kind === 'area' ? ` (${hint.total} nodes)` : ` +${more} more`;
+    line.textContent = `${hint.kind === 'picks' ? 'at' : 'on'} ${hint.places.join(', ')}${more > 0 ? rest : ''}`;
+  }
+  row.querySelector('td').append(line);
+}
+
 /** One line: for an item the source it drops from, for a source the item it drops. */
-function dropRow(drop, kind) {
+function dropRow(drop, kind, hints) {
   const row = fromTemplate('drops-row');
   const other = kind === 'item' ? drop.source : drop.item;
   const link = row.querySelector('.linkish');
   link.textContent = other;
   link.onclick = () => showDrops(other, kind === 'item' ? 'source' : 'item');
+  if (hints && drop.source in hints) addSpawnHint(row, hints[drop.source]);
   const where = row.querySelector('.where');
   where.querySelector('.kind').textContent = kind === 'item' ? drop.sectionLabel : drop.detail;
   where.querySelector('.sub').textContent = kind === 'item' ? drop.detail : '';
@@ -83,14 +184,18 @@ async function showDrops(name, kind) {
     byId('drops-q').value = shownName;
     byId('drops-count').textContent = kind === 'item' ? `drops in ${number(reply.total)} places` : `${number(reply.total)} drops`;
     byId('drops-col-name').textContent = kind === 'item' ? 'Source' : 'Item';
-    byId('drops-rows').replaceChildren(...reply.drops.map((drop) => dropRow(drop, kind)));
+    byId('drops-rows').replaceChildren(...reply.drops.map((drop) => dropRow(drop, kind, reply.hints)));
+    if ('spawns' in reply) showSpawns(reply.spawns);
+    else byId('drops-spawns').hidden = true;
     const more = byId('drops-more');
     more.hidden = reply.total <= reply.drops.length;
     more.textContent = `Showing the first ${number(reply.drops.length)} of ${number(reply.total)}.`;
   } catch (error) {
     byId('drops-name').textContent = name;
+    byId('drops-q').value = name;
     byId('drops-count').textContent = '';
     byId('drops-rows').replaceChildren();
+    byId('drops-spawns').hidden = true;
     byId('drops-more').hidden = false;
     byId('drops-more').textContent = `${error.message}. Check the spelling, or pick a match from the list.`;
   }
@@ -244,6 +349,13 @@ function showView() {
     loaded[view] = null;
     byId(view === 'tables' ? 'drops-meta' : 'baro-meta').textContent = `Could not load: ${error.message}`;
   });
+}
+
+/** Shows the drop lines of an item on the "Drop tables" view (the Build tab's drops button, #301). */
+export function openItemDrops(name) {
+  document.querySelector('input[name="drops-view"][value="tables"]').checked = true;
+  showView();
+  return showDrops(name, 'item');
 }
 
 /** Called when the Drops tab is opened. */

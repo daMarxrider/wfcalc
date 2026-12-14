@@ -20,6 +20,8 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { browserName, launchBrowser, type Browser } from './browser.ts';
 import { assertMission, MISSION, type MissionRun } from './phone-mission.ts';
+import { assertModDrops, MOD_DROPS, type ModDropsRun } from './phone-mod-drops.ts';
+import { SPAWN_VIEWS } from './phone-spawns.ts';
 
 // Larger text (Android font scale 1.3) is tried on the narrow phones, where it hurts; the wider ones keep the run short.
 const ALL_SIZES = [
@@ -327,6 +329,28 @@ async function shootMission(session: Session, shots: string, firstSize: () => Pr
   }
 }
 
+/** The Drops tab's spawn lists and where-lines (#302), in every theme and text size; with `shots`, the section itself at the first size. */
+async function scanSpawnViews(session: Session, setSize: (size: (typeof SIZES)[number]) => Promise<unknown>, shots?: string): Promise<Finding[]> {
+  const findings: Finding[] = [];
+  for (const view of SPAWN_VIEWS) {
+    if (shots) {
+      // scrolled into view: the scans below start each tab from its top
+      await setSize(SIZES[0]);
+      await session.run(SCALE_TEXT(1));
+      await session.run("document.documentElement.dataset.theme = 'dark'");
+      await session.run(view.script);
+      const shot = await session.send('Page.captureScreenshot', { format: 'png' });
+      writeFileSync(join(shots, `${view.name}_${String(SIZES[0].width)}.png`), Buffer.from(shot?.data ?? '', 'base64'));
+    }
+    await session.run(view.script);
+    for (const size of SIZES) {
+      await setSize(size);
+      findings.push(...await scanEverySetting(session, { label: `${String(size.width)}x${String(size.height)} ${view.name}`, tabs: ['drops'], scales: size.scales, shots }));
+    }
+  }
+  return findings;
+}
+
 /** One line per element and kind, with the views it showed up in. */
 function describeFindings(findings: Finding[]): string[] {
   const grouped = new Map<string, { finding: Finding; views: string[] }>();
@@ -357,6 +381,7 @@ void test('phone layout: no text overflows its parent, no sideways page scroll (
   let browser: Browser | undefined;
   const findings: Finding[] = [];
   let mission: MissionRun | undefined;
+  let modDrops: ModDropsRun | undefined;
   try {
     await started(server, /wfcalc web UI/);
     browser = await launchBrowser();
@@ -367,6 +392,8 @@ void test('phone layout: no text overflows its parent, no sideways page scroll (
     await setSize(SIZES[0]);
     // A pretend GPU (MISSION switches it on): the brute force would use it (and fall back to the CPU) unless the objective forbids it (#266).
     await session.send('Page.addScriptToEvaluateOnNewDocument', { source: "Object.defineProperty(navigator, 'gpu', { value: { requestAdapter: () => Promise.resolve({ info: { vendor: 'test' } }) } });" });
+    // A touch screen (hover: none): the app then shows a tapped control's title in a bubble (#301 checks it does not outlive a tab switch).
+    await session.send('Page.addScriptToEvaluateOnNewDocument', { source: "const realMatchMedia = window.matchMedia.bind(window); window.matchMedia = (query) => (/hover:\\s*none/.test(query) ? { matches: true, media: query, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {} } : realMatchMedia(query));" });
     await session.send('Page.navigate', { url: `http://127.0.0.1:${String(appPort)}/` });
     await session.run(`(async () => { ${HELPERS} await until(() => document.readyState === 'complete' && location.pathname === '/' && document.querySelector('.tab') && document.getElementById('weapon-list'), 'page loaded'); })()`);
     await session.run(FILL);
@@ -381,6 +408,7 @@ void test('phone layout: no text overflows its parent, no sideways page scroll (
       await setSize(size);
       findings.push(...await scanEverySetting(session, { label: `${String(size.width)}x${String(size.height)} mission`, tabs: ['find'], scales: size.scales, shots }));
     }
+    findings.push(...await scanSpawnViews(session, setSize, shots));
     // the progress bar of a running brute force, in every theme and text size
     const [bar, statusLine] = await session.run(FREEZE_PROGRESS) as string[];
     assert.match(bar, /combinations/);
@@ -389,12 +417,35 @@ void test('phone layout: no text overflows its parent, no sideways page scroll (
       await setSize(size);
       findings.push(...await scanEverySetting(session, { label: `${String(size.width)}x${String(size.height)} running`, tabs: ['find'], scales: size.scales, shots }));
     }
+    // the Build slot's drops button, rank, remove and rename (#301), on the build the fill loaded; last, because it removes a mod
+    await setSize(SIZES[0]);
+    // The Build slots with a wide fallback font (a CI runner without the usual fonts): nothing may overflow (#301).
+    await setSize(SIZES[0]);
+    await session.run(`(() => { const style = document.createElement('style'); style.id = 'wide-font'; style.textContent = '* { font-family: monospace !important }'; document.head.append(style); })()`);
+    await session.run(SCALE_TEXT(1.3));
+    await session.run("document.documentElement.dataset.theme = 'dark'");
+    findings.push(...await scan(session, 'wide font 1.3x dark', ['build']));
+    await session.run("document.getElementById('wide-font').remove()");
+    await session.run(SCALE_TEXT(1));
+    if (shots) {
+      await session.run(SCALE_TEXT(1));
+      await session.run("document.documentElement.dataset.theme = 'dark'; tab('build'); document.getElementById('slots').scrollIntoView({ block: 'start', behavior: 'instant' })");
+      const shot = await session.send('Page.captureScreenshot', { format: 'png' });
+      writeFileSync(join(shots, `mod_drops_slots_${String(SIZES[0].width)}.png`), Buffer.from(shot?.data ?? '', 'base64'));
+    }
+    modDrops = await session.run(MOD_DROPS) as ModDropsRun;
+    if (shots) {
+      await session.run("tab('drops'); window.scrollTo({ top: 0, behavior: 'instant' })");
+      const shot = await session.send('Page.captureScreenshot', { format: 'png' });
+      writeFileSync(join(shots, `mod_drops_opened_${String(SIZES[0].width)}.png`), Buffer.from(shot?.data ?? '', 'base64'));
+    }
     session.close();
   } finally {
     await browser?.close();
     server.kill();
   }
   assertMission(mission);
+  assertModDrops(modDrops);
   const lines = describeFindings(findings);
   assert.equal(lines.length, 0, `${String(lines.length)} overflowing elements:\n${lines.join('\n')}`);
 });
