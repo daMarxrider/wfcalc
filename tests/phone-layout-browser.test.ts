@@ -292,6 +292,8 @@ async function scan(session: Session, where: string, tabs: string[], shots?: str
     const found = await session.run(FIND_OVERFLOW) as Omit<Finding, 'where'>[];
     for (const item of found) all.push({ ...item, where: `${where} ${name}` });
     if (shots) {
+      // The running search's bar and status line sit below the form: bring them into the shot.
+      if (where.includes('running')) await session.run("document.getElementById('find-out').scrollIntoView({ block: 'center', behavior: 'instant' })");
       const shot = await session.send('Page.captureScreenshot', { format: 'png' });
       writeFileSync(join(shots, `${where.replace(/[^\w.-]+/g, '_')}_${name}.png`), Buffer.from(shot?.data ?? '', 'base64'));
     }
