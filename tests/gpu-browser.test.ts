@@ -5,7 +5,7 @@
  * WebGPU adapter (SwiftShader), which runs the same shader, so the fallback is allowed here.
  * Skipped when no such browser is installed.
  */
-import test from 'node:test';
+import test, { after, before } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn, type ChildProcess } from 'node:child_process';
 import { loadSnapshot } from '../src/data.ts';
@@ -96,54 +96,73 @@ async function expectTieOrder(browser: Browser, appPort: number): Promise<void> 
   }
 }
 
-// 15 minutes: 14 requests since Update 45 (#185, #186, the Kinbound Set) pass 10 minutes on CI.
-void test('GPU mode (WGSL in a browser + exact pass) finds the CPU brute force\'s winner', { skip: (!browserName && 'no Chromium-family browser installed'), timeout: 900_000 }, async () => {
-  const appPort = 20_000 + Math.floor(Math.random() * 20_000);
-  const server = spawn(process.execPath, ['src/server.ts', '--port', String(appPort)], { stdio: ['ignore', 'pipe', 'inherit'] });
-  let browser: Browser | undefined;
-  try {
-    await started(server, /wfcalc web UI/);
-    browser = await launchBrowser();
-    const snapshot = loadSnapshot();
-    for (const request of REQUESTS) {
-      const gpu = await browser.evaluate(`http://127.0.0.1:${String(appPort)}/`, `(async () => {
-        const { gpuSearch } = await import('/gpu-search.js');
-        const post = (path, body) => fetch(path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }).then((r) => r.json());
-        const body = ${JSON.stringify(request)};
-        const model = await post('/api/bruteforce/gpu-model', { ...body, keep: 400 });
-        const found = await gpuSearch(model, { allowFallback: true });
-        const result = await post('/api/bruteforce/gpu-finish', { ...body, combinations: found.winners.map(({ combo }) => combo.map((i) => model.candidates[i])),
-          gpu: { combinations: model.combinations, elapsedMs: 0, adapter: found.adapter, drift: found.drift } });
-        return { drift: found.drift, build: result.builds[0], error: result.error };
-      })()`) as GpuAnswer;
-      const cpu = await bruteForce(snapshot, { ...request, workers: 1 });
-      assert.equal(gpu.error, undefined);
-      // The shader and the JS model agree to float32 precision.
-      assert.ok(gpu.drift < 1e-4, `shader drift ${String(gpu.drift)}`);
-      assert.deepEqual(sortedNames(gpu.build.mods), sortedNames(cpu.builds[0].mods), request.weapon);
-      assert.ok(Math.abs(gpu.build.timeToKill - defined(cpu.builds[0].timeToKill)) < 1e-9, request.weapon);
-    }
-    // Riven picker: the riven shader on every riven x slot, then the exact pass, against the CPU picker.
-    const riven = { weapon: 'Soma Prime', form: 'normal', mods: [{ name: 'Serration' }, { name: 'Split Chamber' }, { name: 'Point Strike' }], enemy: 'Bombard', level: 150, stats: [], limit: 1 };
-    const gpuRiven = await browser.evaluate(`http://127.0.0.1:${String(appPort)}/`, `(async () => {
-      const { gpuRivenSearch } = await import('/gpu-search.js');
+// One server and one browser for every test of the file. Each case is its own test, so CI can split
+// the file over runners by name (tools/test-shard.ts, #312). 15 minutes each: the slowest case alone
+// is far below that, but a whole part of the file ran past 10 minutes on CI before the split.
+const skip = !browserName && 'no Chromium-family browser installed';
+const TIMEOUT = 900_000;
+const appPort = 20_000 + Math.floor(Math.random() * 20_000);
+const page = `http://127.0.0.1:${String(appPort)}/`;
+let server: ChildProcess | undefined;
+let browser: Browser | undefined;
+const opened = (): Browser => defined(browser);
+
+before(async () => {
+  if (skip) return;
+  server = spawn(process.execPath, ['src/server.ts', '--port', String(appPort)], { stdio: ['ignore', 'pipe', 'inherit'] });
+  await started(server, /wfcalc web UI/);
+  browser = await launchBrowser();
+}, { timeout: 120_000 });
+
+after(async () => {
+  server?.kill();
+  await browser?.close();
+});
+
+const snapshot = loadSnapshot();
+
+REQUESTS.forEach((request, index) => {
+  const number = String(index + 1).padStart(2, '0');
+  void test(`GPU mode, case ${number}: ${request.weapon} vs ${request.enemy} finds the CPU brute force's winner (WGSL in a browser + exact pass)`, { skip, timeout: TIMEOUT }, async () => {
+    const gpu = await opened().evaluate(page, `(async () => {
+      const { gpuSearch } = await import('/gpu-search.js');
       const post = (path, body) => fetch(path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }).then((r) => r.json());
-      const body = ${JSON.stringify(riven)};
-      const model = await post('/api/riven-picker/gpu-model', body);
-      const found = await gpuRivenSearch(model, { allowFallback: true });
-      const count = model.rivenIndex.length / 4;
-      const order = Array.from({ length: count }, (_, r) => r).sort((a, b) => found.bestScore[b] - found.bestScore[a]).slice(0, 500);
-      const rivens = order.map((r) => { const names = model.rivenIndex.slice(r * 4, r * 4 + 4).map((i) => model.candidates[i].slice(1)); return { stats: names.slice(0, 3), malus: names[3] }; });
-      const result = await post('/api/riven-picker/gpu-finish', { ...body, rivens, gpu: { rivens: count, replacedCounts: {}, elapsedMs: 0 } });
-      return { drift: found.drift, pick: result.picks?.[0], error: result.error };
-    })()`) as GpuRivenAnswer;
-    const cpuRiven = await rivenPicker(snapshot, { ...riven, limit: 1, workers: 1, base: { mods: [] } });
-    assert.equal(gpuRiven.error, undefined);
-    assert.ok(gpuRiven.drift < 1e-4, `riven shader drift ${String(gpuRiven.drift)}`);
-    assert.ok(Math.abs(gpuRiven.pick.score - cpuRiven.picks[0].score) < 1e-9 * cpuRiven.picks[0].score, 'GPU riven pick matches the CPU one');
-    await expectTieOrder(browser, appPort);
-  } finally {
-    server.kill();
-    await browser?.close();
-  }
+      const body = ${JSON.stringify(request)};
+      const model = await post('/api/bruteforce/gpu-model', { ...body, keep: 400 });
+      const found = await gpuSearch(model, { allowFallback: true });
+      const result = await post('/api/bruteforce/gpu-finish', { ...body, combinations: found.winners.map(({ combo }) => combo.map((i) => model.candidates[i])),
+        gpu: { combinations: model.combinations, elapsedMs: 0, adapter: found.adapter, drift: found.drift } });
+      return { drift: found.drift, build: result.builds[0], error: result.error };
+    })()`) as GpuAnswer;
+    const cpu = await bruteForce(snapshot, { ...request, workers: 1 });
+    assert.equal(gpu.error, undefined);
+    // The shader and the JS model agree to float32 precision.
+    assert.ok(gpu.drift < 1e-4, `shader drift ${String(gpu.drift)}`);
+    assert.deepEqual(sortedNames(gpu.build.mods), sortedNames(cpu.builds[0].mods), request.weapon);
+    assert.ok(Math.abs(gpu.build.timeToKill - defined(cpu.builds[0].timeToKill)) < 1e-9, request.weapon);
+  });
+});
+
+void test('GPU riven picker: the riven shader on every riven x slot, then the exact pass, picks what the CPU picker does', { skip, timeout: TIMEOUT }, async () => {
+  const riven = { weapon: 'Soma Prime', form: 'normal', mods: [{ name: 'Serration' }, { name: 'Split Chamber' }, { name: 'Point Strike' }], enemy: 'Bombard', level: 150, stats: [], limit: 1 };
+  const gpuRiven = await opened().evaluate(page, `(async () => {
+    const { gpuRivenSearch } = await import('/gpu-search.js');
+    const post = (path, body) => fetch(path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }).then((r) => r.json());
+    const body = ${JSON.stringify(riven)};
+    const model = await post('/api/riven-picker/gpu-model', body);
+    const found = await gpuRivenSearch(model, { allowFallback: true });
+    const count = model.rivenIndex.length / 4;
+    const order = Array.from({ length: count }, (_, r) => r).sort((a, b) => found.bestScore[b] - found.bestScore[a]).slice(0, 500);
+    const rivens = order.map((r) => { const names = model.rivenIndex.slice(r * 4, r * 4 + 4).map((i) => model.candidates[i].slice(1)); return { stats: names.slice(0, 3), malus: names[3] }; });
+    const result = await post('/api/riven-picker/gpu-finish', { ...body, rivens, gpu: { rivens: count, replacedCounts: {}, elapsedMs: 0 } });
+    return { drift: found.drift, pick: result.picks?.[0], error: result.error };
+  })()`) as GpuRivenAnswer;
+  const cpuRiven = await rivenPicker(snapshot, { ...riven, limit: 1, workers: 1, base: { mods: [] } });
+  assert.equal(gpuRiven.error, undefined);
+  assert.ok(gpuRiven.drift < 1e-4, `riven shader drift ${String(gpuRiven.drift)}`);
+  assert.ok(Math.abs(gpuRiven.pick.score - cpuRiven.picks[0].score) < 1e-9 * cpuRiven.picks[0].score, 'GPU riven pick matches the CPU one');
+});
+
+void test('GPU tie order: the kept combinations at the cut are the name-ordered ties, whatever order the batches arrive in (#247)', { skip, timeout: TIMEOUT }, async () => {
+  await expectTieOrder(opened(), appPort);
 });
