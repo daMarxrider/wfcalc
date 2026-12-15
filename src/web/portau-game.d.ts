@@ -26,7 +26,7 @@ export interface LogLine { player: 0 | 1; type: Action['type']; card?: Card; dra
 
 export interface Position {
   board: (number | null)[]; hands: [number[], number[]]; scores: [number, number]; trades: [number, number];
-  turn: 0 | 1; out?: number[]; bottomJokers?: number; traded?: number; fresh?: number[]; passes?: number; rules?: Rules;
+  turn: 0 | 1; out?: number[]; bottomJokers?: number; traded?: number; fresh?: number[]; passes?: number; rules?: Rules; unknownOut?: number;
 }
 
 export declare function kindName(kind: number): string;

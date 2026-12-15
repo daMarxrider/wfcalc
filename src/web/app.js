@@ -9,6 +9,7 @@
 import { gpuAdapter, adapterName, gpuSearch, gpuRivenSearch } from './gpu-search.js';
 import { initDropsTab, showDropsTab, showRecipe } from './drops.js';
 import { showPrimesTab } from './primes.js';
+import { showPortauTab } from './portau.js';
 import { RENAMED_MODS } from './renamed-mods.js';
 import { ARCANE_SET_TRIES, arcaneCandidates, bestSetResult } from './all-rounder.js';
 import { bruteRoute, enemyRoomText, missionChips, missionRequestFields, resultScore, withMissionAsked } from './mission.js';
@@ -547,6 +548,7 @@ function showTab(name) {
   if (name === 'riven') renderRivenTab();
   if (name === 'drops') showDropsTab();
   if (name === 'primes') showPrimesTab();
+  if (name === 'portau') showPortauTab();
 }
 
 /**

@@ -196,6 +196,10 @@ function drawInto(game) {
  *   out: kinds that left the game (traded, or discarded by Trade All); the deck is everything else
  *   bottomJokers: Jokers known to sit at the bottom of the deck (turned up as the opening card)
  *   traded: trades made this turn; fresh: kinds drawn by trades this turn (cannot be traded again)
+ *   unknownOut: cards that left the game unseen (joined mid-match). Players throw away dead cards
+ *     (ranks whose slot is filled), so these come off the dead cards first. Any beyond that are
+ *     left in: if a discard is a random unseen card, the draw chances stay proportional to the
+ *     unseen counts, so leaving it in changes nothing.
  */
 export function toPosition(game) {
   const kinds = (cards) => cards.map((card) => card.kind);
@@ -236,9 +240,11 @@ export function internal(position) {
   counts.forEach((count, kind) => {
     deck[canon(kind, filled, jokers)] += count;
   });
+  const unseenOut = Math.min(position.unknownOut ?? 0, deck[DEAD]);
+  deck[DEAD] -= unseenOut;
   const hand = (kinds) => kinds.map((kind) => canon(kind, filled, jokers)).sort((a, b) => a - b);
   return {
-    filled, jokers, deck, size: counts.reduce((sum, count) => sum + count, 0),
+    filled, jokers, deck, size: counts.reduce((sum, count) => sum + count, 0) - unseenOut,
     bottom: Math.min(position.bottomJokers ?? 0, counts[JOKER]),
     hands: [hand(position.hands[0]), hand(position.hands[1])],
     scores: [...position.scores], trades: [...position.trades], turn: position.turn, passes: position.passes ?? 0,
