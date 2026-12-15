@@ -181,13 +181,32 @@ export function resetAdvice() {
     byId(`pa-score-${p}`).value = '0';
     byId(`pa-trades-${p}`).value = '4';
   }
-  byId('pa-photo-status').textContent = PHOTO_HINT;
+  byId('pa-photo-status').textContent = photoHint();
   adviseChanged();
 }
 
-const PHOTO_HINT = 'Photograph the game on your screen with the whole table in view, or enter the cards below.';
+/** A mouse means a PC: there the game is on this screen, so a screenshot beats a photo. */
+export const hasMouse = () => matchMedia('(pointer: fine)').matches;
+
+export const photoHint = () => (hasMouse()
+  ? 'Take a screenshot of the game and paste it here (Ctrl+V), or open a photo, or enter the cards below.'
+  : 'Photograph the game on your screen with the whole table in view, or enter the cards below.');
 
 // ------------------------------------------------------------------------------------- photo
+
+/** The "Paste screenshot" button: reads the first image on the clipboard (Ctrl+V works without it). */
+export async function pasteScreenshot() {
+  const status = byId('pa-photo-status');
+  try {
+    for (const item of await navigator.clipboard.read()) {
+      const type = item.types.find((t) => t.startsWith('image/'));
+      if (type) return await photoChosen(await item.getType(type));
+    }
+    status.textContent = 'No image on the clipboard. Take a screenshot of the game first (Print Screen, or Win+Shift+S), then paste.';
+  } catch (error) {
+    status.textContent = `Could not read the clipboard (${error.message}). Press Ctrl+V on this page instead.`;
+  }
+}
 
 /** Reads a photo of the game into the advisor; in a fresh game, cards that vanished count as out. */
 export async function photoChosen(file) {
