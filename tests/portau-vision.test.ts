@@ -1,7 +1,8 @@
 /**
  * Portau photo reader (issue #310) on real phone photos of the game on a monitor: cropped to the
  * screen, metadata stripped, 256 colours. The reader is not perfect; these pin what it gets right
- * today and an accuracy floor, so a change that makes it worse fails.
+ * today and an accuracy floor, so a change that makes it worse fails. One clean desktop screenshot
+ * (#314) is pinned too: what a player on PC pastes.
  */
 import { before, test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -63,6 +64,16 @@ void test('reads every card of a tilted photo: both hands and the board', () => 
   const board = Array<number | null>(13).fill(null);
   for (const [slot, kind] of Object.entries(truth.board)) board[Number(slot)] = kind;
   assert.deepEqual(read.board, board);
+});
+
+void test('reads every card of a desktop screenshot, as pasted on PC (#314)', () => {
+  // A fresh match: Q J K 8 against 2 4 9 5, only the 4 down. Scaled to 1600 px like a paste.
+  const read = readImage(decodePng(readFileSync(new URL('./fixtures/portau/screenshot-fresh.png', import.meta.url))));
+  assert.deepEqual(read.hands, [[11, 10, 12, 7], [1, 3, 8, 4]]);
+  const board = Array<number | null>(13).fill(null);
+  board[3] = 3;
+  assert.deepEqual(read.board, board);
+  assert.deepEqual(read.notes, []);
 });
 
 void test('tells a Joker on the board from a number card by its artwork', () => {
