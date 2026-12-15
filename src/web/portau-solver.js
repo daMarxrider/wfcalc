@@ -15,8 +15,10 @@ class OutOfTime extends Error {}
 /**
  * Leaf weights: the score difference, plus what the player to move can take now, minus what the
  * opponent threatens, Jokers in hand and usable trades, over a spread that shrinks as the board fills.
+ * Values from a one-time genetic algorithm run (issue #315, tools/portau-ga/README.md): head to head
+ * they win 51.8% of 20,000 matches against the earlier hand-set weights (0.6, 0.3, 1.5, 0.5, 1, 1.3).
  */
-export const HEURISTIC = Object.freeze({ now: 0.6, threat: 0.3, joker: 1.5, trade: 0.5, base: 1, spread: 1.3 });
+export const HEURISTIC = Object.freeze({ now: 0.893, threat: 0.59, joker: 2.659, trade: 1.823, base: 2.581, spread: 1.015 });
 
 /** Best points a hand can score on this board right now (0 if nothing fits). */
 function bestNow(s, hand) {
