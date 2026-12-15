@@ -8,7 +8,7 @@
  *   node tools/build-pages.ts [--out dist] [--art]   (--art: download artwork missing from data/img, data/cards)
  */
 import { stripTypeScriptTypes } from 'node:module';
-import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join, relative } from 'node:path';
 
 const ROOT = new URL('..', import.meta.url).pathname;
@@ -55,6 +55,11 @@ while (queue.length) {
 // The UI at the root, with the API rerouted to the worker before app.js runs.
 for (const name of readdirSync(join(ROOT, 'src/web'))) {
   if (name.endsWith('.d.ts')) continue;
+  // Folders of static assets (portau/: the Portau card art) are copied whole.
+  if (statSync(join(ROOT, 'src/web', name)).isDirectory()) {
+    cpSync(join(ROOT, 'src/web', name), join(OUT, name), { recursive: true });
+    continue;
+  }
   let content: string | Buffer = readFileSync(join(ROOT, 'src/web', name));
   if (name === 'index.html') {
     const html = content.toString('utf8');
