@@ -86,6 +86,41 @@ function regions({ mask, width }) {
   return found;
 }
 
+/**
+ * A region with its enclosed holes filled in. The art of a face card or Joker is not paper, so its
+ * middle can be hollow, enclosed by the paper border; counted filled, the card is as solid as the
+ * card it is (#314: a King on the board in a desktop screenshot was too hollow to count as a card).
+ */
+function withHoles(pixels, width) {
+  const xs = pixels.map((i) => i % width);
+  const ys = pixels.map((i) => Math.floor(i / width));
+  const [x0, y0] = [Math.min(...xs) - 1, Math.min(...ys) - 1];
+  const [w, h] = [Math.max(...xs) - x0 + 2, Math.max(...ys) - y0 + 2];
+  // Flood the outside from the box's frame (one pixel beyond the region); what it cannot reach is the region or a hole.
+  const outside = new Uint8Array(w * h);
+  for (const i of pixels) outside[(Math.floor(i / width) - y0) * w + (i % width) - x0] = 2;
+  const queue = [0];
+  outside[0] = 1;
+  for (let k = 0; k < queue.length; k++) {
+    const i = queue[k];
+    const x = i % w;
+    for (const j of [x > 0 ? i - 1 : -1, x < w - 1 ? i + 1 : -1, i - w, i + w]) {
+      if (j < 0 || j >= outside.length || outside[j]) continue;
+      outside[j] = 1;
+      queue.push(j);
+    }
+  }
+  const filled = [];
+  outside.forEach((v, i) => {
+    if (v !== 1) filled.push((y0 + Math.floor(i / w)) * width + x0 + (i % w));
+  });
+  // A card's art is at most about half of it (filled, a King grows 1.5x); a thin ring such as a
+  // player's portrait frame grows about 6x and must stay a ring, or it passes for a card.
+  return filled.length <= pixels.length * HOLE_GROWTH ? filled : pixels;
+}
+
+const HOLE_GROWTH = 2.5;
+
 /** The pixels connected to `start`, labelled `id`. */
 function flood({ mask, width, label }, start, id) {
   const pixels = [start];
@@ -214,7 +249,8 @@ const filled = (r) => r.area > r.box.w * r.box.h * 0.3 || r.area > r.size.w * r.
 
 function shapedAt(img, scale) {
   const mask = paperMask(img, scale);
-  const all = regions(mask).map((pixels) => outline(pixels, mask.width, scale));
+  // The area counts enclosed holes (a face card's art); the outline and core stay on the paper itself.
+  const all = regions(mask).map((pixels) => ({ ...outline(pixels, mask.width, scale), area: withHoles(pixels, mask.width).length / scale ** 2 }));
   const big = all.filter((r) => r.area > (12 / scale) ** 2 * 4);
   // The typical card height from the trimmed cores (a board card's region also holds its slot's
   // tips). A region may pass on its core or its full height: trimming cuts a card with a big red

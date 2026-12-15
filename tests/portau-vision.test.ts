@@ -76,6 +76,14 @@ void test('reads every card of a desktop screenshot, as pasted on PC (#314)', ()
   assert.deepEqual(read.notes, []);
 });
 
+void test('finds a King on the board in a desktop screenshot: its art leaves the card hollow (#314)', () => {
+  // Q J 8 4 against 2 4 5 Joker; the 4, the 9 and the King down. The King used to go missing.
+  const read = readImage(decodePng(readFileSync(new URL('./fixtures/portau/screenshot-king.png', import.meta.url))));
+  assert.deepEqual(read.hands, [[11, 10, 7, 3], [1, 3, 4, JOKER]]);
+  assert.deepEqual(read.board.map((kind, slot) => (kind === null ? null : slot)).filter((slot) => slot !== null), [3, 8, 12]);
+  assert.equal(read.board[12], 12);
+});
+
 void test('tells a Joker on the board from a number card by its artwork', () => {
   for (const name of Object.keys(PHOTOS)) assert.equal(readOf(name).board[6], JOKER, `${name}: slot 7`);
 });
