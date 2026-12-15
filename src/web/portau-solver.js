@@ -114,8 +114,9 @@ export function immediatePoints(s, action, rules) {
 
 /** One fixed-depth expectiminimax pass; throws OutOfTime past the deadline. */
 class Search {
-  constructor({ rules, deadline, tradePlies, weights }) {
-    Object.assign(this, { rules, deadline, tradePlies, weights, memo: new Map(), nodes: 0, estimated: false });
+  constructor({ rules, deadline, tradePlies, weights, npc }) {
+    // npc: the player (0 or 1) who follows npcAction instead of choosing, or null.
+    Object.assign(this, { rules, deadline, tradePlies, weights, npc, memo: new Map(), nodes: 0, estimated: false });
   }
 
   /** Value for player 0 at a point in s.turn's turn where they choose, `depth` turns left. */
@@ -130,7 +131,7 @@ class Search {
     const key = `${stateKey(s)}${trades ? 't' : ''}`;
     const hit = this.memo.get(key);
     if (hit && hit.depth >= depth) return hit.value;
-    const best = this.choose(s, depth, ply, trades);
+    const best = s.turn === this.npc ? this.act(s, npcAction(s, this.rules), depth, ply) : this.choose(s, depth, ply, trades);
     this.memo.set(key, { depth, value: best });
     return best;
   }
@@ -204,10 +205,12 @@ class Search {
  *   timeMs      search budget; iterative deepening, the deepest finished depth is reported
  *   maxDepth    turns to look ahead at most
  *   tradePlies  trades are searched in this many turns from the root (default 2: ours and the reply)
+ *   opponent    'best': the opponent always makes its best move (default); 'npc': it follows
+ *               npcAction, the in-game NPC that always plays when it can (issue #316)
  * Returns { actions: [{ ...action, win, points }], depth, exact, nodes }, best first. `win` is the
  * chance the player to move wins (a tie counts half); `exact` means no line needed an estimate.
  */
-export function analyse(position, { timeMs = 1500, maxDepth = 40, tradePlies = 2, weights = HEURISTIC } = {}) {
+export function analyse(position, { timeMs = 1500, maxDepth = 40, tradePlies = 2, weights = HEURISTIC, opponent = 'best' } = {}) {
   const rules = position.rules ?? RULES;
   const root = internal(position);
   const actions = turnActions(root, rules);
@@ -215,7 +218,7 @@ export function analyse(position, { timeMs = 1500, maxDepth = 40, tradePlies = 2
   const deadline = Date.now() + timeMs;
   let result = { actions: actions.map((action) => ({ ...action, win: NaN, points: points(action) })).sort((a, b) => b.points - a.points), depth: 0, exact: false, nodes: 0 };
   for (let depth = 1; depth <= maxDepth && Date.now() <= deadline; depth++) {
-    const search = new Search({ rules, deadline, tradePlies, weights });
+    const search = new Search({ rules, deadline, tradePlies, weights, npc: opponent === 'npc' ? 1 - root.turn : null });
     try {
       const ranked = actions.map((action) => {
         const value = search.act(root, action, depth, 0);
@@ -254,6 +257,19 @@ export function webBotAction(position, random = Math.random) {
   if (plays.length) return trade && random() < 0.3 ? trade : plays[0];
   if (steals.length) return trade && random() < 0.6 ? trade : steals[0];
   return trade ?? actions.find((action) => action.type === 'tradeAll' || action.type === 'pass');
+}
+
+/**
+ * The in-game NPC as an opponent model (issue #316): it always plays when it can, the play that
+ * scores most (a steal scores 0, so it steals only when no card fits); it never trades before
+ * playing. When nothing fits it trades a card while it has a trade and a point, else Trade All (a
+ * pass once the deck is empty). Works on a search state (internal()).
+ */
+export function npcAction(s, rules = RULES) {
+  const actions = turnActions(s, rules);
+  const plays = actions.filter((action) => action.type === 'place' || action.type === 'steal');
+  if (plays.length) return plays.reduce((best, action) => (immediatePoints(s, action, rules) > immediatePoints(s, best, rules) ? action : best));
+  return botTrade(s, actions) ?? actions.find((action) => action.type === 'tradeAll' || action.type === 'pass');
 }
 
 /** The bot's trade: a card that cannot be played, else the one worth least where it stands. */

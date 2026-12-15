@@ -4,8 +4,8 @@
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { applyAction, deckCounts, filledMask, isOver, JOKER, legalActions, newGame, rng, slotPoints, toPosition, type Card, type Game, type Position } from '../src/web/portau-game.js';
-import { analyse, greedyAction, webBotAction } from '../src/web/portau-solver.js';
+import { applyAction, deckCounts, filledMask, internal, isOver, JOKER, legalActions, newGame, rng, slotPoints, toPosition, type Card, type Game, type Position } from '../src/web/portau-game.js';
+import { analyse, greedyAction, npcAction, webBotAction } from '../src/web/portau-solver.js';
 
 /** A board mask from a picture like '_ 2 _ 4 _ _ _ _ 9 _ _ _ K' ('_' empty). */
 const mask = (picture: string): number => picture.split(' ').reduce((m, cell, slot) => (cell === '_' ? m : m | (1 << slot)), 0);
@@ -165,4 +165,39 @@ void test('solver: beats the warframe.com House bot clearly over seeded matches'
     if (game.scores[solver] > game.scores[1 - solver]) wins++;
   }
   assert.ok(wins >= 12, `won ${String(wins)} of ${String(games)}`);
+});
+
+// ------------------------------------------------------------------------------------- opponent model (#316)
+
+const npcPosition = (hand: number[], { scores = [3, 0], trades = [4, 4] }: { scores?: [number, number]; trades?: [number, number] } = {}): Position => (
+  { board: open(0, 2, 5), hands: [hand, [12]], scores, trades, turn: 0, out: [] }
+);
+
+void test('NPC model: plays the highest-scoring card and never trades before playing', () => {
+  // The 2 scores 7 between the A and the 3; the K only 2 at the edge.
+  assert.deepEqual(npcAction(internal(npcPosition([12, 1, 0]))), { type: 'place', kind: 1, slot: 1 });
+});
+
+void test('NPC model: with nothing to play it trades while it has a trade and a point, then Trade All', () => {
+  // A, 3 and 6 are all on the board already: nothing in hand fits.
+  assert.equal(npcAction(internal(npcPosition([0, 2, 5]))).type, 'trade');
+  assert.equal(npcAction(internal(npcPosition([0, 2, 5], { trades: [0, 4] }))).type, 'tradeAll');
+  assert.equal(npcAction(internal(npcPosition([0, 2, 5], { scores: [0, 0] }))).type, 'tradeAll');
+});
+
+void test('solver: an exact search never rates a match worse against the fixed NPC than against the best opponent', () => {
+  let compared = 0;
+  for (let seed = 1; seed <= 12; seed++) {
+    const game = newGame({ seed });
+    // Play greedily to two empty slots and no trades left, where the search reaches the end of the match.
+    while (!isOver(game) && filledMask(game.board).toString(2).replace(/0/g, '').length < 11) applyAction(game, greedyAction(toPosition(game)));
+    if (isOver(game)) continue;
+    const position = { ...toPosition(game), trades: [0, 0] as [number, number] };
+    const best = analyse(position, { timeMs: 2000 });
+    const npc = analyse(position, { timeMs: 2000, opponent: 'npc' });
+    if (!best.exact || !npc.exact) continue;
+    compared++;
+    assert.ok(npc.actions[0].win >= best.actions[0].win - 1e-9, `seed ${String(seed)}: ${String(npc.actions[0].win)} < ${String(best.actions[0].win)}`);
+  }
+  assert.ok(compared >= 6, `only ${String(compared)} exact positions`);
 });
