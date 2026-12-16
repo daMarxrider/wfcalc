@@ -581,6 +581,7 @@ npm run shot -- --width 1280 --height 900 --out /tmp/desktop.png
 ```sh
 npm run update     # refresh data
 npm test           # engine and CLI contract tests
+npm run test:affected  # only the tests your branch and uncommitted changes affect (against origin/main)
 npm run eval       # pinned answers for the questions an agent gets
 npm run check      # tsc --noEmit
 npm run coverage   # how much of the mod dataset is understood
@@ -610,6 +611,13 @@ docs/api.md         the JSON API, for scripts and the web UI
 skills/wfcalc/      agent skill: the CLI operating manual
 docs/agent.md       agent contract: fields, assumptions, failure modes
 ```
+
+CI runs only the tests a change affects (`tools/affected-tests.ts`, #322): a test is affected by
+every file it reaches through imports and the paths it names (a spawned CLI, a file it reads, the
+folder the server serves). Engine changes always run the brute force and GPU tests, UI changes every
+browser test. A file no test is known to cover, or a change to the packages, the workflow or the
+test fixtures, runs everything, and so does a run started by hand (`gh workflow run tests`). A push
+to main skips the tests when a green pull request run already tested the same files.
 
 Formulas and their sources: [docs/formulas.md](docs/formulas.md).
 JSON API: [docs/api.md](docs/api.md).

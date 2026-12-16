@@ -4,8 +4,9 @@
  */
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { SHARDS, shardArgs } from '../tools/test-shard.ts';
+import { jobArgs, type Selection } from '../tools/affected-tests.ts';
 
 const workflow = readFileSync(new URL('../.github/workflows/test.yml', import.meta.url), 'utf8');
 const sharded = Object.entries(SHARDS).map(([file, groups]) => ({ file, parts: (groups ?? []).length + 1 }));
@@ -25,19 +26,30 @@ void test('an unknown file or a part out of range is refused, not run as a whole
   assert.throws(() => shardArgs('tests/gpu.test.ts', 4), /parts 1 to 3/);
 });
 
+/** The test jobs of the workflow's matrix, by name (`checks` aside). */
+const jobs = (): string[] => {
+  const matrix = workflow.slice(workflow.indexOf('      matrix:\n        name:\n'), workflow.indexOf('    env:\n      JOB:'));
+  return [...matrix.matchAll(/^ {10}- (.+)$/gm)].map(([, name]) => name).filter((name) => name !== 'checks');
+};
+const everything: Selection = { all: true, reason: 'test' };
+
 void test('the workflow runs every part of every split file, once', () => {
-  const runs = [...workflow.matchAll(/node tools\/test-shard\.ts (\S+) (\d+)/g)].map(([, file, part]) => `${file} ${part}`);
-  const expected = sharded.flatMap(({ file, parts }) => Array.from({ length: parts }, (_, i) => `${file} ${String(i + 1)}`));
-  const byName = (a: string, b: string): number => a.localeCompare(b);
-  assert.deepEqual(runs.toSorted(byName), expected.toSorted(byName));
+  const runs = jobs().map((job) => JSON.stringify(jobArgs(job, everything)));
+  for (const { file, parts } of sharded) {
+    for (let part = 1; part <= parts; part++) {
+      assert.equal(runs.filter((run) => run === JSON.stringify(shardArgs(file, part))).length, 1, `${file} part ${String(part)}`);
+    }
+  }
 });
 
-void test('the unit jobs leave out every split file, so none runs twice', () => {
-  const unit = [...workflow.matchAll(/--test-shard=\d\/\d 'tests\/!\(([^)]*)\)\.test\.ts'/g)];
+void test('the unit jobs leave out every file with a job of its own, so none runs twice', () => {
+  const unit = jobs().filter((job) => job.startsWith('unit ')).map((job) => jobArgs(job, everything) ?? []);
   assert.equal(unit.length, 2, 'two unit halves');
-  for (const [, excluded] of unit) {
-    for (const { file } of sharded) assert.ok(excluded.split('|').includes(file.replace(/^tests\/|\.test\.ts$/g, '')), `${file} left out of unit`);
-  }
+  const ownJob = new Set([...sharded.map((s) => s.file), 'tests/pages-browser.test.ts', 'tests/phone-layout-browser.test.ts']);
+  const inUnit = unit.flat().filter((arg) => arg !== '--test');
+  const others = readdirSync(new URL('.', import.meta.url)).filter((name) => name.endsWith('.test.ts')).map((name) => `tests/${name}`).filter((file) => !ownJob.has(file));
+  const byName = (a: string, b: string): number => a.localeCompare(b);
+  assert.deepEqual(inUnit.toSorted(byName), others.toSorted(byName), 'every other test file, in one half only');
 });
 
 void test('the checks the ruleset requires by name still report: a gate for each split file, red unless every test job passed', () => {
