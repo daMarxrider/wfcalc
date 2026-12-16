@@ -28,6 +28,7 @@
     "calc": "node src/cli.ts",
     "check": "tsc --noEmit",
     "test": "node --test 'tests/!(*-browser).test.ts' && node --test --test-concurrency=1 'tests/*-browser.test.ts'",
+    "test:affected": "node tools/affected-tests.ts",
     "eval": "node tools/agent-eval.ts",
     "coverage": "node tools/coverage.ts",
     "validate": "node tools/validate.ts",
