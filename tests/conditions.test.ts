@@ -81,6 +81,17 @@ void test('custom: the switches decide a weak-point effect, whatever the hit zon
   close(resolved.critChance, 0.47);
 });
 
+void test('custom: head hits turn a head-hit effect on at its cap without a switch (100 x (1 + 5 x 0.2))', () => {
+  const crux = mod('Head Hit Test', 5, ['On Headshot:', '+20% Damage for 10s. Stacks up to 5x.']);
+  close(resolve([rifle()], [crux], { hit: 'head' }).damage.projectileTotal, 200);
+  close(resolve([rifle()], [crux], { hit: 'body' }).damage.projectileTotal, 100);
+});
+
+void test('custom: head hits do not turn on a weak-point kill effect (100)', () => {
+  const deadhead = mod('Head Kill Test', 5, ['On Headshot Kill:', '+100% Damage for 10s']);
+  close(resolve([rifle()], [deadhead], { hit: 'head' }).damage.projectileTotal, 100);
+});
+
 void test('custom: the build reports each conditional source with its cap and the stacks in use', () => {
   const [source] = resolve([rifle()], [galvanizedChamber()], { conditions: { onKill: 3 } }).conditionalSources;
   assert.deepEqual([source.name, source.cap, source.stacks], ['Galvanized Chamber', 5, 3]);
