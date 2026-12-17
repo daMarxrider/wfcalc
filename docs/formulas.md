@@ -650,7 +650,10 @@ Each effect's cap is the "Stacks up to Nx" of its text; DE's Public Export (`Exp
 `ExportRelicArcane`) is checked against the snapshot by `npm run public-export` (all 108
 conditional effects agree). An effect without a cap does not stack and counts once. Modes:
 `custom` reads the conditions (`--stacks onKill=12`), `none` turns every conditional effect off,
-`max` puts each at its cap, with weak-point conditions only on head hits. `--source-stacks`
+`max` puts each at its cap, with weak-point conditions only on head hits. In `custom` with head
+hits, the weak-point *hit* triggers the player left unset (Dual Toxocyst's Frenzy, Arcane Rage,
+Primary Crux, Headcracker) are on at their cap as well, since every shot triggers them; weak-point
+*kill* triggers (Deadhead, Overdrive) still need their condition. `--source-stacks`
 pins one source. Max-rank passives that DE repeats on their own line (Merciless' reload,
 Deadhead's headshot multiplier) are unconditional.
 

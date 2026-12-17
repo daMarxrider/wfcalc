@@ -68,6 +68,12 @@ const MIN_FIRE_RATE = 0.05;
 /** Conditions that only a weak-point or headshot hit can trigger. */
 const WEAK_POINT_CONDITION = /weakpoint|weak_point|headshot/i;
 /**
+ * Weak-point conditions that head hits trigger by themselves: every shot at the head is one
+ * (Dual Toxocyst's Frenzy, Arcane Rage, Primary Crux, Headcracker, Sequential Skullbuster).
+ * Not the kill ones (a head hit is not a kill) nor Shotgun Chipflip's weak-point/body split.
+ */
+const isHeadHitTrigger = (part: string): boolean => WEAK_POINT_CONDITION.test(part) && !/kill|split/i.test(part);
+/**
  * Conditions that describe how the player plays: "max" stacks never assume them, the switch decides.
  * mercyOpen (Update 45's Exploitation, Death Sender, Final Mercy): the target is open to a Mercy
  * Kill, which only low-health enemies of mercy-capable factions are.
@@ -388,7 +394,7 @@ function conditionStacks(effect: Effect, conditions: Conditions, context: StackC
     if (context.override !== undefined) stacks = context.override;
     else if (context.mode === 'none') stacks = 0;
     else if (context.mode === 'max') stacks = maxedStacks(effect.condition, conditions, context.hit, cap);
-    else stacks = countedStacks(effect.condition, conditions, cap);
+    else stacks = countedStacks(effect.condition, conditions, context.hit, cap);
     if (stacks <= 0) return 0;
   }
   stacks = Math.min(stacks, cap);
@@ -409,12 +415,17 @@ function maxedStacks(condition: string, conditions: Conditions, hit: HitZone, ca
   return parts.includes('surgeShot') && typeof surgeShot === 'number' ? Math.min(stacks, surgeShot) : stacks;
 }
 
-/** Stack mode "custom": every part has to be on; the stackable one carries the count. 0: inactive. */
-function countedStacks(condition: string, conditions: Conditions, cap: number): number {
+/**
+ * Stack mode "custom": every part has to be on; the stackable one carries the count. 0: inactive.
+ * With head hits, a head-hit trigger the player left unset is on at its cap, as in "max": the
+ * shots trigger it, so it should not need a switch too. A value they set (0 included) wins.
+ */
+function countedStacks(condition: string, conditions: Conditions, hit: HitZone, cap: number): number {
   let stacks = 1;
   for (const part of condition.split('+')) {
     // A ramping buff the player picked counts as fully built (all its stacks) unless they say otherwise.
-    const raw = part === 'buffRamp' ? (lookup(conditions, part) ?? cap) : lookup(conditions, part);
+    const assumed = part === 'buffRamp' || (hit === 'head' && isHeadHitTrigger(part)) ? cap : undefined;
+    const raw = lookup(conditions, part) ?? assumed;
     if (!raw) return 0; // undefined, false or 0 -> effect inactive
     if (typeof raw === 'number' && raw > stacks) stacks = raw;
     // Secondary Surge counts Energy: a plain "on" means a fully charged shot.
