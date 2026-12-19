@@ -9,7 +9,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { decodePng } from '../tools/png.ts';
 import { JOKER } from '../src/web/portau-game.js';
-import { readImage, useTemplates, type Reading } from '../src/web/portau-vision.js';
+import { placeBoard, readImage, useTemplates, type Reading } from '../src/web/portau-vision.js';
 import type { Template } from '../src/web/portau-glyphs.js';
 
 const J = JOKER;
@@ -20,7 +20,7 @@ interface Truth { theirs: number[]; yours: number[]; board: Record<number, numbe
 /** What is in each photo, read by eye (kinds: 0..12 for A..K, 13 for the Joker). */
 const PHOTOS: Record<string, Truth> = {
   straight: { theirs: [0, 5, 2, 1], yours: [9, 8, 12, 7], board: { 0: 0, 3: 3, 6: J, 7: 7, 9: 9, 12: 12 } },
-  tilted: { theirs: [0, 2, 1, 1], yours: [9, 12, 2, 11], board: { 3: 3, 5: 5, 6: J, 7: 7, 8: 8, 9: 9, 12: 12 } },
+  tilted: { theirs: [0, 2, 1, 1], yours: [9, 12, 2, 11], board: { 0: 0, 3: 3, 5: 5, 6: J, 7: 7, 8: 8, 9: 9, 12: 12 } },
   drawing: { theirs: [0, 2, 1, 1], yours: [UNKNOWN, 2, 11, 8], board: { 3: 3, 5: 5, 6: J, 7: 7, 8: 8, 9: 9, 12: 12 } },
   steep: { theirs: [2, 1, 0, UNKNOWN], yours: [11, 8, 9, 11], board: { 0: 0, 1: 1, 2: 2, 3: 3, 4: 4, 5: 5, 6: J, 7: 7, 8: 8, 9: 9, 12: 12 } },
 };
@@ -84,6 +84,30 @@ void test('finds a King on the board in a desktop screenshot: its art leaves the
   assert.equal(read.board[12], 12);
 });
 
+void test('reads a board card beside the bright table edge and the Jokers in a fanned hand (#314)', () => {
+  // Q Joker 7 Joker against 8 A K Q; the A and the J down. The A sticks out over the table's glowing
+  // edge, the Jokers sit at a slant in the fan: the A went missing and both Jokers were misread.
+  const read = readImage(decodePng(readFileSync(new URL('./fixtures/portau/screenshot-edge.png', import.meta.url))));
+  assert.deepEqual(read.hands, [[11, J, 6, J], [7, 0, 12, 11]]);
+  const board = Array<number | null>(13).fill(null);
+  board[0] = 0;
+  board[10] = 10;
+  assert.deepEqual(read.board, board);
+});
+
+void test('finds the A on slot A in the photos that show it, next to the glowing table edge', () => {
+  for (const name of ['straight', 'tilted', 'steep']) assert.equal(readOf(name).board[0], 0, name);
+});
+
+void test('a lone board card read as a number but covered in artwork is left for the player to set', () => {
+  // With one board card there is no line from position to slot: its slot is its own read, and a
+  // misread J (as 7) was then called a Joker on slot 7 by its artwork.
+  const notes: string[] = [];
+  const board = placeBoard([{ kind: 6, score: 0.6, margin: 0.1, scores: new Map([[6, 0.6]]), along: 900, width: 80, art: 0.5 }], notes);
+  assert.deepEqual(board, Array<number | null>(13).fill(null));
+  assert.deepEqual(notes, ['a board card read as 7 has the artwork of a face card or Joker: set it by hand']);
+});
+
 void test('tells a Joker on the board from a number card by its artwork', () => {
   for (const name of Object.keys(PHOTOS)) assert.equal(readOf(name).board[6], JOKER, `${name}: slot 7`);
 });
@@ -95,7 +119,7 @@ void test('a card being drawn (its back shown) is flagged for the player to chec
 void test('reads at least 85% of the known cards across the photos', () => {
   const total = [...Object.entries(PHOTOS)].map(([name, truth]) => tally(truth, readOf(name)))
     .reduce((sum, t) => ({ right: sum.right + t.right, known: sum.known + t.known }), { right: 0, known: 0 });
-  // 55 of 61 when this was written.
+  // 55 of 61 when this was written; 61 of 62 since #314 found the A beside the table edge.
   assert.ok(total.right / total.known >= 0.85, `${String(total.right)} of ${String(total.known)}`);
 });
 

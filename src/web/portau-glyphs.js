@@ -189,21 +189,30 @@ function score(ink, patch, { x: x0, y: y0, scale }) {
  * then the cells around the best.
  */
 function bestPlacement(ink, patch, step) {
-  let best = { value: -1, x: 0, y: 0, scale: 1 };
-  for (const at of coarsePlacements(patch, step)) {
-    const value = score(ink, patch, at);
-    if (value > best.value) best = { ...at, value };
-  }
+  // Thin strokes give a sharp peak that the coarse grid can step over: refine around the few best
+  // coarse placements, each at its own and the neighbouring scales (#314: a Joker in hand scored
+  // 0.51 with only the best one refined, 0.81 at its peak).
+  const coarse = coarsePlacements(patch, step).map((at) => ({ ...at, value: score(ink, patch, at) }))
+    .sort((a, b) => b.value - a.value).slice(0, REFINED);
+  let best = coarse[0];
   const near = Math.floor(step / 2) + 1;
-  for (let dy = -near; dy <= near; dy++) {
-    for (let dx = -near; dx <= near; dx++) {
-      const at = { x: Math.max(0, best.x + dx), y: Math.max(0, best.y + dy), scale: best.scale };
-      const value = score(ink, patch, at);
-      if (value > best.value) best = { ...at, value };
+  const neighbours = (at) => {
+    const k = SCALES.indexOf(at.scale);
+    return SCALES.slice(Math.max(0, k - 1), k + 2).map((scale) => ({ ...at, scale }));
+  };
+  for (const start of coarse.flatMap(neighbours)) {
+    for (let dy = -near; dy <= near; dy++) {
+      for (let dx = -near; dx <= near; dx++) {
+        const at = { x: Math.max(0, start.x + dx), y: Math.max(0, start.y + dy), scale: start.scale };
+        const value = score(ink, patch, at);
+        if (value > best.value) best = { ...at, value };
+      }
     }
   }
   return best.value;
 }
+
+const REFINED = 4;
 
 /** Every `step` cells around the patch's place on the official card (more room down and right: outlines start early), at each scale. */
 function coarsePlacements(patch, step) {

@@ -146,7 +146,9 @@ function outline(pixels, width, scale) {
   const ys = points.map((p) => p[1]);
   const box = { x: Math.min(...xs), y: Math.min(...ys), w: Math.max(...xs) - Math.min(...xs), h: Math.max(...ys) - Math.min(...ys) };
   // The whole region for a hand (its fanned top is ragged); the trimmed core for a board card.
-  return { area: pixels.length / scale ** 2, box, ...fitRect(points), core: fitRect(trimToCore(points)) };
+  const core = trimToCore(points);
+  const area = pixels.length / scale ** 2;
+  return { area, box, ...fitRect(points), core: { ...fitRect(core), area: area * core.length / points.length } };
 }
 
 /**
@@ -250,15 +252,38 @@ const filled = (r) => r.area > r.box.w * r.box.h * 0.3 || r.area > r.size.w * r.
 function shapedAt(img, scale) {
   const mask = paperMask(img, scale);
   // The area counts enclosed holes (a face card's art); the outline and core stay on the paper itself.
-  const all = regions(mask).map((pixels) => ({ ...outline(pixels, mask.width, scale), area: withHoles(pixels, mask.width).length / scale ** 2 }));
-  const big = all.filter((r) => r.area > (12 / scale) ** 2 * 4);
+  const measure = (pixels) => ({ ...outline(pixels, mask.width, scale), area: withHoles(pixels, mask.width).length / scale ** 2 });
+  const big = regions(mask).map((pixels) => ({ pixels, region: measure(pixels) }))
+    .filter(({ region }) => region.area > (12 / scale) ** 2 * 4);
   // The typical card height from the trimmed cores (a board card's region also holds its slot's
   // tips). A region may pass on its core or its full height: trimming cuts a card with a big red
   // symbol short, and a far card is short in full.
-  const height = median(big.map((r) => r.core.size.h));
+  const height = median(big.map(({ region }) => region.core.size.h));
   const cardTall = (h) => h > height * 0.55 && h < height * 2.5;
-  return big.filter((r) => (cardTall(r.core.size.h) || cardTall(r.box.h))
-    && r.size.w > r.size.h * 0.4 && r.core.size.h > r.core.size.w * 0.25 && filled(r));
+  const shaped = (r) => (cardTall(r.core.size.h) || cardTall(r.box.h))
+    && r.size.w > r.size.h * 0.4 && r.core.size.h > r.core.size.w * 0.25;
+  return big.flatMap(({ pixels, region }) => {
+    if (shaped(region) && filled(region)) return [region];
+    // Too sparse: a board card next to the table's bright edge is joined to it by thin glow lines
+    // and slot outlines. Cut the thin lines and keep a part that is a whole card on its own.
+    return withoutThinLines(pixels, mask).map(measure)
+      .filter((part) => shaped(part) && filled(part) && cardTall(part.size.h) && cardShapedRect(part.size));
+  });
+}
+
+/**
+ * Roughly a card's proportions (0.71): a slanted card in a photo fills a squarer rectangle (up to
+ * 1.03 seen), while the pieces of cut glow lines are bars (below 0.45 or above 2.5).
+ */
+const cardShapedRect = ({ w, h }) => w / h > 0.55 && w / h < 1.15;
+
+/** The parts of one region left after an opening (shrink, then grow) cuts its lines thinner than 5 pixels. */
+function withoutThinLines(pixels, { width, height }) {
+  let mask = new Uint8Array(width * height);
+  for (const i of pixels) mask[i] = 1;
+  for (let i = 0; i < 2; i++) mask = open3(mask, width, height, 0);
+  for (let i = 0; i < 2; i++) mask = open3(mask, width, height, 1);
+  return regions({ mask, width });
 }
 
 const median = (values) => {
@@ -369,6 +394,27 @@ function readCard(img, quad, list) {
   return classify(windowInk(img, quad), sameColour);
 }
 
+/**
+ * A card in hand. Your hand is fanned, so its outer cards are turned a few degrees while their
+ * slice of the hand is upright; an unsure read is tried turned both ways and the best match kept
+ * (#314: a Joker at the right end of the hand matched 0.56 upright, 0.73 turned 4 degrees).
+ */
+function readHandCard(img, quad, list) {
+  const upright = readCard(img, quad, list);
+  if (upright.margin >= UNSURE) return upright;
+  return FAN_TURNS.map((deg) => readCard(img, turned(quad, deg), list))
+    .reduce((best, card) => (card.score > best.score ? card : best), upright);
+}
+
+const FAN_TURNS = [-4, 4];
+
+/** The quad turned `deg` degrees (clockwise on screen) about its centre. */
+function turned(quad, deg) {
+  const [cx, cy] = [quad.reduce((sum, p) => sum + p[0], 0) / 4, quad.reduce((sum, p) => sum + p[1], 0) / 4];
+  const [c, s] = [Math.cos(deg * Math.PI / 180), Math.sin(deg * Math.PI / 180)];
+  return quad.map(([x, y]) => [cx + (x - cx) * c - (y - cy) * s, cy + (x - cx) * s + (y - cy) * c]);
+}
+
 /** A board card: the glow of its slot tints the paper, so its ink colour is not trusted. */
 const readBoardCard = (img, quad, list) => classify(windowInk(img, quad), list);
 
@@ -379,13 +425,17 @@ const RED_SUITS = new Set(['sun', 'moon']);
  * through the cards read as ranks (robustly: the pair that most others agree with). Each card is
  * then on its slot, and is either that rank or a Joker: whichever of the two matched better.
  */
-function placeBoard(read, notes) {
+export function placeBoard(read, notes) {
   const board = Array(SLOTS).fill(null);
   const line = slotLine(read);
   for (const card of read) {
     const slot = slotOf(card, line);
     if (slot === null) notes.push('could not tell which slot a board card is on: set it by hand');
-    else if (board[slot] !== null) notes.push(`two cards read on slot ${RANKS[slot]}`);
+    else if (!line && slot < FIRST_FACE && card.art > JOKER_ART) {
+      // Placed by its own read alone, but covered in artwork: a misread face card or Joker, so
+      // neither its slot nor its kind is known (#314: a lone J was read as a Joker on slot 7).
+      notes.push(`a board card read as ${RANKS[slot]} has the artwork of a face card or Joker: set it by hand`);
+    } else if (board[slot] !== null) notes.push(`two cards read on slot ${RANKS[slot]}`);
     else board[slot] = boardKind(card, slot, notes);
   }
   return board;
@@ -410,11 +460,12 @@ function boardKind(card, slot, notes) {
  * so the index decides.
  */
 function isJoker(card, slot) {
-  if (slot < FIRST_FACE) return card.art > 0.36;
+  if (slot < FIRST_FACE) return card.art > JOKER_ART;
   return (card.scores.get(JOKER) ?? -2) > (card.scores.get(slot) ?? -2);
 }
 
 const FIRST_FACE = 10;
+const JOKER_ART = 0.36;
 
 /**
  * slot = a + b * position, from the pair of rank reads that the most other reads agree with (on a
@@ -453,7 +504,7 @@ export function readImage(img, list = templates) {
   }
   const [theirs, boardRow, yours] = found;
   const hand = (row, who) => handCards(row).map(({ quad }, index) => {
-    const card = readCard(img, quad, list);
+    const card = readHandCard(img, quad, list);
     if (card.margin < UNSURE) notes.push(`${who} card ${index + 1} (read as ${card.kind === JOKER ? 'Joker' : RANKS[card.kind]})`);
     return card.kind;
   });
