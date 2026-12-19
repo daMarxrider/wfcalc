@@ -12,6 +12,7 @@ import { modDropsButton, openModDrops, syncDropsButton } from './mod-drops.js';
 import { showPrimesTab } from './primes.js';
 import { showPortauTab } from './portau.js';
 import { RENAMED_MODS } from './renamed-mods.js';
+import { askInToast, initScreenshotImport, openChoices, readScreenshot, showImportToast } from './build-import.js';
 import { ARCANE_SET_TRIES, arcaneCandidates, bestSetResult } from './all-rounder.js';
 import { bruteRoute, enemyRoomText, missionChips, missionRequestFields, resultScore, withMissionAsked } from './mission.js';
 
@@ -1159,6 +1160,15 @@ function bindPreview(root) {
 let previousMods = [];
 let lastContributionsVersion = 0;
 
+/** The arcanes the Build tab's weapon takes (names), for reading a screenshot. */
+let weaponArcanes = [];
+/**
+ * Readings from a screenshot to check (#321): slot index -> { name, alternatives } while the slot
+ * still holds the name read; the arcane's in `arcaneCheck`.
+ */
+const importChecks = new Map();
+let arcaneCheck = null;
+
 /** Index of the slot being dragged, shared by the slot grid and the library. */
 let dragFrom = null;
 let dragPayload = null;
@@ -1175,7 +1185,10 @@ function renderSlots() {
     const exilus = index === EXILUS_SLOT;
     const stance = isStance(index);
     const row = document.createElement('div');
-    row.className = `slot${mod.name ? ' filled' : ''}${exilus ? ' exilus' : ''}${stance ? ' stance' : ''}`;
+    // A reading from a screenshot counts as long as the slot still holds what was read.
+    if (importChecks.get(index)?.name !== mod.name) importChecks.delete(index);
+    const check = importChecks.get(index);
+    row.className = `slot${mod.name ? ' filled' : ''}${exilus ? ' exilus' : ''}${stance ? ' stance' : ''}${check ? ' unsure' : ''}`;
     if (mod.name) row.dataset.mod = mod.name;
     const description = (info?.description ?? '').split('\n')[0];
     if (info?.polarity) row.style.borderLeftColor = polarityColor(info.polarity);
@@ -1197,6 +1210,7 @@ function renderSlots() {
         <span class="rank-value">${mod.name && mod.name !== RIVEN ? `R${mod.rank ?? maxRank}` : ''}</span>
         <span class="drain${matches ? ' halved' : ''}">${mod.name && info ? realDrain : ''}</span>
         <span class="mod-share">${mod.name && share ? `+${(share * 100).toFixed(0)}%` : ''}</span>
+        ${check ? `<button class="check-chip" data-check="${index}" title="Read from the screenshot with doubt: pick the right mod" aria-haspopup="menu">check ▾</button>` : ''}
         <button class="remove" data-index="${index}" title="remove">×</button>
       </div>
       ${info
@@ -1228,6 +1242,8 @@ function renderSlots() {
     });
     row.addEventListener('dragleave', () => row.classList.remove('drop-target'));
     row.addEventListener('drop', (event) => {
+      // A dropped file (a screenshot) is for the board, not this slot.
+      if (!dragFrom && !dragPayload) return;
       event.preventDefault();
       row.classList.remove('drop-target');
       event.stopPropagation();
@@ -1288,6 +1304,17 @@ function renderSlots() {
       event.stopPropagation();
       const mod = state.mods[Number(button.dataset.drops)];
       openModDrops(mod?.name, mod?.name === RIVEN, { showTab, openItemDrops });
+    });
+  });
+  container.querySelectorAll('[data-check]').forEach((button) => {
+    const row = button.closest('.slot');
+    button.addEventListener('pointerdown', () => { row.draggable = false; });
+    for (const type of ['pointerup', 'pointercancel', 'pointerleave']) button.addEventListener(type, () => { row.draggable = true; });
+    button.addEventListener('click', (event) => {
+      event.stopPropagation();
+      const index = Number(button.dataset.check);
+      const check = importChecks.get(index);
+      if (check) openChoices(button, [check.name, ...check.alternatives], (name) => pickChecked(index, name));
     });
   });
   container.querySelectorAll('.mod-name').forEach((label) => {
@@ -1609,6 +1636,10 @@ function renderArcaneFields() {
       if (index > 0) $(id).closest('label').hidden = index >= arcaneFieldCount(name);
     });
   }
+  // The arcane read from a screenshot with doubt, while the field still holds it.
+  if (arcaneCheck && arcaneCheck.name !== $('arcane-input').value) arcaneCheck = null;
+  $('arcane-input').classList.toggle('unsure', Boolean(arcaneCheck));
+  $('arcane-check').hidden = !arcaneCheck;
   const buildSecond = secondArcaneLabel(state.weapon);
   if (buildSecond) $('arcane2-label').textContent = buildSecond;
   $('arcane-label').textContent = buildArch ? 'Primary arcane (Archgun Arcane Adapter)' : 'Weapon arcane';
@@ -2977,6 +3008,7 @@ function bindEvents() {
   eventsBound = true;
   for (const tab of document.querySelectorAll('.tab')) tab.onclick = () => showTab(tab.dataset.tab);
   initDropsTab();
+  bindScreenshotImport();
   void initSettings();
   initTheme();
   for (const tab of document.querySelectorAll('.tab-panel')) for (const type of ['input', 'change']) tab.addEventListener(type, renderStageSums);
@@ -3412,10 +3444,98 @@ async function loadModsForWeapon() {
   renderModList('');
   $('arcane-list').innerHTML = arcanes.map((arcane) => listOption(arcane.name, arcaneHint(arcane))).join('');
   for (const arcane of arcanes) arcaneSlot.set(arcane.name, arcane.slot);
+  weaponArcanes = arcanes.map((arcane) => arcane.name);
   renderSniperFields();
   // A non-arch-gun keeps only its first arcane.
   if (!secondArcaneLabel(state.weapon) && (state.arcanes?.length ?? 0) > 1) state.arcanes = state.arcanes.slice(0, 1);
   refreshFindArcanes();
+}
+
+/** ---------- build from a screenshot (#321) ---------- */
+
+/** The 8 slots and the Exilus as read; a slot the screenshot shows empty is emptied. */
+const readMods = (reading) => [...reading.slots, reading.exilus].map((card) => (card ? { name: card.name, rank: card.rank } : { name: '', rank: undefined }));
+
+/** Puts a reading on the board and returns how to undo it. Unsure cards and the arcane are marked to check. */
+function applyReading(reading) {
+  const before = { mods: state.mods.map((mod) => ({ ...mod })), arcanes: (state.arcanes ?? []).map((arcane) => ({ ...arcane })) };
+  // The stance slot of a melee weapon is not on the screenshot's grid: it stays.
+  state.mods = [...readMods(reading), ...state.mods.slice(EXILUS_SLOT + 1)];
+  importChecks.clear();
+  [...reading.slots, reading.exilus].forEach((card, index) => {
+    if (card && !card.sure) importChecks.set(index, { name: card.name, rank: card.rank, alternatives: card.alternatives });
+  });
+  arcaneCheck = null;
+  if (reading.arcane) {
+    state.arcanes = [{ name: reading.arcane.name }, ...(state.arcanes ?? []).slice(1)];
+    if (!reading.arcane.sure) arcaneCheck = { name: reading.arcane.name, alternatives: reading.arcane.alternatives };
+  }
+  renderSlots();
+  renderArcaneFields();
+  recalc();
+  return () => {
+    state.mods = before.mods;
+    state.arcanes = before.arcanes;
+    importChecks.clear();
+    arcaneCheck = null;
+    renderSlots();
+    renderArcaneFields();
+    recalc();
+  };
+}
+
+/** Reads a screenshot onto the Build tab's weapon. */
+async function importScreenshot(file) {
+  if (!state.weapon || !allMods.length) {
+    showImportToast('Choose the weapon first: the screenshot is read against the mods it takes.');
+    return;
+  }
+  showImportToast('Reading the screenshot…');
+  try {
+    const mods = allMods.map((mod) => ({ name: mod.name, maxRank: mod.maxRank, isExilus: Boolean(mod.isExilus) }));
+    const reading = await readScreenshot(file, mods, weaponArcanes);
+    if (!reading.found) {
+      showImportToast('No mod cards found: take the screenshot on the weapon\'s Upgrades screen, with the mods in view.');
+      return;
+    }
+    // Replacing mods already on the board is asked first; an empty board just fills.
+    const replaces = state.mods.slice(0, EXILUS_SLOT + 1).some((mod) => mod.name) || (reading.arcane && state.arcanes?.[0]?.name);
+    if (replaces && !(await askInToast('Replace the build on the board with the one on the screenshot?', 'Replace'))) return;
+    const undo = applyReading(reading);
+    const count = [...reading.slots, reading.exilus].filter(Boolean).length;
+    const doubts = importChecks.size + (arcaneCheck ? 1 : 0);
+    const parts = [`${count} mod${count === 1 ? '' : 's'}`, reading.arcane ? ' and the arcane' : '', doubts ? `, ${doubts} to check` : ''];
+    showImportToast(`Build read from the screenshot: ${parts.join('')}.`, undo);
+  } catch (error) {
+    showImportToast(`Could not read the screenshot: ${error.message}`);
+  }
+}
+
+/** A slot's mod picked from the alternatives of a doubtful reading; a mod already on another slot moves here. */
+function pickChecked(index, name) {
+  const check = importChecks.get(index);
+  importChecks.delete(index);
+  if (name !== state.mods[index].name) {
+    const other = equippedIndex(name, index);
+    if (other >= 0) state.mods[other] = { name: '', rank: undefined };
+    const maxRank = modInfo(name)?.maxRank;
+    state.mods[index] = { name, rank: maxRank === undefined ? undefined : Math.min(check?.rank ?? maxRank, maxRank) };
+  }
+  renderSlots();
+  recalc();
+}
+
+function bindScreenshotImport() {
+  initScreenshotImport({ panel: document.querySelector('.mods-panel'), buildTab: $('tab-build'), importFile: importScreenshot });
+  $('arcane-check').addEventListener('click', () => {
+    if (!arcaneCheck) return;
+    openChoices($('arcane-check'), [arcaneCheck.name, ...arcaneCheck.alternatives], (name) => {
+      arcaneCheck = null;
+      state.arcanes = [{ name }, ...(state.arcanes ?? []).slice(1)];
+      renderArcaneFields();
+      recalc();
+    });
+  });
 }
 
 /**

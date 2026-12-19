@@ -309,6 +309,37 @@ All of it is computed from the wiki's release data (`tools/fetch-primes.ts`, `sr
 `data/primes.json`, refreshed by `npm run drops`). For another reading of the same history see
 [jWFlab's Prime release order](https://jwflab.com/en/warframe-prime-order/).
 
+## A build from a screenshot
+
+On the Build tab, copy a screenshot of the in-game Upgrades screen and click **Paste
+screenshot** under the Mods board (the browser asks once to let the page read the clipboard), or
+press Ctrl+V, drop the image onto the board, or choose a file. The slots fill at once: every mod
+with its rank, the Exilus and the weapon arcane. When the board already holds a build, a small
+prompt asks before replacing it. A card the reader is unsure of gets an amber outline and a
+"check ▾" menu with the closest names; the toast offers Undo for a few seconds.
+
+- Choose the weapon first: the names are matched against the mods that weapon takes (Exilus
+  mods only for the Exilus slot), and the screenshot's weapon title is not read.
+- It runs in the browser (a Web Worker), with no OCR library and nothing uploaded: the cyan bars
+  under the cards locate them, their dots give the rank, and each name is compared with every
+  candidate drawn in the game's font (`src/web/build-vision.js`, `build-glyphs.js`,
+  `build-read.js`).
+- English UI only. Riven cards, the arcane's rank (taken as the maximum) and the stat panel are
+  not read.
+
+The letter shapes in `src/web/build-import/glyphs.json` come from `tools/build-glyphs.ts`, which
+learns them from labelled screenshots and the frames of the creator-builds comparison:
+
+```sh
+node tools/build-glyphs.ts --labels labels.json [--creator creator-builds]
+```
+
+`labels.json` maps each screenshot's path to ten names: the eight slots (top row, then bottom
+row; `null` for an empty slot), the Exilus and the arcane. The screenshots used so far are not in
+the repo; `tests/build-read-local.test.ts` reads them when they are present in
+`tests/fixtures/build-import-local/` and skips otherwise. `tests/build-read.test.ts` checks the
+reader on screens drawn from the committed glyphs.
+
 ## Where things come from, and what a weapon costs
 
 - Point at a mod on the Build tab: its preview says where it comes from, as its best drop
@@ -550,6 +581,7 @@ npm run shot -- --width 1280 --height 900 --out /tmp/desktop.png
 ```sh
 npm run update     # refresh data
 npm test           # engine and CLI contract tests
+npm run test:affected  # only the tests your branch and uncommitted changes affect (against origin/main)
 npm run eval       # pinned answers for the questions an agent gets
 npm run check      # tsc --noEmit
 npm run coverage   # how much of the mod dataset is understood
@@ -571,6 +603,7 @@ src/cli.ts          CLI
 src/api.ts          the JSON API as a function, shared by the server and the Pages build
 src/server.ts       local server: HTTP, static web UI, artwork cache
 src/web/            the UI (vanilla JS, no build step)
+tools/build-glyphs.ts  learns the letter shapes for reading Upgrades screenshots
 src/pages/          GitHub Pages: API worker, fetch reroute, browser stand-ins for node: modules
 tools/build-pages.ts  builds the static site into dist/
 docs/formulas.md    every formula and where it comes from
@@ -578,6 +611,13 @@ docs/api.md         the JSON API, for scripts and the web UI
 skills/wfcalc/      agent skill: the CLI operating manual
 docs/agent.md       agent contract: fields, assumptions, failure modes
 ```
+
+CI runs only the tests a change affects (`tools/affected-tests.ts`, #322): a test is affected by
+every file it reaches through imports and the paths it names (a spawned CLI, a file it reads, the
+folder the server serves). Engine changes always run the brute force and GPU tests, UI changes every
+browser test. A file no test is known to cover, or a change to the packages, the workflow or the
+test fixtures, runs everything, and so does a run started by hand (`gh workflow run tests`). A push
+to main skips the tests when a green pull request run already tested the same files.
 
 Formulas and their sources: [docs/formulas.md](docs/formulas.md).
 JSON API: [docs/api.md](docs/api.md).

@@ -174,13 +174,13 @@
       </div>
       <div class="board-tools">
         <label class="toggles"><label><input type="checkbox" id="catalyst" /> Orokin Catalyst</label></label>
-        <span class="hint">drag to reorder · drop outside to remove</span>
+        <span class="hint">drag to reorder · drop outside to remove · paste or drop a screenshot</span>
       </div>
       <div id="slots" class="slots"></div>
       <div id="mod-arcane" class="arcane-slot">
         <label class="field">
           <span id="arcane-label">Weapon arcane</span>
-          <span class="arcane-row"><input id="arcane-input" list="arcane-list" placeholder="Primary Merciless" autocomplete="off" /><button type="button" class="drops-btn" hidden title="" aria-label=""><svg class="i"><use href="#i-cube"/></svg></button></span>
+          <span class="arcane-row"><input id="arcane-input" list="arcane-list" placeholder="Primary Merciless" autocomplete="off" /><button type="button" class="drops-btn" hidden title="" aria-label=""><svg class="i"><use href="#i-cube"/></svg></button><button type="button" id="arcane-check" class="check-chip" hidden title="Read from the screenshot with doubt: pick the right arcane" aria-haspopup="menu">check ▾</button></span>
         </label>
         <label class="field" id="arcane2-field" hidden>
           <span id="arcane2-label">Secondary arcane (Archgun Arcane Adapter)</span>
@@ -196,6 +196,11 @@
         </label>
       </div>
       <datalist id="arcane-list"></datalist>
+      <div class="import-row">
+        <button type="button" id="import-paste" title="Read the build on the screenshot in your clipboard">Paste screenshot</button>
+        <button type="button" id="import-shot" class="import-drop">or press Ctrl+V, drop an Upgrades screenshot anywhere on the board, or <u>choose a file</u></button>
+      </div>
+      <input type="file" id="import-file" accept="image/*" hidden />
     </section>
 
     <!-- right rail: the library, always in sight -->
@@ -356,6 +361,7 @@
   </section>
 
   <section class="panel wide"><div id="notes" class="notes"></div></section>
+  <div id="import-toast" class="import-toast" role="status" hidden><span id="import-message"></span><button type="button" id="import-action" hidden></button><button type="button" id="import-close" class="link" aria-label="close">×</button></div>
 </main>
 
 <!-- ───────────────────────────── FIND ────────────────────────────── -->

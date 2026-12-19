@@ -40,3 +40,21 @@ void test('the tree is recorded only by a pull_request run after every test job 
   assert.match(record, /name: tested-tree-\$\{\{ env\.TREE \}\}/);
   assert.match(record, /overwrite: true/);
 });
+
+void test('the tests a change affects: a pull request against the commit it is merged onto, a push against the one before it (#322)', () => {
+  const tested = job('tested');
+  assert.match(tested, /fetch-depth: 2/);
+  assert.match(tested, /pull_request\) base=HEAD\^1 ;;/);
+  assert.match(tested, /push\) if .*git fetch -q --depth=1 origin "\$BEFORE"; then base=\$BEFORE; fi ;;/);
+  assert.match(tested, /node tools\/affected-tests\.ts select "\$base"/);
+  // Without a base (workflow_dispatch, a new branch, a commit that cannot be fetched): everything.
+  assert.match(tested, /tests='\{"all":true,/);
+});
+
+void test('a test job with nothing affected installs and runs nothing; checks always run', () => {
+  const testJob = job('test');
+  assert.match(testJob, /AFFECTED: \$\{\{ needs\.tested\.outputs\.tests \}\}/);
+  assert.match(testJob, /if \[ "\$JOB" = checks \]; then run=true; else run=\$\(node tools\/affected-tests\.ts wants "\$JOB"\); fi/);
+  assert.match(testJob, /- if: steps\.pick\.outputs\.run == 'true'\n\s+run: npm ci/);
+  assert.match(testJob, /run: node tools\/affected-tests\.ts run "\$JOB"/);
+});

@@ -200,6 +200,30 @@ input[type="number"] { padding: 6px 10px; }
 .arcane-slot { margin-top: 10px; }
 .arcane-slot .field { margin: 0; }
 
+/* A build from a screenshot (#321): drop strip, unsure readings to check, the toast with Undo. */
+.import-row { display: flex; align-items: stretch; gap: 8px; margin-top: 12px; }
+.import-row #import-paste { flex: none; }
+.import-drop { display: block; flex: 1; min-width: 0; padding: 10px 12px; border: 1px dashed var(--border-strong); border-radius: 12px;
+  background: none; color: var(--muted); font: inherit; font-size: 13px; text-align: center; cursor: pointer; }
+.import-drop:hover, .import-drop:focus-visible { color: var(--text); border-color: var(--accent-dim); }
+.mods-panel.import-over { outline: 2px dashed var(--accent); outline-offset: -6px; }
+.mods-panel.import-over .import-drop { color: var(--accent); border-color: var(--accent); }
+.slot.unsure { border-color: var(--warn); box-shadow: 0 0 0 3px color-mix(in srgb, var(--warn) 18%, transparent); }
+.arcane-row input.unsure { border-color: var(--warn); box-shadow: 0 0 0 3px color-mix(in srgb, var(--warn) 18%, transparent); }
+.check-chip { flex: none; padding: 1px 7px; border: 0; border-radius: 999px; background: color-mix(in srgb, var(--warn) 20%, transparent);
+  color: var(--warn); font: inherit; font-size: 11px; line-height: 1.5; cursor: pointer; }
+.check-chip:hover, .check-chip:focus-visible { background: color-mix(in srgb, var(--warn) 32%, transparent); }
+.slot-top .check-chip { margin-right: 4px; }
+.import-choices { min-width: 200px; }
+.import-choices li:focus { outline: none; background: var(--panel-3); color: var(--accent); }
+.import-toast { position: fixed; left: 50%; bottom: 24px; z-index: 70; transform: translateX(-50%); width: max-content; max-width: min(560px, calc(100vw - 24px));
+  display: flex; align-items: center; gap: 12px; padding: 10px 12px 10px 16px; border: 1px solid var(--border-strong); border-radius: 12px;
+  background: var(--solid-2); box-shadow: var(--shadow); font-size: 13px; }
+.import-toast[hidden] { display: none; }
+.import-toast span { flex: 1; }
+.import-toast #import-action { flex: none; }
+.import-toast .link { flex: none; font-size: 16px; line-height: 1; }
+
 /* ── stats as a label/value list */
 /* Fixed proportions: one long value (the crit spread row) must not squeeze every label. */
 .stat-list { display: grid; grid-template-columns: minmax(0, 50%) minmax(0, 50%); column-gap: 10px; row-gap: 0; font-size: 12.5px; align-items: baseline; }
@@ -328,7 +352,7 @@ details > *:not(summary) { margin-top: 8px; }
 
 /* the board: a dark stage so the slots read as cards on a table */
 .board {
-  position: relative; overflow: hidden;
+  position: relative; overflow: hidden; overflow: clip; /* clip cannot be scrolled: focusing a slot must not shift the board sideways */
   background:
     radial-gradient(100% 70% at 50% -10%, rgb(var(--acc) / .07), transparent 65%),
     linear-gradient(180deg, rgb(var(--ov) / .04), rgba(0,0,0,.25) 55%);
@@ -1047,6 +1071,8 @@ table.baro-table .baro-record td { padding: 10px 12px 14px; background: var(--pa
   .stage > summary { padding: 14px 16px; gap: 12px; }
   .stage .fields { padding: 2px 16px 20px; grid-template-columns: 1fr 1fr; }
   .dock { position: fixed; left: 10px; right: 10px; bottom: calc(var(--nav-h) + 10px + env(safe-area-inset-bottom)); padding: 10px 10px 10px 16px; gap: 12px; border-radius: 18px; z-index: 35; }
+  /* Above the bottom navigation and the dock. */
+  .import-toast { bottom: calc(var(--nav-h) + 96px + env(safe-area-inset-bottom)); }
   .dock .sum { flex-direction: column; gap: 0; flex-wrap: nowrap; overflow: hidden; }
   .dock .sum div { overflow: hidden; text-overflow: ellipsis; }
   .dock .sum div:nth-child(n+3) { display: none; }
