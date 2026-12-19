@@ -86,13 +86,19 @@ void test('finds a King on the board in a desktop screenshot: its art leaves the
 
 void test('reads a board card beside the bright table edge and the Jokers in a fanned hand (#314)', () => {
   // Q Joker 7 Joker against 8 A K Q; the A and the J down. The A sticks out over the table's glowing
-  // edge, the Jokers sit at a slant in the fan: the A went missing and both Jokers were misread.
-  const read = readImage(decodePng(readFileSync(new URL('./fixtures/portau/screenshot-edge.png', import.meta.url))));
-  assert.deepEqual(read.hands, [[11, J, 6, J], [7, 0, 12, 11]]);
+  // edge, the Jokers sit at a slant in the fan, the J lies slanted on its slot: the A went missing,
+  // the J was read as a Joker on slot 7 and both Jokers in hand as numbers. The same 4K screenshot
+  // shrunk two ways: smoothly (Lanczos), and by averaging each block of pixels, which keeps the J's
+  // slot tips joined to it.
   const board = Array<number | null>(13).fill(null);
   board[0] = 0;
   board[10] = 10;
-  assert.deepEqual(read.board, board);
+  for (const name of ['screenshot-edge', 'screenshot-edge-area']) {
+    const read = readImage(decodePng(readFileSync(new URL(`./fixtures/portau/${name}.png`, import.meta.url))));
+    assert.deepEqual(read.hands, [[11, J, 6, J], [7, 0, 12, 11]], name);
+    assert.deepEqual(read.board, board, name);
+    assert.deepEqual(read.notes, [], name);
+  }
 });
 
 void test('finds the A on slot A in the photos that show it, next to the glowing table edge', () => {
@@ -116,11 +122,11 @@ void test('a card being drawn (its back shown) is flagged for the player to chec
   assert.ok(readOf('drawing').notes.some((note) => note.startsWith('your card 1')));
 });
 
-void test('reads at least 85% of the known cards across the photos', () => {
+void test('reads at least 95% of the known cards across the photos', () => {
   const total = [...Object.entries(PHOTOS)].map(([name, truth]) => tally(truth, readOf(name)))
     .reduce((sum, t) => ({ right: sum.right + t.right, known: sum.known + t.known }), { right: 0, known: 0 });
-  // 55 of 61 when this was written; 61 of 62 since #314 found the A beside the table edge.
-  assert.ok(total.right / total.known >= 0.85, `${String(total.right)} of ${String(total.known)}`);
+  // 55 of 61 when this was written; all 62 since #314 (the A beside the table edge, the far K).
+  assert.ok(total.right / total.known >= 0.95, `${String(total.right)} of ${String(total.known)}`);
 });
 
 void test('refuses a photo without a game table and says how to take a better one', () => {

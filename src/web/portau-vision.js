@@ -138,17 +138,20 @@ function flood({ mask, width, label }, start, id) {
   return pixels;
 }
 
-/** A region's outline: bounding box, area and its smallest rotated rectangle (in image pixels). */
-function outline(pixels, width, scale) {
-  const points = pixels.filter((_, k) => pixels.length < 6000 || k % Math.ceil(pixels.length / 6000) === 0)
+/**
+ * A region's outline: bounding box, area and its smallest rotated rectangle (in image pixels).
+ * The core is trimmed from `solid`, the region with its enclosed holes filled: a face card's or
+ * Joker's art leaves its rows no fuller than the slot's tips, which then were not cut off (#314).
+ */
+function outline(pixels, width, scale, solid = pixels) {
+  const toPoints = (list) => list.filter((_, k) => list.length < 6000 || k % Math.ceil(list.length / 6000) === 0)
     .map((i) => [(i % width + 0.5) / scale, (Math.floor(i / width) + 0.5) / scale]);
+  const points = toPoints(pixels);
   const xs = points.map((p) => p[0]);
   const ys = points.map((p) => p[1]);
   const box = { x: Math.min(...xs), y: Math.min(...ys), w: Math.max(...xs) - Math.min(...xs), h: Math.max(...ys) - Math.min(...ys) };
   // The whole region for a hand (its fanned top is ragged); the trimmed core for a board card.
-  const core = trimToCore(points);
-  const area = pixels.length / scale ** 2;
-  return { area, box, ...fitRect(points), core: { ...fitRect(core), area: area * core.length / points.length } };
+  return { area: pixels.length / scale ** 2, box, ...fitRect(points), core: fitRect(trimToCore(toPoints(solid))) };
 }
 
 /**
@@ -251,8 +254,11 @@ const filled = (r) => r.area > r.box.w * r.box.h * 0.3 || r.area > r.size.w * r.
 
 function shapedAt(img, scale) {
   const mask = paperMask(img, scale);
-  // The area counts enclosed holes (a face card's art); the outline and core stay on the paper itself.
-  const measure = (pixels) => ({ ...outline(pixels, mask.width, scale), area: withHoles(pixels, mask.width).length / scale ** 2 });
+  // The area and the core count enclosed holes (a face card's art); the outline stays on the paper itself.
+  const measure = (pixels) => {
+    const solid = withHoles(pixels, mask.width);
+    return { ...outline(pixels, mask.width, scale, solid), area: solid.length / scale ** 2 };
+  };
   const big = regions(mask).map((pixels) => ({ pixels, region: measure(pixels) }))
     .filter(({ region }) => region.area > (12 / scale) ** 2 * 4);
   // The typical card height from the trimmed cores (a board card's region also holds its slot's
@@ -399,14 +405,21 @@ function readCard(img, quad, list) {
  * slice of the hand is upright; an unsure read is tried turned both ways and the best match kept
  * (#314: a Joker at the right end of the hand matched 0.56 upright, 0.73 turned 4 degrees).
  */
-function readHandCard(img, quad, list) {
-  const upright = readCard(img, quad, list);
-  if (upright.margin >= UNSURE) return upright;
-  return FAN_TURNS.map((deg) => readCard(img, turned(quad, deg), list))
-    .reduce((best, card) => (card.score > best.score ? card : best), upright);
-}
+const readHandCard = (img, quad, list) => bestTurned((q) => readCard(img, q, list), quad, FAN_TURNS);
 
 const FAN_TURNS = [-4, 4];
+
+/**
+ * An unsure read tried again with the quad turned by each of `turns` degrees: the best turned read
+ * that is sure and matches better, else the upright read (a turned read that is unsure too would
+ * only trade one guess for another, as a K on the board read as a 6 at a slightly better score did).
+ */
+function bestTurned(read, quad, turns, upright = read(quad)) {
+  if (upright.margin >= UNSURE) return upright;
+  return turns.map((deg) => read(turned(quad, deg)))
+    .filter((card) => card.margin >= UNSURE && card.score > upright.score)
+    .reduce((best, card) => (card.score > best.score ? card : best), upright);
+}
 
 /** The quad turned `deg` degrees (clockwise on screen) about its centre. */
 function turned(quad, deg) {
@@ -415,8 +428,25 @@ function turned(quad, deg) {
   return quad.map(([x, y]) => [cx + (x - cx) * c - (y - cy) * s, cy + (x - cx) * s + (y - cy) * c]);
 }
 
-/** A board card: the glow of its slot tints the paper, so its ink colour is not trusted. */
-const readBoardCard = (img, quad, list) => classify(windowInk(img, quad), list);
+/** A board card's index. The glow of its slot tints the paper, so its ink colour is not trusted. */
+const readBoardInk = (img, quad, list) => classify(windowInk(img, quad), list);
+
+/**
+ * A board card lies slanted on its slot, so its fitted outline can be turned off its print: an
+ * unsure read is tried again turned (#314: a J read as a 7 upright, as a J at 0.77 turned 8 degrees).
+ * Only where the read counts: with no line from position to slot yet, every unsure card (the line
+ * is fitted from the reads); with a line, the cards on J, Q and K, whose kind the read decides (on a
+ * number slot the line and the artwork decide).
+ */
+function rereadBoard(img, cards, list) {
+  const line = slotLine(cards);
+  return cards.map((card) => {
+    if (card.margin >= UNSURE || (line && slotOf(card, line) !== null && slotOf(card, line) < FIRST_FACE)) return card;
+    return { ...card, ...bestTurned((q) => readBoardInk(img, q, list), card.quad, BOARD_TURNS, card) };
+  });
+}
+
+const BOARD_TURNS = [-8, 8];
 
 const RED_SUITS = new Set(['sun', 'moon']);
 
@@ -443,7 +473,8 @@ export function placeBoard(read, notes) {
 
 /** A card's slot from the line (with no line, its own rank; a Joker then has none); null if off the board. */
 function slotOf(card, line) {
-  const slot = line ? Math.round(line.a + line.b * card.along) : card.kind;
+  // `|| 0`: a card just left of slot A's centre rounds to -0, which would land on the board as its kind.
+  const slot = line ? Math.round(slotAt(line, card.along)) || 0 : card.kind;
   return slot >= 0 && slot < SLOTS ? slot : null;
 }
 
@@ -470,7 +501,8 @@ const JOKER_ART = 0.36;
 /**
  * slot = a + b * position, from the pair of rank reads that the most other reads agree with (on a
  * tie, the better matched ones). In photos, slots sit 1.31 to 1.37 card widths apart: a line much
- * off that comes from misreads.
+ * off that comes from misreads. With 4 or more agreeing reads the line is refitted through all of
+ * them, bent for perspective (see perspectiveFit).
  */
 function slotLine(read) {
   const anchors = read.filter((c) => c.kind !== JOKER);
@@ -484,10 +516,55 @@ function slotLine(read) {
       const a = p.kind - b * p.along;
       const agreeing = anchors.filter((c) => Math.abs(a + b * c.along - c.kind) < 0.35);
       const support = agreeing.length + agreeing.reduce((sum, c) => sum + c.score, 0) / 100;
-      if (!best || support > best.support) best = { a, b, support };
+      if (!best || support > best.support) best = { a, b, support, agreeing };
     }
   }
-  return best && best.support >= 2 ? best : null;
+  if (!best || best.support < 2) return null;
+  const { agreeing, ...line } = best;
+  return (agreeing.length >= 4 && perspectiveFit(agreeing, line)) || line;
+}
+
+/** The slot at a position along the board row: straight, or bent for perspective. */
+function slotAt(line, along) {
+  if (!line.bent) return line.a + line.b * along;
+  const x = (along - line.bent.x0) / line.bent.unit;
+  return (line.bent.a + line.bent.b * x) / (1 + line.bent.c * x);
+}
+
+/**
+ * In a slanted photo the far slots sit closer together (#314: 89 pixels apart at one end of the
+ * row, 78 at the other), so a straight line drifts by up to half a slot at the far end. Fits
+ * slot = (a + b x) / (1 + c x), how a camera maps a straight row, through the agreeing reads by
+ * least squares; null if that fits them no better than the straight line or bends back on itself.
+ */
+function perspectiveFit(cards, line) {
+  const x0 = median(cards.map((c) => c.along));
+  const unit = Math.max(1, Math.max(...cards.map((c) => Math.abs(c.along - x0))));
+  // slot * (1 + c x) = a + b x, linear in a, b and c: slot = a + b x - c x slot.
+  const rows = cards.map((card) => {
+    const x = (card.along - x0) / unit;
+    return [[1, x, -x * card.kind], card.kind];
+  });
+  const solved = solve3(rows);
+  if (!solved) return null;
+  const bent = { a: solved[0], b: solved[1], c: solved[2], x0, unit };
+  const fitted = { ...line, bent };
+  // Only a gentle bend: the denominator stays well away from 0 across the whole board.
+  const span = (SLOTS / Math.abs(line.b)) / unit;
+  if (Math.abs(bent.c) * span > 0.5) return null;
+  const error = (l) => cards.reduce((sum, c) => sum + (slotAt(l, c.along) - c.kind) ** 2, 0);
+  return error(fitted) < error(line) ? fitted : null;
+}
+
+/** Least squares for 3 unknowns from rows [[coefficients], value]: the normal equations, by Cramer's rule. */
+function solve3(rows) {
+  const m = [0, 1, 2].map((i) => [0, 1, 2].map((j) => rows.reduce((sum, [r]) => sum + r[i] * r[j], 0)));
+  const v = [0, 1, 2].map((i) => rows.reduce((sum, [r, value]) => sum + r[i] * value, 0));
+  const det = (a) => a[0][0] * (a[1][1] * a[2][2] - a[1][2] * a[2][1]) - a[0][1] * (a[1][0] * a[2][2] - a[1][2] * a[2][0])
+    + a[0][2] * (a[1][0] * a[2][1] - a[1][1] * a[2][0]);
+  const d = det(m);
+  if (Math.abs(d) < 1e-9) return null;
+  return [0, 1, 2].map((k) => det(m.map((row, i) => row.map((cell, j) => (j === k ? v[i] : cell)))) / d);
 }
 
 const UNSURE = 0.04;
@@ -508,11 +585,10 @@ export function readImage(img, list = templates) {
     if (card.margin < UNSURE) notes.push(`${who} card ${index + 1} (read as ${card.kind === JOKER ? 'Joker' : RANKS[card.kind]})`);
     return card.kind;
   });
-  const boardCards = boardRow.map((region) => {
-    const card = readBoardCard(img, region.core.quad, list);
-    return { ...card, along: region.along, width: region.core.size.w, art: artShare(img, region.core.quad) };
-  });
-  return { board: placeBoard(boardCards, notes), hands: [hand(yours, 'your'), hand(theirs, "their")], notes };
+  const boardCards = boardRow.map((region) => ({
+    ...readBoardInk(img, region.core.quad, list), quad: region.core.quad, along: region.along, width: region.core.size.w, art: artShare(img, region.core.quad),
+  }));
+  return { board: placeBoard(rereadBoard(img, boardCards, list), notes), hands: [hand(yours, 'your'), hand(theirs, "their")], notes };
 }
 
 /** readImage after the templates are loaded (browser). */

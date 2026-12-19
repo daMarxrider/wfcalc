@@ -200,10 +200,15 @@ function bestPlacement(ink, patch, step) {
     const k = SCALES.indexOf(at.scale);
     return SCALES.slice(Math.max(0, k - 1), k + 2).map((scale) => ({ ...at, scale }));
   };
+  // Neighbouring starts overlap: each placement is scored once.
+  const seen = new Set();
   for (const start of coarse.flatMap(neighbours)) {
     for (let dy = -near; dy <= near; dy++) {
       for (let dx = -near; dx <= near; dx++) {
         const at = { x: Math.max(0, start.x + dx), y: Math.max(0, start.y + dy), scale: start.scale };
+        const key = `${String(at.x)},${String(at.y)},${String(at.scale)}`;
+        if (seen.has(key)) continue;
+        seen.add(key);
         const value = score(ink, patch, at);
         if (value > best.value) best = { ...at, value };
       }
