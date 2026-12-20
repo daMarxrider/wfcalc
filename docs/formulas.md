@@ -697,6 +697,17 @@ Primary Crux, Headcracker) are on at their cap as well, since every shot trigger
 pins one source. Max-rank passives that DE repeats on their own line (Merciless' reload,
 Deadhead's headshot multiplier) are unconditional.
 
+**On-kill stacks over a run of kills (#357).** A run (`kills` above 1: the steady estimate and the
+simulation) earns the stacks of the weapon's own mods and arcanes with a plain on-kill effect and a
+duration (Galvanized Chamber, Aptitude, Shot, Savvy, Diffusion, Hell, Acceleration; Primary and
+Secondary Merciless): kill 1 starts with `onKill` (the field, default 0), and each next kill starts
+with what the last fight's timer left plus one, up to the cap. A kill resets the timer; when it runs
+out one stack is lost and it starts again (wiki: Galvanized Chamber). The simulation re-resolves the
+build at each stack change; the steady estimate prices each fight at its starting stacks, or at its
+mean stacks when it outlasts the timer; the GPU pre-filter prices the whole run at each source's mean
+stacks over it. A pinned count (`--source-stacks`), stack mode `none`, headshot/melee/ability kills
+and Warframe sources keep their counted stacks, and a single kill fights with `onKill` as before.
+
 ## 17. Primary Compression (`Primary_Compression`)
 
 While aiming the radius drops to 20%: `bonus = (0.5 + 0.1 × rank) × 0.8 × radius × effectiveness`,

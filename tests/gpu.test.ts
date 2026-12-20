@@ -333,6 +333,18 @@ void test('build-up arcanes: the ranking and the GPU pre-filter price Primary Bl
   assert.ok(seconds[0] < seconds[1], `player ${String(seconds[0])} s ranks behind the old winner ${String(seconds[1])} s`);
 });
 
+// #357: a run of kills earns Galvanized stacks. The proxy prices the run as one fight, at each source's
+// mean stacks over it (Galvanized Chamber from 0 over 10 kills: 3.5); it priced them at the On-kill
+// field's 0 (12.6 s against 7.1 s estimated on this setup).
+void test('on-kill stacks a run earns: the GPU proxy prices a Galvanized build close to the estimate', () => {
+  const request = { weapon: 'Soma Prime', enemy: 'Heavy Gunner', level: 100, pool: 40, capacity: 120, limit: 1, workers: 1, simulate: true, kills: 10 };
+  const names = ['Galvanized Chamber', 'Galvanized Aptitude', 'Serration', 'Hunter Munitions', 'Vital Sense', 'Hammer Shot', 'Rifle Elementalist', 'Critical Delay'];
+  const model = gpuModel(snapshot, request, 1);
+  const estimate = 1 / defined(scoreCombinations(snapshot, gpuPlan(snapshot, request), [names], 1).top[0]).score;
+  const proxy = 1 / proxyScore(model, names.map((name) => model.candidates.indexOf(name)).sort((a, b) => a - b));
+  assert.ok(Math.abs(proxy / estimate - 1) < 0.03, `proxy ${String(proxy)} s, estimate ${String(estimate)} s`);
+});
+
 // #127: the GPU proxy gave Spring-Loaded Chamber its long-fight share from the first shot (0.70 s
 // against 1.01 s estimated and simulated on this setup); it now moves the buff to the fight's share.
 void test('reload buffs: with reloadTiming the GPU proxy prices Spring-Loaded Chamber at the share the fight reaches', () => {

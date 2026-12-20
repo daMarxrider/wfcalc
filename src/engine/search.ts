@@ -13,7 +13,7 @@
 import { isMovementEffect } from './frame-stats.ts';
 import type { Build, ResolvedBuild } from './build.ts';
 import { arcaneGroupOf, arcaneSlotsOf, COMPRESSION_NOT_AIMING, fireModeChoices, needsAiming, resolveBuild } from './build.ts';
-import { arcaneEffectsAt, RESIDUAL_ARCANE_ELEMENT } from './arcanes.ts';
+import { arcaneEffectsAt, RESIDUAL_ARCANE_ELEMENT, runKillSources } from './arcanes.ts';
 import { DEFAULT_KILLS, GROUP_SIZE, hitEnemy, type EnemyHit, type HitOptions } from './damage.ts';
 import { scaleEnemy, type ScaledEnemy } from './enemy.ts';
 import { automaticAttenuation, resolveAttenuation, type AttenuationProfile, type ResolvedAttenuation } from './attenuation.ts';
@@ -156,7 +156,7 @@ export interface SearchBuild {
   warnings: string[];
   /** Weapon arcanes this build assumes (empty when none). */
   arcanes: { name: string; rank?: number }[];
-  /** Mods whose value depends on a condition (`--stacks`, aiming, ...). */
+  /** Mods with a conditional effect that is off (`--stacks`, aiming, ...): not counted, nor earned by the run's kills. */
   conditionalMods: string[];
   /** Incarnon evolutions this build assumes, as "EVO2:0" selections. */
   incarnon: string[];
@@ -747,8 +747,17 @@ class ModSearch {
     });
   }
 
+  /** Mods of the build with a conditional effect that counts for nothing: off now and not earned by the run's kills (#357). */
+  offConditionMods(names: string[], { build, resolved }: Scored): string[] {
+    const earned = new Set((this.hitOptions().kills ?? 1) > 1 ? runKillSources(this.snapshot, build, resolved).map((source) => source.name) : []);
+    const off = (name: string, raw: string): boolean => resolved.inactiveConditions.some((line) => line.startsWith(`${name}: ${raw}`));
+    return names.filter((name) => !earned.has(name)
+      && (lookup(this.snapshot.mods, name)?.effects ?? []).some((effect) => effect.condition && !isMovementEffect(effect) && off(name, effect.raw)));
+  }
+
   buildFrom(names: string[]): SearchBuild {
-    const { resolved, hit } = this.scored(names);
+    const scored = this.scored(names);
+    const { resolved, hit } = scored;
     const fit = this.fits(names);
     const modOf = (name: string): ModData | undefined => lookup(this.snapshot.mods, name);
     return {
@@ -772,7 +781,7 @@ class ModSearch {
       multishot: resolved.multishot,
       warnings: [...resolved.warnings, ...hit.warnings],
       arcanes: (this.setup.base.arcanes ?? []).map((entry) => (typeof entry === 'string' ? { name: entry } : { name: entry.name, rank: entry.rank })),
-      conditionalMods: names.filter((name) => (modOf(name)?.effects ?? []).some((effect) => effect.condition && !isMovementEffect(effect))),
+      conditionalMods: this.offConditionMods(names, scored),
       incarnon: [...this.incarnonSelection],
       incarnonNames: this.incarnonNames(),
       partialMods: names.filter((name) => modOf(name)?.partial),
