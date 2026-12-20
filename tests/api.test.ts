@@ -412,6 +412,17 @@ void test('POST /api/riven-picker: unknown weapon 404, unknown sub-path 404', as
   assert.equal((await post('/api/riven-picker/nope', RIVEN)).status, 404);
 });
 
+void test('POST /api/riven-picker/gpu-model: a riven in the build is the only slot, the mods stay (#358)', async () => {
+  const free = await post('/api/riven-picker/gpu-model', RIVEN);
+  assert.equal(num(free.body, 'slots'), 2);
+  for (const withRiven of [{ ...RIVEN, mods: [...RIVEN.mods, 'Riven'] }, { ...RIVEN, replaceRiven: true }]) {
+    const reply = await post('/api/riven-picker/gpu-model', withRiven);
+    assert.equal(reply.status, 200);
+    assert.equal(num(reply.body, 'slots'), 1);
+    assert.equal(list(reply.body, 'candidates')[0], 'Riven');
+  }
+});
+
 void test('POST /api/riven-picker/gpu-finish: rivens must be a list of at most 20,000', async () => {
   assert.equal((await post('/api/riven-picker/gpu-finish', RIVEN)).status, 400);
   assert.equal((await post('/api/riven-picker/gpu-finish', { ...RIVEN, rivens: 'all' })).status, 400);

@@ -47,7 +47,7 @@ const REQUESTS = [
 /** What the page sends back from a GPU search and its exact pass. */
 interface GpuAnswer { drift: number; build: { mods: { name: string }[]; timeToKill: number }; error?: string }
 /** What the page sends back from the GPU riven picker. */
-interface GpuRivenAnswer { drift: number; pick: { score: number }; error?: string }
+interface GpuRivenAnswer { drift: number; pick: { score: number; replaces: string }; error?: string }
 
 const sortedNames = (mods: { name: string }[]): string[] => mods.map((mod) => mod.name).sort((a, b) => a.localeCompare(b));
 
@@ -143,8 +143,9 @@ REQUESTS.forEach((request, index) => {
   });
 });
 
-void test('GPU riven picker: the riven shader on every riven x slot, then the exact pass, picks what the CPU picker does', { skip, timeout: TIMEOUT }, async () => {
-  const riven = { weapon: 'Soma Prime', form: 'normal', mods: [{ name: 'Serration' }, { name: 'Split Chamber' }, { name: 'Point Strike' }], enemy: 'Bombard', level: 150, stats: [], limit: 1 };
+// A riven already in the build (#358): its slot is the only one, the build mods are fixed in the model.
+for (const replaceRiven of [false, true]) void test(`GPU riven picker${replaceRiven ? ', riven in the build' : ''}: the riven shader on every riven x slot, then the exact pass, picks what the CPU picker does`, { skip, timeout: TIMEOUT }, async () => {
+  const riven = { weapon: 'Soma Prime', form: 'normal', mods: [{ name: 'Serration' }, { name: 'Split Chamber' }, { name: 'Point Strike' }], replaceRiven, enemy: 'Bombard', level: 150, stats: [], limit: 1 };
   const gpuRiven = await opened().evaluate(page, `(async () => {
     const { gpuRivenSearch } = await import('/gpu-search.js');
     const post = (path, body) => fetch(path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }).then((r) => r.json());
@@ -161,6 +162,7 @@ void test('GPU riven picker: the riven shader on every riven x slot, then the ex
   assert.equal(gpuRiven.error, undefined);
   assert.ok(gpuRiven.drift < 1e-4, `riven shader drift ${String(gpuRiven.drift)}`);
   assert.ok(Math.abs(gpuRiven.pick.score - cpuRiven.picks[0].score) < 1e-9 * cpuRiven.picks[0].score, 'GPU riven pick matches the CPU one');
+  if (replaceRiven) assert.equal(gpuRiven.pick.replaces, 'Riven');
 });
 
 void test('GPU tie order: the kept combinations at the cut are the name-ordered ties, whatever order the batches arrive in (#247)', { skip, timeout: TIMEOUT }, async () => {
