@@ -1,0 +1,122 @@
+# Quality gate for staged performance deploys (tools/quality-gate.ts): the branch's search winners
+# must never be worse than main's. One job per request runs main and then the branch on the same
+# runner, so the two timings are comparable; the last job judges every row with main's simulation.
+#
+# Start it by pushing the commit to a gate/ branch (works before this file is on main):
+#   git push origin HEAD:gate/<name>
+# or, once this file is on main: gh workflow run quality-gate --ref <branch>
+name: quality-gate
+
+on:
+  push:
+    branches: ['gate/**']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: quality-gate-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  requests:
+    runs-on: ubuntu-latest
+    outputs:
+      labels: ${{ steps.list.outputs.labels }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - id: list
+        run: echo "labels=$(node tools/quality-gate.ts list)" >> "$GITHUB_OUTPUT"
+
+  run:
+    name: run (${{ matrix.label }})
+    needs: requests
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    strategy:
+      fail-fast: false
+      matrix:
+        label: ${{ fromJSON(needs.requests.outputs.labels) }}
+    env:
+      LABEL: ${{ matrix.label }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: branch
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          path: main
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: npm ci
+        working-directory: branch
+      - run: npm ci
+        working-directory: main
+      # The branch's tool runs both: --src picks whose engine finds the winner.
+      - name: main
+        working-directory: branch
+        run: node tools/quality-gate.ts run "$RUNNER_TEMP/main.json" --src "$GITHUB_WORKSPACE/main/src" --only "$LABEL"
+      - name: branch
+        working-directory: branch
+        run: node tools/quality-gate.ts run "$RUNNER_TEMP/branch.json" --only "$LABEL"
+      - id: name
+        run: echo "slug=$(echo "$LABEL" | tr -c 'A-Za-z0-9\n' '-')" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: gate-${{ steps.name.outputs.slug }}
+          path: |
+            ${{ runner.temp }}/main.json
+            ${{ runner.temp }}/branch.json
+
+  judge:
+    needs: run
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: branch
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          path: main
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: npm ci
+        working-directory: branch
+      - run: npm ci
+        working-directory: main
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: gate-*
+          path: rows
+      # A request whose job failed has no rows here: the row count check fails the judge.
+      - name: judge
+        working-directory: branch
+        run: |
+          set -o pipefail
+          for side in main branch; do
+            OUT="$RUNNER_TEMP/$side.json" node -e 'const fs = require("fs"); const rows = process.argv.slice(1).flatMap((f) => JSON.parse(fs.readFileSync(f, "utf8"))); fs.writeFileSync(process.env.OUT, JSON.stringify(rows, null, 1));' "$GITHUB_WORKSPACE"/rows/*/"$side".json
+          done
+          rows=$(node -e 'console.log(JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")).length)' "$RUNNER_TEMP/main.json")
+          expected=$(( $(node tools/quality-gate.ts list | node -e 'console.log(JSON.parse(require("fs").readFileSync(0, "utf8")).length)') * 2 ))
+          status=0
+          node tools/quality-gate.ts judge "$RUNNER_TEMP/main.json" "$RUNNER_TEMP/branch.json" --src "$GITHUB_WORKSPACE/main/src" | tee judge.txt || status=1
+          { echo '```'; cat judge.txt; echo '```'; echo "Rows: $rows of $expected"; } >> "$GITHUB_STEP_SUMMARY"
+          if [ "$rows" != "$expected" ]; then echo "::error::$rows rows of $expected: a request job failed"; exit 1; fi
+          exit $status
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: gate-judge
+          path: |
+            branch/judge.txt
+            ${{ runner.temp }}/main.json
+            ${{ runner.temp }}/branch.json

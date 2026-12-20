@@ -119,6 +119,9 @@ const COMBINE = [
 const DOT = [[T.slash, 0.35, 0, 1, 6], [T.heat, 0.5, 0, 1, 6], [T.toxin, 0.5, 0, 1, 6], [T.electricity, 0.5, 0, 0, 6], [T.gas, 0.5, 0, 0, 6], [T.blast, 0.3, 1, 1.5, 0.25]];
 /** Gas stacks on a target (dot.ts GAS_CAP). */
 const GAS_CAP = 10;
+/** The steady fight's first step, and the longest one early in the fight (damage.ts, #352). */
+const FIRST_STEP = 0.05;
+const LONGEST_STEP = 0.5;
 /** Beam ramp (simulate.ts): climb to full over this many seconds of fire, decay after a pause. */
 const BEAM_RAMP_TIME = 0.6;
 const BEAM_DECAY_DELAY = 0.8;
@@ -207,6 +210,79 @@ function coldBonus(procs, rate, duration, canFreeze) {
   if (!canFreeze || procs < 10) return Math.min(0.5, 0.1 + 0.05 * (procs - 1));
   const frozen = (3 * duration) / (3 * duration + 7 / rate);
   return frozen + (1 - frozen) * 0.35;
+}
+
+/** Step `i` (`t` seconds) of Cold's window: old procs leave, a freeze ends (3 stacks back) or 10 stacks start one (damage.ts stepColdWindow). */
+function stepColdWindow(cold, i, t) {
+  if (i + 1 >= cold.procs.length) {
+    const grown = new Float64Array(cold.procs.length * 2);
+    grown.set(cold.procs);
+    cold.procs = grown;
+  }
+  if (i >= cold.window) cold.total -= cold.procs[i - cold.window];
+  if (cold.frozenUntil >= 0 && t >= cold.frozenUntil) {
+    cold.frozenUntil = -1;
+    cold.procs[i] += 3;
+    cold.total += 3;
+  }
+  if (cold.frozenUntil < 0 && cold.total >= 10) {
+    cold.frozenUntil = t + cold.freezeSeconds;
+    cold.procs.fill(0, Math.max(0, i - cold.window), i + 1);
+    cold.total = 0;
+  }
+}
+
+/** The crit multiplier bonus a shot gets at these Cold stacks (damage.ts coldBonusAt). */
+function coldBonusAt(total, frozen) {
+  if (frozen) return 1;
+  return Math.max(0, Math.min(0.5, total > 0 ? 0.1 + 0.05 * (total - 1) : 0));
+}
+
+/** Grid step of Cold's timeline (damage.ts ColdTimeline.DT). */
+const COLD_DT = 0.05;
+/** Slots of the shader's Cold rings: the window is capped one below (25.5 s, Status Duration over +325%). */
+const COLD_RING = 512;
+/** Cold's window in grid steps (damage.ts coldWindow): 6 s x duration, at most COLD_RING - 1. */
+const coldWindow = (duration) => Math.min(COLD_RING - 1, Math.max(1, Math.floor((6 * duration) / COLD_DT + 0.5)));
+
+/**
+ * Cold through one fight from its start, stepped as the simulation steps it (damage.ts
+ * ColdTimeline, #68/#352): a 6 s x duration window of procs, the freeze at 10 stacks (+1.0 for
+ * 3 s x duration, no procs, 3 stacks back after). Returns the crit bonus the shots between `a` and
+ * `b` seconds average (with none, the bonus at the middle).
+ */
+export function coldTimeline(firedBy, perPull, duration) {
+  const cold = { procs: new Float64Array(64), total: 0, frozenUntil: -1, window: coldWindow(duration), freezeSeconds: 3 * duration };
+  const pulled = [0];
+  const weighted = [0];
+  const bonusAt = [];
+  const extend = (n) => {
+    while (bonusAt.length < n) {
+      const i = bonusAt.length;
+      const t = i * COLD_DT;
+      stepColdWindow(cold, i, t);
+      const frozen = cold.frozenUntil >= 0;
+      const bonus = coldBonusAt(cold.total, frozen);
+      const fired = firedBy(t + COLD_DT) - firedBy(t);
+      bonusAt.push(bonus);
+      pulled.push(pulled[i] + fired);
+      weighted.push(weighted[i] + fired * bonus);
+      if (!frozen) {
+        cold.procs[i] += fired * perPull;
+        cold.total += fired * perPull;
+      }
+    }
+  };
+  const read = (sums, x) => {
+    const i = Math.floor(x);
+    return sums[i] + (sums[i + 1] - sums[i]) * (x - i);
+  };
+  return (a, b) => {
+    extend(Math.ceil(b / COLD_DT) + 1);
+    const shots = read(pulled, b / COLD_DT) - read(pulled, a / COLD_DT);
+    if (shots > 1e-9) return (read(weighted, b / COLD_DT) - read(weighted, a / COLD_DT)) / shots;
+    return bonusAt[Math.min(bonusAt.length - 1, Math.floor((a + b) / 2 / COLD_DT))];
+  };
 }
 
 const armorReduction = (armor) => (armor <= 0 ? 0 : armor <= 2700 ? Math.min(0.9, 0.9 * Math.sqrt(armor / 2700)) : armor / (armor + 300));
@@ -650,8 +726,40 @@ function scoreState(params, A, B, order, plain, killSpacing, out = {}) {
     return (cycles * fireTime + Math.min(fireTime, seconds - cycles * cycle)) * fireRate;
   };
   out.firedBy = firedBy;
-  // Seconds of sustained fire in the `life` seconds up to `at` (damage.ts firedWithin).
-  const within = (at, life) => (at === Infinity ? life : (firedBy(at) - firedBy(at - life)) / pulls);
+  // firedBy integrated from 0 to `seconds`, in closed form per cycle (dot.ts pullsIntegral).
+  const pullsArea = (seconds) => {
+    if (!(seconds > 0)) return 0;
+    const n = Math.floor(seconds / cycle);
+    const left = seconds - n * cycle;
+    const whole = fireTime * cycle * ((n * (n - 1)) / 2) + n * ((fireTime * fireTime) / 2 + fireTime * (cycle - fireTime));
+    const part = n * fireTime * left + (left <= fireTime ? (left * left) / 2 : (fireTime * fireTime) / 2 + fireTime * (left - fireTime));
+    return (whole + part) * fireRate;
+  };
+  // Seconds of sustained fire in the `life` seconds up to `at` (damage.ts firedWithin); with `half`,
+  // averaged over the step [at - half, at + half] (#352).
+  const within = (at, life, half = 0) => {
+    if (at === Infinity) return life;
+    if (!(half > 0) || life === Infinity) return (firedBy(at) - firedBy(at - life)) / pulls;
+    const area = (a, b) => pullsArea(b) - pullsArea(a);
+    return (area(at - half, at + half) - area(at - half - life, at + half - life)) / (2 * half) / pulls;
+  };
+  // The same averaged over the step's pulls (damage.ts pulledWithin): what its hits see.
+  const pulledWithin = (at, life, half) => {
+    if (at === Infinity) return life;
+    if (!(half > 0) || life === Infinity) return within(at, life);
+    const from = at - half;
+    const to = at + half;
+    const pulled = firedBy(to) - firedBy(from);
+    if (!(pulled > 0)) return within(at, life, half);
+    let behind = 0;
+    // The firing stretches of the step (dot.ts firingStretches): pulls land only there.
+    for (let k = Math.floor(Math.max(0, from) / cycle); k * cycle < to; k++) {
+      const a = Math.max(Math.max(0, from), k * cycle);
+      const b = Math.min(to, k * cycle + fireTime);
+      if (b > a) behind += fireRate * (pullsArea(b - life) - pullsArea(a - life));
+    }
+    return ((firedBy(to) ** 2 - firedBy(from) ** 2) / 2 - behind) / pulled / pulls;
+  };
   // Beam ramp averaged over the fire between `from` and `to` (damage.ts beamShare).
   const start = params[P.beamStart];
   const restart = Math.max(start, 1 - ((1 - start) * Math.max(0, pause - BEAM_DECAY_DELAY)) / BEAM_DECAY_TIME);
@@ -673,11 +781,16 @@ function scoreState(params, A, B, order, plain, killSpacing, out = {}) {
     }
     return fired > 0 ? summed / fired : 1;
   };
+  // The ramp of the procs fired in the `life` seconds before `seconds` (damage.ts seededBeam, #352).
+  const seededBeam = (seconds, life) => (seconds > 0 && start > 0 ? beamShare(Math.max(0, seconds - life), seconds) : 1);
 
   // 1 / seconds to kill with the target's state `at` seconds in, the trigger at `firing` x the
   // sustained pull rate (damage.ts hitOnce in steady mode: withSteadyCrit, steadyStatusDebuffs).
-  const layerDps = (at, firing, beam) => {
-    const stacks = (rate, life, cap) => (steady ? Math.min(cap, rate * within(at, life)) : 0);
+  // Cold procs per pull before the build-up (damage.ts coldProcsPerPull), set by layerDps.
+  let coldPerPull = 0;
+  // `coldStep`: mid-fight, the Cold bonus the step's shots average on Cold's timeline (coldTimeline).
+  const layerDps = (at, firing, beam, half = 0, coldStep = undefined) => {
+    const stacks = (rate, life, cap) => (steady ? Math.min(cap, rate * pulledWithin(at, life, half)) : 0);
     const rateAt = (t, chance, pCrit) => multishot * pulls * (chance * (damage[t] / total) + forcedOf(t, pCrit));
     const pCrit0 = Math.min(1, crit0);
     // Encumber and Debilitate procs, at the crit and status before the build-up (damage.ts withSteadyCrit).
@@ -685,13 +798,14 @@ function scoreState(params, A, B, order, plain, killSpacing, out = {}) {
     const puncture = stacks(rateAt(T.puncture, status, pCrit0) + extra0[T.puncture], 10 * duration, 5 + Math.ceil(Math.max(0, S[CH.punctureStacks]) - 1e-6));
     // Secondary Cryogenic: Cold stacks per Puncture proc.
     const coldRate = rateAt(T.cold, status, pCrit0) + extra0[T.cold] + params[P.cryogenic] * (rateAt(T.puncture, status, pCrit0) + extra0[T.puncture]);
+    coldPerPull = coldRate / pulls;
     // A boss takes at most 4 Cold stacks and never freezes (damage.ts withSteadyCrit).
     const boss = params[P.boss] > 0;
     const cold = stacks(coldRate, 6 * duration, boss ? 4 : Infinity);
     const tau = stacks(rateAt(T.tau, status, pCrit0), 8 * duration, 10);
     const crit = crit0 + 0.05 * puncture;
     // Not below zero (build.ts): under 1x a crit deals less than a plain hit; each tier no less than nothing (critTierAverage).
-    const critDamage = Math.max(0, critMods + coldBonus(cold, coldRate, duration, !boss));
+    const critDamage = Math.max(0, critMods + (coldStep !== undefined && !boss ? coldStep : coldBonus(cold, coldRate, duration, !boss)));
     const chance = status * (1 + Math.min(1, 0.1 * tau));
     // Average crit and crit-on-crit of each share (hit.ts profileCrit), critical headshots on the head share.
     const doubled = head && params[P.critHeadshot] > 0;
@@ -737,6 +851,9 @@ function scoreState(params, A, B, order, plain, killSpacing, out = {}) {
     const perShot = averageCrit * multishot * faction;
 
     // Status DoT (dot.ts computeDot), only the ticks that land by `at`.
+    const midFight = steady && at !== Infinity;
+    // Mid-fight the ticks carry their own beam ramp (seededBeam); settled they take the magazine's mean.
+    const dotBeam = midFight ? 1 : beam;
     let dotDps = 0;
     let dotShield = 0;
     for (const [t, coefficient, fixedTicks, delay, length] of DOT) {
@@ -757,21 +874,24 @@ function scoreState(params, A, B, order, plain, killSpacing, out = {}) {
       const toShield = location * (1 + (trueDamage ? 0 : params[P.healthMod + t]));
       const toHealth = (1 - (trueDamage ? 0 : dr)) * viral;
       const span = t === T.blast ? length : length * duration;
-      let landed = steady && at !== Infinity ? within(at - delay, span) / span : 1;
+      // A proc ticks once a second whatever its duration: the window is its ticks (damage.ts dotShareAt, #352).
+      const ticking = t === T.blast ? length : ticks;
+      // Mid-fight a beam's ticks take the ramp of the fire that seeded them (damage.ts seededBeam).
+      let landed = midFight ? (within(at - delay, ticking, half) / ticking) * seededBeam(at - delay, ticking) : 1;
       const procs = natural + forcedPlain + forcedCrit;
-      if (t === T.heat && steady && at !== Infinity) {
+      if (t === T.heat && midFight) {
         // A refreshing Heat chain ticks every stack it has once 1 s old (damage.ts hitOnce).
         const windowed = procs * within(at, span);
         const stacks = at >= delay ? windowed + (1 - Math.exp(-windowed)) * (procs * within(at, at) - windowed) : 0;
-        landed = procs > 0 ? stacks / (procs * ticks) : 0;
+        landed = procs > 0 ? (stacks / (procs * ticks)) * seededBeam(at, span) : 0;
       }
       const active = procs * 6 * duration;
       const kept = t === T.gas && active > GAS_CAP ? GAS_CAP / active : 1;
       const plusOne = merged ? (1 - Math.exp(-active)) * scale : 0;
       const attacker = (weighted * raw * ticks * kept + plusOne) * toShield * landed;
-      dotDps += attacker * toHealth * beam;
+      dotDps += attacker * toHealth * dotBeam;
       // Slash ticks are True damage (dot.ts TICK_DAMAGE_TYPE).
-      if (params[P.shield] > 0 && !(t === T.toxin && params[P.toxinBypass] > 0)) dotShield += attacker * beam * magnetic * params[P.shieldTakes + (t === T.slash ? T.true : t)];
+      if (params[P.shield] > 0 && !(t === T.toxin && params[P.toxinBypass] > 0)) dotShield += attacker * dotBeam * magnetic * params[P.shieldTakes + (t === T.slash ? T.true : t)];
     }
 
     // Sequential kill: Overguard, then shields (Toxin chewing health meanwhile), then health.
@@ -802,54 +922,83 @@ function scoreState(params, A, B, order, plain, killSpacing, out = {}) {
     return params[P.kpm] > 0 ? pulls / firedBy(seconds) : 1 / seconds;
   };
   let after = pools;
+  // Cold stepped through the fight (damage.ts SteadyFight.cold); null without Cold procs.
+  const coldAt = steady && coldPerPull > 0 ? coldTimeline(firedBy, coldPerPull, duration) : null;
+  let rates = full;
   const progress = (a, b) => {
     after = [...pools];
-    return spendLayers(after, b - a, layerDps((a + b) / 2, (firedBy(b) - firedBy(a)) / ((b - a) * pulls), beamShare(a, b)));
+    const coldStep = coldAt ? coldAt(a, b) : undefined;
+    rates = layerDps((a + b) / 2, (firedBy(b) - firedBy(a)) / ((b - a) * pulls), beamShare(a, b), (b - a) / 2, coldStep);
+    return spendLayers(after, b - a, rates);
+  };
+  // How long the pools last at the rates of the step from `t` cut at `end` (killIn).
+  const lastsFrom = (t) => (end) => {
+    progress(t, t + end);
+    return spendLayers([...pools], Infinity, rates) ?? Infinity;
   };
   // A refreshing Heat chain keeps growing: with Heat, step to the kill (damage.ts fightLengthHit).
   const heatChain = status * damage[T.heat] > 0 || S[CH['forced:impact'] + T.heat] + S[CH['forcedCrit:impact'] + T.heat] > 0
     || arcaneExtra(params, (t) => multishot * pulls * status * (damage[t] / total), status, multishot, pulls, duration)[T.heat] > 0;
   const settled = heatChain ? Infinity : 8 * duration + 1.5;
-  // Steps end where the state jumps (damage.ts fightLengthHit).
-  const breaks = [0.5 * duration, duration, 1.5 * duration, 2 * duration, 1, 1.5, 1.75].sort((x, y) => x - y);
+  // Steps end where the state jumps; Heat's strip steps only with a Heat chain (damage.ts fightLengthHit).
+  const breaks = [...(heatChain ? [0.5 * duration, duration, 1.5 * duration, 2 * duration] : []), 1, 1.5, 1.75].sort((x, y) => x - y);
   // Seconds to fire `p` pulls with whole reloads (damage.ts secondsToFire).
   const secondsToFire = (p) => {
     const cycles = Math.max(0, Math.ceil(p / magazine) - 1);
     return cycles * cycle + (p - cycles * magazine) / fireRate;
   };
   let t = 0;
-  const first = Math.min(killTime / 4, settled / 8);
-  // No step past a fifth of a magazine cycle: a midpoint samples one phase of it (damage.ts).
-  const longest = Math.max(cycle / 5, killTime / 32);
-  // Until settled the stacks climb to their caps: a shorter step (damage.ts, #73).
-  const buildUp = settled / 16;
-  let step = first;
-  let skipped = false;
+  // The grid depends on the time alone (damage.ts SteadyFight.stepEnd, #352).
+  let step = FIRST_STEP;
+  let checked = false;
   for (let i = 0; i < 48; i++) {
-    // Settled: whole magazine cycles at the settled rate, then step the last ones (damage.ts).
-    if (t >= settled && !skipped) {
-      skipped = true;
-      const left = spendLayers([...pools], Infinity, full);
-      if (left === null) break;
-      const skip = Math.max(0, Math.floor(left / cycle) - 1) * cycle;
-      if (skip > 0) {
-        spendLayers(pools, skip, full);
-        t += skip;
-      }
+    // The grid runs to the kill; a build whose settled rate never kills stops (damage.ts run, #352).
+    if (t >= settled && !checked) {
+      checked = true;
+      if (spendLayers([...pools], Infinity, full) === null) break;
     }
-    let next = Math.min(t < settled ? settled : Infinity, t + Math.min(step, Math.max(first, t), t < settled ? Math.min(longest, buildUp) : longest), breaks.find((x) => x > t + 1e-9) ?? Infinity);
-    let kill = progress(t, next);
-    for (let k = 0; k < 4 && kill !== null && kill < (next - t) * (1 - 1e-3); k++) {
-      next = t + kill;
-      kill = progress(t, next);
-    }
-    if (kill !== null) return finish(t + kill);
+    let next = Math.min(t + Math.min(step, Math.max(FIRST_STEP, t), Math.max(LONGEST_STEP, t / 8)), breaks.find((x) => x > t + 1e-9) ?? Infinity);
+    const kill = progress(t, next);
+    if (kill !== null) return finish(t + killIn(lastsFrom(t), next - t, kill));
     pools = after;
     if (pools[0] + pools[1] + pools[2] <= 1e-3 * pooled) return finish(next);
     t = next;
     step *= 1.6;
   }
   return finish(secondsToFire(firedBy(t) + (spendLayers(pools, Infinity, full) ?? Infinity) * pulls));
+}
+
+/**
+ * Where a step cut at `end` seconds kills exactly at its end (damage.ts killRoot, #352): the root of
+ * end - lasts(end), lasts being how long the pools last at the rates of the step cut there.
+ * Fixed-point steps until the root is bracketed, then Illinois regula falsi, to a millionth of the step.
+ */
+function killIn(lasts, length, kill) {
+  let low = 0;
+  let lowF = Number.NaN;
+  let high = length;
+  let highF = length - kill;
+  let end = kill;
+  let side = 0;
+  let found = kill;
+  for (let k = 0; k < 16; k++) {
+    found = lasts(end);
+    const f = end - found;
+    if (Math.abs(f) <= 1e-6 * length) return found;
+    if (f > 0) {
+      [high, highF] = [end, f];
+      if (side > 0) lowF /= 2;
+      side = 1;
+    } else {
+      [low, lowF] = [end, f];
+      if (side < 0) highF /= 2;
+      side = -1;
+    }
+    if (Number.isNaN(lowF)) end = found;
+    else if (Number.isFinite(lowF)) end = (low * highF - high * lowF) / (highF - lowF);
+    else end = (low + high) / 2;
+  }
+  return found;
 }
 
 /**
@@ -1396,7 +1545,9 @@ fn scoreState(order: array<u32, 4>, len: u32, plain: bool, killSpacing: f32) -> 
   // Kill progress summed over time steps, as damage.ts fightLengthHit does.
   let start = vec3<f32>(params[${P.overguard}u], params[${P.shield}u], params[${P.health}u]);
   let pooled = start.x + start.y + start.z;
+  kColdStep = -1.0;
   let full = layerDps(0.0, 1.0, true, beamShare(0.0, 0.0, true));
+  coldStart();
   kPools = start;
   let killTime = spendLayers(1e30, full);
   if (!(killTime > 0.0)) { return 0.0; }
@@ -1409,50 +1560,78 @@ fn scoreState(order: array<u32, 4>, len: u32, plain: bool, killSpacing: f32) -> 
     || (params[${P.encumber}u] > 0.0 && kStatus > 0.0) || params[${P.scourge}u] > 0.0 || debilitateHeat) { settled = 1e30; }
   var t = 0.0;
   var pools = start;
-  let first = min(killTime / 4.0, settled / 8.0);
-  var step = first;
-  // No step past a fifth of a magazine cycle (JS longest).
-  let longest = max(kCycle / 5.0, killTime / 32.0);
-  let buildUp = min(longest, settled / 16.0);
+  // The grid depends on the time alone (JS, damage.ts SteadyFight.stepEnd, #352).
+  let heatChain = settled > 1e29;
+  var step = ${FIRST_STEP};
   // The JS loop with its inner shrink loop, flattened: progress has one call site, since the
   // compiler copies it (and layerDps inside) per call site. Each turn spends the step on a copy.
-  var next = min(min(settled, t + min(min(step, max(first, t)), buildUp)), nextBreak(t));
+  var next = min(t + min(min(step, max(${FIRST_STEP}, t)), max(${LONGEST_STEP}, t / 8.0)), nextBreak(t, heatChain));
   var steps = 0u;
   var shrinks = 0u;
-  var skipped = false;
+  // A step that kills is cut where it kills exactly at its end (JS killIn, damage.ts killRoot, #352):
+  // the root of end - lasts(end), fixed-point tries until bracketed, then Illinois regula falsi.
+  var rooting = false;
+  var rootLength = 0.0;
+  var rootLow = 0.0;
+  var rootLowF = 0.0;
+  var hasLow = false;
+  var lowEndless = false;
+  var rootHigh = 0.0;
+  var rootHighF = 0.0;
+  var side = 0;
+  var checked = false;
   for (var turn = 0u; turn < 240u; turn++) {
     kPools = pools;
     let kill = progress(t, next);
-    if (kill >= 0.0 && kill < (next - t) * 0.999 && shrinks < 4u) {
+    if (!rooting && kill >= 0.0) {
+      rooting = true;
+      rootLength = next - t;
+      rootHigh = rootLength;
+      rootHighF = rootLength - kill;
       next = t + kill;
-      shrinks++;
       continue;
     }
-    if (kill >= 0.0) { return finish(t + kill); }
+    if (rooting) {
+      kPools = pools;
+      var found = spendLayers(1e30, kRates);
+      let endless = found < 0.0;
+      if (endless) { found = 1e30; }
+      let end = next - t;
+      let f = end - found;
+      shrinks++;
+      if (abs(f) <= 1e-6 * rootLength || shrinks >= 16u) { return finish(t + found); }
+      if (f > 0.0) {
+        rootHigh = end; rootHighF = f;
+        if (side > 0) { rootLowF /= 2.0; }
+        side = 1;
+      } else {
+        rootLow = end; rootLowF = f; hasLow = true; lowEndless = endless;
+        if (side < 0) { rootHighF /= 2.0; }
+        side = -1;
+      }
+      var nextEnd = found;
+      if (hasLow && lowEndless) { nextEnd = (rootLow + rootHigh) / 2.0; }
+      else if (hasLow) { nextEnd = (rootLow * rootHighF - rootHigh * rootLowF) / (rootHighF - rootLowF); }
+      next = t + nextEnd;
+      continue;
+    }
     pools = kPools;
     if (pools.x + pools.y + pools.z <= 1e-3 * pooled) { return finish(next); }
+    if (cOn) { coldCommit(); }
     t = next;
     step *= 1.6;
     steps++;
     shrinks = 0u;
     if (steps >= 48u) { break; }
-    // Settled: whole magazine cycles at the settled rate, then step the last ones (JS skipped).
-    if (t >= settled && !skipped) {
-      skipped = true;
+    // The grid runs to the kill; a build whose settled rate never kills stops (JS checked, #352).
+    if (t >= settled && !checked) {
+      checked = true;
       kPools = pools;
       let left = spendLayers(1e30, full);
       if (left < 0.0) { break; }
-      let skip = max(0.0, floor(left / kCycle) - 1.0) * kCycle;
-      if (skip > 0.0) {
-        kPools = pools;
-        _ = spendLayers(skip, full);
-        pools = kPools;
-        t += skip;
-      }
+      kPools = pools;
     }
-    var bound = 1e30;
-    if (t < settled) { bound = settled; }
-    next = min(min(bound, t + min(min(step, max(first, t)), select(longest, buildUp, t < settled))), nextBreak(t));
+    next = min(t + min(min(step, max(${FIRST_STEP}, t)), max(${LONGEST_STEP}, t / 8.0)), nextBreak(t, heatChain));
   }
   kPools = pools;
   let rest = spendLayers(1e30, full);
@@ -1460,13 +1639,15 @@ fn scoreState(order: array<u32, 4>, len: u32, plain: bool, killSpacing: f32) -> 
   return finish(secondsToFire(firedBy(t) + rest * kPulls));
 }
 
-// Steps end where the state jumps: Heat's strip steps, the DoT delays, Blast's window (JS breaks).
-fn nextBreak(t: f32) -> f32 {
+// Steps end where the state jumps: the DoT delays, Blast's window, and with a Heat chain its strip steps (JS breaks).
+fn nextBreak(t: f32, heat: bool) -> f32 {
   var best = 1e30;
-  best = laterBreak(best, 0.5 * kDuration, t);
-  best = laterBreak(best, kDuration, t);
-  best = laterBreak(best, 1.5 * kDuration, t);
-  best = laterBreak(best, 2.0 * kDuration, t);
+  if (heat) {
+    best = laterBreak(best, 0.5 * kDuration, t);
+    best = laterBreak(best, kDuration, t);
+    best = laterBreak(best, 1.5 * kDuration, t);
+    best = laterBreak(best, 2.0 * kDuration, t);
+  }
   best = laterBreak(best, 1.0, t);
   best = laterBreak(best, 1.5, t);
   return laterBreak(best, 1.75, t);
@@ -1500,6 +1681,12 @@ fn beamShare(a: f32, b: f32, inf: bool) -> f32 {
   }
   if (fired > 0.0) { return summed / fired; }
   return 1.0;
+}
+
+// The ramp of the procs fired in the life seconds before t (JS seededBeam, #352).
+fn seededBeam(t: f32, life: f32) -> f32 {
+  if (!(t > 0.0) || !(kBeamStart > 0.0)) { return 1.0; }
+  return beamShare(max(0.0, t - life), t, false);
 }
 
 // 1 / kill time, or kills per second at the sustained pull rate (proxyScore's finish).
@@ -1558,14 +1745,47 @@ fn firedBy(s: f32) -> f32 {
   let cycles = floor(s / kCycle);
   return (cycles * kFireTime + min(kFireTime, s - cycles * kCycle)) * kFireRate;
 }
-// Seconds of sustained fire in the life seconds up to at (damage.ts firedWithin).
-fn within(at: f32, life: f32, inf: bool) -> f32 {
+// firedBy integrated from 0 to s, in closed form per cycle (dot.ts pullsIntegral).
+fn pullsArea(s: f32) -> f32 {
+  if (!(s > 0.0)) { return 0.0; }
+  let n = floor(s / kCycle);
+  let left = s - n * kCycle;
+  let whole = kFireTime * kCycle * (n * (n - 1.0) / 2.0) + n * (kFireTime * kFireTime / 2.0 + kFireTime * (kCycle - kFireTime));
+  var part = n * kFireTime * left + left * left / 2.0;
+  if (left > kFireTime) { part = n * kFireTime * left + kFireTime * kFireTime / 2.0 + kFireTime * (left - kFireTime); }
+  return (whole + part) * kFireRate;
+}
+// Half the current step (progress sets it, 0 elsewhere): the windows are averaged over the step (#352).
+var<private> kHalf: f32;
+// Seconds of sustained fire in the life seconds up to at (damage.ts firedWithin); with half > 0
+// averaged over [at - half, at + half].
+fn within(at: f32, life: f32, inf: bool, half: f32) -> f32 {
   if (inf) { return life; }
-  return (firedBy(at) - firedBy(at - life)) / kPulls;
+  if (!(half > 0.0)) { return (firedBy(at) - firedBy(at - life)) / kPulls; }
+  let fired = (pullsArea(at + half) - pullsArea(at - half)) - (pullsArea(at + half - life) - pullsArea(at - half - life));
+  return fired / (2.0 * half) / kPulls;
+}
+// The same averaged over the step's pulls (damage.ts pulledWithin): what its hits see.
+fn pulledWithin(at: f32, life: f32, inf: bool, half: f32) -> f32 {
+  if (inf || !(half > 0.0)) { return within(at, life, inf, 0.0); }
+  let lo = at - half;
+  let to = at + half;
+  let pulled = firedBy(to) - firedBy(lo);
+  if (!(pulled > 0.0)) { return within(at, life, false, half); }
+  var behind = 0.0;
+  // The firing stretches of the step (dot.ts firingStretches).
+  var k = floor(max(0.0, lo) / kCycle);
+  for (var i = 0u; i < 256u && k * kCycle < to; i++) {
+    let a = max(max(0.0, lo), k * kCycle);
+    let b = min(to, k * kCycle + kFireTime);
+    if (b > a) { behind += kFireRate * (pullsArea(b - life) - pullsArea(a - life)); }
+    k += 1.0;
+  }
+  return ((firedBy(to) * firedBy(to) - firedBy(lo) * firedBy(lo)) / 2.0 - behind) / pulled / kPulls;
 }
 fn stacksAt(rate: f32, life: f32, cap: f32, at: f32, inf: bool) -> f32 {
   if (!kSteady) { return 0.0; }
-  return min(cap, rate * within(at, life, inf));
+  return min(cap, rate * pulledWithin(at, life, inf, kHalf));
 }
 var<private> extraProc: array<f32, ${NT}>;
 fn atLeastTen(mean: f32) -> f32 {
@@ -1623,7 +1843,96 @@ fn rateAt(t: u32, chance: f32, pCrit: f32) -> f32 {
   return kMultishot * kPulls * (chance * (dmg[t] / kTotal) + S[${CH['forcedCrit:impact']}u + t] * pCrit + S[${CH['forced:impact']}u + t]);
 }
 fn progress(a: f32, b: f32) -> f32 {
-  return spendLayers(b - a, layerDps((a + b) / 2.0, (firedBy(b) - firedBy(a)) / ((b - a) * kPulls), false, beamShare(a, b, false)));
+  kHalf = (b - a) / 2.0;
+  if (cOn) { kColdStep = coldStepBonus(a, b); }
+  let rates = layerDps((a + b) / 2.0, (firedBy(b) - firedBy(a)) / ((b - a) * kPulls), false, beamShare(a, b, false));
+  kHalf = 0.0;
+  kColdStep = -1.0;
+  kRates = rates;
+  return spendLayers(b - a, rates);
+}
+
+// Cold through the fight on a ${COLD_DT} s grid (JS coldTimeline, damage.ts ColdTimeline): coldA holds
+// the window's procs up to the committed grid index cBase, coldB those of the step being tried, so a
+// shrunk kill step can be tried again from the same state; coldCommit keeps a step that did not kill.
+var<private> coldA: array<f32, ${COLD_RING}>;
+var<private> coldB: array<f32, ${COLD_RING}>;
+var<private> cOn: bool;
+var<private> kColdStep: f32;
+// The layer rates of the last step progress priced (the kill root reads how long the pools last at them).
+var<private> kRates: vec4<f32>;
+var<private> kColdPerPull: f32;
+var<private> cWindow: i32;
+var<private> cBase: i32;
+var<private> cTotal: f32;
+var<private> cFrozen: f32;
+var<private> cCleared: i32;
+var<private> cP: f32;
+var<private> cW: f32;
+// The state at the last tried step's end grid index (what coldCommit keeps).
+var<private> rIdx: i32;
+var<private> rTotal: f32;
+var<private> rFrozen: f32;
+var<private> rCleared: i32;
+var<private> rP: f32;
+var<private> rW: f32;
+fn coldStart() {
+  cOn = kSteady && kColdPerPull > 0.0;
+  kColdStep = -1.0;
+  cWindow = min(${COLD_RING - 1}, max(1, i32(floor(6.0 * kDuration / ${COLD_DT} + 0.5))));
+  cBase = 0; cTotal = 0.0; cFrozen = -1.0; cCleared = 0; cP = 0.0; cW = 0.0; rIdx = 0;
+}
+// Procs of grid step j: nothing before a freeze cleared it, coldA below cBase, coldB from there.
+fn coldEntry(j: i32, cleared: i32) -> f32 {
+  if (j < cleared || j < 0) { return 0.0; }
+  if (j < cBase) { return coldA[u32(j) % ${COLD_RING}u]; }
+  return coldB[u32(j) % ${COLD_RING}u];
+}
+// The Cold crit bonus the shots between a (the committed time) and b average (JS coldTimeline).
+fn coldStepBonus(a: f32, b: f32) -> f32 {
+  let ia = i32(floor(a / ${COLD_DT}));
+  let ib = i32(floor(b / ${COLD_DT}));
+  let im = i32(floor((a + b) / 2.0 / ${COLD_DT}));
+  let n = i32(ceil(b / ${COLD_DT})) + 1;
+  var total = cTotal;
+  var frozen = cFrozen;
+  var cleared = cCleared;
+  var sumP = cP;
+  var sumW = cW;
+  var pa = vec2<f32>(0.0); var wa = vec2<f32>(0.0); var pb = vec2<f32>(0.0); var wb = vec2<f32>(0.0);
+  var mid = 0.0;
+  for (var i = cBase; i <= n; i++) {
+    // The running sums before step i (JS pulled[i], weighted[i]).
+    if (i == ia) { pa.x = sumP; wa.x = sumW; }
+    if (i == ia + 1) { pa.y = sumP; wa.y = sumW; }
+    if (i == ib) { pb.x = sumP; wb.x = sumW; rIdx = i; rTotal = total; rFrozen = frozen; rCleared = cleared; rP = sumP; rW = sumW; }
+    if (i == ib + 1) { pb.y = sumP; wb.y = sumW; }
+    if (i == n) { break; }
+    let t = f32(i) * ${COLD_DT};
+    if (i >= cWindow) { total -= coldEntry(i - cWindow, cleared); }
+    var entry = 0.0;
+    if (frozen >= 0.0 && t >= frozen) { frozen = -1.0; entry = 3.0; total += 3.0; }
+    if (frozen < 0.0 && total >= 10.0) { frozen = t + 3.0 * kDuration; cleared = i + 1; total = 0.0; entry = 0.0; }
+    let isFrozen = frozen >= 0.0;
+    var bonus = 1.0;
+    if (!isFrozen) { bonus = max(0.0, min(0.5, select(0.0, 0.1 + 0.05 * (total - 1.0), total > 0.0))); }
+    if (i == im) { mid = bonus; }
+    let fired = firedBy(t + ${COLD_DT}) - firedBy(t);
+    sumP += fired;
+    sumW += fired * bonus;
+    if (!isFrozen) { entry += fired * kColdPerPull; total += fired * kColdPerPull; }
+    coldB[u32(i) % ${COLD_RING}u] = entry;
+  }
+  let fa = a / ${COLD_DT} - f32(ia);
+  let fb = b / ${COLD_DT} - f32(ib);
+  let shots = (pb.x + (pb.y - pb.x) * fb) - (pa.x + (pa.y - pa.x) * fa);
+  if (shots > 1e-9) { return ((wb.x + (wb.y - wb.x) * fb) - (wa.x + (wa.y - wa.x) * fa)) / shots; }
+  return mid;
+}
+// Keeps the last tried step: its procs move to coldA and the state at its end becomes the committed one.
+fn coldCommit() {
+  for (var j = max(cBase, rIdx - cWindow); j < rIdx; j++) { coldA[u32(j) % ${COLD_RING}u] = coldB[u32(j) % ${COLD_RING}u]; }
+  cBase = rIdx; cTotal = rTotal; cFrozen = rFrozen; cCleared = rCleared; cP = rP; cW = rW;
 }
 
 // Damage per second on each layer (overguard, shield, health, bypass) with the target's state at
@@ -1643,6 +1952,7 @@ fn layerDps(at: f32, firing: f32, inf: bool, beam: f32) -> vec4<f32> {
     if (round2 == 1u) { break; }
     puncture = stacksAt(rateAt(${T.puncture}u, kStatus, pCrit0) + extraProc[${T.puncture}u], 10.0 * d, 5.0 + ceil(max(0.0, S[${CH.punctureStacks}u]) - 1e-4), at, inf);
     coldRate = rateAt(${T.cold}u, kStatus, pCrit0) + extraProc[${T.cold}u] + params[${P.cryogenic}u] * (rateAt(${T.puncture}u, kStatus, pCrit0) + extraProc[${T.puncture}u]);
+    kColdPerPull = coldRate / kPulls;
     tau = stacksAt(rateAt(${T.tau}u, kStatus, pCrit0), 8.0 * d, 10.0, at, inf);
     chance = kStatus * (1.0 + min(1.0, 0.1 * tau));
     pCrit = min(1.0, kCrit0 + 0.05 * puncture);
@@ -1652,7 +1962,10 @@ fn layerDps(at: f32, firing: f32, inf: bool, beam: f32) -> vec4<f32> {
   let cold = stacksAt(coldRate, 6.0 * d, select(1e30, 4.0, boss), at, inf);
   let crit = kCrit0 + 0.05 * puncture;
   // Not below zero, each tier no less than nothing (JS critTierAverage).
-  let critDamage = max(0.0, kCritMods + coldCrit(cold, coldRate, d, !boss));
+  // Mid-fight the step's shots average Cold's timeline instead (JS coldStep).
+  var coldPart = coldCrit(cold, coldRate, d, !boss);
+  if (kColdStep >= 0.0 && !boss) { coldPart = kColdStep; }
+  let critDamage = max(0.0, kCritMods + coldPart);
   // On Overguard only Cold lands: at most 4 stacks, no freeze, no Puncture (JS layerDps).
   let guardCritDamage = max(0.0, kCritMods + coldCrit(stacksAt(coldRate, 6.0 * d, 4.0, at, inf), coldRate, d, false));
   // Each share's average crit and crit-on-crit (JS blend), critical headshots on the head share only.
@@ -1707,6 +2020,9 @@ fn layerDps(at: f32, firing: f32, inf: bool, beam: f32) -> vec4<f32> {
   let perShot = averageCrit * kMultishot * kFaction;
 
   var dotDps = 0.0;
+  // Mid-fight the ticks carry their own beam ramp (seededBeam); settled they take the magazine's mean.
+  var dotBeam = beam;
+  if (kSteady && !inf) { dotBeam = 1.0; }
   var dotShield = 0.0;
   var dotTypes = array<u32, 6>(${DOT.map(([t]) => `${t}u`).join(', ')});
   var dotC = array<f32, 6>(${DOT.map(([, c]) => c.toFixed(2)).join(', ')});
@@ -1735,18 +2051,22 @@ fn layerDps(at: f32, firing: f32, inf: bool, beam: f32) -> vec4<f32> {
     if (t == ${T.slash}u) { hm = 0.0; tdr = 0.0; }
     var span = dotLength[e] * d;
     if (t == ${T.blast}u) { span = dotLength[e]; }
-    var landedShare = 1.0;
-    if (kSteady && !inf) { landedShare = within(at - dotDelay[e], span, false) / span; }
     var ticks = dotTicks[e];
     if (ticks == 0.0) { ticks = max(1.0, floor(6.0 * d + 1e-6)); }
+    // A proc ticks once a second whatever its duration: the window is its ticks (JS layerDps, #352).
+    var ticking = ticks;
+    if (t == ${T.blast}u) { ticking = span; }
+    var landedShare = 1.0;
+    // Mid-fight a beam's ticks take the ramp of the fire that seeded them (JS seededBeam).
+    if (kSteady && !inf) { landedShare = within(at - dotDelay[e], ticking, false, kHalf) / ticking * seededBeam(at - dotDelay[e], ticking); }
     let procs = natural + forcedPlain + forcedCrit;
     if (t == ${T.heat}u && kSteady && !inf) {
       // A refreshing Heat chain ticks every stack it has once 1 s old (JS layerDps).
-      let windowed = procs * within(at, span, false);
+      let windowed = procs * within(at, span, false, 0.0);
       var heatStacks = 0.0;
-      if (at >= dotDelay[e]) { heatStacks = windowed + (1.0 - exp(-windowed)) * (procs * within(at, at, false) - windowed); }
+      if (at >= dotDelay[e]) { heatStacks = windowed + (1.0 - exp(-windowed)) * (procs * within(at, at, false, 0.0) - windowed); }
       landedShare = 0.0;
-      if (procs > 0.0) { landedShare = heatStacks / (procs * ticks); }
+      if (procs > 0.0) { landedShare = heatStacks / (procs * ticks) * seededBeam(at, span); }
     }
     let stacked = (natural + forcedPlain + forcedCrit) * 6.0 * d;
     var kept = 1.0;
@@ -1754,10 +2074,10 @@ fn layerDps(at: f32, firing: f32, inf: bool, beam: f32) -> vec4<f32> {
     var mergedOne = 0.0;
     if (merged) { mergedOne = (1.0 - exp(-stacked)) * scale; }
     let landed = (weighted * rawTick * ticks * kept + mergedOne) * kZoneMul * (1.0 + hm) * landedShare;
-    dotDps += landed * (1.0 - tdr) * viral * beam;
+    dotDps += landed * (1.0 - tdr) * viral * dotBeam;
     var tickType = t;
     if (t == ${T.slash}u) { tickType = ${T.true}u; }
-    if (params[${P.shield}u] > 0.0 && !(t == ${T.toxin}u && params[${P.toxinBypass}u] > 0.0)) { dotShield += landed * beam * magnetic * params[${P.shieldTakes}u + tickType]; }
+    if (params[${P.shield}u] > 0.0 && !(t == ${T.toxin}u && params[${P.toxinBypass}u] > 0.0)) { dotShield += landed * dotBeam * magnetic * params[${P.shieldTakes}u + tickType]; }
   }`)}
 
   let fired = perShot * kPulls * firing * beam;

@@ -150,3 +150,15 @@ void test('the plain group clear counts the Blast bursts at the in-magazine stac
   const lancer = plainHit('Elite Lancer', 40);
   within(defined(lancer.groupTimeToKill) / defined(lancer.timeToKill), 1.25, 1.5, 'Lancer group / kill');
 });
+
+// #352: an Electricity tick hits every enemy within 3 m whatever the target's shields (wiki:
+// Electricity Damage). The simulation counted the spread only once the shields were gone, so against
+// a shielded Crewman half the Amprex fight spread nothing: simulated group clear 19.6 s against 14.1 s
+// steady. Counted from the first tick, the two agree.
+void test('the simulated Electricity spread counts the ticks that land while the target still has shields', () => {
+  const amprex = { weapon: 'Amprex', mods: ['Stormbringer', 'High Voltage', 'Speed Trigger', 'Vile Acceleration', exilus] };
+  const crewman = scaledAt('Crewman', 150);
+  const fight = defined(simulated(amprex, crewman, 1).simulation);
+  assert.ok(crewman.shield > 0 && fight.spreadDamage > defined(fight.damageBySource.electricity), `spread ${String(fight.spreadDamage)} against ${String(fight.damageBySource.electricity)} on health`);
+  close(agreement(amprex, crewman), 1, 0.1);
+});

@@ -42,15 +42,31 @@ It levels off at the 8 physical cores, about 5x. A warm pool is only about 10% f
 
 In the app, this is the minute a simulated brute force sat at 100% before showing results. The GPU path's exact pass (`bruteForceFromCombinations`) gets the same speedup.
 
+## #352: monotone steady estimate (2026-12-21, quality gate on CI)
+
+A correctness change, not a speed-up: a stat that only helps in the game no longer makes the steady estimate worse (fixed time grid, whole DoT ticks, Cold timeline, the kill time solved inside a step), and the quick search restarts its local search 3 times instead of 2 (Tigris Prime's ttk miss). Measured with the quality gate (`tools/quality-gate.ts`, workflow `quality-gate`): 20 requests, quick search and brute force (`maxEvaluations: 200_000`, simulated, kills 10), main and the branch one after the other on the same GitHub runner (4 vCPUs), one runner per request.
+
+| Measured | main | #352 |
+|---|---|---|
+| Winners vs main, judged by main's simulation | | 0 worse, 1 better (Hek vs Heavy Gunner ttk, quick search, +0.13%), 39 the same |
+| Quick search, 20 requests | 48 s | 85 s (1.77x; 1.52x to 2.10x each) |
+| Quick search evaluations | 35,645 | 41,113 (1.15x: the third restart) |
+| Brute force, 20 requests | 10,419 s | 15,751 s (1.51x; 1.16x to 2.11x each) |
+| Brute force evaluations | 12.28 M | 11.37 M |
+
+So each evaluation costs about 1.55x as much: the kill-time root (up to 16 extra tries per kill step) and the Cold timeline. These are CI numbers; local numbers on a faster machine are not comparable with them.
+
 ## Attempts
 
 | Idea | Baseline → result | Verdict | Why |
 |---|---|---|---|
 | Re-rank on the warm pool, contiguous slices (#224) | 85.4 → 37.7 s | kept | 62.7 s single-threaded tail gone |
 | 8 instead of 16 workers for the re-rank | 13.4 → 12.8 s | kept (cap) | inside noise on time, half the threads: the re-rank is capped at 8 workers |
+| Quick search restarts 2 → 3 (#352) | 1.15x evaluations | kept | Tigris Prime ttk 2.77 → 2.67 s; no request worse in the gate |
 
 ## Open leads (measured, not yet done)
 
+- #352 made each simulated evaluation about 1.55x as expensive (above). The kill-time root is the first place to look: fewer tries, or skipping it when the kill falls clearly inside a step.
 - What remains of the slow scenario is the tree walk (about 22 s on 16 workers).
 - All-rounder sets (`rerankSet`) still re-rank in-thread.
 - PR #225 (#220) adds 18–58 s of single-threaded planning to simulated searches: one anchored quick search per left-out mod. Those searches are independent of each other, so they could go to the same pool.
