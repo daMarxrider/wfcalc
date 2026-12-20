@@ -448,8 +448,13 @@ function fightRun(snapshot: Snapshot, build: ResolvedBuild, scaled: ScaledEnemy,
   let pulls = first.shotsToKill;
   let groups = first.groupTimeToKill;
   let phase = seconds % cycle;
+  // A kill that starts and ends inside one magazine, like the first did from a full one, fires every
+  // pull at the same time into its fight as the first: the same fight. (Not with `collect`: the
+  // room reads each fight's own record.)
+  const fireTime = magazineFireTime(build);
+  const reuse = options.collect === undefined && first.timeToKill <= fireTime;
   for (let kill = 1; kill < kills; kill++) {
-    const next = singleFight(snapshot, { ...build, startPhase: phase }, scaled, options);
+    const next = reuse && phase + first.timeToKill <= fireTime ? first : singleFight(snapshot, { ...build, startPhase: phase }, scaled, options);
     if (next.timeToKill === null) return next;
     seconds += next.timeToKill;
     pulls += next.shotsToKill;
@@ -1686,8 +1691,36 @@ function hitOnce(snapshot: Snapshot, input: ResolvedBuild, scaled: ScaledEnemy, 
 
 /** Stacks `seconds` into the fight: the procs of the last `life` seconds, up to the cap. */
 function stacksAt(build: ResolvedBuild, seconds: number, { procs, life, cap, half }: { procs: number; life: number; cap: number; half?: number }): number {
-  return Math.min(cap, procs * pulledWithin(build, seconds, life, half ?? 0));
+  // No procs, no stacks: the window is never needed (most builds lack most statuses).
+  if (procs === 0) return 0;
+  return Math.min(cap, procs * windowOf(build, seconds, life, half ?? 0));
 }
+
+/**
+ * pulledWithin, remembered for the last step: Viral, Magnetic, Heat and Cold share one window
+ * (6 s x status duration), and each step asks for the same few several times. The key is what
+ * pulledWithin reads: the firing (FiringBuild), the step and the window's length.
+ */
+function windowOf(build: ResolvedBuild, seconds: number, life: number, half: number): number {
+  const memo = windowMemo;
+  if (memo.fireRate !== build.fireRate || memo.magazineSize !== build.magazineSize || memo.reloadTime !== build.reloadTime || memo.cost !== build.ammo.cost
+    || memo.spoolSeconds !== build.spoolSeconds || memo.startPhase !== build.startPhase || memo.seconds !== seconds || memo.half !== half) {
+    Object.assign(memo, { fireRate: build.fireRate, magazineSize: build.magazineSize, reloadTime: build.reloadTime, cost: build.ammo.cost, spoolSeconds: build.spoolSeconds, startPhase: build.startPhase, seconds, half });
+    memo.values.clear();
+  }
+  let value = memo.values.get(life);
+  if (value === undefined) {
+    value = pulledWithin(build, seconds, life, half);
+    memo.values.set(life, value);
+  }
+  return value;
+}
+
+const windowMemo = {
+  fireRate: Number.NaN, magazineSize: Number.NaN, reloadTime: Number.NaN, cost: Number.NaN,
+  spoolSeconds: undefined as number | undefined, startPhase: undefined as number | undefined, seconds: Number.NaN, half: Number.NaN,
+  values: new Map<number, number>(),
+};
 
 /** Procs per second of each type from the build's own procs and its arcanes (Cryogenic's Cold per Puncture included). */
 function steadyProcRate(build: ResolvedBuild, pulls: number): (type: DamageType) => number {
