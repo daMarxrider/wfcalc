@@ -76,6 +76,8 @@ const SEARCH_SLOTS = 8;
  * of none. 3 (#352) add about 20% more and reach Tigris Prime's 2.67 s build (2.77 s with 2).
  */
 const RESTARTS = 3;
+/** Share of the budget the restarts may use, so the alternative builds still get evaluations (#352). */
+const RESTART_SHARE = 0.8;
 
 export interface SearchRequest extends MissionFields {
   weapon: string;
@@ -476,6 +478,8 @@ const modNamesKey = (names: string[]): string => names.toSorted(byCodeUnit).join
  */
 class ModSearch {
   evaluated = 0;
+  /** Where overBudget stops: the whole budget, or less while the restarts run. */
+  stopAt: number;
   readonly scoreCache = new Map<string, Scored>();
   /**
    * Incarnon evolutions are part of the build: the same mods score differently depending on
@@ -499,10 +503,11 @@ class ModSearch {
       .filter((mod) => !setup.mustInclude.includes(mod.name))
       .map((mod) => ({ mod, rank: mod.maxRank }));
     this.twins = drawbackTwins([...setup.pool.values()]);
+    this.stopAt = setup.budget;
   }
 
   overBudget(): boolean {
-    return this.evaluated >= this.setup.budget;
+    return this.evaluated >= this.stopAt;
   }
 
   keyOf(names: string[]): string {
@@ -640,11 +645,14 @@ class ModSearch {
     let best = this.localSearch(this.greedyFill(seed));
     // Time to kill moves in reload-sized steps, so two swaps can win where each alone loses
     // (#200): the local search runs again from the best few builds one swap away.
+    // The restarts stop early enough to leave the alternative builds part of the budget.
+    this.stopAt = Math.floor(this.setup.budget * RESTART_SHARE);
     for (const start of this.neighbours(best.names).slice(0, RESTARTS)) {
       if (this.overBudget()) break;
       const found = this.localSearch(start);
       if (found.score > best.score + 1e-9) best = found;
     }
+    this.stopAt = this.setup.budget;
     return best.names;
   }
 
