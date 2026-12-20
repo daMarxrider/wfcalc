@@ -11,7 +11,7 @@
  */
 import { DAMAGE_TYPES, type DamageType, type Snapshot } from '../types.ts';
 import { radialOf, resolveBuild, statsForMode, type Build, type ResolvedBuild } from './build.ts';
-import { arcaneBuildUp, buildUpStacksAt, type BuildUpSource } from './arcanes.ts';
+import { arcaneBuildUp, buildUpStacksAt, runKillSources, type BuildUpSource } from './arcanes.ts';
 import { armorDamageReduction, type ScaledEnemy } from './enemy.ts';
 import { arcaneProcRates, atLeastTen, computeDot, firingStretches, procRates, pullsBy, pullsIntegral, shieldTakes, sustainedPulls, effectiveArmor, TICK_DAMAGE_TYPE, viralMultiplier, type DotContext, type DotEntry } from './dot.ts';
 import { automaticAttenuation, resolveAttenuation, type AttenuationProfile, type ResolvedAttenuation } from './attenuation.ts';
@@ -67,6 +67,11 @@ export interface HitOptions {
    * more resolve, builtUpHit).
    */
   input?: Build;
+  /**
+   * With `steadyStatus`: the Build the hit's build was resolved from when that is not `input`
+   * (builtUpHit's build-up and reload state), so a run of kills resolves its on-kill stacks from it.
+   */
+  runFrom?: Build;
   /**
    * Cheap stand-in for the simulation, used to rank many builds before the best few are
    * simulated: the statuses the build's own procs put up (Viral, Corrosive, Heat, Puncture,
@@ -307,18 +312,20 @@ function builtUpHit(snapshot: Snapshot, build: ResolvedBuild, scaled: ScaledEnem
   const first = ammoHit(snapshot, build, scaled, rounds);
   const asked = (): EnemyHit => (rounds === options ? first : ammoHit(snapshot, build, scaled, options));
   if (first.timeToKill === null) return asked();
-  const sources = arcaneBuildUp(snapshot, input, build);
+  // A source a run of kills earns is priced kill by kill (fightRun), not at a fixed share here.
+  const earned = new Set(killsOf(options) > 1 ? runKillSources(snapshot, input, build).map((source) => source.name) : []);
+  const sources = arcaneBuildUp(snapshot, input, build).filter((source) => !earned.has(source.name));
   const half = first.timeToKill / 2;
   const stacks = sources.map((source) => buildUpStacksAt(source, triggersPerPull(build, source), (seconds) => pullsBy(build, seconds), half));
   const builtUp = sources.some((source, i) => stacks[i] < source.stacks);
   const reloads = build.reloadBuffSeconds.length > 0;
   if (!builtUp && !reloads) return asked();
-  const kills = Math.min(MAX_KILLS, Math.max(1, Math.floor(options.kills ?? 1)));
+  const kills = killsOf(options);
   const next: Build = { ...input };
   if (builtUp) next.sourceStacks = { ...(input.sourceStacks ?? {}), ...Object.fromEntries(sources.map((source, i) => [source.name, stacks[i]])) };
-  if (!reloads) return ammoHit(snapshot, resolveBuild(snapshot, next), scaled, options);
+  if (!reloads) return ammoHit(snapshot, resolveBuild(snapshot, next), scaled, { ...options, runFrom: next });
   const settled = settleReloads({ snapshot, build, scaled, rounds }, next, first, kills);
-  return rounds === options ? settled.hit : ammoHit(snapshot, settled.build, scaled, options);
+  return rounds === options ? settled.hit : ammoHit(snapshot, settled.build, scaled, { ...options, runFrom: settled.from });
 }
 
 /** The build the reload buffs settle on and its hit (priced without the mission, as the rounds are). */
@@ -327,23 +334,25 @@ function settleReloads(
   next: Build,
   first: EnemyHit,
   kills: number,
-): { build: ResolvedBuild; hit: EnemyHit } {
+): { build: ResolvedBuild; hit: EnemyHit; from: Build } {
   // The first magazine fires with every reload buff off: its cycle from that build (one more resolve).
   const firstReload = magazineCycle(resolveBuild(snapshot, { ...next, reloadedAgo: Infinity }));
   // The buffs' share depends on the kill time they change, so iterate to the fixed point; halving
   // the step keeps a kill near the first reload from jumping back and forth across it.
   let seconds = (first.timeToKill ?? 0) * kills;
   let settled = build;
+  let from = next;
   let hit = first;
   for (let round = 0; round < RELOAD_ROUNDS; round++) {
-    settled = resolveBuild(snapshot, { ...next, reloadFight: { seconds, first: firstReload, cycle: magazineCycle(build) } });
-    hit = ammoHit(snapshot, settled, scaled, rounds);
+    from = { ...next, reloadFight: { seconds, first: firstReload, cycle: magazineCycle(build) } };
+    settled = resolveBuild(snapshot, from);
+    hit = ammoHit(snapshot, settled, scaled, { ...rounds, runFrom: from });
     if (hit.timeToKill === null) break;
     const target = hit.timeToKill * kills;
     if (Math.abs(target / seconds - 1) < 0.005) break;
     seconds = round === 0 ? target : (seconds + target) / 2;
   }
-  return { build: settled, hit };
+  return { build: settled, hit, from };
 }
 
 /** Most extra resolves builtUpHit spends on reload buffs; in practice 1-3. */
@@ -437,41 +446,106 @@ function fightLengthHit(snapshot: Snapshot, build: ResolvedBuild, scaled: Scaled
   return { ...hit, mission: room, warnings: [...hit.warnings, ...warnings] };
 }
 
-/** The run of kills of fightLengthHit. */
+/** The kills a run asks for: 1 to MAX_KILLS. */
+const killsOf = (options: HitOptions): number => Math.min(MAX_KILLS, Math.max(1, Math.floor(options.kills ?? 1)));
+
+/**
+ * The run of kills of fightLengthHit. On-kill stacks the run earns (runKillSources, #357): each
+ * kill starts with what the last one left plus its own stack; inside a fight one is lost per
+ * timer, priced at the fight's mean stacks.
+ */
 function fightRun(snapshot: Snapshot, build: ResolvedBuild, scaled: ScaledEnemy, options: HitOptions): EnemyHit {
-  const kills = Math.min(MAX_KILLS, Math.max(1, Math.floor(options.kills ?? 1)));
-  // The run's shared steps; with `collect` too, so the room's run is the hit's own to the last bit.
-  const hits = kills > 1 ? new Map<string, EnemyHit>() : null;
-  const fireTime = magazineFireTime(build);
-  const stepsFrom = (phase: number): RunSteps | undefined => (hits ? { limit: fireTime - phase, hits } : undefined);
-  const first = singleFight({ snapshot, build, scaled, options, steps: stepsFrom(0) });
-  const firstRecord = options.collect?.at(-1);
+  const kills = killsOf(options);
+  const from = options.runFrom ?? options.input;
+  const run = kills > 1 && from ? runKillSources(snapshot, from, build) : [];
+  const fight = runFight({ snapshot, build, scaled, options }, from, run);
+  let stacks = run.map((source) => source.stacks);
+  const first = fight(stacks, undefined);
   const cycle = magazineCycle(build);
-  if (kills === 1 || first.timeToKill === null || first.timeToKill <= 0 || !Number.isFinite(cycle)) return first;
+  // A trigger that never reloads fights every kill alike, unless the run earns stacks.
+  if (kills === 1 || first.timeToKill === null || first.timeToKill <= 0 || (!Number.isFinite(cycle) && !run.length)) return first;
   // The next target is shot the moment this one dies: wherever the magazine cycle is then.
   let seconds = first.timeToKill;
   let pulls = first.shotsToKill;
   let groups = first.groupTimeToKill;
   let phase = seconds % cycle;
-  // A kill that starts and ends inside one magazine, like the first did from a full one, fires every
-  // pull at the same time into its fight as the first: the same fight. The room gets the first's
-  // record again: it reads the trace and the Blast from the fight's start, and keeps the phase itself.
-  const reuse = hits !== null && first.timeToKill <= fireTime;
+  let last = first.timeToKill;
   for (let kill = 1; kill < kills; kill++) {
-    const same = reuse && phase + first.timeToKill <= fireTime;
-    if (same && firstRecord) options.collect?.push(firstRecord);
-    const next = same ? first : singleFight({ snapshot, build: { ...build, startPhase: phase }, scaled, options, steps: stepsFrom(phase) });
+    const left = stacks;
+    stacks = run.map((source, i) => nextKillStacks(source, left[i], last));
+    const next = fight(stacks, Number.isFinite(cycle) ? phase : undefined);
     if (next.timeToKill === null) return next;
     seconds += next.timeToKill;
     pulls += next.shotsToKill;
     groups = groups === null || next.groupTimeToKill === null ? null : groups + next.groupTimeToKill;
     phase = (phase + next.timeToKill) % cycle;
+    last = next.timeToKill;
   }
   return { ...first, timeToKill: seconds / kills, shotsToKill: pulls / kills, killsPerMinute: (60 * kills) / seconds, totalDps: (first.totalDps * first.timeToKill * kills) / seconds, groupTimeToKill: groups === null ? null : groups / kills };
 }
 
+/**
+ * One fight of fightRun at the run sources' stacks it starts with (in `run` order), from the magazine
+ * `phase` (undefined: the build's own). A fight longer than a source's timer is priced again at its
+ * mean stacks. The build per stack count is resolved once; without run sources it is `build` itself.
+ */
+function runFight(
+  { snapshot, build, scaled, options }: { snapshot: Snapshot; build: ResolvedBuild; scaled: ScaledEnemy; options: HitOptions },
+  from: Build | undefined,
+  run: BuildUpSource[],
+): (stacks: number[], phase: number | undefined) => EnemyHit {
+  const builds = new Map<string, ResolvedBuild>([[run.map((source) => source.stacks).join(','), build]]);
+  const at = (stacks: number[]): ResolvedBuild => {
+    const key = stacks.join(',');
+    let found = builds.get(key);
+    if (!found && from) {
+      const next = resolveBuild(snapshot, { ...from, sourceStacks: { ...(from.sourceStacks ?? {}), ...Object.fromEntries(run.map((source, i) => [source.name, stacks[i]])) } });
+      // Ammo buffs (ammoHit) priced the ammo cost for this build: the re-resolved ones keep it.
+      found = build.ammo.buffs.length ? { ...next, ammo: build.ammo } : next;
+      builds.set(key, found);
+    }
+    return found ?? build;
+  };
+  // The run's shared steps and fights per stack count (#364); not with `collect`, where the room
+  // reads each fight's own record.
+  const shared = killsOf(options) > 1 && options.collect === undefined ? new Map<string, { hits: Map<string, EnemyHit>; whole?: EnemyHit }>() : null;
+  const once = (stacks: number[], phase: number | undefined): EnemyHit => {
+    const resolved = at(stacks);
+    const fireTime = magazineFireTime(resolved);
+    const start = phase ?? 0;
+    const key = stacks.join(',');
+    let mine = shared?.get(key);
+    if (shared && !mine) shared.set(key, (mine = { hits: new Map() }));
+    // A fight that starts and ends inside one magazine fires every pull at the same time into it as
+    // any other such fight at these stacks: the same fight.
+    const whole = mine?.whole;
+    if (whole && whole.timeToKill !== null && start + whole.timeToKill <= fireTime) return whole;
+    const hit = singleFight({ snapshot, build: phase === undefined ? resolved : { ...resolved, startPhase: phase }, scaled, options, steps: mine ? { limit: fireTime - start, hits: mine.hits } : undefined });
+    if (mine && hit.timeToKill !== null && hit.timeToKill > 0 && start + hit.timeToKill <= fireTime) mine.whole = hit;
+    return hit;
+  };
+  return (stacks, phase) => {
+    const hit = once(stacks, phase);
+    const seconds = hit.timeToKill;
+    if (seconds === null || !run.some((source, i) => stacks[i] > 0 && seconds > source.seconds)) return hit;
+    return once(run.map((source, i) => meanKillStacks(stacks[i], source.seconds, seconds)), phase);
+  };
+}
+
+/** The stacks the next kill of a run starts with: what this fight's timer left, plus the kill's own (#357). */
+export function nextKillStacks(source: BuildUpSource, start: number, seconds: number): number {
+  return Math.min(source.cap ?? source.stacks, Math.max(0, start - Math.floor(seconds / source.seconds)) + 1);
+}
+
+/** The mean stacks over a fight of `seconds` that starts with `start` and loses one each `timer` seconds. */
+function meanKillStacks(start: number, timer: number, seconds: number): number {
+  let sum = 0;
+  for (let lost = 0; lost < start && lost * timer < seconds; lost++) sum += (start - lost) * (Math.min((lost + 1) * timer, seconds) - lost * timer);
+  return sum / seconds;
+}
+
 /** Seconds of one magazine cycle: firing, spool-up and reload (Infinity: it never reloads). */
-function magazineCycle(build: ResolvedBuild): number {
+export function magazineCycle(build: ResolvedBuild): number {
   const { cost } = build.ammo;
   return cost > 1e-9 ? magazineFireTime(build) + Math.max(0, build.spoolSeconds) + Math.max(0, build.reloadTime) : Infinity;
 }
@@ -1317,7 +1391,10 @@ interface SimFight { seconds: number; spread: number; trace?: TracePoint[] }
 /** Arcanes whose stacks move in the fight (arcaneBuildUp) and on-reload buffs (#127), with a resolve per state. */
 function buildUpOf(context: HitContext, input: Build): SimulationOptions['buildUp'] {
   const { snapshot, build } = context;
-  const sources = arcaneBuildUp(snapshot, input, build);
+  // On-kill stacks a run earns (#357) replace the arcane's decay-only source of the same name.
+  const run = killsOf(context.options) > 1 ? runKillSources(snapshot, input, build) : [];
+  const earned = new Set(run.map((source) => source.name));
+  const sources = [...arcaneBuildUp(snapshot, input, build).filter((source) => !earned.has(source.name)), ...run];
   if (!sources.length && !build.reloadBuffSeconds.length) return undefined;
   // Ammo buffs (ammoHit) priced the ammo cost for this build: the re-resolved ones keep it.
   const resolveAt = (stacks: Record<string, number>, reloadedAgo?: number): ResolvedBuild => {
@@ -1330,14 +1407,20 @@ function buildUpOf(context: HitContext, input: Build): SimulationOptions['buildU
 /** A run of kills: each next target is shot from the trigger state the last one left. */
 function killRun(context: HitContext, run: SimulationOptions, first: SimulationResult): { seconds: number; pulls: number; done: number; fights: SimFight[] } {
   const { snapshot, build, scaled } = context;
-  const kills = Math.min(MAX_KILLS, Math.max(1, Math.floor(context.options.kills ?? 1)));
+  const kills = killsOf(context.options);
   let seconds = first.timeToKill ?? 0;
   let pulls = first.shots;
   let done = first.timeToKill === null ? 0 : 1;
   const fights: SimFight[] = first.timeToKill === null ? [] : [{ seconds: first.timeToKill, spread: first.spreadDamage, trace: first.trace }];
+  let up = run.buildUp;
+  let last = first.timeToKill ?? 0;
   for (let trigger = first.trigger; done > 0 && done < kills; done++) {
-    const next = simulateKill(snapshot, build, scaled, { ...run, trigger });
+    // Stacks the run earns: the last fight's timer took its share, this kill adds one (#357).
+    const fought = last;
+    if (up?.sources.some((source) => source.gains)) up = { ...up, sources: up.sources.map((source) => (source.gains ? { ...source, stacks: nextKillStacks(source, source.stacks, fought) } : source)) };
+    const next = simulateKill(snapshot, build, scaled, { ...run, trigger, buildUp: up });
     if (next.timeToKill === null) break;
+    last = next.timeToKill;
     seconds += next.timeToKill;
     pulls += next.shots;
     fights.push({ seconds: next.timeToKill, spread: next.spreadDamage, trace: next.trace });

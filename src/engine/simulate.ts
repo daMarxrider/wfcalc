@@ -43,7 +43,8 @@
  *
  * Arcanes with `buildUp` (arcanes.ts arcaneBuildUp): stacks gained from this fight's procs, crits
  * and hits start at 0 and drop all at once when their timer runs out; on-kill stacks only decay,
- * one per timer. The build is resolved again whenever the stacks move (in 1/40ths of the cap).
+ * one per timer (in a run of kills, each kill adds one first: runKillSources, #357). The build is
+ * resolved again whenever the stacks move (in 1/40ths of the cap).
  *
  * On-reload buffs (#127) are off until a reload ends, then on for their seconds; the build is
  * resolved again when one switches. The time since the last reload carries over to the next kill.
@@ -594,7 +595,9 @@ class KillSimulation {
 
   /** The build at the build-up arcanes' current stacks (cached per 1/40th of each cap) and the reload buffs that are up. */
   rebuild(): void {
-    const steps = this.upStacks.map((stacks, i) => Math.round((stacks / this.buildUp[i].stacks) * 40));
+    // In 40ths of the most the source reaches: a source a run of kills feeds can start at 0 (#357).
+    const most = (i: number): number => this.buildUp[i].cap ?? this.buildUp[i].stacks;
+    const steps = this.upStacks.map((stacks, i) => (most(i) > 0 ? Math.round((stacks / most(i)) * 40) : 0));
     const reloadedAgo = this.t - this.reloadedAt;
     const key = `${steps.join(',')}|${this.reloadSeconds.map((seconds) => (reloadedAgo < seconds ? 1 : 0)).join('')}`;
     if (key === this.buildKey) return;
@@ -603,7 +606,7 @@ class KillSimulation {
     if (!next) {
       const resolveAt = this.options.buildUp?.resolveAt;
       if (!resolveAt) throw new Error('build-up arcanes without a resolver');
-      next = resolveAt(Object.fromEntries(this.buildUp.map((source, i) => [source.name, (steps[i] / 40) * source.stacks])),
+      next = resolveAt(Object.fromEntries(this.buildUp.map((source, i) => [source.name, (steps[i] / 40) * most(i)])),
         this.reloadSeconds.length ? reloadedAgo : undefined);
       this.builds.set(key, next);
     }
