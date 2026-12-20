@@ -440,7 +440,11 @@ function fightLengthHit(snapshot: Snapshot, build: ResolvedBuild, scaled: Scaled
 /** The run of kills of fightLengthHit. */
 function fightRun(snapshot: Snapshot, build: ResolvedBuild, scaled: ScaledEnemy, options: HitOptions): EnemyHit {
   const kills = Math.min(MAX_KILLS, Math.max(1, Math.floor(options.kills ?? 1)));
-  const first = singleFight(snapshot, build, scaled, options);
+  // The run's shared steps; not with `collect`, where the room reads each fight's own record.
+  const hits = kills > 1 && options.collect === undefined ? new Map<string, EnemyHit>() : null;
+  const fireTime = magazineFireTime(build);
+  const stepsFrom = (phase: number): RunSteps | undefined => (hits ? { limit: fireTime - phase, hits } : undefined);
+  const first = singleFight({ snapshot, build, scaled, options, steps: stepsFrom(0) });
   const cycle = magazineCycle(build);
   if (kills === 1 || first.timeToKill === null || first.timeToKill <= 0 || !Number.isFinite(cycle)) return first;
   // The next target is shot the moment this one dies: wherever the magazine cycle is then.
@@ -451,10 +455,9 @@ function fightRun(snapshot: Snapshot, build: ResolvedBuild, scaled: ScaledEnemy,
   // A kill that starts and ends inside one magazine, like the first did from a full one, fires every
   // pull at the same time into its fight as the first: the same fight. (Not with `collect`: the
   // room reads each fight's own record.)
-  const fireTime = magazineFireTime(build);
-  const reuse = options.collect === undefined && first.timeToKill <= fireTime;
+  const reuse = hits !== null && first.timeToKill <= fireTime;
   for (let kill = 1; kill < kills; kill++) {
-    const next = reuse && phase + first.timeToKill <= fireTime ? first : singleFight(snapshot, { ...build, startPhase: phase }, scaled, options);
+    const next = reuse && phase + first.timeToKill <= fireTime ? first : singleFight({ snapshot, build: { ...build, startPhase: phase }, scaled, options, steps: stepsFrom(phase) });
     if (next.timeToKill === null) return next;
     seconds += next.timeToKill;
     pulls += next.shotsToKill;
@@ -477,24 +480,26 @@ function magazineFireTime(build: ResolvedBuild): number {
 }
 
 /** The fight of one target (fightLengthHit) before it runs, or the settled hit when it cannot kill. */
-function openFight(snapshot: Snapshot, build: ResolvedBuild, scaled: ScaledEnemy, options: HitOptions): SteadyFight | EnemyHit {
-  const full = hitOnce(snapshot, build, scaled, { ...options, at: Infinity });
+function openFight(input: FightInput): SteadyFight | EnemyHit {
+  const { snapshot, build, scaled, options, steps } = input;
+  const full = steps?.hits.get('full') ?? hitOnce(snapshot, build, scaled, { ...options, at: Infinity });
+  steps?.hits.set('full', full);
   const { timeToKill } = full;
   if (timeToKill === null || timeToKill <= 0) return full;
-  return new SteadyFight({ snapshot, build, scaled, options }, { ...full, timeToKill });
+  return new SteadyFight(input, { ...full, timeToKill });
 }
 
 /** One target's fight (fightLengthHit), from the trigger state `build.startPhase` says. */
-function singleFight(snapshot: Snapshot, build: ResolvedBuild, scaled: ScaledEnemy, options: HitOptions): EnemyHit {
-  const fight = openFight(snapshot, build, scaled, options);
+function singleFight(input: FightInput): EnemyHit {
+  const fight = openFight(input);
   const hit = fight instanceof SteadyFight ? fight.run() : fight;
-  options.collect?.push({ fight: fight instanceof SteadyFight ? fight : null, hit });
+  input.options.collect?.push({ fight: fight instanceof SteadyFight ? fight : null, hit });
   return hit;
 }
 
 /** A steady fight's Blast (SteadyFight.blastAt) with the seconds it took, for tests: null when it has no kill or no Blast. */
 export function fightBlast(snapshot: Snapshot, build: ResolvedBuild, scaled: ScaledEnemy, options: HitOptions): { seconds: number; blast: BlastFight } | null {
-  const fight = openFight(snapshot, build, scaled, options);
+  const fight = openFight({ snapshot, build, scaled, options });
   if (!(fight instanceof SteadyFight)) return null;
   const { timeToKill: seconds } = fight.run();
   const blast = seconds === null ? null : fight.blastAt(seconds);
@@ -630,7 +635,16 @@ function plainRoom(context: HitContext, hit: { kill: Kill; dot: DotEntry[]; tota
 }
 
 /** What a fight is about: the build, the target and the hit options. */
-interface FightInput { snapshot: Snapshot; build: ResolvedBuild; scaled: ScaledEnemy; options: HitOptions }
+interface FightInput { snapshot: Snapshot; build: ResolvedBuild; scaled: ScaledEnemy; options: HitOptions; steps?: RunSteps }
+
+/**
+ * The hits the fights of one run share (fightRun). The grid depends on the time alone (#352), so
+ * every fight has the same steps, and a step that ends before this fight's first reload sees what
+ * the first fight saw in it: the same pulls at the same times, nothing fired before the fight. The
+ * settled hit (at Infinity) is the same for all of them. `limit`: this fight's seconds to its
+ * first reload; `hits` by step, shared by the run.
+ */
+interface RunSteps { limit: number; hits: Map<string, EnemyHit> }
 
 /** The steady fight's first step, and the longest one early in the fight (#352). */
 const FIRST_STEP = 0.05;
@@ -774,11 +788,16 @@ class SteadyFight {
    * Spends the step on a copy of the pools; the kill's seconds into the step, or null.
    */
   progress(a: number, b: number): number | null {
-    const { snapshot, build, scaled, options } = this.input;
+    const { snapshot, build, scaled, options, steps } = this.input;
     const firing = (pullsBy(build, b) - pullsBy(build, a)) / ((b - a) * this.sustained);
-    if (this.cold === undefined) this.cold = ColdTimeline.of(build);
-    const coldBonus = this.cold?.bonus(a, b);
-    const hit = hitOnce(snapshot, build, scaled, { ...options, at: (a + b) / 2, span: (b - a) / 2, firing, beam: beamShare(build, a, b), ...(coldBonus === undefined ? {} : { coldBonus }) });
+    const key = steps && b <= steps.limit ? `${String(a)}|${String(b)}` : null;
+    let hit = key === null ? undefined : steps?.hits.get(key);
+    if (!hit) {
+      if (this.cold === undefined) this.cold = ColdTimeline.of(build);
+      const coldBonus = this.cold?.bonus(a, b);
+      hit = hitOnce(snapshot, build, scaled, { ...options, at: (a + b) / 2, span: (b - a) / 2, firing, beam: beamShare(build, a, b), ...(coldBonus === undefined ? {} : { coldBonus }) });
+      if (key !== null) steps?.hits.set(key, hit);
+    }
     this.after = { ...this.pools };
     // The step's DoT already carries the beam ramp of the fire that seeded it (hitDot).
     this.chainRate = this.spreads() ? beamed(hit.dot, 1) : 0;
