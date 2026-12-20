@@ -744,9 +744,11 @@ const rivenHasForm = () => Boolean(weaponData.get(state.weapon)?.incarnonForm);
 /** The Riven tab's view of the Build tab: its mods, and the stat lists for the filters. */
 function renderRivenTab() {
   const mods = state.mods.filter((mod) => mod.name && mod.name !== RIVEN);
+  const rivenNote = state.mods.slice(0, EXILUS_SLOT).some((mod) => mod.name === RIVEN)
+    ? ' <span class="hint">The build has a riven: every pick replaces it, the other mods stay.</span>' : '';
   $('riven-build').innerHTML = state.weapon
     ? `<span class="chip fixed">${escapeHtml(state.weapon)}</span>${mods.map((mod) => `<span class="chip">${escapeHtml(mod.name)}</span>`).join('')
-      || '<span class="hint">no mods on the Build tab yet</span>'}`
+      || '<span class="hint">no mods on the Build tab yet</span>'}${rivenNote}`
     : '<span class="hint">Pick a weapon and mods on the Build tab first.</span>';
   $('riven-form-box').hidden = !rivenHasForm();
   const options = (none) => `<option value="">${none}</option>${rivenStatCatalog
@@ -760,7 +762,9 @@ function renderRivenTab() {
 
 async function runRivenPicker() {
   const mods = state.mods.filter((mod) => mod.name && mod.name !== RIVEN);
-  if (!state.weapon || !mods.length) {
+  // A weapon takes one riven: with one in the build, the new riven only takes its slot (#358).
+  const replaceRiven = state.mods.slice(0, EXILUS_SLOT).some((mod) => mod.name === RIVEN);
+  if (!state.weapon || (!mods.length && !replaceRiven)) {
     $('riven-out').innerHTML = '<p class="error">Put a weapon and its mods on the Build tab first.</p>';
     return;
   }
@@ -773,6 +777,7 @@ async function runRivenPicker() {
     ...buildPayload({ contributions: false }),
     // The riven only takes one of the eight standard slots; Exilus and stance stay.
     mods: state.mods.slice(0, EXILUS_SLOT).filter((mod) => mod.name && mod.name !== RIVEN),
+    replaceRiven,
     fixed: state.mods.slice(EXILUS_SLOT).filter((mod) => mod.name),
     riven: null,
     form,

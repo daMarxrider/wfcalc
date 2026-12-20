@@ -211,9 +211,12 @@ function rivenRequestFrom(body: JsonBody): RivenPickerRequest | NotFound {
   if (!weapon) return { error: `weapon not found: ${text(body.weapon)}`, suggestions };
   const build = buildFromJson(snapshot, body, weapon.name);
   const incarnon = incarnonWithForm(weapon, body, build.incarnon ?? []);
+  const mods = build.mods.map((mod) => (typeof mod === 'string' ? { name: mod } : mod));
   return {
     weapon: weapon.name,
-    mods: build.mods.map((mod) => (typeof mod === 'string' ? { name: mod } : mod)).filter((mod) => mod.name && mod.name !== 'Riven'),
+    mods: mods.filter((mod) => mod.name && mod.name !== 'Riven'),
+    // A weapon takes one riven: with one in the build, the new riven can only take its slot (#358).
+    replaceRiven: body.replaceRiven === true || mods.some((mod) => mod.name === 'Riven'),
     fixed: fixedModsFrom(body.fixed),
     base: { ...build, incarnon, mods: [] },
     ...pick(enemyFrom(body), ['enemy', 'level', 'steelPath', 'eximus']),
