@@ -660,6 +660,10 @@ class SteadyFight {
   step: number;
   /** Whether the settled rate was checked for a kill at all (run). */
   checked = false;
+  /** The layer rates of the last step priced (progress). */
+  rates: LayerDps = { overguard: 0, shield: 0, health: 0, bypass: 0 };
+  /** Cold stepped through this fight as the simulation steps it (null: no Cold procs), built on first use. */
+  cold: ColdTimeline | null | undefined;
   /** The room's trace (HitOptions.collect): the pools left and the Electricity and Gas dealt, after each step. Null: not asked, nothing is recorded. */
   readonly trace: TracePoint[] | null;
   split: { electricity: number; gas: number } = { electricity: 0, gas: 0 };
@@ -767,12 +771,15 @@ class SteadyFight {
   progress(a: number, b: number): number | null {
     const { snapshot, build, scaled, options } = this.input;
     const firing = (pullsBy(build, b) - pullsBy(build, a)) / ((b - a) * this.sustained);
-    const hit = hitOnce(snapshot, build, scaled, { ...options, at: (a + b) / 2, span: (b - a) / 2, firing, beam: beamShare(build, a, b) });
+    if (this.cold === undefined) this.cold = ColdTimeline.of(build);
+    const coldBonus = this.cold?.bonus(a, b);
+    const hit = hitOnce(snapshot, build, scaled, { ...options, at: (a + b) / 2, span: (b - a) / 2, firing, beam: beamShare(build, a, b), ...(coldBonus === undefined ? {} : { coldBonus }) });
     this.after = { ...this.pools };
     // The step's DoT already carries the beam ramp of the fire that seeded it (hitDot).
     this.chainRate = this.spreads() ? beamed(hit.dot, 1) : 0;
     this.blastRate = this.spreads() ? this.blastRateOf(hit, firing, beamShare(build, a, b)) : null;
     if (this.trace) this.splitRate = beamedEach(hit.dot, 1);
+    this.rates = hit.layerDps;
     return spendLayers(this.after, b - a, hit.layerDps);
   }
 
@@ -825,27 +832,18 @@ class SteadyFight {
   }
 
   /**
-   * The kill inside a step of `length` seconds that kills at `kill` seconds into it: the step is
-   * shrunk onto the kill (the pulls and the midpoint depend on where it ends). A shorter step has an
-   * earlier midpoint and less DoT, so it can fall just short; the kill then lies between it and the
-   * last step that killed, and is narrowed there rather than booked a step later (#352: Soma Prime
-   * died 0.04% later with more Status Duration). The last call prices the step that kills.
+   * The kill inside a step of `length` seconds that kills `kill` seconds into it: the step is cut at
+   * the kill (the pulls and the midpoint depend on where it ends), found as a root (killRoot). A
+   * shorter step has an earlier midpoint and less DoT, so shrinking onto each estimate fell just
+   * short every time; a step that fell short was booked and the kill came a step later (#352: Soma
+   * Prime died 0.04% later with more Status Duration). The last call prices the step that kills.
    */
   killIn(length: number, kill: number): number {
     const { t } = this;
-    let short = 0;
-    let long = length;
-    let at = kill;
-    let killed = true;
-    for (let k = 0; k < 8 && at < long * (1 - 1e-3); k++) {
-      const end = at > short ? at : (short + long) / 2;
-      const next = this.progress(t, t + end);
-      killed = next !== null;
-      if (next === null) short = end;
-      else [long, at] = [end, next];
-    }
-    if (!killed) this.progress(t, t + long);
-    return at;
+    return killRoot((end) => {
+      this.progress(t, t + end);
+      return spendLayers({ ...this.pools }, Infinity, this.rates) ?? Infinity;
+    }, length, kill);
   }
 
   run(): EnemyHit {
@@ -864,6 +862,41 @@ class SteadyFight {
     const rest = spendLayers(this.pools, Infinity, this.t >= this.settled ? this.cycleRates() : this.full.layerDps) ?? Infinity;
     return this.finish(secondsToFire(build, pullsBy(build, this.t) + rest * this.sustained));
   }
+}
+
+/**
+ * Where a step cut at `e` seconds kills exactly at its end: the root of e - lasts(e), where
+ * lasts(e) is how long the pools last at the rates of the step cut at e (positive when that step
+ * kills inside it). Fixed-point steps (e = lasts(e)) until the root is bracketed, then Illinois
+ * regula falsi; to a millionth of the step, at most 16 tries. Mirrored in gpu-search.js (killIn,
+ * and flattened in the shader). Returns the kill time of the last try.
+ */
+export function killRoot(lasts: (end: number) => number, length: number, kill: number): number {
+  let low = 0;
+  let lowF = Number.NaN;
+  let high = length;
+  let highF = length - kill;
+  let end = kill;
+  let side = 0;
+  let found = kill;
+  for (let k = 0; k < 16; k++) {
+    found = lasts(end);
+    const f = end - found;
+    if (Math.abs(f) <= 1e-6 * length) return found;
+    if (f > 0) {
+      [high, highF] = [end, f];
+      if (side > 0) lowF /= 2;
+      side = 1;
+    } else {
+      [low, lowF] = [end, f];
+      if (side < 0) highF /= 2;
+      side = -1;
+    }
+    if (Number.isNaN(lowF)) end = found;
+    else if (Number.isFinite(lowF)) end = (low * highF - high * lowF) / (highF - lowF);
+    else end = (low + high) / 2;
+  }
+  return found;
 }
 
 /** The Electricity and Gas damage per second (what spreads to a group) of a hit's DoT, at a beam's share of full damage. */
@@ -1750,8 +1783,81 @@ function settledColdBonus(build: ResolvedBuild, cycle: number): number | null {
   return pulls > 0 ? weighted / pulls : null;
 }
 
+/**
+ * Cold through one fight, stepped as the simulation steps it (settledColdBonus's window and freeze)
+ * from the fight's start on a fixed 0.05 s grid, with the crit bonus summed over the shots. A step
+ * of the steady fight takes the bonus its shots average: the freeze and the +0.5 cap act on the
+ * stacks inside each magazine, which their mean over the step never reaches (Soma Prime Gas + Cold:
+ * 36% of the shots frozen, #68). The grid is the time alone, so the stats do not move it (#352).
+ */
+class ColdTimeline {
+  static readonly DT = 0.05;
+  /** At most this many grid steps of window (25.5 s, Status Duration over +325%): the GPU shader's rings hold 512 (gpu-search.js COLD_RING). */
+  static readonly WINDOW_CAP = 511;
+  readonly build: ResolvedBuild;
+  readonly perPull: number;
+  readonly cold: ColdWindow;
+  /** At grid point i: the shots fired since the start, and the bonus summed over them. */
+  readonly pulls: number[] = [0];
+  readonly weighted: number[] = [0];
+  /** The bonus at each grid step, for a step with no shots in it. */
+  readonly bonusAt: number[] = [];
+
+  static of(build: ResolvedBuild): ColdTimeline | null {
+    const perPull = coldProcsPerPull(build);
+    return isPositive(perPull) ? new ColdTimeline(build, perPull) : null;
+  }
+
+  constructor(build: ResolvedBuild, perPull: number) {
+    this.build = build;
+    this.perPull = perPull;
+    const duration = 1 + Math.max(-0.9, build.statusDurationBonus);
+    this.cold = { procs: new Float64Array(64), total: 0, frozenUntil: -1, window: Math.min(ColdTimeline.WINDOW_CAP, Math.max(1, Math.floor((6 * duration) / ColdTimeline.DT + 0.5))), freezeSeconds: COLD_FREEZE_SECONDS * duration };
+  }
+
+  /** Steps the stacks up to grid point `n`. */
+  extend(n: number): void {
+    const { DT } = ColdTimeline;
+    while (this.bonusAt.length < n) {
+      const i = this.bonusAt.length;
+      if (i + 1 >= this.cold.procs.length) {
+        const grown = new Float64Array(this.cold.procs.length * 2);
+        grown.set(this.cold.procs);
+        this.cold.procs = grown;
+      }
+      const t = i * DT;
+      stepColdWindow(this.cold, i, t);
+      const frozen = this.cold.frozenUntil >= 0;
+      const bonus = coldBonusAt(this.cold.total, frozen);
+      const fired = pullsBy(this.build, t + DT) - pullsBy(this.build, t);
+      this.bonusAt.push(bonus);
+      this.pulls.push(this.pulls[i] + fired);
+      this.weighted.push(this.weighted[i] + fired * bonus);
+      if (!frozen) {
+        this.cold.procs[i] += fired * this.perPull;
+        this.cold.total += fired * this.perPull;
+      }
+    }
+  }
+
+  /** A running sum read between grid points (linear inside a grid step). */
+  static read(sums: number[], x: number): number {
+    const i = Math.floor(x);
+    return sums[i] + (sums[i + 1] - sums[i]) * (x - i);
+  }
+
+  /** The bonus the shots between `a` and `b` seconds average; with no shots, its mean over the time. */
+  bonus(a: number, b: number): number {
+    const { DT } = ColdTimeline;
+    this.extend(Math.ceil(b / DT) + 1);
+    const pulled = ColdTimeline.read(this.pulls, b / DT) - ColdTimeline.read(this.pulls, a / DT);
+    if (pulled > 1e-9) return (ColdTimeline.read(this.weighted, b / DT) - ColdTimeline.read(this.weighted, a / DT)) / pulled;
+    return this.bonusAt[Math.min(this.bonusAt.length - 1, Math.floor((a + b) / 2 / DT))];
+  }
+}
+
 /** Cold stacks by step over the window, and the freeze. */
-interface ColdWindow { procs: Float64Array; total: number; frozenUntil: number; window: number; freezeSeconds: number }
+interface ColdWindow { procs: Float64Array<ArrayBuffer>; total: number; frozenUntil: number; window: number; freezeSeconds: number }
 
 /** Step `i` (`t` seconds): old procs leave the window, a freeze ends (3 stacks back) or 10 stacks start one. */
 function stepColdWindow(cold: ColdWindow, i: number, t: number): void {

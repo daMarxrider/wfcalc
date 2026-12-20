@@ -587,7 +587,8 @@ the GPU proxy takes the pulls the first kill needed, N times over, through the m
 **Spread to a group** (`targets` > 1, simulation on; wiki: Electricity, Gas, Blast Damage): every
 Electricity tick (3 m) and Gas tick (3-6 m) also hits each neighbour, and Blast stacks still pending
 at the kill detonate at 300% instead of 30% (5 m). `SimulationResult.spreadDamage` is that health
-damage per neighbour. Each kill leaves the others with a share c = spread / health gone, so enemy j
+damage per neighbour, counted from the first tick: a tick hits the neighbours while the target's
+shields are still up too (#352; until then the spread started only once they were gone). Each kill leaves the others with a share c = spread / health gone, so enemy j
 needs 1 - j c of a kill and `groupTimeToKill` = time to kill x sum of those. Neighbours are taken
 as identical and in range; the Blast burst at 10 stacks is not modelled. Without the simulation
 the steady estimate uses the Electricity and Gas dps over the kill plus 1.5 s of pending Blast.

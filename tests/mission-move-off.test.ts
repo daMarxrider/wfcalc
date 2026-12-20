@@ -11,6 +11,8 @@ import { defined } from './builders.ts';
 // #270: with `missionMove: off` (and with `auto` for a gun that stands) the mission numbers are those of main before movement existed.
 // The values below were produced by main at b2ebec3 (Charger 60, 50 enemies, 3 s respawn, 8 layouts, kills 10) and are compared with assert.equal:
 // they change only if the standing room's game logic changes. Mutation: any movement leaking into the standing loop (a position, an order, a falloff).
+// The two steady pins were moved by #352 (the steady estimate's fixed time grid, Cold timeline and kill
+// root), not by movement: the simulated pins, which #352 does not touch, still hold.
 const snapshot = loadSnapshot();
 const exilus = { name: 'Vigilante Supplies', rank: 5 };
 const hek: Build = { weapon: 'Hek', mods: ['Toxic Barrage', 'Shell Shock', 'Primed Chilling Grasp', 'Blaze', 'Scattered Justice', 'Semi-Shotgun Cannonade', 'Shotgun Elementalist', "Hell's Chamber", exilus] };
@@ -21,9 +23,9 @@ const room = (build: Build, move: 'auto' | 'on' | 'off', mode: object) =>
   defined(hitEnemy(snapshot, resolveBuild(snapshot, build), charger, { ...mode, input: build, kills: 10, mission: missionOptions({ move, count: 50 }) }).mission);
 
 const pinned: [string, Build, 'steady' | 'sim', number, number][] = [
-  ['Hek steady', hek, 'steady', 72.04195281606407, 71.625],
+  ['Hek steady', hek, 'steady', 71.74191518874979, 71.5],
   ['Hek simulated', hek, 'sim', 71.71502049497582, 71.5],
-  ['Braton Prime steady', braton, 'steady', 12.23685516685163, 11.5],
+  ['Braton Prime steady', braton, 'steady', 12.247153711020069, 11.5],
   ['Braton Prime simulated', braton, 'sim', 12.149260734037615, 11.625],
 ];
 
