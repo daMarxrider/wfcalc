@@ -6,6 +6,8 @@
  *     Runs the fixed request set (quick search and brute force) with the engine in <dir>
  *     (default: this checkout's src) and writes each winner's build, its reported score and
  *     the time taken.
+ *   node tools/quality-gate.ts list
+ *     Prints the request labels as a JSON array (the CI workflow runs one job per label).
  *   node tools/quality-gate.ts judge <main.json> <branch.json> --src <main checkout>/src
  *     Scores both winners of every request with one referee, the fight simulation in --src
  *     (main's), and fails when the branch is worse beyond float noise. `run` also re-scores each
@@ -166,9 +168,10 @@ const option = (name: string): string | undefined => {
 };
 const src = option('src') ?? resolve(import.meta.dirname, '../src');
 const only = option('only');
-if (command === 'run' && rest[0]) await run(rest[0], src, only);
+if (command === 'list') console.log(JSON.stringify(requests().map((request) => request.label)));
+else if (command === 'run' && rest[0]) await run(rest[0], src, only);
 else if (command === 'judge' && rest[0] && rest[1]) await judge(rest[0], rest[1], src);
 else {
-  console.error('usage: quality-gate.ts run <out.json> [--src <dir>] [--only <text>] | judge <main.json> <branch.json> --src <main src>');
+  console.error('usage: quality-gate.ts list | run <out.json> [--src <dir>] [--only <text>] | judge <main.json> <branch.json> --src <main src>');
   process.exit(2);
 }
