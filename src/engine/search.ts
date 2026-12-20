@@ -71,8 +71,11 @@ const DAMAGE_SETS = new Set(['Vigilante Set', 'Gladiator Set']);
 
 /** Slots the search fills: the eight standard ones, not the Exilus or stance slot. */
 const SEARCH_SLOTS = 8;
-/** Local search restarts from the best builds one swap away (#200): 2 costs +1.6-1.8x evaluations (1.4-1.5x time); 4 finds more at 2.2-2.5x. */
-const RESTARTS = 2;
+/**
+ * Local search restarts from the best builds one swap away (#200). 2 cost 1.6-1.8x the evaluations
+ * of none. 3 (#352) add about 20% more and reach Tigris Prime's 2.67 s build (2.77 s with 2).
+ */
+const RESTARTS = 3;
 
 export interface SearchRequest extends MissionFields {
   weapon: string;
