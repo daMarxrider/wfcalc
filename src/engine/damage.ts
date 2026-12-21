@@ -508,7 +508,7 @@ function runFight(
   };
   // The run's shared steps and fights per stack count (#364); not with `collect`, where the room
   // reads each fight's own record.
-  const shared = killsOf(options) > 1 && options.collect === undefined ? new Map<string, { hits: Map<string, EnemyHit>; whole?: EnemyHit }>() : null;
+  const shared = killsOf(options) > 1 ? new Map<string, { hits: Map<string, EnemyHit>; whole?: EnemyHit; record?: CollectedFight }>() : null;
   const once = (stacks: number[], phase: number | undefined): EnemyHit => {
     const resolved = at(stacks);
     const fireTime = magazineFireTime(resolved);
@@ -520,17 +520,26 @@ function runFight(
       shared.set(key, mine);
     }
     // A fight that starts and ends inside one magazine fires every pull at the same time into it as
-    // any other such fight at these stacks: the same fight.
+    // any other such fight at these stacks: the same fight. The room (collect) gets its record again.
     const whole = mine?.whole;
-    if (whole && whole.timeToKill !== null && start + whole.timeToKill <= fireTime) return whole;
+    if (whole && whole.timeToKill !== null && start + whole.timeToKill <= fireTime) {
+      if (mine?.record) options.collect?.push(mine.record);
+      return whole;
+    }
     const hit = singleFight({ snapshot, build: phase === undefined ? resolved : { ...resolved, startPhase: phase }, scaled, options, steps: mine ? { limit: fireTime - start, hits: mine.hits } : undefined });
-    if (mine && hit.timeToKill !== null && hit.timeToKill > 0 && start + hit.timeToKill <= fireTime) mine.whole = hit;
+    if (mine && hit.timeToKill !== null && hit.timeToKill > 0 && start + hit.timeToKill <= fireTime) {
+      mine.whole = hit;
+      mine.record = options.collect?.at(-1);
+    }
     return hit;
   };
   return (stacks, phase) => {
+    const recorded = options.collect?.length ?? 0;
     const hit = once(stacks, phase);
     const seconds = hit.timeToKill;
     if (seconds === null || !run.some((source, i) => stacks[i] > 0 && seconds > source.seconds)) return hit;
+    // Priced again at the mean stacks: the room keeps only that fight's record.
+    options.collect?.splice(recorded);
     return once(run.map((source, i) => meanKillStacks(stacks[i], source.seconds, seconds)), phase);
   };
 }
