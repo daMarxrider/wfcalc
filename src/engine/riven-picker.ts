@@ -63,6 +63,8 @@ export interface RivenPickerRequest {
   bestMode?: boolean;
   /** Aborting it stops the worker threads; the picker then rejects with the signal's reason. */
   signal?: AbortSignal;
+  /** false: skip the element-mod swap (elementSwap), e.g. when a brute force picks the mods around the riven anyway. Default true. */
+  swaps?: boolean;
 }
 
 export interface RivenPick {
@@ -283,7 +285,7 @@ export function rivenShard(snapshot: Snapshot, job: RivenShardJob): RivenShardRe
     const pick: RivenShardResult['picks'][number] = {
       stats: riven.stats, malus: riven.malus, replaces: best.replaces, score: best.score, timeToKill: timeToKillOf(context.objective, best.score),
     };
-    const swap = elementSwap(context, shardRiven, best.kept, best.score);
+    const swap = request.swaps === false ? undefined : elementSwap(context, shardRiven, best.kept, best.score);
     if (swap) pick.swap = swap;
     picks.push(pick);
   }

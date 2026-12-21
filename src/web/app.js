@@ -2240,6 +2240,7 @@ async function runBruteForce(weapon) {
     requireStatus: [...document.querySelectorAll('#find-status input:checked')].map((box) => box.value),
     maxEvaluations: Number($('find-max-evals').value) || undefined,
     allCombinations: !$('setting-shortlist').checked,
+    ...($('find-riven-search').checked ? { riven: 'search' } : {}),
     simulate: state.simulate !== false,
     stream: true,
     base,
@@ -2276,7 +2277,8 @@ async function runBruteForce(weapon) {
     let result = null;
     let gpuFailure = '';
     // The GPU path refuses the mission objective (until #267): it goes to the CPU, with a note.
-    const route = bruteRoute(request.objective, await gpuWanted());
+    // The riven search runs on the CPU: the GPU path has no riven runs.
+    const route = bruteRoute(request.objective, !request.riven && await gpuWanted());
     if (route.gpu) {
       try {
         result = request.enemies
@@ -2537,6 +2539,18 @@ function setChips(build) {
   return `<div class="meta">${each.join('')}</div>`;
 }
 
+/** A result build's riven chip: a searched riven (#367) names the rivens that score the same here. */
+function rivenChip(build) {
+  const lines = escapeHtml((build.riven ?? []).join(', '));
+  const pick = build.rivenPick;
+  if (!pick) return `<span class="chip fixed" title="riven, kept in its slot">Riven: ${lines}</span>`;
+  const many = pick.equivalent > 1;
+  const same = many ? ` · ${pick.equivalent} rivens score the same here` : '';
+  const examples = pick.examples.length ? ` (e.g. ${pick.examples.join('; ')})` : '';
+  const title = `riven chosen by the search: +${pick.stats.join(' +')} -${pick.malus}${same}${examples}`;
+  const count = many ? ` <small>×${pick.equivalent}</small>` : '';
+  return `<span class="chip" title="${escapeHtml(title)}">Riven: ${lines}${count}</span>`;
+}
 /** A build card's headline: its time to kill, or for an all-rounder its share of the best. */
 function buildHeadline(build) {
   if (build.aggregateRatio !== undefined) return `${pct(1 / build.aggregateRatio)} of the best, over the set`;
@@ -2590,7 +2604,7 @@ function renderFind(result) {
         </div>
         <div class="build-mods">${build.mods
           .map((mod) => (mod.name === 'Riven'
-            ? `<span class="chip fixed" title="riven, kept in its slot">Riven: ${escapeHtml((build.riven ?? []).join(', '))}</span>`
+            ? rivenChip(build)
             : `<span class="chip${mod.fixed ? ' fixed' : ''}" ${mod.fixed ? 'title="fixed mod"' : ''}>${mod.name}${mod.rank < 99 ? ` R${mod.rank}` : ''}</span>`))
           .join('')}${build.exilus ? `<span class="chip fixed">${build.exilus.name} R${build.exilus.rank} · exilus</span>` : ''}${
           (build.arcanes ?? []).map((arcane) => `<span class="chip fixed">${escapeHtml(arcane.name)} · arcane</span>`).join('')}</div>
@@ -2644,6 +2658,8 @@ function renderFind(result) {
         arcanes: build.arcanes?.length ? build.arcanes.map(({ name, rank }) => ({ name, rank })) : state.arcanes,
         // The attack a best-fire-mode search chose ('' = arsenal); another weapon's mode is dropped.
         mode: result.mode === undefined ? keptMode : (result.mode ?? ''),
+        // A riven the riven search chose comes along at the roll it was scored with.
+        riven: build.rivenPick ? { stats: [...build.rivenPick.stats], malus: build.rivenPick.malus, roll: 1.1, rank: 8 } : state.riven,
       };
       renderModularBuilder();
       await loadModsForWeapon();
@@ -2849,6 +2865,7 @@ const TIPS = {
   'find-max-evals': 'How many combinations the brute force may try. Bigger = more candidate mods, slower. It sizes the shortlist; builds that beat every seed may add mods past it.',
   'find-status': 'Only builds that deal these damage types, e.g. Blast for its procs or Viral for the damage bonus. Combined elements come from their mods\' order.',
   'setting-shortlist': 'On: the brute force picks the best candidate mods, as many as Max combinations allows. Off: every combination of every candidate mod, with no shortlist. Can take a very long time.',
+  'find-riven-search': 'Choose the riven with the mods. The plain brute force runs first and its builds stay in the race, so the result is never worse. Then every riven the weapon can roll (+3 -1, best roll) is scored in its winner, and the best 8 each get a brute force with that riven fixed. Runs on the CPU and takes many times longer than the plain brute force.',
   'find-incarnon': 'Let the quick search also pick Incarnon evolutions.',
   'find-arcane-auto': 'Also choose the arcanes: every empty arcane slot is filled (arch-guns get a primary and a secondary arcane), arcanes typed above stay. The best 3 arcane sets each get a full brute force, so it takes about 3x as long. With All-rounder, each enemy\'s own search chooses its arcanes, then the arcane sets that won on most enemies get one all-rounder search each.',
   'find-arcane': 'Weapon arcane, used as given (arch-guns: the Primary one).',

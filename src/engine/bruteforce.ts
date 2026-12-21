@@ -37,6 +37,7 @@ import type { AttenuationProfile } from './attenuation.ts';
 import { DAMAGE_TARGETS, drawbackTwins, factionModsAssumption, fitMods, isDrawback, objectiveScore, pickFireMode, rankArcaneSets, search, searchableMods } from './search.ts';
 import { InputError } from '../errors.ts';
 import { hasRivenSlot, rivenAsMod } from './riven.ts';
+import { rivenSearch } from './riven-search.ts';
 import { byExactName, currentModName, loadSnapshot, modsForWeapon } from '../data.ts';
 import { BASE_ELEMENTS, DAMAGE_TYPES, type BaseElement, type DamageType, type ModData, type Snapshot, type WeaponData } from '../types.ts';
 import { lookup } from '../lookup.ts';
@@ -110,6 +111,13 @@ export interface BruteForceRequest extends MissionFields {
   maxEvaluations?: number;
   /** Every candidate mod, no shortlist, however many combinations that is. */
   allCombinations?: boolean;
+  /**
+   * "search": choose the riven with the mods (riven-search.ts, #367). The plain brute force runs
+   * first; the best riven groups in its winner each get a brute force with that riven fixed.
+   */
+  riven?: 'search';
+  /** With `riven: "search"`: how many brute force runs with a fixed riven (default RIVEN_RUNS, 8). */
+  rivenRuns?: number;
   /** Single-enemy searches with no mode in `base`: one brute force per attack (fireModeChoices), the best kept. */
   bestMode?: boolean;
   /** How many builds to return. */
@@ -1492,6 +1500,7 @@ export function bestArcaneSet(results: BruteForceResult[], elapsedMs: number): B
 }
 
 export async function bruteForce(snapshot: Snapshot, request: BruteForceRequest): Promise<BruteForceResult> {
+  if (request.riven === 'search') return rivenSearch(snapshot, request);
   const set = planSet(snapshot, request);
   if (set) return bruteForceSet(snapshot, request, set);
   const modes = request.bestMode ? fireModeChoices(lookup(snapshot.weapons, request.weapon), request.base) : [];
