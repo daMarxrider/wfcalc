@@ -190,6 +190,11 @@ function arsenalAttack(weapon: WeaponData): WeaponMode | null {
 }
 
 /** The Incarnon form's rate with the Incarnon mode's charge or bursts (Ballistica, Paris, Sybaris, Vasto). */
+/** The trigger of the attack fired: the Incarnon form's own when it is active and has one (Torid's beam), else the weapon's. */
+export function attackTrigger(build: { weapon: Pick<WeaponData, 'trigger' | 'incarnonFormTrigger'>; incarnonFormActive?: boolean }): string | undefined {
+  return (build.incarnonFormActive ? build.weapon.incarnonFormTrigger : undefined) ?? build.weapon.trigger;
+}
+
 export function incarnonFormRate(weapon: WeaponData, form: WeaponStats): WeaponStats {
   return firedRate(weapon, form, weapon.modes.find((mode) => /^incarnon form/i.test(mode.name) && mode.trigger !== 'AoE') ?? {});
 }

@@ -6,9 +6,10 @@
  * falloff-weakened target, where "kill time x health left" is up to 2x off (docs/formulas.md, Room).
  */
 import { falloffFactor } from './build.ts';
+import { attackTrigger } from './attacks.ts';
 import type { ResolvedBuild } from './build.ts';
 import { curveAt, ROOM_SIDE, runRoom } from './room.ts';
-import type { FightAt, FightCurve, MissionOptions, MissionResult, Movement, RoomSetup } from './room.ts';
+import type { FightAt, FightCurve, MissionOptions, MissionResult, Movement, RoomChain, RoomSetup } from './room.ts';
 import { movementAbilitiesOf } from './movement.ts';
 import { aoeOf } from './room-aoe.ts';
 import { findWarframe } from '../data.ts';
@@ -308,12 +309,28 @@ export function roomSetupOf(input: RoomInput, movement?: Movement): RoomSetup {
   const range = rangeOf(build);
   const radii = input.radii ?? SPREADS.map((spread) => (spread.source === 'gas' ? gasRadius(input.gasProcs) : spread.radius));
   const aoe = input.noAoe ? null : aoeOf(build);
+  const chain = input.noAoe ? null : chainOf(build);
   return {
     options, curves, cycle, reloadTime: Math.max(0, build.reloadTime), minSeconds: 1 / Math.max(0.01, build.fireRate),
     falloff: range.falloff, reach: range.reach, radii, shared: SPREADS.map((spread) => spread.shared === true), health,
     ...(movement ? { movement } : {}),
     // Absent without a radial hit: the setup of a weapon with none is the setup it always was.
     ...(aoe ? { aoe } : {}),
+    ...(chain ? { chain } : {}),
+  };
+}
+
+/**
+ * The chaining beam of the attack fired (#334), null without one. Wiki Torid Incarnon Genesis: the damage radius grows
+ * with Firestorm (blast radius), the chain range does not; enemies in the radius but not struck by the beam take no
+ * multishot, so their share is 1 / multishot of the target's.
+ */
+export function chainOf(build: ResolvedBuild): RoomChain | null {
+  const chain = build.incarnonFormActive ? build.weapon.incarnonFormChain : null;
+  if (!chain?.range) return null;
+  return {
+    links: chain.maxTargets, falloff: chain.falloff, range: chain.range,
+    sphere: (chain.sphere ?? 0) * build.blastRadiusMultiplier, edge: 1 / Math.max(1, build.multishot),
   };
 }
 
@@ -326,7 +343,7 @@ export function roomOf(input: RoomInput, onSetup?: (setup: RoomSetup) => void): 
   const warnings: string[] = [...moves.warnings];
   const { weapon } = input.build;
   // A beam: the weapon's trigger is Held, or the mode is named Held (Basmu's), since a mode's `trigger` holds the shot type.
-  const beam = weapon.trigger === 'Held' || (input.build.mode ?? weapon.modes.at(0))?.name === 'Held';
+  const beam = attackTrigger(input.build) === 'Held' || (input.build.mode ?? weapon.modes.at(0))?.name === 'Held';
   if (!Number.isFinite(rangeOf(input.build).reach) && (weapon.category.includes('melee') || beam)) {
     warnings.push(`reach is not modelled for ${input.build.weapon.name}: every enemy in the room counts as in range`);
   }

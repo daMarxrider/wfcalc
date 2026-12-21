@@ -215,8 +215,17 @@ export interface WeaponData {
    * wiki says the radial hit does not take them.
    */
   incarnonFormDirectShare?: number;
-  /** The form chains to nearby enemies (Torid: 5 links at 75% of the previous link). */
-  incarnonFormChain?: { maxTargets: number; falloff: number } | null;
+  /**
+   * The form chains to nearby enemies (Torid: 5 links at 75% of the previous link). `range`: metres
+   * between two links; `sphere`: the damage radius at the impact point, each enemy in it starting
+   * a chain of its own (wiki Torid Incarnon Genesis). The room uses both; without them it chains nothing.
+   */
+  incarnonFormChain?: { maxTargets: number; falloff: number; range?: number; sphere?: number } | null;
+  /**
+   * The form's own trigger when it differs from the weapon's (wiki attack Trigger): Torid's and
+   * Boar's forms are held beams, Atomos's and Gammacor's fire semi-auto projectiles.
+   */
+  incarnonFormTrigger?: string;
   /**
    * The form fires a spectral projectile instead of swinging the weapon. The wiki states that
    * those hits ignore melee damage bonuses (Pressure Point, Arcane Fury, the stance and the

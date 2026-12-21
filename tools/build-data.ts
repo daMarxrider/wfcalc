@@ -512,6 +512,9 @@ interface RawIncarnonForm {
   charges: number;
   extra: { name: string; damage: Partial<Record<DamageType, number>>; falloff?: { start: number; end: number; reduction: number } }[];
   directShare: number;
+  /** The form's own trigger (wiki attack Trigger), when the wiki gives one. */
+  trigger?: string;
+  projectile: boolean;
   /** True when the attack is one of the melee "Spectral" projectiles, not a gun form. */
   spectral: boolean;
 }
@@ -631,6 +634,8 @@ function readIncarnonForms(): Record<string, RawIncarnonForm> {
         extra,
         directShare: directTotal + extraTotal > 0 ? directTotal / (directTotal + extraTotal) : 1,
         spectral: /spectral/i.test(nameOf(form)),
+        ...(typeof form.Trigger === 'string' ? { trigger: form.Trigger } : {}),
+        projectile: form.ShotType === 'Projectile',
       };
     }
   }
@@ -792,6 +797,7 @@ function buildWeapons(): Record<string, WeaponData> {
               ...(incarnonForms[name].extra.length ? { incarnonFormDirectShare: incarnonForms[name].directShare } : {}),
               ...(incarnonForms[name].spectral ? { incarnonFormSpectral: true } : {}),
               ...(lookup(INCARNON_CHAIN, name) ? { incarnonFormChain: INCARNON_CHAIN[name] } : {}),
+              ...(formTrigger(incarnonForms[name], String(weapon.trigger ?? '')) ? { incarnonFormTrigger: formTrigger(incarnonForms[name], String(weapon.trigger ?? '')) } : {}),
             }
           : {}),
       };
@@ -1137,10 +1143,23 @@ function buildRivenStats(): Record<string, Record<string, number>> {
  * Vandal/Prisma weapon inherits the tree of its base version. This is why 44 of the 69
  * Incarnon-capable weapons have no page of their own.
  */
+/**
+ * The Incarnon form's trigger when it changes whether the shot is a held beam (Torid's form is a
+ * beam, Atomos's fires projectiles). Onos's "Held Damage" form fires projectiles, not a beam: it
+ * keeps the weapon's trigger, so it gets no beam ramp.
+ */
+function formTrigger(form: RawIncarnonForm, weaponTrigger: string): string | undefined {
+  const { trigger } = form;
+  if (!trigger || (trigger === 'Held') === (weaponTrigger === 'Held')) return undefined;
+  if (trigger === 'Held' && form.projectile) return undefined;
+  return trigger;
+}
+
 // Chaining Incarnon forms, from the weapon's own page: Torid's beam chains to up to five
-// nearby enemies within 7 m of each other, each link doing 75% of the previous one.
-const INCARNON_CHAIN: Record<string, { maxTargets: number; falloff: number }> = {
-  Torid: { maxTargets: 5, falloff: 0.75 },
+// nearby enemies within 7 m of each other, each link doing 75% of the previous one, from
+// every enemy in its 2.3 m damage radius at the impact point.
+const INCARNON_CHAIN: Record<string, { maxTargets: number; falloff: number; range: number; sphere: number }> = {
+  Torid: { maxTargets: 5, falloff: 0.75, range: 7, sphere: 2.3 },
 };
 
 const VARIANT_PREFIXES = [/^Mk1-/, /^Prisma /, /^Telos /, /^Rakta /, /^Synoid /, /^Dex /, /^Kuva /];

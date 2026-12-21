@@ -57,6 +57,7 @@ import { armorDamageReduction, type ScaledEnemy } from './enemy.ts';
 import { atLeastTen, COMBINED_DURATION, COMBINED_PARTS, dotTicks, effectiveArmor, ENCUMBER_TYPES, GAS_CAP, healthModifier, impactHitRatio, MERGED_TICKS, shieldTakes, TICK_COEFFICIENT, TICK_DAMAGE_TYPE, type DotContext } from './dot.ts';
 import { profileCrit, hitProfile, type HitProfile } from './hit.ts';
 import { lookup } from '../lookup.ts';
+import { attackTrigger } from './attacks.ts';
 import type { BuildUpSource } from './arcanes.ts';
 import { isPeacemaker, peacemakerDamageShare, peacemakerRateShare } from './exalted.ts';
 import type { TracePoint } from './room-fight.ts';
@@ -104,12 +105,15 @@ const MAGNETIC_BREAK_SHARE = 0.03;
 export const BEAM_RAMP_TIME = 0.6;
 export const BEAM_DECAY_DELAY = 0.8;
 export const BEAM_DECAY_TIME = 2;
-const BEAM_START: Record<string, number> = { Phage: 0.7, Embolist: 0.3, Convectrix: 0.6, 'Convectrix Alt-Fire': 0.8, Ignis: 0.35, 'Tenet Cycron': 0.3 };
-export function beamStart(build: Pick<ResolvedBuild, 'weapon' | 'mode'>): number | null {
-  if (build.weapon.trigger !== 'Held') return null;
+// Furis's Incarnon beam starts at full damage: the wiki gives no number for it, and wfsim (in-game calibrated,
+// https://wfsim.app/mechanics/beam-weapons) lists it with a 100% floor; kept as before #334 until the wiki says otherwise.
+const BEAM_START: Record<string, number> = { 'Furis Incarnon': 1, 'Mk1-Furis Incarnon': 1, Phage: 0.7, Embolist: 0.3, Convectrix: 0.6, 'Convectrix Alt-Fire': 0.8, Ignis: 0.35, 'Tenet Cycron': 0.3 };
+export function beamStart(build: Pick<ResolvedBuild, 'weapon' | 'mode' | 'incarnonFormActive'>): number | null {
+  if (attackTrigger(build) !== 'Held') return null;
   const base = build.weapon.name.replace(/ (Prime|Prisma|Wraith|Vandal)$/, '');
   const altFire = build.mode && /alt/i.test(build.mode.name) ? lookup(BEAM_START, `${base} Alt-Fire`) : undefined;
-  return altFire ?? lookup(BEAM_START, base) ?? 0.2;
+  const form = build.incarnonFormActive ? lookup(BEAM_START, `${base} Incarnon`) : undefined;
+  return form ?? altFire ?? lookup(BEAM_START, base) ?? 0.2;
 }
 const BLAST_DELAY = 1.5;
 
