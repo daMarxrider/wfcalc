@@ -169,7 +169,8 @@ void test('weapons with no radial hit: the room is the one without the explosion
       const on = missionOf(build, { move });
       const off = missionOf(build, { move, noAoe: true });
       assert.equal(on.setup.aoe, undefined, `${build.weapon} ${move}`);
-      assert.deepEqual(on.room, off.room, `${build.weapon} ${move}`);
+      // Torid's form has no explosion but chains since #334 (tests/room-chain.test.ts), so only its explosion is absent.
+      if (build.weapon !== 'Torid') assert.deepEqual(on.room, off.room, `${build.weapon} ${move}`);
     }
   }
 });

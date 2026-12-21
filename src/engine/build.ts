@@ -45,7 +45,7 @@ import { InputError } from '../errors.ts';
 import { overloadMultiplies } from './overload.ts';
 import { EXALTED, exaltedDefaultMode, exaltedSetup, hasAbilityCombo, hasFixedRate, type ChromaticElement } from './exalted.ts';
 import { lookup } from '../lookup.ts';
-import { attackModes, baseSum, incarnonFormRate, isFireMode, radialChildren, radialOf, statsForMode } from './attacks.ts';
+import { attackModes, attackTrigger, baseSum, incarnonFormRate, isFireMode, radialChildren, radialOf, statsForMode } from './attacks.ts';
 
 export { attackModes, pairedRadial, radialOf, statsForMode } from './attacks.ts';
 import { isPositive } from '../numbers.ts';
@@ -2015,7 +2015,7 @@ function chancesOf(r: Resolving, bonus: Bonus, fireRate: number): { critChanceRa
   // Wiki (Multishot): "When affected by a Multishot curse, Multishot can no longer go below 1". The
   // same sentence lists beam weapons among those a curse still affects, read here as: a held beam
   // has no floor of 1 (its multishot scales the beam), only the floor of 0. Unconfirmed: #129.
-  const multishotFloor = weapon.trigger === 'Held' ? 0 : Math.min(1, stats.multishot);
+  const multishotFloor = attackTrigger(r) === 'Held' ? 0 : Math.min(1, stats.multishot);
   const baseMultishot = Math.max(multishotFloor, (stats.multishot) * (1 + bonus('multishot')));
   const enervateResets = bonus('enervateResets');
   const critChanceRaw = enervateResets > 0

@@ -154,7 +154,15 @@ export interface RoomSetup {
   movement?: Movement;
   /** The explosion of the attack fired (#264): each kill takes `spent x centre x falloff(distance)` off the live enemies within its radius. Absent: no radial hit. */
   aoe?: Aoe;
+  /**
+   * A chaining beam (#334, Torid's Incarnon form): each kill also hurts the live enemies within `sphere` m of the target
+   * (at `edge`, the share without multishot) and each enemy so hit, the target included, starts a chain of up to `links`
+   * hops to the nearest unchained live enemy within `range` m, hop k at `falloff^k` of its origin. Absent: no chain.
+   */
+  chain?: RoomChain;
 }
+
+export interface RoomChain { links: number; falloff: number; range: number; sphere: number; edge: number }
 
 export interface MissionResult {
   count: number;
@@ -472,6 +480,7 @@ class Layout {
       }
     });
     this.explode(target, hurt);
+    this.chain(target, hurt);
     // Only the hurt can have run out of health; they die in spawn order.
     const dying = [...hurt].filter((enemy) => enemy.left <= 1e-12).sort((a, b) => a.index - b.index);
     for (const enemy of dying) {
@@ -493,6 +502,44 @@ class Layout {
       if (share <= 0) continue;
       enemy.left -= target.left * share;
       hurt.add(enemy);
+    }
+  }
+
+  /**
+   * The chain (#334): like the radial hit, paid in the share of its health the fight took off the target. Each chain
+   * walks from its origin to the nearest live enemy it has not hit yet (ties: the lower spawn number); chains are
+   * independent, so one enemy can be hit by several. The target's own share from the others' chains is not counted.
+   */
+  chain(target: Enemy, hurt: Set<Enemy>): void {
+    const { chain } = this.setup;
+    if (!chain || target.left <= 0) return;
+    const spent = target.left;
+    const origins: [Enemy, number][] = [[target, 1]];
+    if (chain.sphere > 0) {
+      for (const enemy of this.around(target, chain.sphere)) {
+        enemy.left -= spent * chain.edge;
+        hurt.add(enemy);
+        origins.push([enemy, chain.edge]);
+      }
+    }
+    for (const [origin, base] of origins) {
+      const hit = new Set<Enemy>([origin, target]);
+      let from = origin;
+      let share = base;
+      for (let link = 0; link < chain.links; link++) {
+        const next = this.around(from, chain.range).filter((enemy) => !hit.has(enemy))
+          .reduce<Enemy | null>((best, enemy) => {
+            if (!best) return enemy;
+            const gap = distanceBetween(enemy.spot, from.spot) - distanceBetween(best.spot, from.spot);
+            return gap < 0 || (gap === 0 && enemy.index < best.index) ? enemy : best;
+          }, null);
+        if (!next) break;
+        share *= chain.falloff;
+        next.left -= spent * share;
+        hurt.add(next);
+        hit.add(next);
+        from = next;
+      }
     }
   }
 
