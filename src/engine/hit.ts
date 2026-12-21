@@ -53,7 +53,19 @@ export interface HitProfile {
   critChanceBody: number;
 }
 
+/** hitProfile's last two answers: a step asks for the same build's profile several times. Builds and profiles are never changed after they are made. */
+const recentProfiles: { build: ResolvedBuild; faction: string | null | undefined; profile: HitProfile }[] = [];
+let recentNext = 0;
+
 export function hitProfile(build: ResolvedBuild, faction: string | null | undefined): HitProfile {
+  for (const recent of recentProfiles) if (recent.build === build && recent.faction === faction) return recent.profile;
+  const profile = profileOf(build, faction);
+  recentProfiles[recentNext] = { build, faction, profile };
+  recentNext = (recentNext + 1) % 2;
+  return profile;
+}
+
+function profileOf(build: ResolvedBuild, faction: string | null | undefined): HitProfile {
   const head = build.hitZone === 'head';
   // Radial damage gets no headshot bonus (Update 32): only the direct share of a head shot is a headshot.
   const share = head ? build.headShare : 0;
@@ -66,9 +78,35 @@ export function hitProfile(build: ResolvedBuild, faction: string | null | undefi
   // Not below zero (build.ts): under 1x a crit deals less than a plain hit, and at 0 or less nothing.
   const critDamage = Math.max(0, build.critMultiplier);
   const critHeadshot = head && !NO_CRIT_HEADSHOT.has((faction ?? '').toLowerCase());
-  const profile = { headWeight, critChanceHead, critChanceBody, critHeadshot };
-  const { averageCrit, critOnCrit, critChance } = profileCrit(build, profile, critDamage);
-  return { zone: head ? 'head' : 'body', location, critChance, averageCrit, critOnCrit, ...profile };
+  // profileCrit's numbers, worked out without its intermediate objects: this runs several times a
+  // step of the steady estimate, and the garbage slows parallel search threads down (#374).
+  let averageCrit = 0;
+  let critOnCrit = 0;
+  if (headWeight > 0) {
+    critPair(build, critChanceHead, critDamage, critHeadshot);
+    averageCrit = pair.averageCrit;
+    critOnCrit = pair.critOnCrit;
+  }
+  let critChance = critChanceHead;
+  if (headWeight < 1) {
+    const headAverage = averageCrit;
+    const headOnCrit = critOnCrit;
+    critPair(build, critChanceBody, critDamage, false);
+    averageCrit = headWeight * headAverage + (1 - headWeight) * pair.averageCrit;
+    critOnCrit = headWeight * headOnCrit + (1 - headWeight) * pair.critOnCrit;
+    critChance = headWeight * critChanceHead + (1 - headWeight) * critChanceBody;
+  }
+  return { zone: head ? 'head' : 'body', location, critChance, averageCrit, critOnCrit, headWeight, critChanceHead, critChanceBody, critHeadshot };
+}
+
+/** critAverages into `pair`, so the hot path allocates nothing. */
+const pair = { averageCrit: 0, critOnCrit: 0 };
+function critPair(build: ResolvedBuild, critChance: number, critDamage: number, critHeadshot: boolean): void {
+  const perTier = critHeadshot ? 2 * critDamage - 1 : critDamage - 1;
+  const p = Math.min(1, critChance);
+  const crits = critTierAverage(critChance, build.critTierBonus, perTier);
+  pair.critOnCrit = p > 0 ? (crits - (1 - p)) / p : 1 + perTier;
+  pair.averageCrit = crits + (1 - p) * build.nonCritBonus;
 }
 
 /**

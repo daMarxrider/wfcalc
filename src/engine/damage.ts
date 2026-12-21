@@ -1870,13 +1870,22 @@ function withSteadyCrit(build: ResolvedBuild, seconds: number, target: SteadyCri
   const tau = overguard ? 0 : window(rate('tau'), 8 * duration, 10);
   if (puncture <= 0 && cold <= 0 && tau <= 0) return build;
   const coldBonus = target.settledCold !== undefined && canFreeze ? target.settledCold : coldCritBonus(cold, coldRate, duration, canFreeze);
-  return {
-    ...build,
-    critChance: build.critChance + 0.05 * puncture,
-    critMultiplier: build.critMultiplier + coldBonus,
-    statusChance: build.statusChance * (1 + Math.min(1, 0.1 * tau)),
-  };
+  const critChance = build.critChance + 0.05 * puncture;
+  const critMultiplier = build.critMultiplier + coldBonus;
+  const statusChance = build.statusChance * (1 + Math.min(1, 0.1 * tau));
+  // Once the stacks stop rising the steps ask for the same build again: hand back the copy made
+  // last time (each copy is a whole build; the garbage slows parallel search threads down, #374).
+  const same = steadyCopies.find((copy) => copy.from === build && Object.is(copy.out.critChance, critChance) && Object.is(copy.out.critMultiplier, critMultiplier) && Object.is(copy.out.statusChance, statusChance));
+  if (same) return same.out;
+  const out = { ...build, critChance, critMultiplier, statusChance };
+  steadyCopies[steadyNext] = { from: build, out };
+  steadyNext = (steadyNext + 1) % 2;
+  return out;
 }
+
+/** withSteadyCrit's last two copies (a step makes one for Overguard and one for the rest). */
+const steadyCopies: { from: ResolvedBuild; out: ResolvedBuild }[] = [];
+let steadyNext = 0;
 
 /**
  * Cold's crit multiplier bonus from `procs` in its window: +0.1, then +0.05 per stack to +0.5 at 9.
