@@ -186,9 +186,10 @@ void test('--arcane auto picks an arcane only when its condition is active', () 
   // used to win the tie while contributing nothing. What may still win is a real passive: max-rank
   // Primary Merciless always gives +30% Reload Speed (DE's text lists it on its own line), and
   // Primary Debilitate adds base procs on 10+ combined stacks without any condition.
+  // One kill: no run earns stacks either (#357: over a run of kills the on-kill arcanes earn theirs).
   const without = run([
     'search', 'Haalvu', '--enemy', 'Bombard', '--level', '150', '--armor-strip', '100',
-    '--arcane', 'auto', '--objective', 'dps', '--top', '1', '--json',
+    '--arcane', 'auto', '--objective', 'dps', '--kills', '1', '--top', '1', '--json',
   ]) as { builds: { arcanes: { name: string }[] }[] };
   assert.ok(!without.builds[0].arcanes.some((arcane) => arcane.name === 'Fractalized Reset'));
   assert.ok(without.builds[0].arcanes.every((arcane) => ['Primary Merciless', 'Primary Debilitate'].includes(arcane.name)));
@@ -273,13 +274,14 @@ void test('ability --targets reports the whole cast', () => {
   assert.match(result.stdout, /5 targets = 900/);
 });
 
-void test('search briefs name the conditional mods', () => {
-  const result = runRaw([
-    'search', 'Soma Prime', '--enemy', 'Bombard', '--level', '150', '--top', '1',
-    '--must', 'Galvanized Chamber', '--stacks', 'onKill=12', '--status-types', '2', '--brief',
-  ]);
-  assert.equal(result.status, 0);
-  assert.match(result.stdout, /conditional Galvanized Chamber/);
+void test('search briefs name the conditional mods that are off', () => {
+  const brief = (extra: string[]) => runRaw(['search', 'Soma Prime', '--enemy', 'Bombard', '--level', '150', '--top', '1', '--must', 'Galvanized Chamber', ...extra, '--brief']);
+  // One kill without On-kill stacks: its on-kill bonus is off.
+  const off = brief(['--kills', '1']);
+  assert.equal(off.status, 0);
+  assert.match(off.stdout, /conditional Galvanized Chamber/);
+  // Stacks set: on, so not named (#357).
+  assert.doesNotMatch(brief(['--kills', '1', '--stacks', 'onKill=12', '--status-types', '2']).stdout, /conditional Galvanized Chamber/);
 });
 
 void test('ability briefs show a split damage type', () => {

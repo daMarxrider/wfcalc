@@ -7,7 +7,7 @@
  */
 import type { BuildMod } from './build.ts';
 import { quantizeCritBase, resolveBuild, resolveCounted } from './build.ts';
-import { arcaneBuildUp, reloadConditionUptime, type BuildUpSource } from './arcanes.ts';
+import { arcaneBuildUp, meanRunStacks, reloadConditionUptime, runKillSources, type BuildUpSource } from './arcanes.ts';
 import { exilusCost, gpuPlan, twinRequirements, type BruteForcePlan, type BruteForceRequest } from './bruteforce.ts';
 import { modElement } from './element-orders.ts';
 import { MAX_KILLS } from './damage.ts';
@@ -408,6 +408,27 @@ function amplifyVector(set: AmplifySet, baseMods: BuildMod[], channels: (mods: B
   return whole.map((value, c) => pieces.reduce((rest, piece) => rest - (piece[c] - base[c]), value - base[c]));
 }
 
+/**
+ * On-kill stacks a run of kills earns (arcanes.ts runKillSources, #357), for the fixed loadout and each
+ * item: every such source at its mean stacks over the run. The proxy fires the run as one fight, so
+ * it prices the run at that mean instead of kill by kill. Only the estimate of a simulated search
+ * runs kills (damage.ts fightRun); one kill keeps the counted stacks.
+ */
+function runStacks(snapshot: Snapshot, plan: ModelPlan, items: ModelItem[], baseMods: BuildMod[]): Record<string, number> {
+  const kills = Math.min(MAX_KILLS, Math.max(1, Math.floor(plan.kills)));
+  if (!plan.simulate || kills === 1) return {};
+  const stacks: Record<string, number> = {};
+  for (const mods of [baseMods, ...items.filter((item) => item.mods?.length).map((item) => [...baseMods, ...(item.mods ?? [])])]) {
+    const probe = { ...plan.base, weapon: plan.weapon, mods, quantize: false };
+    try {
+      for (const source of runKillSources(snapshot, probe, resolveCounted(snapshot, probe))) stacks[source.name] = meanRunStacks(source, kills);
+    } catch {
+      continue; // itemVectors marks it unbuildable
+    }
+  }
+  return stacks;
+}
+
 /** The flat arrays for a set of items over a plan's fixed loadout (see src/web/gpu-search.js). */
 export function vectorModel(snapshot: Snapshot, plan: ModelPlan, items: ModelItem[], selection: { keep: number; requires: number[]; reloadTiming?: boolean }): GpuModel {
   const weapon = snapshot.weapons[plan.weapon];
@@ -434,10 +455,12 @@ export function vectorModel(snapshot: Snapshot, plan: ModelPlan, items: ModelIte
   // Build-up arcanes (gpu-search.js UP_SLOTS): every vector at 0 of their stacks, each one's own
   // channels apart. Found without the gating, which drops one the fixed mods alone never trigger;
   // one that moves no channel (Arcane Pistoleer's ammo buff) stays counted.
+  // A source a run of kills earns sits at its mean stacks over the run instead (runStacks).
+  const earned = runStacks(snapshot, plan, items, baseMods);
   const probe = { ...plan.base, weapon: weapon.name, mods: baseMods, quantize: false };
-  const found = arcaneBuildUp(snapshot, probe, resolveCounted(snapshot, probe));
-  const ups = found.filter((up) => upVector(up, zeros(found)).some((value) => value !== 0)).slice(0, UP_SLOTS);
-  const atZero = zeros(ups);
+  const found = arcaneBuildUp(snapshot, probe, resolveCounted(snapshot, probe)).filter((up) => !(up.name in earned));
+  const ups = found.filter((up) => upVector(up, { ...zeros(found), ...earned }).some((value) => value !== 0)).slice(0, UP_SLOTS);
+  const atZero = { ...zeros(ups), ...earned };
   const channels = channelsAt(atZero);
   const baseA = channels(baseMods, 1);
   const baseB = channels(baseMods, 2).map((value, c) => value - baseA[c]);
