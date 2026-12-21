@@ -219,6 +219,7 @@ arcanes, riven), plus:
 | `allRounder` | `true` without `enemies`: the default set, see `GET /api/bruteforce/all-rounder` |
 | `weights` / `aggregate` | One weight per enemy (default 1); `"mean"` (default) or `"max"`: minimise the weighted mean or the worst of the ratios |
 | `chooseArcane` | With `enemies`: each enemy's own brute force also chooses the arcanes (its best is then the best with any arcanes); the arcane sets that won on most enemies (at most 3) get one all-rounder brute force each, and the best of those is returned |
+| `riven` / `rivenRuns` | `"search"`: choose the riven with the mods (#367). The plain brute force runs first and its builds stay in the race (never worse); every riven effect group the weapon can roll (+3 -1, best roll, rank 8) is scored in its winner, and the best `rivenRuns` (default 8, at most 64; a riven with a base element counts twice, first and last in the elemental order) each get a brute force with that riven fixed, sharing an extra `maxEvaluations`. The answer adds `rivenSearch` (`groups`, `preScoreMs`, `runs`: each riven's `stats`, `malus`, `lines`, `equivalent`, `examples`, `score`), and a build with a searched riven carries `rivenPick` |
 
 ```json
 {"weapon": "Soma Prime", "enemy": "Heavy Gunner", "level": 200, "steelPath": true,

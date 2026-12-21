@@ -68,6 +68,19 @@ A later kill that starts and ends inside one magazine fires every pull at the sa
 
 Numbers move only by float noise: 277 of 360 survey builds are bit-identical, the rest within 8e-8 (the kill root's tolerance). The two steady missionMove pins moved by 4e-11 and 2e-16.
 
+## #367: Shortlist + riven search (2026-12-21, this PC, 28 threads)
+
+`riven: "search"` runs the plain brute force, scores every riven effect group in its winner (the riven picker with `swaps: false`: 29,245 groups, about 43,000 evaluations), then one brute force per chosen riven. Simulated, kills 10, Bombard 150 ttk, `maxEvaluations: 200_000`:
+
+| Measured | Soma Prime (4 runs) | Hek (2 runs) |
+|---|---|---|
+| Plain brute force | (not recorded) | 234 s |
+| Riven scoring | 58 s | 39 s |
+| Riven runs | about 15 min in total | 103 s and 360 s |
+| Whole search | 1,165 s | 736 s |
+
+The riven picker's element-mod swap made the scoring 602,177 evaluations and 356 s; the brute force picks the mods around the riven anyway, so the search skips it (34 s). Each riven run pays its own planning and simulated re-rank whatever its budget, so the default is 8 runs, not 16.
+
 ## Attempts
 
 | Idea | Baseline → result | Verdict | Why |
