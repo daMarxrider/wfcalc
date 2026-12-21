@@ -489,10 +489,7 @@
           <div class="full"><label class="switch"><input type="checkbox" id="find-best-mode" checked /> Best fire mode <small>tries every attack (alt-fire, grenade…) unless Build picks one</small></label></div>
           <div class="brute-only full"><label class="switch"><input type="checkbox" id="find-arcane-auto" /> Brute force arcanes too <small>fills every empty arcane slot</small></label></div>
           <div class="field brute-only full"><label for="find-max-evals"><span>Max combinations</span></label>
-            <div class="inline-pair">
-              <input id="find-max-evals" type="number" min="1000" step="100000" value="2000000" />
-              <label class="switch"><input type="checkbox" id="find-all" /> all combinations</label>
-            </div></div>
+            <input id="find-max-evals" type="number" min="1000" step="100000" value="2000000" /></div>
           <div class="toggles greedy-only full">
                 <label><input type="checkbox" id="find-incarnon" /> let the search pick Incarnon evolutions</label>
               </div>
@@ -995,6 +992,9 @@
     <label class="switch"><input type="checkbox" id="setting-gpu" /> Brute force on the GPU (WebGPU)</label>
     <p class="hint" id="setting-gpu-status">Looking for a GPU…</p>
     <label class="switch"><input type="checkbox" id="setting-gpu-reloads" /> GPU: time reload buffs (up to 3x slower with a reload mod in the pool)</label>
+    <label class="switch"><input type="checkbox" id="setting-shortlist" checked /> Shortlist search</label>
+    <p class="hint">On: the brute force tries the best candidate mods, up to the Find tab's Max combinations.
+      Off: every combination of every candidate mod, with no shortlist. Can take a very long time.</p>
     <p class="hint">The GPU scores every combination of up to 64 candidate mods with a reduced damage model and
       scores the best 20,000 with the full engine. Much faster on big searches;
       a build the reduced model badly underrates can be missed. Works on AMD, Nvidia, Intel and Apple GPUs.
