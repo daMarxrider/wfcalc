@@ -448,6 +448,24 @@ function rereadBoard(img, cards, list) {
 
 const BOARD_TURNS = [-8, 8];
 
+/**
+ * A board card's outline cut to the row's card height when it is much taller. The glow strip in
+ * the middle of the table can join the card above it, and the strip is full enough to survive the
+ * core trim: in a 4K screenshot an 8 measured 156 pixels tall against 92, and the strip then read
+ * as a Joker's artwork. Of the top and the bottom window, the one with less ink is the paper.
+ */
+function cardWindow(img, core, rowHeight) {
+  if (!rowHeight || core.size.h <= rowHeight * TALL) return core.quad;
+  const [tl, tr, br, bl] = core.quad;
+  const k = rowHeight / core.size.h;
+  const towards = (from, to) => [from[0] + (to[0] - from[0]) * k, from[1] + (to[1] - from[1]) * k];
+  const top = [tl, tr, towards(tr, br), towards(tl, bl)];
+  const bottom = [towards(bl, tl), towards(br, tr), br, bl];
+  return artShare(img, top) <= artShare(img, bottom) ? top : bottom;
+}
+
+const TALL = 1.3;
+
 const RED_SUITS = new Set(['sun', 'moon']);
 
 /**
@@ -519,10 +537,30 @@ function slotLine(read) {
       if (!best || support > best.support) best = { a, b, support, agreeing };
     }
   }
-  if (!best || best.support < 2) return null;
+  if (!best || best.support < 2) return anchoredLine(read, anchors);
   const { agreeing, ...line } = best;
   return (agreeing.length >= 4 && perspectiveFit(agreeing, line)) || line;
 }
+
+/**
+ * With two or more board cards but no pair of reads that agree (early in a match, a misread or two
+ * among three cards), the surest read alone fixes the line, the slots a typical spacing apart. A
+ * 4K screenshot: A, 8 and Q down, the A read as a K and the Q as a 9, so each landed on the slot
+ * of its own misread; anchored on the 8, they land on A and Q.
+ */
+function anchoredLine(read, anchors) {
+  if (read.length < 2) return null;
+  // A card read as a number but covered in artwork is a misread face card or Joker: no anchor.
+  const plausible = anchors.filter((c) => c.kind >= FIRST_FACE || c.art <= JOKER_ART);
+  const surest = plausible.reduce((best, c) => (!best || c.margin > best.margin ? c : best), null);
+  if (!surest || surest.margin < UNSURE || !surest.width) return null;
+  // The surest card's own width: a tilted card's outline is wider, and with two cards the median is one of them.
+  const b = 1 / (surest.width * SLOT_SPACING);
+  return { a: surest.kind - b * surest.along, b, support: 1 };
+}
+
+/** Slots in card widths: 1.31 to 1.37 in photos, 1.34 to 1.39 in 4K screenshots. */
+const SLOT_SPACING = 1.35;
 
 /** The slot at a position along the board row: straight, or bent for perspective. */
 function slotAt(line, along) {
@@ -585,9 +623,11 @@ export function readImage(img, list = templates) {
     if (card.margin < UNSURE) notes.push(`${who} card ${index + 1} (read as ${card.kind === JOKER ? 'Joker' : RANKS[card.kind]})`);
     return card.kind;
   });
-  const boardCards = boardRow.map((region) => ({
-    ...readBoardInk(img, region.core.quad, list), quad: region.core.quad, along: region.along, width: region.core.size.w, art: artShare(img, region.core.quad),
-  }));
+  const rowHeight = median(boardRow.map((region) => region.core.size.h));
+  const boardCards = boardRow.map((region) => {
+    const quad = cardWindow(img, region.core, rowHeight);
+    return { ...readBoardInk(img, quad, list), quad, along: region.along, width: region.core.size.w, art: artShare(img, quad) };
+  });
   return { board: placeBoard(rereadBoard(img, boardCards, list), notes), hands: [hand(yours, 'your'), hand(theirs, "their")], notes };
 }
 

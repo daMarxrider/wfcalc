@@ -101,6 +101,34 @@ void test('reads a board card beside the bright table edge and the Jokers in a f
   }
 });
 
+/** A board from slot -> kind pairs; every other slot empty. */
+const boardOf = (cards: Record<number, number>): (number | null)[] => {
+  const board = Array<number | null>(13).fill(null);
+  for (const [slot, kind] of Object.entries(cards)) board[Number(slot)] = kind;
+  return board;
+};
+const screenshot = (name: string) => readImage(decodePng(readFileSync(new URL(`./fixtures/portau/screenshot-${name}.png`, import.meta.url))));
+
+void test('a number card above the glow strip in the middle of the table is not a Joker', () => {
+  // 4K screenshots shrunk to 1600 px. The glow strip joined the 8 on slot 8 and made it 1.7 times
+  // as tall as the other cards; the strip then counted as a Joker's artwork. 5 2 Q 8 against 4 A 7 8.
+  const eight = screenshot('glow-eight');
+  assert.deepEqual(eight.board, boardOf({ 0: 0, 1: J, 2: 2, 3: 3, 5: 5, 6: 6, 7: 7, 8: 8, 9: 9, 10: 10, 11: 11 }));
+  assert.deepEqual(eight.hands, [[4, 1, 11, 7], [3, 0, 6, 7]]);
+  // The same strip beside a real Joker on slot 7: the Joker stays, the 8 is an 8. (The board only:
+  // the mouse pointer covers the index of the 10 in hand.)
+  assert.deepEqual(screenshot('glow-joker').board, boardOf({ 0: 0, 3: 3, 4: 4, 5: 5, 6: J, 7: 7, 10: 10, 11: 11, 12: 12 }));
+});
+
+void test('with no two board reads agreeing, the surest read places the others by the slot spacing', () => {
+  // A, 8 and Q down, the A read as a K and the Q as a 9: each went to the slot of its misread.
+  const three = screenshot('three-misread');
+  assert.deepEqual(three.board, boardOf({ 0: 0, 7: 7, 11: 11 }));
+  assert.deepEqual(three.hands, [[4, 9, 5, 3], [2, 8, 11, 10]]);
+  // A tilted A (being dragged) and a 7: the spacing comes from the 7, the upright one.
+  assert.deepEqual(screenshot('tilted-ace').board, boardOf({ 0: 0, 6: 6 }));
+});
+
 void test('finds the A on slot A in the photos that show it, next to the glowing table edge', () => {
   for (const name of ['straight', 'tilted', 'steep']) assert.equal(readOf(name).board[0], 0, name);
 });
