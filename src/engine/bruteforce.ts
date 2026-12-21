@@ -118,6 +118,9 @@ export interface BruteForceRequest extends MissionFields {
   riven?: 'search';
   /** With `riven: "search"`: how many brute force runs with a fixed riven (default RIVEN_RUNS, 8). */
   rivenRuns?: number;
+  /** With `riven: "search"`: stats no riven may carry as a positive, and as its negative (#351 point 5). */
+  rivenExclude?: string[];
+  rivenExcludeMalus?: string[];
   /** Single-enemy searches with no mode in `base`: one brute force per attack (fireModeChoices), the best kept. */
   bestMode?: boolean;
   /** How many builds to return. */

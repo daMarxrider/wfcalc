@@ -1037,7 +1037,7 @@ async function main(): Promise<void> {
         pool: numeric('pool'),
         maxEvaluations: numeric('max-evals'),
         allCombinations: Boolean(flag(args, 'all-combinations')),
-        ...(args.flags.has('riven-search') ? { riven: 'search' as const, rivenRuns: numeric('riven-runs') } : {}),
+        ...(args.flags.has('riven-search') ? { riven: 'search' as const, rivenRuns: numeric('riven-runs'), rivenExclude: commaList('riven-exclude'), rivenExcludeMalus: commaList('riven-exclude-malus') } : {}),
         chooseArcane: commaList('arcane').some((name) => name.toLowerCase() === 'auto'),
         bestMode: args.flags.has('best-mode'),
         limit: numeric('top') ?? 5,
@@ -1434,6 +1434,8 @@ buffs, --strength, --incarnon and --arcane are fixed inputs, not searched):
          --riven-search        choose the riven with the mods: the plain brute force, then one per best
                                riven group (+3 -1 at the best roll) with that riven fixed; never worse
          --riven-runs N        riven brute force runs (default 8; a riven with a base element counts twice)
+         --riven-exclude a,b   riven stats left out as positives (ids, e.g. status-duration,zoom)
+         --riven-exclude-malus a,b   riven stats left out as the negative
          --pool N              a shortlist of N candidate mods (never fewer than the seed builds' mods); nothing is added past it
          --workers N           threads (default: every core)
          --enemies "A,B,C"     all-rounder: one build for several enemies (shared --level, --steel-path);

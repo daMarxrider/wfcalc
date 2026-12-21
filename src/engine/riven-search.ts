@@ -13,7 +13,7 @@
  *    elemental order. The best build of all runs wins.
  */
 import { bruteForce, makeScorer, scaleTarget, type BruteForceBuild, type BruteForceRequest, type BruteForceResult } from './bruteforce.ts';
-import { rivenPicker, type RivenPick } from './riven-picker.ts';
+import { exclusionNote, rivenPicker, type RivenPick } from './riven-picker.ts';
 import { RIVEN_ATTRIBUTES, type RivenSpec } from './riven.ts';
 import { objectiveScore } from './search.ts';
 import { DEFAULT_KILLS } from './damage.ts';
@@ -151,6 +151,7 @@ export async function rivenSearch(snapshot: Snapshot, request: BruteForceRequest
       weapon: request.weapon, mods: kept, fixed, replaceRiven: true, base: { ...base, riven: undefined },
       enemy: target.enemy, level: target.level, steelPath: target.steelPath, eximus: request.eximus,
       objective: pickerObjective(request.objective), kills: request.kills, limit: runs * 4, swaps: false,
+      rivenExclude: request.rivenExclude, rivenExcludeMalus: request.rivenExcludeMalus,
       workers: request.workers, snapshotPath: request.snapshotPath, signal: request.signal,
     });
     groups += picked.groups;
@@ -174,7 +175,7 @@ export async function rivenSearch(snapshot: Snapshot, request: BruteForceRequest
     });
     results.push({ run, result });
   }
-  return merged(plain, results, { groups, preScoreMs, started });
+  return merged(plain, results, { groups, preScoreMs, started, excluded: exclusionNote(request) });
 }
 
 /** One brute force of the search: the plain one (run null) or one with a fixed riven. */
@@ -184,7 +185,7 @@ interface RunResult { run: RivenCandidate | null; result: BruteForceResult }
 function merged(
   plain: BruteForceResult,
   results: RunResult[],
-  { groups, preScoreMs, started }: { groups: number; preScoreMs: number; started: number },
+  { groups, preScoreMs, started, excluded }: { groups: number; preScoreMs: number; started: number; excluded: string[] },
 ): RivenSearchResult {
   const { objective } = plain;
   const score = (build: BruteForceBuild | undefined): number => {
@@ -211,6 +212,7 @@ function merged(
       'Riven search: +3 -1 rivens at the best roll, rank 8, the negative stat at its worst; drain 16, no polarity',
       `Riven search: ${String(groups)} riven effect groups scored in the plain winner (the picker's fast estimate${objective === 'mission' ? ', kills per minute for the mission objective' : ''}); the best ${String(runs.length)} each got a brute force with the riven fixed`,
       ...(plain.set ? ['Riven search: each enemy\'s ratio is measured against its best build without a riven (the plain search\'s)'] : []),
+      ...excluded,
     ],
     notes: [`Riven search: ${String(runs.length)} riven runs after the plain brute force; best: ${wonLabel}.`, ...plain.notes],
   };
