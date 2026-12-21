@@ -395,6 +395,12 @@ class KillSimulation {
   health: number;
   /** Ticking types, Heat, Blast, direct. */
   readonly bySource = new Float64Array(TICKING.length + 3);
+  /**
+   * Electricity and Gas ticks dealt so far, on shields too: what the neighbours take. A tick hits
+   * every enemy in range whatever the target's shields (wiki: Electricity Damage, "a tick of damage
+   * every second ... to all enemies in a 3-meter radius"), while bySource counts health damage only.
+   */
+  readonly spread = { electricity: 0, gas: 0 };
   readonly timeline: SimulationSample[] = [];
   readonly sampleEvery: number;
   /** The room's trace (SimulationOptions.trace): a point every `traceEvery` steps and at the kill. */
@@ -916,6 +922,8 @@ class KillSimulation {
     this.health -= (d.shot.toxinHealth * d.volley + d.dot.toxin) * spent;
     this.bySource[DIRECT_SOURCE] += d.shot.toxinHealth * d.volley * spent;
     this.bySource[T_TOXIN] += d.dot.toxin * spent;
+    this.spread.electricity += d.dot.dealt[T_ELECTRICITY] * spent;
+    this.spread.gas += d.dot.dealt[T_GAS] * spent;
     this.shield = spent < fraction ? 0 : this.shield - dealt;
     return fraction - spent;
   }
@@ -925,6 +933,8 @@ class KillSimulation {
     const dot = (d.dot.health + d.dot.toxin) * fraction;
     this.bySource[DIRECT_SOURCE] += direct;
     for (let i = 0; i < d.dot.dealt.length; i++) this.bySource[i] += d.dot.dealt[i] * fraction;
+    this.spread.electricity += d.dot.dealt[T_ELECTRICITY] * fraction;
+    this.spread.gas += d.dot.dealt[T_GAS] * fraction;
     const dealt = direct + dot;
     if (dealt >= this.health && dealt > 0) {
       this.killedAt = this.t + this.dt * (1 - fraction) + this.dt * fraction * (this.health / dealt);
@@ -1087,7 +1097,7 @@ class KillSimulation {
     if (!this.trace) return;
     const left = this.overguard + this.shield + Math.max(0, this.health);
     const blast = this.blastBurst + this.pendingBlast() * this.blastMod * 10 * this.blastFactor;
-    this.trace.push({ t, left, electricity: this.bySource[T_ELECTRICITY], gas: this.bySource[T_GAS], blast });
+    this.trace.push({ t, left, electricity: this.spread.electricity, gas: this.spread.gas, blast });
   }
 
   result(): SimulationResult {
@@ -1097,7 +1107,7 @@ class KillSimulation {
     if (bySource[HEAT_SOURCE] > 0) damageBySource.heat = bySource[HEAT_SOURCE];
     if (bySource[BLAST_SOURCE] > 0) damageBySource.blast = bySource[BLAST_SOURCE];
     const arcaneStacks = this.buildUp.length ? Object.fromEntries(this.buildUp.map((source, i) => [source.name, Math.round(this.upStacks[i] * 100) / 100])) : undefined;
-    const spreadDamage = (lookup(damageBySource, 'electricity') ?? 0) + (lookup(damageBySource, 'gas') ?? 0)
+    const spreadDamage = this.spread.electricity + this.spread.gas
       + (killedAt === null ? 0 : this.blastBurst + this.pendingBlast() * this.blastMod * 10 * this.blastFactor);
     return {
       timeToKill: killedAt, shots: this.shots, damageBySource, atEnd: this.end, timeline: this.timeline, step: this.dt, arcaneStacks,

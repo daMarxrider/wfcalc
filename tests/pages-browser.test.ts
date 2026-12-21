@@ -30,7 +30,9 @@ const SIMULATED = { weapon: 'Hek', enemy: 'Corpus Tech', level: 150, pool: 9, si
 const RIVEN = { weapon: 'Soma Prime', form: 'normal', mods: [{ name: 'Serration' }, { name: 'Split Chamber' }, { name: 'Point Strike' }], enemy: 'Bombard', level: 150, stats: [], limit: 1 };
 const names = (build: { mods: { name: string }[] }) => build.mods.map((mod) => mod.name).sort();
 
-void test('GitHub Pages build answers every API kind from the Web Worker like the Node API', { skip: (!browserName && 'no Chromium-family browser installed'), timeout: 300_000 }, async () => {
+// 10 minutes: on 4-vCPU CI runners this took 110-230 s before #352 and 247 s to over 300 s after it
+// (each simulated evaluation costs about 1.55x, docs/performance.md).
+void test('GitHub Pages build answers every API kind from the Web Worker like the Node API', { skip: (!browserName && 'no Chromium-family browser installed'), timeout: 600_000 }, async () => {
   const out = mkdtempSync(join(tmpdir(), 'wfcalc-pages-'));
   const built = spawnSync(process.execPath, ['tools/build-pages.ts', '--out', out], { encoding: 'utf8' });
   assert.equal(built.status, 0, built.stderr);

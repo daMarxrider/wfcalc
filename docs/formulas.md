@@ -587,7 +587,8 @@ the GPU proxy takes the pulls the first kill needed, N times over, through the m
 **Spread to a group** (`targets` > 1, simulation on; wiki: Electricity, Gas, Blast Damage): every
 Electricity tick (3 m) and Gas tick (3-6 m) also hits each neighbour, and Blast stacks still pending
 at the kill detonate at 300% instead of 30% (5 m). `SimulationResult.spreadDamage` is that health
-damage per neighbour. Each kill leaves the others with a share c = spread / health gone, so enemy j
+damage per neighbour, counted from the first tick: a tick hits the neighbours while the target's
+shields are still up too (#352; until then the spread started only once they were gone). Each kill leaves the others with a share c = spread / health gone, so enemy j
 needs 1 - j c of a kill and `groupTimeToKill` = time to kill x sum of those. Neighbours are taken
 as identical and in range; the Blast burst at 10 stacks is not modelled. Without the simulation
 the steady estimate uses the Electricity and Gas dps over the kill plus 1.5 s of pending Blast.
@@ -605,12 +606,51 @@ hundred for the final order. The estimate puts the target's state `t` seconds in
 fired by then (a magazine at the fire rate, then the reload): each stacking status holds the
 procs of its last duration up to its cap (Viral, Corrosive, Puncture, Cold without the freeze,
 Tau), Heat strips 15/30/40/50% at 0.5/1/1.5/2 s, and a DoT deals the share of its ticks that
-procced inside its window (Slash, Toxin and Heat from 1 s, Blast 1.5 s late). The kill falls where
-`∫ dt / ttk(state at t)` reaches 1, summed over growing time steps (midpoint rule, with the pulls
-of each step); after 8 s × status duration + 1.5 s nothing changes and the rest runs at the
-settled rate. On random builds of six weapon/target pairs it lands within 1.5–3.6% of the
+procced inside its window (Slash, Toxin and Heat from 1 s, Blast 1.5 s late). The window of a
+ticking DoT is its tick count, not its duration: a proc ticks once a second whatever its duration,
+so Status Duration only adds whole ticks (wiki: Damage over Time). The kill falls where
+`∫ dt / ttk(state at t)` reaches 1, summed over time steps (midpoint rule, with the pulls of each
+step). The steps depend on the time alone, never on the build (#352): 0.05 s first, each 1.6×
+the last, none longer than the fight so far nor than max(0.5 s, t / 8), and cut at 1, 1.5 and
+1.75 s (the DoT delays and Blast) and, with a Heat chain only, at Heat's strip steps. The
+stacking statuses are averaged over each step's pulls (the hits land only while the trigger
+fires) in closed form, and a beam's DoT takes the ramp of the fire that seeded its procs, not of
+the step's own fire. After 8 s × status duration + 1.5 s nothing changes; the steps go on to the
+kill (at most 48), then the rest runs at the settled rate. On random builds of six weapon/target pairs it lands within 1.5–3.6% of the
 simulation on average and ranks them with a Spearman correlation of 0.997–0.999 (the earlier
 estimate, stacks at their cap from the first shot: 16–38% and 0.90–0.99).
+
+### Which stats only ever help (#352)
+
+The brute force's pruning (#351) needs to know which stats can only lower the steady time to kill.
+Survey: each of 8 weapons (Soma Prime, Hek, Lex Prime, Nikana Prime, Ignis Wraith, Lanka, Kuva
+Bramma, Acceltra) with its best 7-mod build and a one-stat riven raised from 0 to 300% in steps of
+3, against Heavy Gunner, Corpus Tech, Ancient Healer and Corrupted Bombard (Steel Path, level 150),
+each drop checked against the simulation.
+
+- **One kill: more never hurts** for damage, multishot, crit chance, crit damage, status chance,
+  fire rate, magazine and reload (left over: under 0.1%, the kill step's shrink tolerance and
+  rounding). The estimate's own flaws that broke this are fixed: the DoT window counted the
+  stretched duration instead of the ticks, the time grid moved with the stats, the settled skip
+  started its last steps at a time that moved with Status Duration, a beam's DoT took the ramp of
+  the step's own fire (Ignis Wraith, +144% Fire Rate 1.1% slower than +141%), and a shrunk kill step
+  that fell just short added a step.
+- **Real exceptions (the game does it too):**
+  - Status Duration slows Heat's armour strip ramp (+100%: each step 1 s instead of 0.5 s; wiki:
+    Heat Damage) and stretches Blast's 1.5 s fuse (wiki: Blast Damage). Kuva Bramma: up to 0.14%.
+  - A new damage type takes a share of the status rolls (wiki: Status Effect, weights by damage
+    share): a small Cold, Toxin or Electricity on Nikana Prime's Slash build costs up to 2.3% (the
+    simulation 2.3% too) until it is big enough to pay for its own procs. Impact, Puncture, Slash
+    and Viral do the same, and damage quantization moves the shares in steps.
+- **A run of kills** (`kills` > 1, the default 10): each kill starts where the last left the
+  magazine, and a kill that starts at a reload pays it (Soma Prime: 18.3 s against 15.8 s
+  mid-magazine). Anything that changes the kill time moves those phases, so the run's mean is not
+  monotone in fire rate, magazine or reload (up to 4.0% for Acceltra's fire rate and 6.4% for
+  Lanka's magazine in the steady estimate; the simulation has the same kind of drops, at other
+  steps). In the survey damage, multishot and crit damage never dropped, but nothing proves that
+  either.
+
+`tests/steady-monotone.test.ts` pins each fixed case.
 
 ## 15. Hit location (`Enemy_Body_Parts`, `Critical_Hit → Critical Headshots`)
 

@@ -631,7 +631,9 @@ void test('a run of kills shares the reloads: no reload cliff between the estima
   };
   const single = worst(1);
   const run = worst(10);
-  assert.ok(single > 0.05, `one kill: worst ${String(single)}`);
+  // The single kill used to miss the cliff by more than 5% (it asserted > 0.05). Since #352 the steps
+  // run to the kill and the kill is bracketed, so the estimate pays the same reload: 0.27% at worst.
+  assert.ok(single < 0.01, `one kill: worst ${String(single)}`);
   assert.ok(run < 0.03, `ten kills: worst ${String(run)}`);
 });
 
