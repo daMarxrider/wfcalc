@@ -17,36 +17,42 @@
  *     combination is evaluated once per distinct pairing (at most 3 for four elements), not once
  *     per permutation (24).
  *   - When every candidate fits in the evaluation budget the search is fully exhaustive. When it
- *     does not, it is exhaustive over a shortlist ranked from the greedy search's best builds,
- *     and the result says so and names the mods that were left out.
+ *     does not, it is exhaustive over a shortlist ranked from the greedy search's best builds
+ *     (also those it finds with each left-out mod forced in), and the result says so and names the mods
+ *     that were left out.
  *   - Work is split across worker threads; every worker walks the same tree and evaluates its
  *     own share of the leaves, so the split needs no coordination and is deterministic.
  */
 import { availableParallelism } from 'node:os';
 import { Worker } from 'node:worker_threads';
+import { abortReason, queued, runOnPool, warmExactPool } from './bruteforce-pool.ts';
 import type { Build, BuildMod } from './build.ts';
-import { COMPRESSION_NOT_AIMING, incarnonFormOn, needsAiming, resolveBuild, statsForMode, weaponElementBonus } from './build.ts';
+import { COMPRESSION_NOT_AIMING, fireModeChoices, needsAiming, resolveBuild } from './build.ts';
 import { DEFAULT_KILLS, GROUP_SIZE, hitEnemy } from './damage.ts';
 import type { SimulationResult } from './simulate.ts';
 import { scaleEnemy, type ScaledEnemy } from './enemy.ts';
 import { ARCANE_SET_TRIES, arcaneCandidates, bestSetResult } from '../web/all-rounder.js';
 import { aggregateRatio, enemyLabel, planSet, setRatios, setScore, type Aggregate, type EnemyBest, type EnemyEntry, type PlanEnemy, type PlanSet, type SetTarget } from './enemy-set.ts';
 import type { AttenuationProfile } from './attenuation.ts';
-import { DAMAGE_TARGETS, drawbackTwins, factionModsAssumption, fitMods, isDrawback, objectiveScore, rankArcaneSets, search, searchableMods } from './search.ts';
+import { DAMAGE_TARGETS, drawbackTwins, factionModsAssumption, fitMods, isDrawback, objectiveScore, pickFireMode, rankArcaneSets, search, searchableMods } from './search.ts';
 import { InputError } from '../errors.ts';
-import { rivenAsMod } from './riven.ts';
-import { byExactName, loadSnapshot, modsForWeapon } from '../data.ts';
-import { BASE_ELEMENTS, DAMAGE_TYPES, ELEMENT_COMBINATIONS, type BaseElement, type DamageType, type ModData, type Snapshot, type WeaponData } from '../types.ts';
+import { hasRivenSlot, rivenAsMod } from './riven.ts';
+import { byExactName, currentModName, loadSnapshot, modsForWeapon } from '../data.ts';
+import { BASE_ELEMENTS, DAMAGE_TYPES, type BaseElement, type DamageType, type ModData, type Snapshot, type WeaponData } from '../types.ts';
 import { lookup } from '../lookup.ts';
-import { byCodeUnit } from '../sort.ts';
+import { elementalOrders, innateElements, modElement, tauRoles } from './element-orders.ts';
+import { byCodeUnit, byScore } from '../sort.ts';
+import { simulateUntilSafe, unprovenNote, type Kept } from './rerank.ts';
 import { isPositive } from '../numbers.ts';
+import { killsFor, missionAssumption, missionFieldsOf, missionFrom, missionRow, missionScoreOf, missionSettings, type MissionFields, type MissionRow, type Objective } from './mission.ts';
+import type { MissionOptions } from './room.ts';
 
 /** The eight standard mod slots. */
 const STANDARD_SLOTS = 8;
 
-export type Objective = 'ttk' | 'dps' | 'kpm' | 'group';
+export type { Objective };
 
-export interface BruteForceRequest {
+export interface BruteForceRequest extends MissionFields {
   weapon: string;
   enemy?: string;
   /**
@@ -96,24 +102,30 @@ export interface BruteForceRequest {
    * by shot for the final order. Default true; false counts only the player's own stacks throughout.
    */
   simulate?: boolean;
-  /** How many of the best combinations to simulate (default: 40 x limit, at least 200). */
+  /** How many of the best combinations to simulate first (default: 40 x limit, at least 200). A simulated search then goes on, a chunk this size at a time, while a build left out could still enter the best `limit` (#230). */
   rerank?: number;
-  /** Shortlist size. Omitted: as many candidates as `maxEvaluations` allows. */
+  /** Shortlist size: this many candidate mods (never fewer than the seed builds' mods); nothing is added past it. Omitted: the budget sizes it, and builds that beat every seed may add mods. */
   pool?: number;
-  /** Upper bound on combinations to evaluate; decides the automatic shortlist size. */
+  /** Sizes the first shortlist (the most candidates whose combinations fit it); mods of builds that beat every seed may then push the count past it. */
   maxEvaluations?: number;
   /** Every candidate mod, no shortlist, however many combinations that is. */
   allCombinations?: boolean;
+  /** Single-enemy searches with no mode in `base`: one brute force per attack (fireModeChoices), the best kept. */
+  bestMode?: boolean;
   /** How many builds to return. */
   limit?: number;
   /**
-   * Worker threads; 1 runs in the calling thread. Default: every core. Workers load the snapshot
-   * from `snapshotPath` (default: the bundled one), so a snapshot built in memory runs in-thread.
+   * Worker threads of the tree walk and the pool jobs; 1 walks in the calling thread. Default: every core.
+   * Workers load the snapshot from `snapshotPath` (default: the bundled one), so a snapshot built in
+   * memory runs in-thread, planning included. Planning on the pool always uses pool threads (at most this many).
    */
   workers?: number;
   snapshotPath?: string;
-  /** Called with (combinations evaluated, combinations planned) while the search runs. */
-  onProgress?: (done: number, total: number) => void;
+  /**
+   * Called with (combinations evaluated, combinations planned) while the search runs, and before
+   * that with (greedy searches run, planned, 'planning') while the shortlist is planned (#220).
+   */
+  onProgress?: (done: number, total: number, phase?: 'planning') => void;
   /** Aborting it stops the worker threads; the search then rejects with the signal's reason. */
   signal?: AbortSignal;
 }
@@ -124,6 +136,8 @@ export interface BruteForcePlan {
   objective: Objective;
   /** Kills in the run the time to kill is averaged over (HitOptions.kills). */
   kills: number;
+  /** The room of the `mission` objective; null for the others. */
+  mission: MissionOptions | null;
   enemy: string;
   level: number;
   capacity: number;
@@ -142,6 +156,12 @@ export interface BruteForcePlan {
   exhaustive: boolean;
   /** Candidates that were ranked out of the shortlist. */
   leftOut: string[];
+  /** Mods added to the first shortlist past the budget (0 with `pool`). */
+  added: number;
+  /** The mods that count is of, best-ranked first. */
+  extensionMods: string[];
+  /** The combination budget that sized the shortlist; null when none applied (`allCombinations`, `pool`). */
+  budget: number | null;
   /** Damage types every build must carry. */
   requireStatus: DamageType[];
   base: Partial<Build>;
@@ -193,6 +213,9 @@ export interface BruteForceBuild {
   killsPerMinute: number;
   /** Seconds to clear GROUP_SIZE enemies in range (only for the group objective). */
   groupTimeToKill: number | null;
+  /** The `mission` objective only: the room's result (mean over its layouts) and the score the builds are ranked by (null: never kills). */
+  mission?: MissionRow | null;
+  missionScore?: number | null;
   critChance: number;
   critMultiplier: number;
   statusChance: number;
@@ -222,6 +245,8 @@ export interface BuildOnEnemy {
   totalDps: number;
   killsPerMinute: number;
   groupTimeToKill: number | null;
+  /** The `mission` objective only: this enemy's room. */
+  mission?: MissionRow | null;
   /** Best score over this build's score: 1 is as good as the best build on this enemy, 1.25 is 25% slower. */
   ratio: number;
 }
@@ -255,6 +280,10 @@ export interface BruteForceResult {
   exhaustive: boolean;
   candidates: string[];
   leftOut: string[];
+  /** Leaves of the tree the search planned (the bound `combinations` is counted against), however far past `budget` the extension took it. */
+  plannedCombinations: number;
+  /** The combination budget that sized the shortlist; null when none applied (`allCombinations`, `pool`). */
+  budget: number | null;
   builds: BruteForceBuild[];
   /** All-rounder searches: the set, and how the ratios were combined. `enemy` and the pools above are its first enemy. */
   set?: { aggregate: Aggregate; enemies: ResultEnemy[] };
@@ -263,6 +292,8 @@ export interface BruteForceResult {
    * all-rounder search measures this enemy by them (EnemyEntry.best; the Find tab's GPU path).
    */
   best?: EnemyBest;
+  /** The attack the builds fire (null: the arsenal profile); set when the search chose it (bestMode). */
+  mode?: string | null;
   assumptions: string[];
   notes: string[];
 }
@@ -285,76 +316,15 @@ function findMod(snapshot: Snapshot, name: string): ModData {
   return found;
 }
 
-/** The base element a mod adds, if any: what decides its place in the elemental hierarchy. */
-export function modElement(mod: ModData | undefined): BaseElement | null {
-  for (const effect of mod?.effects ?? []) {
-    if (effect.target === 'element' && effect.element && (BASE_ELEMENTS as readonly string[]).includes(effect.element) && effect.value > 0) {
-      return effect.element as BaseElement;
-    }
-  }
-  return null;
-}
-
-/** Innate base elements of the profile the build fires, in the hierarchy's HCET order. */
-function innateElements(weapon: WeaponData, base: Partial<Build>): BaseElement[] {
-  const stats = incarnonFormOn(weapon, base) && weapon.incarnonForm ? weapon.incarnonForm : statsForMode(weapon, base.mode).stats;
-  const bonus = weaponElementBonus(weapon, base.elementBonus);
-  return BASE_ELEMENTS.filter((element) => (lookup(stats, element) ?? 0) > 0 || bonus?.type === element);
-}
-
-/** Which damage types a hierarchy produces: the key for "these two orders are the same build". */
-function pairingSignature(hierarchy: BaseElement[]): string {
-  const result: string[] = [];
-  for (let index = 0; index < hierarchy.length; index += 2) {
-    const first = hierarchy[index];
-    const second = lookup(hierarchy, index + 1);
-    if (!second) { result.push(first); continue; }
-    const combined = Object.entries(ELEMENT_COMBINATIONS).find(([, pair]) => pair.includes(first) && pair.includes(second));
-    result.push(combined ? combined[0] : `${first}+${second}`);
-  }
-  result.sort(byCodeUnit);
-  return result.join(',');
-}
-
-/**
- * Slot orders worth evaluating for a set of mods: one per distinct elemental pairing.
- * Non-elemental mods keep their place; elemental mods are grouped by element, in the order of
- * each permutation of the distinct elements.
- */
-export function elementalOrders(mods: BuildMod[], elementOf: (name: string) => BaseElement | null, innate: BaseElement[]): BuildMod[][] {
-  const distinct: BaseElement[] = [];
-  for (const mod of mods) {
-    const element = elementOf(mod.name);
-    if (element && !distinct.includes(element)) distinct.push(element);
-  }
-  if (distinct.length < 2) return [mods];
-
-  const orders: BuildMod[][] = [];
-  const seen = new Set<string>();
-  const permute = (rest: BaseElement[], chosen: BaseElement[]): void => {
-    if (!rest.length) {
-      const hierarchy = [...chosen, ...innate.filter((element) => !chosen.includes(element))];
-      const signature = pairingSignature(hierarchy);
-      if (seen.has(signature)) return;
-      seen.add(signature);
-      const plain = mods.filter((mod) => !elementOf(mod.name));
-      const elemental = chosen.flatMap((element) => mods.filter((mod) => elementOf(mod.name) === element));
-      orders.push([...elemental, ...plain]);
-      return;
-    }
-    for (let i = 0; i < rest.length; i++) permute([...rest.slice(0, i), ...rest.slice(i + 1)], [...chosen, rest[i]]);
-  };
-  permute(distinct, []);
-  return orders;
-}
-
 /** What planning a brute force works from: the request read once, and what it decided so far. */
-interface PlanContext {
+export interface PlanContext {
   snapshot: Snapshot;
   request: BruteForceRequest;
   weapon: WeaponData;
   enemy: Snapshot['enemies'][string];
   objective: Objective;
+  /** The room of the `mission` objective. */
+  mission: MissionOptions | null;
   level: number;
   capacity: number;
   maxForma: number | null;
@@ -388,6 +358,10 @@ function planBase(weapon: WeaponData, request: BruteForceRequest, assumptions: s
   const assumedCombo = weapon.category === 'melee' && request.base?.comboHits === undefined;
   const base: Partial<Build> = assumedCombo ? { ...(request.base ?? {}), comboHits: 220 } : { ...(request.base ?? {}) };
   if (assumedCombo) assumptions.push('Melee combo assumed at 12x (220 hits)');
+  if (base.riven && !hasRivenSlot(weapon)) {
+    delete base.riven;
+    assumptions.push(`${weapon.name} has no riven slot; riven ignored`);
+  }
   return base;
 }
 
@@ -470,29 +444,118 @@ function searchCandidates(context: PlanContext, excluded: Set<string>, fixedName
   return all;
 }
 
-/** The greedy search's best builds, without the fixed mods: the company candidates are ranked in. */
-function greedySeeds(context: PlanContext, excluded: Set<string>, fixedNames: Set<string>): string[][] {
-  const { snapshot, request, weapon, objective, capacity, maxForma, base, exilus, freeSlots } = context;
-  // An all-rounder set ranks the candidates in the company of every enemy's best greedy builds.
-  const targets = context.set?.enemies ?? [{ enemy: context.enemy.name, level: context.level, steelPath: Boolean(request.steelPath) }];
+/**
+ * The greedy search on one target. `model`: as the brute force scores (steady estimate when it
+ * simulates, its kills); without it, plain, as the shortlist has always been seeded.
+ */
+export function greedyBuilds(context: PlanContext, excluded: Set<string>, target: { enemy: string; level: number; steelPath?: boolean }, mustInclude: string[], limit: number, model = true) {
+  const { snapshot, request, weapon, objective, capacity, maxForma, base } = context;
+  return search(snapshot, {
+    weapon: weapon.name, objective, enemy: target.enemy, level: target.level, capacity, maxForma,
+    exclude: [...excluded], mustInclude, eximus: request.eximus, overguard: request.overguard, steelPath: target.steelPath,
+    attenuation: request.attenuation, base, limit, factionMods: request.factionMods, ...missionFieldsOf(request),
+    ...(model ? { simulate: request.simulate !== false, kills: request.kills ?? DEFAULT_KILLS } : {}),
+  }).builds;
+}
+
+/** An all-rounder set ranks the candidates in the company of every enemy's best greedy builds. */
+function seedTargets(context: PlanContext): { enemy: string; level: number; steelPath?: boolean }[] {
+  return context.set?.enemies ?? [{ enemy: context.enemy.name, level: context.level, steelPath: Boolean(context.request.steelPath) }];
+}
+
+const seedKey = (set: string[]): string => [...set].sort(byCodeUnit).join('|');
+
+/** A greedy build's mods without the fixed ones (the riven's slot is already left free). */
+function seedOf(context: PlanContext, fixedNames: Set<string>, build: { mods: { name: string }[] }): string[] {
+  return build.mods.map((mod) => mod.name).filter((name) => !fixedNames.has(name)).slice(0, context.freeSlots);
+}
+
+/** Mods forced into the greedy search for the build seen as fixed (the Exilus is not one of the eight). */
+function pinnedOf(context: PlanContext, fixedNames: Set<string>): string[] {
+  return [...fixedNames].filter((name) => name !== context.exilus?.name);
+}
+
+/**
+ * The greedy search's best builds, without the fixed mods: the company candidates are ranked in.
+ * `model` false: the plain search the shortlist is ranked from; true: the search run as the brute
+ * force scores, whose builds may extend the shortlist (so the brute force never loses to it).
+ */
+function greedySeeds(context: PlanContext, excluded: Set<string>, fixedNames: Set<string>, model: boolean): string[][] {
   const seeds = new Map<string, string[]>();
-  for (const target of targets) {
-    const seed = search(snapshot, {
-      weapon: weapon.name, objective, enemy: target.enemy, level: target.level, capacity, maxForma,
-      exclude: [...excluded], mustInclude: [...fixedNames].filter((name) => name !== exilus?.name),
-      eximus: request.eximus, overguard: request.overguard, steelPath: target.steelPath,
-      attenuation: request.attenuation, base, limit: 3, factionMods: request.factionMods,
-    });
-    // The greedy seed already leaves the riven's slot free; the trim drops the fixed mods' share.
-    for (const build of seed.builds) {
-      const set = build.mods.map((mod) => mod.name).filter((name) => !fixedNames.has(name)).slice(0, freeSlots);
-      seeds.set([...set].sort(byCodeUnit).join('|'), set);
+  for (const target of seedTargets(context)) {
+    for (const build of greedyBuilds(context, excluded, target, pinnedOf(context, fixedNames), 3, model)) {
+      const set = seedOf(context, fixedNames, build);
+      seeds.set(seedKey(set), set);
     }
   }
   return [...seeds.values()];
 }
 
+/** Anchored builds that may extend the shortlist, best first (#220). */
+const ANCHORED_SEEDS = 3;
+
+/** Where planning is: `done` of `total` anchored greedy searches run. */
+export interface PlanStep { done: number; total: number }
+
+/** What the anchored searches found: from plain anchors, and (only) from drawback twin anchors. */
+export interface AnchoredFound { plain: string[][]; twin: string[][] }
+
+/**
+ * The greedy search run once with each left-out mod forced in, on every target: the distinct
+ * builds it finds that are not seeds already. A generator, so the caller can yield between
+ * searches (each takes about a second in the simulated model).
+ *
+ * Mods that only pay off together (a slash build's Hunter Munitions, Critical Delay, Continuous
+ * Misery) are worth little in the plain seeds' company and get ranked out (#220). A better build
+ * of shortlisted mods only is found by the enumeration anyway, so only the left-out mods need an
+ * anchor. A drawback twin (Heavy Caliber) is one too, forced in together with its clean mod.
+ */
+export function* anchoredBuilds(context: PlanContext, excluded: Set<string>, fixedNames: Set<string>, anchors: string[], seeds: string[][], twins: Map<string, string>): Generator<PlanStep, AnchoredFound> {
+  const tasks = anchorTasks(context, anchors, twins);
+  const entries: AnchoredEntry[] = [];
+  for (const [done, task] of tasks.entries()) {
+    const target = seedTargets(context)[task.target];
+    for (const build of greedyBuilds(context, excluded, target, [...pinnedOf(context, fixedNames), ...task.forced], task.limit)) {
+      entries.push({ twin: task.twin, set: seedOf(context, fixedNames, build) });
+    }
+    yield { done: done + 1, total: tasks.length };
+  }
+  return foldAnchored(seeds, entries);
+}
+
+/** One greedy search of the plan: on target `target`, the mods `forced` pinned in, `limit` builds, scored plain or as the brute force scores. */
+export interface PlanTask { target: number; forced: string[]; limit: number; model: boolean; twin: boolean }
+
+/** The anchored searches in the order they run: every target, each with every anchor (a drawback twin forced in with its clean mod). */
+function anchorTasks(context: PlanContext, anchors: string[], twins: Map<string, string>): PlanTask[] {
+  return seedTargets(context).flatMap((_, target) => anchors.map((name): PlanTask => {
+    const clean = twins.get(name);
+    return { target, forced: clean ? [name, clean] : [name], limit: 1, model: true, twin: clean !== undefined };
+  }));
+}
+
+/** A build an anchored search found (the mods without the fixed ones), and whether it came from a twin anchor. */
+interface AnchoredEntry { twin: boolean; set: string[] }
+
+/** The distinct builds that are not seeds already, in the order found: plain anchors apart from (only) twin ones. */
+function foldAnchored(seeds: string[][], entries: AnchoredEntry[]): AnchoredFound {
+  const known = new Set(seeds.map(seedKey));
+  const found = new Map<string, string[]>();
+  const foundByTwin = new Map<string, string[]>();
+  for (const { twin, set } of entries) {
+    if (!known.has(seedKey(set))) (twin ? foundByTwin : found).set(seedKey(set), set);
+  }
+  return { plain: [...found.values()], twin: [...foundByTwin].filter(([key]) => !found.has(key)).map(([, set]) => set) };
+}
+
 type ModScorer = (mods: BuildMod[], exilus: BuildMod | null) => number;
+
+/** Whether the mods fit next to the fixed ones and the riven with an Exilus drain of `drain`, within the Forma budget. */
+function setFits(context: PlanContext, set: string[], drain: number): boolean {
+  const { snapshot, weapon, capacity, maxForma } = context;
+  const fit = fitMods(fitEntries(context, set.map((name) => ({ name, rank: snapshot.mods[name].maxRank }))), weapon, capacity - drain);
+  return fit.drain <= capacity - drain && (maxForma === null || fit.formaNeeded <= maxForma);
+}
 
 /**
  * Exilus slot, when none is pinned: the Exilus mod that does most for the greedy builds (and
@@ -500,11 +563,8 @@ type ModScorer = (mods: BuildMod[], exilus: BuildMod | null) => number;
  * shortcut: picked once on the greedy builds, not searched per combination; pin one with --fixed to override.
  */
 function pickExilus(context: PlanContext, seedSets: string[][], scoreOf: ModScorer, excluded: Set<string>): BuildMod | null {
-  const { snapshot, weapon, capacity, maxForma, fixed } = context;
-  const fitsWith = (set: string[], drain: number): boolean => {
-    const fit = fitMods(fitEntries(context, set.map((name) => ({ name, rank: snapshot.mods[name].maxRank }))), weapon, capacity - drain);
-    return fit.drain <= capacity - drain && (maxForma === null || fit.formaNeeded <= maxForma);
-  };
+  const { snapshot, weapon, maxForma, fixed } = context;
+  const fitsWith = (set: string[], drain: number): boolean => setFits(context, set, drain);
   const bestWith = (candidate: BuildMod | null): number => Math.max(...seedSets
     .filter((set) => fitsWith(set, exilusCost(snapshot, weapon, candidate, maxForma).drain))
     .map((set) => scoreOf([...fixed, ...set.map((name) => ({ name }))], candidate)));
@@ -525,23 +585,33 @@ function trialsOf(set: string[], name: string, freeSlots: number): string[][] {
 
 /** Candidates best first, each worth the best score of a greedy build with it swapped in. */
 function rankInSeeds(context: PlanContext, all: ModData[], seedSets: string[][], scoreOf: ModScorer): string[] {
-  const value = new Map<string, number>();
-  for (const mod of all) {
+  return rankByValue(all.map((mod) => mod.name), rankValues(context, all, seedSets, scoreOf));
+}
+
+/** What each mod is worth in the seeds' company: the best score of a seed with it swapped in (each mod on its own, so any slice of the mods can be valued apart). */
+function rankValues(context: PlanContext, mods: ModData[], seedSets: string[][], scoreOf: ModScorer): [string, number][] {
+  return mods.map((mod): [string, number] => {
     let best = -Infinity;
     const trials = seedSets.flatMap((set) => trialsOf(set, mod.name, context.freeSlots)).filter((trial) => new Set(trial).size === trial.length);
     for (const trial of trials) best = Math.max(best, scoreOf([...context.fixed, ...trial.map((name) => ({ name }))], context.exilus));
-    value.set(mod.name, best);
-  }
-  return all.map((mod) => mod.name).sort((a, b) => (value.get(b) ?? -Infinity) - (value.get(a) ?? -Infinity));
+    return [mod.name, best];
+  });
+}
+
+/** The names best value first (a tie keeps their order). */
+function rankByValue(names: string[], values: [string, number][]): string[] {
+  const value = new Map(values);
+  return [...names].sort((a, b) => (value.get(b) ?? -Infinity) - (value.get(a) ?? -Infinity));
 }
 
 /**
  * Every ranked mod when the full set fits the budget; otherwise the best-ranked that do, plus the
- * greedy builds' mods and the two best mods of every base element.
+ * greedy builds' mods and the two best mods of every base element. `room` is what the budget left
+ * past the seeds and the elements.
  */
-function shortlist(context: PlanContext, ranked: string[], seedSets: string[][], maxEvaluations: number): { candidates: string[]; exhaustive: boolean } {
+function shortlist(context: PlanContext, ranked: string[], seedSets: string[][], maxEvaluations: number): { candidates: string[]; exhaustive: boolean; room: number } {
   const { request, freeSlots, snapshot } = context;
-  if (request.pool === undefined && combinationBound(ranked.length, freeSlots) <= maxEvaluations) return { candidates: ranked, exhaustive: true };
+  if (request.pool === undefined && combinationBound(ranked.length, freeSlots) <= maxEvaluations) return { candidates: ranked, exhaustive: true, room: 0 };
   let size = request.pool ?? freeSlots;
   if (request.pool === undefined) {
     while (size < ranked.length && combinationBound(size + 1, freeSlots) <= maxEvaluations) size++;
@@ -551,12 +621,43 @@ function shortlist(context: PlanContext, ranked: string[], seedSets: string[][],
   for (const element of BASE_ELEMENTS) {
     ranked.filter((name) => modElement(snapshot.mods[name]) === element).slice(0, 2).forEach((name) => keep.add(name));
   }
+  const room = size - keep.size;
   for (const name of ranked) {
     if (keep.size >= size) break;
     keep.add(name);
   }
   const candidates = ranked.filter((name) => keep.has(name));
-  return { candidates, exhaustive: candidates.length === ranked.length };
+  return { candidates, exhaustive: candidates.length === ranked.length, room };
+}
+
+/**
+ * The extra greedy builds that beat every plain seed, scored as the shortlist is ranked (the
+ * steady estimate or plain; the set score for an all-rounder), the best few, best first. A weaker
+ * build adds nothing the seeds do not already cover, so it is never admitted.
+ */
+export function betterAnchored(context: PlanContext, scoreOf: ModScorer, seeds: string[][], anchored: string[][]): string[][] {
+  const score = (set: string[]): number => scoreOf([...context.fixed, ...set.map((name) => ({ name }))], context.exilus);
+  // The bar is the best seed that fits with the Exilus mod's drain: a seed the walk cannot use
+  // must not keep out an anchored build. The anchored builds themselves are not filtered: the
+  // greedy search ignores the Exilus drain, and a build that misses by it still brings mods
+  // (Vile Acceleration, Critical Delay) the walk can combine with others (Soma Prime, one Forma).
+  const drain = exilusCost(context.snapshot, context.weapon, context.exilus, context.maxForma).drain;
+  const bar = Math.max(...seeds.filter((set) => setFits(context, set, drain)).map(score));
+  return anchored.map((set) => ({ set, value: score(set) }))
+    .filter(({ value }) => value > bar)
+    .sort((a, b) => b.value - a.value)
+    .slice(0, ANCHORED_SEEDS)
+    .map(({ set }) => set);
+}
+
+/**
+ * The mods the extension adds: the better builds of the plain greedy and anchored searches, as
+ * ever, and on top of them the better builds of the twin anchors. Twin builds are ranked apart,
+ * so one can never take the place of a build the plain searches would have admitted (the
+ * candidate set only grows, #229).
+ */
+export function extensionMods(context: PlanContext, scoreOf: ModScorer, seeds: string[][], plain: string[][], twin: string[][]): string[] {
+  return [...betterAnchored(context, scoreOf, seeds, plain), ...betterAnchored(context, scoreOf, seeds, twin)].flat();
 }
 
 /** A kept drawback twin (Heavy Caliber) is only usable next to its clean mod (Serration): keep both. */
@@ -568,24 +669,25 @@ function addTwins(candidates: string[], all: ModData[]): void {
   }
 }
 
-function objectiveAssumption(objective: Objective, enemy: string, level: number): string {
+function objectiveAssumption(objective: Objective, enemy: string, level: number, mission: MissionOptions | null): string {
+  if (mission) return missionAssumption(enemy, level, mission);
   return {
     ttk: `Objective: kill ${enemy} at level ${String(level)} as fast as possible`,
     dps: `Objective: highest damage per second against ${enemy} at level ${String(level)}, status damage included`,
     group: `Objective: fastest clear of ${String(GROUP_SIZE)} ${enemy} at level ${String(level)} in range of each other (Electricity, Gas and Blast spread to the others)`,
     kpm: `Objective: most kills per minute of ${enemy} at level ${String(level)}, one after the other (reloads between kills count)`,
-  }[objective];
+  }[objective as Exclude<Objective, 'mission'>];
 }
 
-const OBJECTIVE_NAMES: Record<Objective, string> = { ttk: 'time to kill', dps: 'damage per second', kpm: 'kills per minute', group: 'group clear time' };
+const OBJECTIVE_NAMES: Record<Objective, string> = { ttk: 'time to kill', dps: 'damage per second', kpm: 'kills per minute', group: 'group clear time', mission: 'mission score' };
 
-function setAssumption(objective: Objective, set: PlanSet): string {
+function setAssumption(objective: Objective, set: PlanSet, mission: MissionOptions | null): string {
   const equal = set.enemies.every((entry) => entry.weight === set.enemies[0].weight);
   const label = (entry: PlanEnemy): string => (equal ? enemyLabel(entry) : `${enemyLabel(entry)} (weight ${String(entry.weight)})`);
   let how = 'the weighted mean';
   if (set.aggregate === 'max') how = 'the worst';
   else if (equal) how = 'the mean';
-  return `Objective: all-rounder over ${set.enemies.map(label).join(', ')}: ${how} of each enemy's best ${OBJECTIVE_NAMES[objective]} over this build's, the best coming from a single-enemy brute force per enemy`;
+  return `Objective: all-rounder over ${set.enemies.map(label).join(', ')}: ${how} of each enemy's best ${OBJECTIVE_NAMES[objective]} over this build's, the best coming from a single-enemy brute force per enemy${mission ? ` (${missionSettings(mission)})` : ''}`;
 }
 
 function capacityAssumption(capacity: number, maxForma: number | null): string {
@@ -597,7 +699,7 @@ function capacityAssumption(capacity: number, maxForma: number | null): string {
 /** The target, and what the player fixed: mods, buffs, Incarnon, arcanes. */
 function settingAssumptions(context: PlanContext, requireStatus: DamageType[]): string[] {
   const { request } = context;
-  const objective = context.set ? setAssumption(context.objective, context.set) : objectiveAssumption(context.objective, context.enemy.name, context.level);
+  const objective = context.set ? setAssumption(context.objective, context.set, context.mission) : objectiveAssumption(context.objective, context.enemy.name, context.level, context.mission);
   const lines = [capacityAssumption(context.capacity, context.maxForma), objective];
   if (context.set ? context.set.enemies.some((entry) => entry.steelPath) : request.steelPath) lines.push('Steel Path: target health and shields x2.5 (armour unchanged)');
   if (request.eximus) lines.push('Eximus target: raised base health/shields and Overguard');
@@ -618,14 +720,23 @@ function settingAssumptions(context: PlanContext, requireStatus: DamageType[]): 
 const arcaneName = (entry: string | { name: string }): string => (typeof entry === 'string' ? entry : entry.name);
 
 /** Notes on the shortlist and assumptions on the Exilus slot and aiming, in the order the result shows them. */
-function closingLines(context: PlanContext, shortlisted: { candidates: string[]; ranked: string[]; exhaustive: boolean; maxEvaluations: number }, aimingOnly: string[]): void {
+function closingLines(context: PlanContext, shortlisted: { candidates: string[]; ranked: string[]; exhaustive: boolean; maxEvaluations: number; budget: number | null; added: number }, aimingOnly: string[]): void {
   const { assumptions, notes, exilus, base } = context;
-  const { candidates, ranked, exhaustive, maxEvaluations } = shortlisted;
+  const { candidates, ranked, exhaustive, maxEvaluations, budget } = shortlisted;
+  const { added } = shortlisted;
+  const count = (value: number): string => value.toLocaleString('en-US');
+  const planned = combinationBound(candidates.length, context.freeSlots);
   if (!exhaustive) {
     notes.push(
       `Exhaustive over the ${String(candidates.length)} best-ranked of ${String(ranked.length)} candidate mods `
-      + `(budget ${maxEvaluations.toLocaleString('en-US')}); raise --max-evals or --pool to widen it.`,
+      + `(budget ${count(maxEvaluations)}); raise --max-evals or --pool to widen it.`,
     );
+  }
+  if (budget !== null && planned > budget) {
+    const over = `${count(planned)} combinations planned against the budget of ${count(budget)}, ${count(planned - budget)} (${(planned / budget).toFixed(1)}x) over`;
+    notes.push(added > 0
+      ? `Shortlist extended past the budget: ${String(added)} ${added === 1 ? 'mod was' : 'mods were'} added because builds that beat every plain seed use ${added === 1 ? 'it' : 'them'}; ${over}.`
+      : `The shortlist holds the seed builds' mods and the best mods of each element, which is already past the budget: ${over}.`);
   }
   if (context.exilusPicked && exilus) assumptions.push(`Exilus: ${exilus.name} R${String(exilus.rank)}, the best Exilus mod on the greedy builds; pin one with --fixed to choose`);
   else if (!exilus) notes.push('No Exilus mod adds damage here, so the Exilus slot stays empty.');
@@ -657,7 +768,7 @@ function requestTarget(snapshot: Snapshot, request: BruteForceRequest, set: Plan
 }
 
 /** The request read and checked: weapon, target, base, fixed mods and the riven's slot. */
-function planContext(snapshot: Snapshot, request: BruteForceRequest): PlanContext {
+export function planContext(snapshot: Snapshot, request: BruteForceRequest): PlanContext {
   const set = planSet(snapshot, request);
   const { weapon, enemy } = requestTarget(snapshot, request, set);
   const requireStatus = requiredStatus(request);
@@ -669,6 +780,7 @@ function planContext(snapshot: Snapshot, request: BruteForceRequest): PlanContex
   return {
     snapshot, request, weapon, enemy, base, fixed, exilus, rivenMod, freeSlots, requireStatus, assumptions, set,
     objective: request.objective ?? 'ttk',
+    mission: missionFrom(request, request.objective) ?? null,
     level: set?.enemies[0].level ?? request.level ?? 150,
     capacity: request.capacity ?? 60,
     maxForma: request.maxForma ?? null,
@@ -678,12 +790,12 @@ function planContext(snapshot: Snapshot, request: BruteForceRequest): PlanContex
 }
 
 /** What the candidates are ranked by: the walk's own score, on the target or the whole set. */
-function planningScorer(context: PlanContext): ModScorer {
+export function planningScorer(context: PlanContext): ModScorer {
   const { snapshot, request, set } = context;
   const steelPath = set?.enemies[0].steelPath ?? request.steelPath;
   const scaled = scaleTarget(snapshot, { ...request, steelPath }, context.enemy, context.level);
   return makeScorer(snapshot, context.weapon.name, context.base, {
-    scaled, objective: context.objective, attenuation: request.attenuation, mode: request.simulate === false ? 'plain' : 'steady', kills: request.kills ?? DEFAULT_KILLS,
+    scaled, objective: context.objective, attenuation: request.attenuation, mode: request.simulate === false ? 'plain' : 'steady', kills: killsFor(context.objective, request.kills, DEFAULT_KILLS), mission: context.mission ?? undefined,
     set: setTargets(snapshot, { set, eximus: Boolean(request.eximus), overguard: request.overguard }, 'ranking'),
   });
 }
@@ -696,33 +808,115 @@ function planningScorer(context: PlanContext): ModScorer {
  * slot. That measures a mod in the company it would actually keep, which a mod-on-its-own score
  * does not (Vital Sense is worthless alone and essential next to Point Strike). The two best mods
  * of every base element are always kept, because the best elemental pairing is the decision a
- * greedy seed is most likely to get wrong.
+ * greedy seed is most likely to get wrong. A cut shortlist (no `pool`) is then extended with the mods
+ * of the extra greedy builds (the simulated model's, and anchoredBuilds from each left-out mod) that
+ * beat every plain seed, for mods that only pay off together (#220); the budget sizes the first shortlist only.
  */
 export function planBruteForce(snapshot: Snapshot, request: BruteForceRequest): BruteForcePlan {
+  const steps = planSteps(snapshot, request);
+  for (;;) {
+    const step = steps.next();
+    if (step.done) return step.value;
+  }
+}
+
+/**
+ * planBruteForce that stops when `request.signal` aborts and reports through `request.onProgress`
+ * with the phase 'planning'. Off the main thread when worker threads can load the snapshot (see
+ * planOnPool); in this thread otherwise, handing the event loop back between the greedy searches.
+ */
+export async function planBruteForceAsync(snapshot: Snapshot, request: BruteForceRequest): Promise<BruteForcePlan> {
+  if (workersCanLoad(snapshot, request)) return planOnPool(snapshot, request);
+  const steps = planSteps(snapshot, request);
+  for (;;) {
+    const step = steps.next();
+    if (step.done) return step.value;
+    request.onProgress?.(step.value.done, step.value.total, 'planning');
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    request.signal?.throwIfAborted();
+  }
+}
+
+/** What planning reads from the request, decided once: the context, what the player excluded, every candidate, the ranking score. */
+interface PlanSetup {
+  context: PlanContext;
+  fixedNames: Set<string>;
+  excluded: Set<string>;
+  aimingOnly: string[];
+  all: ModData[];
+  scoreOf: ModScorer;
+  maxEvaluations: number;
+}
+
+function planSetup(snapshot: Snapshot, request: BruteForceRequest): PlanSetup {
   const maxEvaluations = request.allCombinations ? Infinity : request.maxEvaluations ?? 2_000_000;
   const context = planContext(snapshot, request);
-  const { weapon, objective, base, requireStatus } = context;
   const fixedNames = fixedNamesOf(context);
   checkFixedFit(context);
-
-  const excluded = new Set((request.exclude ?? []).map((name) => name.toLowerCase()));
-  const aimingOnly = aimingOnlyMods(snapshot, weapon, base, excluded);
+  const excluded = new Set((request.exclude ?? []).map((name) => currentModName(name).toLowerCase()));
+  const aimingOnly = aimingOnlyMods(snapshot, context.weapon, context.base, excluded);
   const all = searchCandidates(context, excluded, fixedNames);
+  return { context, fixedNames, excluded, aimingOnly, all, scoreOf: planningScorer(context), maxEvaluations };
+}
 
-  // Rank the candidates in the company of the greedy search's best builds.
-  const scoreOf = planningScorer(context);
-  const seedSets = greedySeeds(context, excluded, fixedNames);
+/** The Exilus mod of the build: the pinned one, or the pick on the greedy builds. */
+interface PlanExilus { exilus: BuildMod | null; exilusPicked: boolean }
+
+function planExilus(setup: PlanSetup, seedSets: string[][]): PlanExilus {
+  const { context, excluded, scoreOf } = setup;
   if (!context.exilus) {
     context.exilus = pickExilus(context, seedSets, scoreOf, excluded);
     context.exilusPicked = context.exilus !== null;
   }
+  return { exilus: context.exilus, exilusPicked: context.exilusPicked };
+}
+
+/** The Exilus pick, the candidates ranked in the seeds' company and the first shortlist. */
+interface PlanHead extends PlanExilus { ranked: string[]; first: { candidates: string[]; exhaustive: boolean; room: number } }
+
+/** Rank the candidates in the company of the greedy search's best builds. */
+function planHead(setup: PlanSetup, seedSets: string[][]): PlanHead {
+  const { context, all, scoreOf, maxEvaluations } = setup;
+  const picked = planExilus(setup, seedSets);
   const ranked = rankInSeeds(context, all, seedSets, scoreOf);
-  const { candidates, exhaustive } = shortlist(context, ranked, seedSets, maxEvaluations);
+  return { ...picked, ranked, first: shortlist(context, ranked, seedSets, maxEvaluations) };
+}
+
+/** The left-out mods that anchor an extension of a cut shortlist (none past an explicit pool or with no room), and the drawback twins. */
+function extensionAnchors(setup: PlanSetup, head: PlanHead): { twins: Map<string, string>; anchors: string[] } | null {
+  const { context, all } = setup;
+  if (head.first.exhaustive || context.request.pool !== undefined) return null;
+  const twins = drawbackTwins(all);
+  // A twin needs two of the slots (itself and its clean mod).
+  const anchors = head.first.room > 0 ? head.ranked.filter((name) => !head.first.candidates.includes(name) && (!twins.has(name) || context.freeSlots >= 2)) : [];
+  return { twins, anchors };
+}
+
+/** The shortlist extended by the better builds the extra and anchored searches found (#220, #229). */
+function extended(setup: PlanSetup, head: PlanHead, seedSets: string[][], extra: string[][], twinBuilds: string[][]): { candidates: string[]; exhaustive: boolean } {
+  const keep = new Set([...head.first.candidates, ...extensionMods(setup.context, setup.scoreOf, seedSets, extra, twinBuilds)]);
+  const candidates = head.ranked.filter((name) => keep.has(name));
+  return { candidates, exhaustive: candidates.length === head.ranked.length };
+}
+
+/** The plan from the shortlist the search ended with. */
+function finishPlan(setup: PlanSetup, head: PlanHead, shortlisted: { candidates: string[]; exhaustive: boolean }): BruteForcePlan {
+  const { context, all, aimingOnly, maxEvaluations } = setup;
+  const { weapon, objective, base, requireStatus, request } = context;
+  const { ranked } = head;
+  const { exhaustive } = shortlisted;
+  const { candidates } = shortlisted;
+  // The first shortlist with its drawback twins, to count what the extension adds past it.
+  const withTwins = [...head.first.candidates];
+  addTwins(withTwins, all);
   addTwins(candidates, all);
+  const extensionMods = candidates.filter((name) => !withTwins.includes(name));
+  const added = extensionMods.length;
   const leftOut = ranked.filter((name) => !candidates.includes(name));
 
   context.assumptions.push(...settingAssumptions(context, requireStatus));
-  closingLines(context, { candidates, ranked, exhaustive, maxEvaluations }, aimingOnly);
+  const budget = request.allCombinations || request.pool !== undefined ? null : maxEvaluations;
+  closingLines(context, { candidates, ranked, exhaustive, maxEvaluations, budget, added }, aimingOnly);
 
   return {
     weapon: weapon.name,
@@ -738,10 +932,14 @@ export function planBruteForce(snapshot: Snapshot, request: BruteForceRequest): 
     plannedCombinations: combinationBound(candidates.length, context.freeSlots),
     exhaustive,
     leftOut,
+    added,
+    extensionMods,
+    budget,
     requireStatus,
     base,
     simulate: request.simulate !== false,
-    kills: request.kills ?? DEFAULT_KILLS,
+    kills: killsFor(objective, request.kills, DEFAULT_KILLS),
+    mission: context.mission,
     steelPath: Boolean(context.set?.enemies[0].steelPath ?? request.steelPath),
     eximus: Boolean(request.eximus),
     overguard: request.overguard,
@@ -750,6 +948,124 @@ export function planBruteForce(snapshot: Snapshot, request: BruteForceRequest): 
     assumptions: context.assumptions,
     notes: context.notes,
   };
+}
+
+export function* planSteps(snapshot: Snapshot, request: BruteForceRequest): Generator<PlanStep, BruteForcePlan> {
+  const setup = planSetup(snapshot, request);
+  const { context, excluded, fixedNames } = setup;
+  const seedSets = greedySeeds(context, excluded, fixedNames, false);
+  const head = planHead(setup, seedSets);
+  let shortlisted = { candidates: head.first.candidates, exhaustive: head.first.exhaustive };
+  // A cut shortlist is extended, never changed (#220), so it holds every mod it held before and
+  // the result can only get better. It gets the mods of the builds that beat every plain seed:
+  // the greedy search's run as the brute force scores (the simulated model ranks differently from
+  // the plain one) and, with room past the seeds (when the seeds fill the shortlist there is no
+  // anchor), the greedy search's run from each left-out mod. The extension can push the combinations
+  // past the budget. An explicit `pool` skips it. The Exilus stays the plain seeds' pick, as in the
+  // GPU plan, which is never cut.
+  const extension = extensionAnchors(setup, head);
+  if (extension) {
+    const { twins, anchors } = extension;
+    const total = seedTargets(context).length * anchors.length;
+    let extra: string[][] = [];
+    if (context.request.simulate !== false) {
+      yield { done: 0, total };
+      extra = greedySeeds(context, excluded, fixedNames, true);
+      yield { done: 0, total };
+    }
+    let twinBuilds: string[][] = [];
+    if (anchors.length) {
+      const anchored = yield* anchoredBuilds(context, excluded, fixedNames, anchors, seedSets, twins);
+      extra.push(...anchored.plain);
+      twinBuilds = anchored.twin;
+    }
+    shortlisted = extended(setup, head, seedSets, extra, twinBuilds);
+  }
+  return finishPlan(setup, head, shortlisted);
+}
+
+/** Jobs of the planning on the warm pool (see runPlanJob). */
+export type PlanJob = { kind: 'plan-search'; request: BruteForceRequest; tasks: PlanTask[] }
+  | { kind: 'plan-exilus'; request: BruteForceRequest; seedSets: string[][] }
+  | { kind: 'plan-rank'; request: BruteForceRequest; seedSets: string[][]; exilus: BuildMod | null; mods: string[] };
+
+/** The request as a worker takes it: no callbacks, no signal. */
+const wireRequest = (request: BruteForceRequest): BruteForceRequest => ({ ...request, onProgress: undefined, signal: undefined });
+
+/** One pool job of the planning, run in a worker: greedy searches (the builds' mods of each, in task order), the Exilus pick, or the value of some mods. */
+export function runPlanJob(snapshot: Snapshot, job: PlanJob): string[][][] | PlanExilus | [string, number][] {
+  if (job.kind === 'plan-exilus') return planExilus(planSetup(snapshot, job.request), job.seedSets);
+  if (job.kind === 'plan-rank') {
+    const { context, all, scoreOf } = planSetup(snapshot, job.request);
+    // The Exilus was picked (or pinned) before the ranking, and the ranking is scored with it.
+    context.exilus = job.exilus;
+    const wanted = new Set(job.mods);
+    return rankValues(context, all.filter((mod) => wanted.has(mod.name)), job.seedSets, scoreOf);
+  }
+  const { context, fixedNames, excluded } = planSetup(snapshot, job.request);
+  const targets = seedTargets(context);
+  return job.tasks.map((task) => greedyBuilds(context, excluded, targets[task.target], [...pinnedOf(context, fixedNames), ...task.forced], task.limit, task.model)
+    .map((build) => seedOf(context, fixedNames, build)));
+}
+
+/** Fewest mods worth a thread of their own when the ranking is split. */
+const RANK_SLICE = 16;
+
+/** `items` in `parts` runs of consecutive items, the sizes differing by one at most. */
+function splitEvenly<T>(items: T[], parts: number): T[][] {
+  const count = Math.max(1, Math.min(parts, items.length));
+  return Array.from({ length: count }, (_, i) => items.slice(Math.floor((i * items.length) / count), Math.floor(((i + 1) * items.length) / count)));
+}
+
+/** The distinct sets by their mods, in the order first seen (a later one with the same mods replaces the earlier). */
+const distinctSets = (sets: string[][]): string[][] => [...new Map(sets.map((set) => [seedKey(set), set] as const)).values()];
+
+/**
+ * planSteps with every greedy search on the warm pool, the independent ones side by side (the
+ * left-out mods' anchored searches, each target's seeds), so the event loop stays free and Stop
+ * ends the threads at once. The searches' results are folded in the order planSteps runs them,
+ * so the plan is exactly the one planSteps returns.
+ */
+async function planOnPool(snapshot: Snapshot, request: BruteForceRequest): Promise<BruteForcePlan> {
+  const { signal, onProgress } = request;
+  signal?.throwIfAborted();
+  const setup = planSetup(snapshot, request);
+  const { context } = setup;
+  const wire = wireRequest(request);
+  const workers = Math.max(1, Math.min(request.workers ?? availableParallelism(), 64));
+  const search = async (tasks: PlanTask[]): Promise<string[][][]> => {
+    const jobs = splitEvenly(tasks, workers).map((slice): PlanJob => ({ kind: 'plan-search', request: wire, tasks: slice }));
+    const parts = await runOnPool<string[][][]>(request.snapshotPath, jobs, signal);
+    signal?.throwIfAborted();
+    return parts.flat();
+  };
+  const targets = seedTargets(context);
+  const seedSets = distinctSets((await search(targets.map((_, target) => ({ target, forced: [], limit: 3, model: false, twin: false })))).flat());
+  const [picked] = await runOnPool<PlanExilus>(request.snapshotPath, [{ kind: 'plan-exilus', request: wire, seedSets }], signal);
+  signal?.throwIfAborted();
+  context.exilus = picked.exilus;
+  context.exilusPicked = picked.exilusPicked;
+  const names = setup.all.map((mod) => mod.name);
+  const values = await runOnPool<[string, number][]>(request.snapshotPath, splitEvenly(names, Math.min(workers, Math.ceil(names.length / RANK_SLICE))).map((mods): PlanJob => (
+    { kind: 'plan-rank', request: wire, seedSets, exilus: picked.exilus, mods })), signal);
+  signal?.throwIfAborted();
+  const ranked = rankByValue(names, values.flat());
+  const head: PlanHead = { ...picked, ranked, first: shortlist(context, ranked, seedSets, setup.maxEvaluations) };
+  let shortlisted = { candidates: head.first.candidates, exhaustive: head.first.exhaustive };
+  const extension = extensionAnchors(setup, head);
+  if (extension) {
+    const { twins, anchors } = extension;
+    const extraTasks: PlanTask[] = request.simulate !== false ? targets.map((_, target) => ({ target, forced: [], limit: 3, model: true, twin: false })) : [];
+    const anchorList = anchorTasks(context, anchors, twins);
+    onProgress?.(0, anchorList.length, 'planning');
+    const found = await search([...extraTasks, ...anchorList]);
+    onProgress?.(anchorList.length, anchorList.length, 'planning');
+    const extra = distinctSets(found.slice(0, extraTasks.length).flat());
+    const anchored = foldAnchored(seedSets, found.slice(extraTasks.length).flatMap((sets, i) => sets.map((set) => ({ twin: anchorList[i].twin, set }))));
+    extra.push(...anchored.plain);
+    shortlisted = extended(setup, head, seedSets, extra, anchored.twin);
+  }
+  return finishPlan(setup, head, shortlisted);
 }
 
 /**
@@ -810,6 +1126,8 @@ export interface ScorerTarget {
   mode?: 'steady' | 'simulate' | 'plain';
   requireStatus?: DamageType[];
   kills?: number;
+  /** The room of the `mission` objective (required for it). */
+  mission?: MissionOptions;
   /** An all-rounder set: scored on each of its enemies against their best (enemy-set.ts setScore); `scaled` is then unused. */
   set?: { targets: SetTarget[]; aggregate: Aggregate };
 }
@@ -817,6 +1135,7 @@ export interface ScorerTarget {
 /** A hit's score for the objective, `tie` applied; -Infinity when it never kills. */
 function objectiveValue(hit: ReturnType<typeof hitEnemy>, objective: Objective, tie: number): number {
   if (objective === 'dps') return hit.totalDps * tie;
+  if (objective === 'mission') return hit.mission && hit.mission.score > 0 ? hit.mission.score * tie : -Infinity;
   if (objective === 'kpm') return hit.killsPerMinute > 0 ? hit.killsPerMinute * tie : -Infinity;
   if (objective === 'group') return hit.groupTimeToKill ? tie / hit.groupTimeToKill : -Infinity;
   if (hit.timeToKill === null) return -Infinity;
@@ -840,8 +1159,9 @@ export function makeScorer(snapshot: Snapshot, weapon: string, base: Partial<Bui
 type ModValuer = (mods: BuildMod[], exilus: BuildMod | null) => number[] | null;
 
 function makeValuer(snapshot: Snapshot, weapon: string, base: Partial<Build>, target: Omit<ScorerTarget, 'scaled' | 'set'> & { enemies: ScaledEnemy[] }): ModValuer {
-  const { objective, attenuation, mode = 'plain', requireStatus = [], kills = 1, enemies } = target;
-  const options = { attenuation, steadyStatus: mode === 'steady', simulate: mode === 'simulate', kills, targets: objective === 'group' ? GROUP_SIZE : undefined };
+  const { objective, attenuation, mode = 'plain', requireStatus = [], kills = 1, enemies, mission } = target;
+  if (objective === 'mission' && !mission) throw new Error('the mission objective is scored without its room options');
+  const options = { attenuation, steadyStatus: mode === 'steady', simulate: mode === 'simulate', kills, targets: objective === 'group' ? GROUP_SIZE : undefined, mission };
   return (mods, exilus) => {
     try {
       const input = { ...base, weapon, mods: exilus ? [...mods, exilus] : mods };
@@ -858,6 +1178,20 @@ function makeValuer(snapshot: Snapshot, weapon: string, base: Partial<Build>, ta
   };
 }
 
+/** Adds a build to a best-first list of at most `limit`, in `byScore` order, so ties do not depend on the order builds arrive in. */
+export function keepTop(top: ScoredCombination[], candidate: ScoredCombination, limit: number): void {
+  if (top.length >= limit && byScore(candidate, top[top.length - 1]) >= 0) return;
+  let low = 0;
+  let high = top.length;
+  while (low < high) {
+    const mid = (low + high) >> 1;
+    if (byScore(candidate, top[mid]) < 0) high = mid;
+    else low = mid + 1;
+  }
+  top.splice(low, 0, candidate);
+  if (top.length > limit) top.pop();
+}
+
 /**
  * Walks the combination tree and scores this shard's share of the leaves.
  *
@@ -870,12 +1204,7 @@ export function runShard(snapshot: Snapshot, plan: BruteForcePlan, options: Shar
   const { shard = 0, shards = 1, limit = 5, onProgress } = options;
   const { mods, clashes, fits, scoreSet, twinsOk } = leafScorer(snapshot, plan);
   const top: ScoredCombination[] = [];
-  const keep = (candidate: ScoredCombination): void => {
-    if (top.length >= limit && candidate.score <= top[top.length - 1].score) return;
-    top.push(candidate);
-    top.sort((a, b) => b.score - a.score);
-    if (top.length > limit) top.pop();
-  };
+  const keep = (candidate: ScoredCombination): void => { keepTop(top, candidate, limit); };
 
   let leaf = 0;
   let evaluated = 0;
@@ -947,7 +1276,7 @@ function leafScorer(snapshot: Snapshot, plan: BruteForcePlan) {
   const enemy = snapshot.enemies[plan.enemy];
   const scaled = scaleTarget(snapshot, plan, enemy, plan.level);
   const set = setTargets(snapshot, plan, 'ranking');
-  const scoreOf = makeScorer(snapshot, weapon.name, plan.base, { scaled, objective: plan.objective, attenuation: plan.attenuation, mode: plan.simulate ? 'steady' : 'plain', requireStatus: plan.requireStatus, kills: plan.kills, set });
+  const scoreOf = makeScorer(snapshot, weapon.name, plan.base, { scaled, objective: plan.objective, attenuation: plan.attenuation, mode: plan.simulate ? 'steady' : 'plain', requireStatus: plan.requireStatus, kills: plan.kills, mission: plan.mission ?? undefined, set });
   const innate = innateElements(weapon, plan.base);
   const exilusDrain = exilusCost(snapshot, weapon, plan.exilus, plan.maxForma).drain;
 
@@ -956,6 +1285,7 @@ function leafScorer(snapshot: Snapshot, plan: BruteForcePlan) {
     [...plan.fixed.map((mod) => mod.name), ...plan.candidates].map((name) => [name, modElement(snapshot.mods[name])]),
   );
   const elementOf = (name: string): BaseElement | null => elementByName.get(name) ?? null;
+  const tauRoleOf = tauRoles(snapshot, weapon, plan.base);
   // Incompatibility as index pairs, so the inner loop does not compare strings.
   const index = new Map(plan.candidates.map((name, i) => [name, i]));
   const clashes = mods.map((mod) => new Set(mod.incompatible.map((name) => index.get(name)).filter((i): i is number => i !== undefined)));
@@ -991,7 +1321,7 @@ function leafScorer(snapshot: Snapshot, plan: BruteForcePlan) {
     const set: BuildMod[] = [...plan.fixed, ...chosen.map((i) => ({ name: plan.candidates[i] }))];
     let best: ScoredCombination | null = null;
     let orders = 0;
-    for (const order of elementalOrders(set, elementOf, innate)) {
+    for (const order of elementalOrders(set, elementOf, innate, tauRoleOf)) {
       const score = scoreOf(order, plan.exilus);
       orders++;
       if (!best || score > best.score) best = { mods: order, score };
@@ -1037,6 +1367,7 @@ function onEnemies(snapshot: Snapshot, build: { resolved: ReturnType<typeof reso
     return {
       enemy: scaled.enemy.name, level: scaled.level, steelPath: scaled.steelPath, ratio: ratios[i],
       timeToKill: hit.timeToKill, totalDps: hit.totalDps, killsPerMinute: hit.killsPerMinute, groupTimeToKill: hit.groupTimeToKill,
+      ...(hit.mission ? { mission: missionRow(hit.mission) } : {}),
     };
   });
   return { enemies, aggregateRatio: aggregateRatio(ratios, set.targets, set.aggregate) };
@@ -1049,7 +1380,7 @@ function describe(snapshot: Snapshot, plan: BruteForcePlan, target: { scaled: Sc
   const fixedNames = new Set(plan.fixed.map((mod) => mod.name));
   const input = { ...plan.base, weapon: weapon.name, mods: plan.exilus ? [...combination.mods, plan.exilus] : combination.mods };
   const resolved = resolveBuild(snapshot, input);
-  const options: HitOptions = { attenuation: plan.attenuation, simulate: plan.simulate, input, kills: plan.kills, targets: plan.objective === 'group' ? GROUP_SIZE : undefined };
+  const options: HitOptions = { attenuation: plan.attenuation, simulate: plan.simulate, input, kills: plan.kills, targets: plan.objective === 'group' ? GROUP_SIZE : undefined, mission: plan.mission ?? undefined };
   const hit = hitEnemy(snapshot, resolved, scaled, options);
   const { fit, exilusDrain, exilusForma } = combinationFit(snapshot, plan, combination);
   return {
@@ -1068,6 +1399,7 @@ function describe(snapshot: Snapshot, plan: BruteForcePlan, target: { scaled: Sc
     shotsToKill: Number.isFinite(hit.shotsToKill) ? hit.shotsToKill : null,
     killsPerMinute: hit.killsPerMinute,
     groupTimeToKill: hit.groupTimeToKill,
+    ...(plan.mission ? { mission: missionRow(hit.mission), missionScore: missionScoreOf(hit.mission) } : {}),
     critChance: resolved.critChance,
     critMultiplier: resolved.critMultiplier,
     statusChance: resolved.statusChance,
@@ -1080,8 +1412,8 @@ function describe(snapshot: Snapshot, plan: BruteForcePlan, target: { scaled: Sc
   };
 }
 
-function mergeTop(results: ShardResult[], limit: number): ScoredCombination[] {
-  return results.flatMap((result) => result.top).sort((a, b) => b.score - a.score).slice(0, limit);
+export function mergeTop(results: ShardResult[], limit: number): ScoredCombination[] {
+  return results.flatMap((result) => result.top).sort(byScore).slice(0, limit);
 }
 
 /** Where worker threads load the snapshot from, how many run, and how the caller follows or stops them. */
@@ -1091,12 +1423,6 @@ interface WorkerRun {
   limit: number;
   onProgress?: (done: number) => void;
   signal?: AbortSignal;
-}
-
-/** An aborted signal's reason as an Error (an AbortSignal's default reason already is one). */
-function abortReason(signal: AbortSignal): Error {
-  const reason: unknown = signal.reason;
-  return reason instanceof Error ? reason : new Error(String(reason));
 }
 
 function runInWorkers(plan: BruteForcePlan, run: WorkerRun): Promise<ShardResult[]> {
@@ -1144,7 +1470,7 @@ export function arcaneSetsFor(snapshot: Snapshot, request: BruteForceRequest, ke
     steelPath: request.steelPath, eximus: request.eximus, overguard: request.overguard, attenuation: request.attenuation,
     capacity: request.capacity, maxForma: request.maxForma, exclude: request.exclude, factionMods: request.factionMods,
     mustInclude: (request.fixed ?? []).map((entry) => (typeof entry === 'string' ? entry : entry.name)),
-    simulate: request.simulate, kills: request.kills, base: request.base, limit: 1, chooseArcane: true,
+    simulate: request.simulate, kills: request.kills, base: request.base, limit: 1, chooseArcane: true, ...missionFieldsOf(request),
   }).slice(0, keep).map((set) => set.arcanes);
 }
 
@@ -1168,6 +1494,8 @@ export function bestArcaneSet(results: BruteForceResult[], elapsedMs: number): B
 export async function bruteForce(snapshot: Snapshot, request: BruteForceRequest): Promise<BruteForceResult> {
   const set = planSet(snapshot, request);
   if (set) return bruteForceSet(snapshot, request, set);
+  const modes = request.bestMode ? fireModeChoices(lookup(snapshot.weapons, request.weapon), request.base) : [];
+  if (modes.length > 1) return bestModeBruteForce(snapshot, request, modes);
   if (!request.chooseArcane) return (await bruteForceOnce(snapshot, request)).result;
   const started = performance.now();
   const sets = arcaneSetsFor(snapshot, request);
@@ -1177,11 +1505,25 @@ export async function bruteForce(snapshot: Snapshot, request: BruteForceRequest)
     const { result } = await bruteForceOnce(snapshot, {
       ...request,
       base: { ...(request.base ?? {}), arcanes },
-      onProgress: onProgress && ((done, total) => { onProgress(index * total + done, sets.length * total); }),
+      onProgress: onProgress && ((done, total, phase) => { onProgress(index * total + done, sets.length * total, phase); }),
     });
     results.push(result);
   }
   return bestArcaneSet(results, performance.now() - started);
+}
+
+/** One brute force per fire mode, the best kept (search.ts pickFireMode). */
+async function bestModeBruteForce(snapshot: Snapshot, request: BruteForceRequest, modes: (string | undefined)[]): Promise<BruteForceResult> {
+  const { onProgress } = request;
+  const tries: { mode: string | undefined; result: BruteForceResult }[] = [];
+  for (const [index, mode] of modes.entries()) {
+    const result = await bruteForce(snapshot, {
+      ...request, bestMode: false, base: { ...(request.base ?? {}), mode },
+      onProgress: onProgress && ((done, total, phase) => { onProgress(index * total + done, modes.length * total, phase); }),
+    });
+    tries.push({ mode, result });
+  }
+  return pickFireMode(tries, (result) => objectiveScore(result.builds[0], result.objective));
 }
 
 /**
@@ -1198,11 +1540,12 @@ async function bruteForceSet(snapshot: Snapshot, request: BruteForceRequest, set
   const tries = request.chooseArcane ? ARCANE_SET_TRIES : 1;
   const stages = missing.length + tries;
   const { onProgress } = request;
-  const stage = (index: number): BruteForceRequest['onProgress'] => onProgress && ((done, total) => { onProgress(index * total + done, stages * total); });
+  const stage = (index: number): BruteForceRequest['onProgress'] => onProgress && ((done, total, phase) => { onProgress(index * total + done, stages * total, phase); });
   const winners: Arcanes[] = [];
   for (const [index, entry] of missing.entries()) {
+    // shortcut: a set keeps the request's mode (no bestMode), so every enemy's best is on the attack the set searches; try modes per set if asked for.
     const single = await bruteForce(snapshot, {
-      ...request, enemies: [], allRounder: false, enemy: entry.enemy, level: entry.level, steelPath: entry.steelPath, limit: 1, onProgress: stage(index),
+      ...request, bestMode: false, enemies: [], allRounder: false, enemy: entry.enemy, level: entry.level, steelPath: entry.steelPath, limit: 1, onProgress: stage(index),
     });
     if (!single.best) throw new InputError(`no build fits and kills ${enemyLabel(entry)}, so it cannot be part of the set`, 'no_build');
     entry.best = single.best;
@@ -1248,34 +1591,64 @@ function workersCanLoad(snapshot: Snapshot, request: BruteForceRequest): boolean
  * are then simulated shot by shot, because the stacks a fight actually reaches can reorder close builds.
  */
 function rerankPool(plan: BruteForcePlan, request: BruteForceRequest, limit: number): number {
-  return plan.simulate ? Math.max(request.rerank ?? limit * 40, 200, limit) : limit;
+  if (!plan.simulate) return limit;
+  return Math.max(request.rerank ?? Math.max(limit * 40, 200), limit);
+}
+
+/**
+ * The kept builds and their simulated forms. A single-enemy simulated search simulates the first
+ * `pool`, then goes on while a build left out could still enter the best `limit` (rerank.ts, #230);
+ * the others keep and simulate exactly `pool`.
+ */
+async function rerankedOrder(
+  snapshot: Snapshot, plan: BruteForcePlan, request: BruteForceRequest,
+  run: { pool: number; limit: number; walk: (keep: number) => Promise<Kept> },
+): Promise<{ ranked: ScoredCombination[]; ordered: ScoredCombination[] | null; rows?: SetRow[] | null; unproven?: string }> {
+  const { pool, limit, walk } = run;
+  if (!plan.simulate || plan.set) {
+    const { top } = await walk(pool);
+    return { ranked: top, ordered: await orderInWorkers(snapshot, plan, top, request), rows: await setRowsInWorkers(snapshot, plan, top, request) };
+  }
+  const simulate = async (slice: ScoredCombination[]): Promise<ScoredCombination[]> => (await orderInWorkers(snapshot, plan, slice, request)) ?? orderSimulated(snapshot, plan, slice);
+  const result = await simulateUntilSafe({ chunk: pool, limit, walk, simulate, signal: request.signal });
+  return { ranked: result.ranked, ordered: result.ordered, unproven: result.proven ? undefined : unprovenNote(result.ranked.length, result.kept) };
 }
 
 async function bruteForceOnce(snapshot: Snapshot, request: BruteForceRequest): Promise<Reported> {
   const started = performance.now();
   request.signal?.throwIfAborted();
-  const plan = planBruteForce(snapshot, request);
+  const plan = await planBruteForceAsync(snapshot, request);
   const limit = request.limit ?? 5;
   // Small trees are not worth a thread start-up each.
   const workers = !workersCanLoad(snapshot, request) || plan.plannedCombinations < 2000 ? 1 : Math.max(1, Math.min(request.workers ?? availableParallelism(), 64));
   const { onProgress } = request;
   const progress = onProgress && ((done: number) => { onProgress(Math.min(done, plan.plannedCombinations), plan.plannedCombinations); });
   const pool = rerankPool(plan, request, limit);
-  const shards = workers === 1
-    ? [runShard(snapshot, plan, { limit: pool, onProgress: progress })]
-    : await queued(() => {
-      // Stopped while waiting its turn: no threads to start.
-      request.signal?.throwIfAborted();
-      return runInWorkers(plan, { snapshotPath: request.snapshotPath, workers, limit: pool, onProgress: progress, signal: request.signal });
-    });
-  // An in-thread walk cannot be interrupted (it is small: under 2,000 leaves), so check after it.
-  request.signal?.throwIfAborted();
+  let first: ShardResult[] | undefined;
+  // Walks the tree keeping this many by estimate; the first walk's counts are the search's.
+  const walk = async (keep: number): Promise<Kept> => {
+    const shards = workers === 1
+      ? [runShard(snapshot, plan, { limit: keep, onProgress: first ? undefined : progress })]
+      : await queued(() => {
+        // Stopped while waiting its turn: no threads to start.
+        request.signal?.throwIfAborted();
+        return runInWorkers(plan, { snapshotPath: request.snapshotPath, workers, limit: keep, onProgress: first ? undefined : progress, signal: request.signal });
+      });
+    // An in-thread walk cannot be interrupted (it is small: under 2,000 leaves), so check after it.
+    request.signal?.throwIfAborted();
+    first ??= shards;
+    return { top: mergeTop(shards, keep), complete: shards.reduce((sum, shard) => sum + shard.top.length, 0) < keep };
+  };
+  const { ranked, ordered, rows, unproven } = await rerankedOrder(snapshot, plan, request, { pool, limit, walk });
+  const shards = first ?? [];
   // Every worker counts every leaf it walks, so one shard's count is the tree's.
-  return report(snapshot, plan, mergeTop(shards, pool), {
-    limit, pool, workers, started,
+  const reported = report(snapshot, plan, ranked, {
+    limit, workers, started, ordered, rows,
     combinations: shards[0]?.combinations ?? 0,
     evaluated: shards.reduce((sum, shard) => sum + shard.evaluated, 0),
   });
+  if (unproven) reported.result.notes.push(unproven);
+  return reported;
 }
 
 /**
@@ -1307,14 +1680,20 @@ export async function bruteForceFromCombinations(
   checkCombinations(plan, usable);
   // About 35 µs a build: below a few thousand combinations a thread's start-up costs more than it saves.
   const workers = workersCanLoad(snapshot, request) ? Math.max(1, Math.min(request.workers ?? availableParallelism(), 64, Math.ceil(usable.length / 1500))) : 1;
-  const parts = workers === 1
-    ? [scoreCombinations(snapshot, plan, usable, pool)]
-    : await scoreInWorkers(plan, { snapshotPath: request.snapshotPath, workers, limit: pool }, usable);
-  const top = mergeTop(parts.map((part) => ({ ...part, combinations: 0 })), pool);
-  const { result } = report(snapshot, plan, top, {
-    limit, pool, workers, started, combinations: gpu.combinations,
-    evaluated: parts.reduce((sum, part) => sum + part.evaluated, 0),
+  let first: { evaluated: number }[] | undefined;
+  const walk = async (keep: number): Promise<Kept> => {
+    const parts = workers === 1
+      ? [scoreCombinations(snapshot, plan, usable, keep)]
+      : await scoreInWorkers(plan, { snapshotPath: request.snapshotPath, workers, limit: keep, signal: request.signal }, usable);
+    first ??= parts;
+    return { top: mergeTop(parts.map((part) => ({ ...part, combinations: 0 })), keep), complete: parts.reduce((sum, part) => sum + part.top.length, 0) < keep };
+  };
+  const { ranked, ordered, rows, unproven } = await rerankedOrder(snapshot, plan, request, { pool, limit, walk });
+  const { result } = report(snapshot, plan, ranked, {
+    limit, workers, started, ordered, rows, combinations: gpu.combinations,
+    evaluated: (first ?? []).reduce((sum, part) => sum + part.evaluated, 0),
   });
+  if (unproven) result.notes.push(unproven);
   result.device = gpu.adapter ? `GPU: ${gpu.adapter}` : 'GPU';
   result.notes.unshift(gpuNote(plan, gpu, { sent: combinations.length, scored: usable.length }));
   if (gpu.drift !== undefined && gpu.drift > 1e-3) {
@@ -1357,79 +1736,50 @@ export function scoreCombinations(snapshot: Snapshot, plan: BruteForcePlan, comb
     evaluated += orders;
     if (best && Number.isFinite(best.score)) top.push(best);
   }
-  top.sort((a, b) => b.score - a.score);
+  top.sort(byScore);
   return { top: top.slice(0, limit), evaluated };
 }
 
-/**
- * Warm workers for the exact pass, per snapshot path: a thread spends ~0.4 s loading the snapshot,
- * longer than its share of a 20,000-build shortlist takes, so they are kept between requests.
- * Unref'd, so they never keep the process alive.
- */
-const exactPool = new Map<string, Worker[]>();
-
-/** Starts (or tops up) the exact-pass workers, e.g. while the GPU is still busy. */
-export function warmExactPool(snapshotPath?: string, workers = availableParallelism()): Worker[] {
-  const key = snapshotPath ?? '';
-  const pool = exactPool.get(key) ?? [];
-  exactPool.set(key, pool);
-  while (pool.length < Math.min(workers, 64)) {
-    const worker = new Worker(new URL('./bruteforce-worker.ts', import.meta.url), { workerData: { snapshotPath, persistent: true } });
-    worker.unref();
-    // A dead worker leaves the pool; the next request starts a fresh one.
-    worker.on('exit', () => pool.splice(pool.indexOf(worker) >>> 0, 1));
-    pool.push(worker);
-  }
-  return pool;
-}
-
-/**
- * Searches that use worker threads run one at a time, in arrival order. Two requests on the warm
- * pool would both listen for the first answer and take each other's results; two tree walks
- * would only fight over the cores.
- */
-let searchQueue: Promise<unknown> = Promise.resolve();
-function queued<T>(work: () => Promise<T>): Promise<T> {
-  const run = searchQueue.then(work);
-  // A failed search must not stall the ones behind it.
-  searchQueue = run.catch(() => undefined);
-  return run;
-}
-
-/** Runs one job per warm worker (see bruteforce-worker.ts for the job kinds) and collects the results. */
-export function runOnPool<T>(snapshotPath: string | undefined, jobs: object[]): Promise<T[]> {
-  return queued(() => runJobs<T>(snapshotPath, jobs));
-}
-
-function runJobs<T>(snapshotPath: string | undefined, jobs: object[]): Promise<T[]> {
-  const pool = warmExactPool(snapshotPath, jobs.length);
-  return Promise.all(jobs.map((job, shard) => new Promise<T>((resolve, reject) => {
-    const worker = pool[shard];
-    const done = (message: { type: 'done'; result: T } | { type: 'error'; message: string }): void => {
-      worker.off('error', failed);
-      if (message.type === 'done') resolve(message.result);
-      else reject(new Error(message.message));
-    };
-    const failed = (error: Error): void => { worker.off('message', done); reject(error); };
-    worker.once('message', done);
-    worker.once('error', failed);
-    worker.postMessage(job);
-  })));
-}
+export { runOnPool, warmExactPool };
 
 /** scoreCombinations split across warm worker threads, one slice of the list each. */
 function scoreInWorkers(plan: BruteForcePlan, run: WorkerRun, combinations: string[][]) {
-  const { snapshotPath, workers, limit } = run;
+  const { snapshotPath, workers, limit, signal } = run;
   const size = Math.ceil(combinations.length / workers);
   return runOnPool<{ top: ScoredCombination[]; evaluated: number }>(snapshotPath, Array.from({ length: workers }, (_, shard) => (
-    { kind: 'combinations', plan, limit, combinations: combinations.slice(shard * size, (shard + 1) * size) })));
+    { kind: 'combinations', plan, limit, combinations: combinations.slice(shard * size, (shard + 1) * size) })), signal);
+}
+
+/**
+ * The candidates of a GPU search over more than GPU_CANDIDATES mods: the extension's mods (the
+ * ones the CPU search adds past its shortlist because builds that beat every seed need them, #220)
+ * always stay, and the best-ranked of the others fill the rest. A plain cut by rank would drop
+ * them, and with them the best build. The CPU's extension is planned for a budget of exactly the
+ * 64-candidate tree, so it only adds mods the cut would otherwise lose.
+ */
+function gpuCandidates(snapshot: Snapshot, request: BruteForceRequest, plan: BruteForcePlan): string[] {
+  if (plan.candidates.length <= GPU_CANDIDATES) return plan.candidates;
+  const { extensionMods } = planBruteForce(snapshot, { ...request, allCombinations: false, maxEvaluations: combinationBound(GPU_CANDIDATES, plan.freeSlots) });
+  return cutForGpu(plan.candidates, extensionMods);
+}
+
+/** `ranked` (best first) cut to `limit` mods: the extension's mods stay (best-ranked of them if they alone are too many), the best-ranked of the others fill the rest. */
+export function cutForGpu(ranked: string[], extension: string[], limit = GPU_CANDIDATES): string[] {
+  const kept = new Set(ranked.filter((name) => extension.includes(name)).slice(0, limit));
+  for (const name of ranked) {
+    if (kept.size >= limit) break;
+    kept.add(name);
+  }
+  return ranked.filter((name) => kept.has(name));
 }
 
 /** The plan a GPU search runs on: every candidate (no shortlist), at most 64 of them (two 32-bit masks). */
 export function gpuPlan(snapshot: Snapshot, request: BruteForceRequest): BruteForcePlan {
+  // The pre-filter ranks by single-target time to kill and keeps 20,000 of up to 4.4e9 combinations: it missed the mission's winner by 8.8% (#282 review). Part F (#267) models the room.
+  if (request.objective === 'mission') throw new InputError('the mission objective does not run on the GPU yet (#267): use the CPU brute force', 'invalid_argument');
   const plan = planBruteForce(snapshot, { ...request, allCombinations: true });
-  const kept = plan.candidates.slice(0, GPU_CANDIDATES);
-  const dropped = plan.candidates.slice(GPU_CANDIDATES);
+  const kept = gpuCandidates(snapshot, request, plan);
+  const dropped = plan.candidates.filter((name) => !kept.includes(name));
   return {
     ...plan,
     candidates: kept,
@@ -1464,7 +1814,8 @@ function resultSet(set: PlanSet, targets: SetTargets): BruteForceResult['set'] {
 function slotOrdersOf(snapshot: Snapshot, plan: BruteForcePlan): (mods: BuildMod[]) => BuildMod[][] {
   const innate = innateElements(snapshot.weapons[plan.weapon], plan.base);
   const elementOf = (name: string): BaseElement | null => modElement(snapshot.mods[name]);
-  return (mods) => elementalOrders(mods, elementOf, innate);
+  const tauRoleOf = tauRoles(snapshot, snapshot.weapons[plan.weapon], plan.base);
+  return (mods) => elementalOrders(mods, elementOf, innate, tauRoleOf);
 }
 
 /** The order the score likes best; a tie keeps the first, the build's own. */
@@ -1477,24 +1828,41 @@ function bestOrder(orders: BuildMod[][], score: (mods: BuildMod[]) => number): S
   return best;
 }
 
+/** A kept build of an all-rounder search in the slot order the final measure likes best, and its value on each enemy (null when it is no valid build). */
+export interface SetRow { mods: BuildMod[]; value: number[] | null }
+
+/** Each kept build's row, against the bests as they were: the builds are independent, so slices of `ranked` can be rowed apart. */
+function setRows(snapshot: Snapshot, plan: BruteForcePlan, ranked: ScoredCombination[], set: SetTargets): SetRow[] {
+  const valuesOf = makeValuer(snapshot, plan.weapon, plan.base, {
+    objective: plan.objective, attenuation: plan.attenuation, mode: plan.simulate ? 'simulate' : 'plain', requireStatus: plan.requireStatus, kills: plan.kills, mission: plan.mission ?? undefined,
+    enemies: set.targets.map((target) => target.scaled),
+  });
+  const ordersOf = slotOrdersOf(snapshot, plan);
+  return ranked.map((winner) => {
+    const { mods } = bestOrder(ordersOf(winner.mods), (orderMods) => {
+      const value = valuesOf(orderMods, plan.exilus);
+      return value ? setScore(value, set.targets, set.aggregate) : -Infinity;
+    });
+    return { mods, value: valuesOf(mods, plan.exilus) };
+  });
+}
+
+/** A worker's share of setRows: the kept builds (the plan's own bests give the set). */
+export function setRowsOf(snapshot: Snapshot, plan: BruteForcePlan, ranked: ScoredCombination[]): SetRow[] {
+  const set = setTargets(snapshot, plan, 'final');
+  if (!set) throw new Error('setRows needs an all-rounder plan');
+  return setRows(snapshot, plan, ranked, set);
+}
+
 /**
  * The final order of an all-rounder search: each kept build valued on every enemy as the final
  * ranking measures it (simulated, when asked). When a single-enemy search's shortlist missed a
  * build that this search kept, that build's value on the enemy becomes its best, so no ratio
  * falls below 1.
  */
-function rerankSet(snapshot: Snapshot, plan: BruteForcePlan, ranked: ScoredCombination[], set: SetTargets): { winners: ScoredCombination[]; set: SetTargets } {
-  const valuesOf = makeValuer(snapshot, plan.weapon, plan.base, {
-    objective: plan.objective, attenuation: plan.attenuation, mode: plan.simulate ? 'simulate' : 'plain', requireStatus: plan.requireStatus, kills: plan.kills,
-    enemies: set.targets.map((target) => target.scaled),
-  });
-  // Each kept build in the slot order the final measure likes best, against the bests as they were.
-  const ordersOf = slotOrdersOf(snapshot, plan);
-  const ordered = ranked.map((winner) => bestOrder(ordersOf(winner.mods), (mods) => {
-    const value = valuesOf(mods, plan.exilus);
-    return value ? setScore(value, set.targets, set.aggregate) : -Infinity;
-  }).mods);
-  const values = ordered.map((mods) => valuesOf(mods, plan.exilus));
+function rerankSet(snapshot: Snapshot, plan: BruteForcePlan, ranked: ScoredCombination[], set: SetTargets, rows = setRows(snapshot, plan, ranked, set)): { winners: ScoredCombination[]; set: SetTargets } {
+  const ordered = rows.map((row) => row.mods);
+  const values = rows.map((row) => row.value);
   const targets = set.targets.map((target, i) => ({ ...target, best: Math.max(target.best, ...values.map((value) => value?.[i] ?? -Infinity)) }));
   const raised = { ...set, targets };
   const winners = ranked
@@ -1506,21 +1874,58 @@ function rerankSet(snapshot: Snapshot, plan: BruteForcePlan, ranked: ScoredCombi
   return { winners, set: raised };
 }
 
+/** Each kept build in the slot order a simulated fight likes best, scored by that fight (a single enemy's final pass). */
+export function orderSimulated(snapshot: Snapshot, plan: BruteForcePlan, ranked: ScoredCombination[]): ScoredCombination[] {
+  const scaled = scaleTarget(snapshot, plan, snapshot.enemies[plan.enemy], plan.level);
+  const simulated = makeScorer(snapshot, plan.weapon, plan.base, { scaled, objective: plan.objective, attenuation: plan.attenuation, mode: 'simulate', requireStatus: plan.requireStatus, kills: plan.kills, mission: plan.mission ?? undefined });
+  const ordersOf = slotOrdersOf(snapshot, plan);
+  return ranked.map((winner) => bestOrder(ordersOf(winner.mods), (mods) => simulated(mods, plan.exilus)));
+}
+
+/** More re-rank threads than this gain nothing (8 and 16 took the same time) and cost ~80 MB each. */
+const RERANK_WORKERS = 8;
+
+/**
+ * orderSimulated split across the warm workers (#223): a fight is ~0.1 s and the pool holds 200+
+ * builds in several orders each, a minute on one thread. Null when it runs in this thread instead.
+ */
+async function orderInWorkers(snapshot: Snapshot, plan: BruteForcePlan, ranked: ScoredCombination[], request: BruteForceRequest): Promise<ScoredCombination[] | null> {
+  if (!plan.simulate || plan.set || !workersCanLoad(snapshot, request)) return null;
+  const workers = Math.max(1, Math.min(request.workers ?? availableParallelism(), RERANK_WORKERS, Math.ceil(ranked.length / 8)));
+  if (workers === 1) return null;
+  const size = Math.ceil(ranked.length / workers);
+  const parts = await runOnPool<ScoredCombination[]>(request.snapshotPath, Array.from({ length: workers }, (_, shard) => (
+    { kind: 'order', plan, ranked: ranked.slice(shard * size, (shard + 1) * size) })), request.signal);
+  request.signal?.throwIfAborted();
+  return parts.flat();
+}
+
+/**
+ * setRows split across the warm workers: a simulated fight is ~0.1 s and a set measures every kept
+ * build in every slot order on every enemy. Null when it runs in this thread instead.
+ */
+export async function setRowsInWorkers(snapshot: Snapshot, plan: BruteForcePlan, ranked: ScoredCombination[], request: BruteForceRequest): Promise<SetRow[] | null> {
+  if (!plan.simulate || !plan.set || !workersCanLoad(snapshot, request)) return null;
+  const workers = Math.max(1, Math.min(request.workers ?? availableParallelism(), RERANK_WORKERS, Math.ceil(ranked.length / 8)));
+  if (workers === 1) return null;
+  const size = Math.ceil(ranked.length / workers);
+  const parts = await runOnPool<SetRow[]>(request.snapshotPath, Array.from({ length: workers }, (_, shard) => (
+    { kind: 'set-rows', plan, ranked: ranked.slice(shard * size, (shard + 1) * size) })), request.signal);
+  request.signal?.throwIfAborted();
+  return parts.flat();
+}
+
 /** The kept builds in their final order (simulated, when asked), the set as finally measured, and notes on it. */
-function finalOrder(snapshot: Snapshot, plan: BruteForcePlan, ranked: ScoredCombination[], scaled: ScaledEnemy): { winners: ScoredCombination[]; set: ScorerTarget['set']; notes: string[] } {
+function finalOrder(snapshot: Snapshot, plan: BruteForcePlan, ranked: ScoredCombination[], ordered: ScoredCombination[] | null, rows?: SetRow[] | null): { winners: ScoredCombination[]; set: ScorerTarget['set']; notes: string[] } {
   const notes = [...plan.notes];
   const set = setTargets(snapshot, plan, 'final');
   if (set) {
-    const reranked = rerankSet(snapshot, plan, ranked, set);
+    const reranked = rerankSet(snapshot, plan, ranked, set, rows ?? undefined);
     notes.push(...raisedBestNotes(set, reranked.set, plan.objective));
     return { winners: reranked.winners, set: reranked.set, notes };
   }
   if (!plan.simulate) return { winners: ranked, set, notes };
-  const simulated = makeScorer(snapshot, plan.weapon, plan.base, { scaled, objective: plan.objective, attenuation: plan.attenuation, mode: 'simulate', requireStatus: plan.requireStatus, kills: plan.kills });
-  const ordersOf = slotOrdersOf(snapshot, plan);
-  const winners = ranked
-    .map((winner) => bestOrder(ordersOf(winner.mods), (mods) => simulated(mods, plan.exilus)))
-    .sort((a, b) => b.score - a.score);
+  const winners = (ordered ?? orderSimulated(snapshot, plan, ranked)).sort((a, b) => b.score - a.score);
   return { winners, set, notes };
 }
 
@@ -1545,15 +1950,15 @@ function report(
   snapshot: Snapshot,
   plan: BruteForcePlan,
   ranked: ScoredCombination[],
-  run: { limit: number; pool: number; workers: number; started: number; combinations: number; evaluated: number },
+  run: { limit: number; workers: number; started: number; combinations: number; evaluated: number; ordered: ScoredCombination[] | null; rows?: SetRow[] | null },
 ): Reported {
-  const { limit, pool, workers, started, combinations, evaluated } = run;
+  const { limit, workers, started, combinations, evaluated } = run;
   const scaled = scaleTarget(snapshot, plan, snapshot.enemies[plan.enemy], plan.level);
-  const { winners: ordered, set, notes } = finalOrder(snapshot, plan, ranked, scaled);
+  const { winners: ordered, set, notes } = finalOrder(snapshot, plan, ranked, run.ordered, run.rows);
   let winners = ordered;
   const best = ranked.length && winners.length ? { ranking: ranked[0].score, final: winners[0].score } : null;
   winners = winners.slice(0, limit);
-  if (plan.simulate) notes.push(`Ranked with a fast estimate of the status build-up; the best ${String(pool)} were simulated over the fight for the final order.`);
+  if (plan.simulate) notes.push(`Ranked with a fast estimate of the status build-up; the best ${String(ranked.length)} were simulated over the fight for the final order, going on until no build left out was likely to beat them (the margin is learned from the builds simulated so far).`);
   if (!winners.length) {
     notes.push(plan.requireStatus.length
       ? `No combination of the candidates fits the capacity and Forma limits and carries ${plan.requireStatus.join(', ')}.`
@@ -1577,6 +1982,8 @@ function report(
     exhaustive: plan.exhaustive,
     candidates: plan.candidates,
     leftOut: plan.leftOut,
+    plannedCombinations: plan.plannedCombinations,
+    budget: plan.budget,
     builds: winners.map((winner) => describe(snapshot, plan, { scaled, set }, winner)),
     ...(plan.set && set ? { set: resultSet(plan.set, set) } : {}),
     ...(!plan.set && best ? { best } : {}),

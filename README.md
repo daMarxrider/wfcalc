@@ -58,9 +58,9 @@ and in-game calibration. On top of it this fork adds:
 - **GitHub Pages version** (<https://damarxrider.github.io/wfcalc/>): the same UI with the API in
   a Web Worker instead of a server, published from `main` on every push (see
   [In the browser](#in-the-browser-no-install-github-pages)).
-- **DE Public Export**: `npm run public-export` downloads `ExportWeapons` from DE's official
-  endpoint (with a built-in LZMA decoder for the index) and checks or updates every weapon's stat
-  block against it.
+- **DE Public Export**: `node tools/fetch.ts --export` downloads DE's official export (with a
+  built-in LZMA decoder for the index), and `npm run public-export` checks or updates every
+  weapon's stat block against the saved copy.
 - Formula fixes found while checking wfcalc against the wiki (see `docs/formulas.md`): elemental
   combination order (innate elements last; a repeated element keeps its first slot), 1/32 damage
   quantization, Eximus base health/shield increase, Techrot and Anarch scaling curves, and
@@ -245,10 +245,10 @@ current state, the working method and what is left to do.
 | `--enemy NAME`, `--level N` | Target and level (default Bombard at 100) |
 | `--steel-path` | Steel Path target: health and shields ×2.5. `--level` is the actual enemy level (node level + 100) |
 | `--fixed "A,B:R3"` | (bruteforce) Mods always equipped; an Exilus mod goes in the Exilus slot |
-| `--max-evals N` / `--pool N` | (bruteforce) Combination budget (default 2,000,000) / force a shortlist size |
+| `--max-evals N` / `--pool N` | (bruteforce) Combination budget that sizes the shortlist (default 2,000,000; builds that beat every plain seed may add mods past it) / a shortlist of N candidate mods (never fewer than the seed builds' mods; nothing is added past it) |
 | `--all-combinations` | (bruteforce) No shortlist: every candidate mod, however long it takes. A mod whose Primed version is a candidate is never searched |
 | `--workers N` | (bruteforce) Threads, default every core |
-| `--enemies "A,B,C"` / `--all-rounder` | (bruteforce) One build for several enemies at once: each enemy's time to kill is divided by the best any build reaches there (a single-enemy brute force per enemy runs first), and the mean of those ratios is minimised. `--all-rounder` uses one common heavy per faction: Heavy Gunner, Corpus Tech, Ancient Healer, Corrupted Bombard, Rogue Culverin, Techrot Obsolyte, Scaldra Eradicator |
+| `--enemies "A,B,C"` / `--all-rounder` | (bruteforce) One build for several enemies at once: each enemy's time to kill is divided by the best any build reaches there (a single-enemy brute force per enemy runs first), and the mean of those ratios is minimised. `--all-rounder` uses one common heavy per faction: Heavy Gunner, Corpus Tech, Ancient Healer, Corrupted Bombard, Rogue Culverin, Techrot Obsolyte, Scaldra Eradicator, and stand-ins for Update 45's Fornax Drowners and Sump Dazannah (a Battalyst and an Anarch Libritor with the new factions' assumed weaknesses, until the wiki has their units) |
 | `--weights 1,2,1` / `--aggregate mean\|max` | (bruteforce) Weight per enemy of the set; `max` minimises the worst ratio instead of the mean |
 | `--faction-mods` | (search, bruteforce) Also search faction mods (Bane, Cleanse, Expel); off by default |
 | `--faction grineer` | Shorthand for a benchmark enemy of that faction |
@@ -308,6 +308,37 @@ announcement, and it shows how the rules behind it have done over the last 30 Pr
 All of it is computed from the wiki's release data (`tools/fetch-primes.ts`, `src/drops/primes.ts`,
 `data/primes.json`, refreshed by `npm run drops`). For another reading of the same history see
 [jWFlab's Prime release order](https://jwflab.com/en/warframe-prime-order/).
+
+## A build from a screenshot
+
+On the Build tab, copy a screenshot of the in-game Upgrades screen and click **Paste
+screenshot** under the Mods board (the browser asks once to let the page read the clipboard), or
+press Ctrl+V, drop the image onto the board, or choose a file. The slots fill at once: every mod
+with its rank, the Exilus and the weapon arcane. When the board already holds a build, a small
+prompt asks before replacing it. A card the reader is unsure of gets an amber outline and a
+"check ▾" menu with the closest names; the toast offers Undo for a few seconds.
+
+- Choose the weapon first: the names are matched against the mods that weapon takes (Exilus
+  mods only for the Exilus slot), and the screenshot's weapon title is not read.
+- It runs in the browser (a Web Worker), with no OCR library and nothing uploaded: the cyan bars
+  under the cards locate them, their dots give the rank, and each name is compared with every
+  candidate drawn in the game's font (`src/web/build-vision.js`, `build-glyphs.js`,
+  `build-read.js`).
+- English UI only. Riven cards, the arcane's rank (taken as the maximum) and the stat panel are
+  not read.
+
+The letter shapes in `src/web/build-import/glyphs.json` come from `tools/build-glyphs.ts`, which
+learns them from labelled screenshots and the frames of the creator-builds comparison:
+
+```sh
+node tools/build-glyphs.ts --labels labels.json [--creator creator-builds]
+```
+
+`labels.json` maps each screenshot's path to ten names: the eight slots (top row, then bottom
+row; `null` for an empty slot), the Exilus and the arcane. The screenshots used so far are not in
+the repo; `tests/build-read-local.test.ts` reads them when they are present in
+`tests/fixtures/build-import-local/` and skips otherwise. `tests/build-read.test.ts` checks the
+reader on screens drawn from the committed glyphs.
 
 ## Where things come from, and what a weapon costs
 
@@ -399,7 +430,11 @@ Everything comes from two upstreams, rebuilt into `data/snapshot.json` (1.7 MB):
 - **DE Public Export** (`origin.warframe.com/PublicExport`, the game's official data API):
   weapon stat blocks, checked and applied by `npm run public-export`. Corrections in
   `data/weapon-overrides.json` win over it, and riven dispositions are kept from WFCD because
-  the export now carries a placeholder (1.2) for every weapon.
+  the export now carries a placeholder (1.2) for every weapon. It lands on patch day, days
+  before WFCD and the wiki, so the rebuild also takes from it: per-rank mod and arcane stats
+  where they differ from WFCD's, mods and arcanes WFCD lacks, riven base values (its riven
+  cards), and a short list of new weapons neither WFCD nor the wiki has yet (`EXPORT_ONLY` in
+  `tools/public-export.ts`).
 
 `wfcalc update` refreshes all three. Raw files land in `data/raw/`, the digest in
 `data/snapshot.json`. Nothing talks to the network at calculation time.
@@ -450,7 +485,8 @@ Everything comes from two upstreams, rebuilt into `data/snapshot.json` (1.7 MB):
 - **AoE falloff**: the game's own `{start, end, reduction}` per attack, so a Bramma at
   4 m from the blast does what it does in game.
 - **Melee combo**: the 2x-12x multiplier ladder, combo-scaling mods (Blood Rush,
-  Weeping Wounds) and heavy attacks — normal attacks are deliberately *not* multiplied.
+  Weeping Wounds) and heavy attacks — normal attacks are deliberately *not* multiplied, except Landslide
+  Fists and Shadow Clones, whose ability combo multiplies every hit.
 - **Damage over time** from status procs (Slash, Heat, Toxin, Electricity, Gas, Blast)
   including the faction double-dip, plus **Viral** and **Corrosive** stacks on the target.
 - Forced procs (Hunter Munitions, Internal Bleeding) and Status Damage mods.
@@ -577,6 +613,7 @@ vanilla JavaScript without a build step; only the Pages site is assembled by `to
 ```sh
 npm run update     # refresh data
 npm test           # engine and CLI contract tests
+npm run test:affected  # only the tests your branch and uncommitted changes affect (against origin/main)
 npm run eval       # pinned answers for the questions an agent gets
 npm run check      # tsc --noEmit
 npm run coverage   # how much of the mod dataset is understood
@@ -598,6 +635,7 @@ src/cli.ts          CLI
 src/api.ts          the JSON API as a function, shared by the server and the Pages build
 src/server.ts       local server: HTTP, static web UI, artwork cache
 src/web/            the UI (vanilla JS, no build step)
+tools/build-glyphs.ts  learns the letter shapes for reading Upgrades screenshots
 src/pages/          GitHub Pages: API worker, fetch reroute, browser stand-ins for node: modules
 tools/build-pages.ts  builds the static site into dist/
 docs/formulas.md    every formula and where it comes from
@@ -605,6 +643,13 @@ docs/api.md         the JSON API, for scripts and the web UI
 skills/wfcalc/      agent skill: the CLI operating manual
 docs/agent.md       agent contract: fields, assumptions, failure modes
 ```
+
+CI runs only the tests a change affects (`tools/affected-tests.ts`, #322): a test is affected by
+every file it reaches through imports and the paths it names (a spawned CLI, a file it reads, the
+folder the server serves). Engine changes always run the brute force and GPU tests, UI changes every
+browser test. A file no test is known to cover, or a change to the packages, the workflow or the
+test fixtures, runs everything, and so does a run started by hand (`gh workflow run tests`). A push
+to main skips the tests when a green pull request run already tested the same files.
 
 Formulas and their sources: [docs/formulas.md](docs/formulas.md).
 JSON API: [docs/api.md](docs/api.md).

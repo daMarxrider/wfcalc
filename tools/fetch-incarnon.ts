@@ -142,8 +142,8 @@ export function readSentence(sentence: string, gate: { condition?: string; critC
   if (!mapped) return null;
   const onBase = base && BASE_TARGETS.has(mapped.target);
   const unit = number.unit;
-  // "+0.4x" adds to a multiplier; "x1.3" multiplies.
-  const value = unit === '%' ? number.value / 100 : unit === 'x' ? (number.signed ? number.value : number.value - 1) : number.value;
+  // "+0.4x" adds to a multiplier; "x1.3" multiplies. "Increase ... by 1.0x" adds, sign or not (the wiki dropped Ballistica's "+" in December 2026).
+  const value = unit === '%' ? number.value / 100 : unit === 'x' ? (number.signed || byMatch ? number.value : number.value - 1) : number.value;
   return {
     target: mapped.target,
     ...('element' in mapped && mapped.element ? { element: mapped.element } : {}),

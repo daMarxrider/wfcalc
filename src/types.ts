@@ -17,6 +17,10 @@ export const DAMAGE_TYPES = [
   'true',
   'void',
   'tau',
+  // Update 45: a Tau mod (Sensate) and an Impact / Puncture / Slash mod combine (build.ts pairTau).
+  'bind',
+  'marrow',
+  'rend',
 ] as const;
 
 export type DamageType = (typeof DAMAGE_TYPES)[number];
@@ -38,6 +42,12 @@ export const ELEMENT_COMBINATIONS: Record<string, [BaseElement, BaseElement]> = 
   radiation: ['heat', 'electricity'],
   viral: ['cold', 'toxin'],
 };
+
+/**
+ * Update 45 (patch notes 45.0, "Tau Damage Expansion"): a mod's Tau and a mod's physical damage
+ * combine. The combined type each physical type makes.
+ */
+export const TAU_COMBINATIONS = { impact: 'bind', puncture: 'marrow', slash: 'rend' } as const satisfies Record<PhysicalType, DamageType>;
 
 /** Stats where a negative value helps (less recoil): a drawback there is a positive value. */
 export const LOWER_IS_BETTER = new Set(['recoil', 'spread']);
@@ -90,6 +100,10 @@ export interface EnemyData {
   shieldDamageReduction?: number;
   /** Damage types that do nothing to the shields (and do not bypass them either). */
   shieldIgnores?: DamageType[];
+  /** A stand-in for a faction with no unit data yet (#191): the real enemy whose stats it borrows. */
+  proxyOf?: string;
+  /** Where the numbers come from, when they are not the game's own (a proxy's borrowed stats). */
+  note?: string;
 }
 
 /** Weapon stat block: unmodded values used as the engine's input. */
@@ -110,6 +124,10 @@ export interface WeaponStats {
   true: number;
   void: number;
   tau: number;
+  /** Combined Tau types: no weapon has them as base damage yet (DE's export has the slots, #180). */
+  bind?: number;
+  marrow?: number;
+  rend?: number;
   critChance: number;
   critMultiplier: number;
   statusChance: number;
@@ -123,8 +141,8 @@ export interface WeaponStats {
   reloadDelay?: number;
   /** An amp's energy pool, for the share of the cycle spent below the energy-depleted threshold (energyDepletedUptime). */
   energyPool?: number;
-  /** Melee only: heavy attack wind-up in seconds. */
-  heavyAttackSpeed?: number;
+  /** Kitgun only: rounds per second a Pax Charge battery refills at (not changed by mods). */
+  rechargeRate?: number;
 }
 
 export interface WeaponMode {
@@ -139,8 +157,19 @@ export interface WeaponMode {
    * linearly by `reduction` (fraction) until `end` metres.
    */
   falloff?: { start: number; end: number; reduction: number };
+  /** Farthest target this attack reaches, in metres (mission, #261/#265): a hit-scan beam's wiki Range below 300 m, a melee swing's MeleeRange. Unset: unlimited. Reach mods are not modelled. */
+  range?: number;
   /** Damage of the AoE part, kept separately from the direct hit. */
   aoeDamage?: number;
+  /** The attack this AoE hangs off (wiki AttackParentIndex): fired by the same trigger pull. */
+  parent?: string;
+  /** Rounds one shot of this attack spends, when not 1 (wiki AmmoCost: Stahlta's alt-fire 20). */
+  ammoCost?: number;
+  /** Seconds the shot charges before it fires (wiki ChargeTime); `stats.fireRate` leaves it out. */
+  chargeTime?: number;
+  /** Shots per burst and seconds between them (wiki BurstCount, BurstDelay); `stats.fireRate` counts bursts. */
+  burstCount?: number;
+  burstDelay?: number;
 }
 
 export interface WeaponData {
@@ -203,6 +232,15 @@ export interface WeaponData {
   modes: WeaponMode[];
   /** Riven mod capacity: most weapons have 1 slot. */
   hasRivenSlot: boolean;
+  /**
+   * Melee: the heavy attack's total base damage (wiki HeavyAttack; zaws: the class multiple of the
+   * total). It deals the normal attack's damage split. Absent when the wiki gives none or 0 (glaives).
+   */
+  heavyAttack?: number;
+  /** Melee: seconds a heavy attack winds up before it strikes (wiki WindUp). */
+  windUp?: number;
+  /** Melee: why the heavy attack figure is doubtful or not modelled (tools/lib/heavy-attacks.ts), shown on a heavy attack. */
+  heavyAttackNote?: string;
   /** Shotgun sidearm (wiki tag SECONDARYSHOTGUN): its pellets count as one hit for on-hit effects. */
   shotgunSidearm?: boolean;
   /** The wiki's CompatibilityTags (AOE, SINGLESHOT, ASSAULT_AMMO...); absent when the wiki has no entry. */
@@ -214,6 +252,8 @@ export interface WeaponData {
    * 100% Ability Strength; src/engine/exalted.ts scales them. `fixedRate`: attack speed mods do nothing.
    */
   exalted?: { frames: string[]; family: string; fixedRate?: boolean };
+  /** Entered by hand from these sources until a data source has the weapon (data/curated-weapons.json). */
+  curated?: string;
 }
 
 export type ModularKind = 'zaw' | 'kitgun-primary' | 'kitgun-secondary' | 'amp';
@@ -546,7 +586,7 @@ export interface IncarnonOption {
 export interface SetBonus {
   set: string;
   kind: 'amplify' | 'table';
-  /** amplify: pieces equipped -> mod name (or "*") -> percentage bonus. */
+  /** amplify: pieces equipped -> mod name, `target:<effect target>` or "*" -> percentage bonus. */
   amplify?: Record<string, Record<string, number>>;
   /** table: pieces equipped -> value (fraction). */
   table?: Record<string, number>;

@@ -284,6 +284,11 @@ void test('parseModEffects: "+165% Damage" is base damage 1.65', () => {
   assert.deepEqual(effectsOf('+165% Damage'), [{ target: 'baseDamage', op: 'add', value: 1.65, raw: '+165% Damage' }]);
 });
 
+void test('parseModEffects: slam damage (Seismic Wave) is not heavy attack damage (Killing Blow)', () => {
+  assert.equal(effectsOf('+200% Slam Attack Damage')[0].target, 'slamAttackDamage');
+  assert.equal(effectsOf('+120% Melee Damage on Heavy Attack')[0].target, 'heavyAttackDamage');
+});
+
 void test('parseModEffects: a multiplier line is the bonus above 1 ("x1.3" is +0.3)', () => {
   const [bane] = effectsOf('x1.3 Damage to Grineer');
   assert.ok(Math.abs(bane.value - 0.3) < 1e-12, String(bane.value));

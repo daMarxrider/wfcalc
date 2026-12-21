@@ -4,7 +4,9 @@
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
 <meta name="theme-color" content="#0b0b0d" />
-<title>wfcalc</title>
+<meta name="google-site-verification" content="rvKH7GsJbZ83k_KqiSpsrhedKUp5a2x0p0TJtnV0_8s" />
+<meta name="description" content="Warframe damage calculator: build a weapon with mods and rivens, see its real damage against a chosen enemy and level, and search for the best build. Uses the game's own formulas and data; runs in your browser." />
+<title>wfcalc – Warframe damage calculator and build optimizer</title>
 <link rel="icon" href="data:," />
 <script>try{document.documentElement.dataset.theme=new URLSearchParams(location.search).get("theme")||localStorage.getItem("wfcalc-theme")||"dark"}catch{}if(/Firefox\//.test(navigator.userAgent))document.documentElement.dataset.engine="firefox"</script>
 <link rel="stylesheet" href="style.css" />
@@ -33,6 +35,7 @@
     <symbol id="i-flask" viewBox="0 0 24 24"><path d="M9 3h6M10 3v6l-5.500 9.500A2 2 0 0 0 6.200 21h11.600a2 2 0 0 0 1.700-2.500L14 9V3"/><path d="M7.500 15h9"/></symbol>
     <symbol id="i-cube" viewBox="0 0 24 24"><path d="m12 2 9 5v10l-9 5-9-5V7z"/><path d="m3 7 9 5 9-5M12 12v10"/></symbol>
     <symbol id="i-chart" viewBox="0 0 24 24"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></symbol>
+    <symbol id="i-cards" viewBox="0 0 24 24"><rect x="3" y="5" width="11" height="15" rx="2"/><path d="M14 7l5 1.3a2 2 0 0 1 1.4 2.4l-2.6 9.7a2 2 0 0 1-2.4 1.4L12 21"/></symbol>
   </defs>
 </svg>
 <div class="app">
@@ -46,6 +49,7 @@
     <button class="tab" data-tab="riven" role="tab"><svg class="i"><use href="#i-gem"/></svg>Riven</button>
     <button class="tab" data-tab="drops" role="tab"><svg class="i"><use href="#i-cube"/></svg>Drops</button>
     <button class="tab" data-tab="primes" role="tab"><svg class="i"><use href="#i-chart"/></svg>Primes</button>
+    <button class="tab" data-tab="portau" role="tab"><svg class="i"><use href="#i-cards"/></svg>Portau</button>
     <span class="sp"></span>
     <button class="tab" data-tab="settings" role="tab"><svg class="i"><use href="#i-gear"/></svg>Settings</button>
 </nav>
@@ -69,7 +73,8 @@
     <div class="weapon-row">
       <label class="field grow">
         <span>Weapon</span>
-        <input id="weapon-input" list="weapon-list" placeholder="search a weapon…" autocomplete="off" />
+        <span class="weapon-pick"><span id="weapon-title" class="weapon-title" data-placeholder="search a weapon…" aria-hidden="true"></span>
+        <input id="weapon-input" list="weapon-list" placeholder="search a weapon…" autocomplete="off" /></span>
       </label>
       <label class="field" id="mode-field" hidden>
         <span>Fire mode</span>
@@ -170,28 +175,33 @@
       </div>
       <div class="board-tools">
         <label class="toggles"><label><input type="checkbox" id="catalyst" /> Orokin Catalyst</label></label>
-        <span class="hint">drag to reorder · drop outside to remove</span>
+        <span class="hint">drag to reorder · drop outside to remove · paste or drop a screenshot</span>
       </div>
       <div id="slots" class="slots"></div>
       <div id="mod-arcane" class="arcane-slot">
         <label class="field">
           <span id="arcane-label">Weapon arcane</span>
-          <input id="arcane-input" list="arcane-list" placeholder="Primary Merciless" autocomplete="off" />
+          <span class="arcane-row"><input id="arcane-input" list="arcane-list" placeholder="Primary Merciless" autocomplete="off" /><button type="button" class="drops-btn" hidden title="" aria-label=""><svg class="i"><use href="#i-cube"/></svg></button><button type="button" id="arcane-check" class="check-chip" hidden title="Read from the screenshot with doubt: pick the right arcane" aria-haspopup="menu">check ▾</button></span>
         </label>
         <label class="field" id="arcane2-field" hidden>
           <span id="arcane2-label">Secondary arcane (Archgun Arcane Adapter)</span>
-          <input id="arcane2-input" list="arcane-list" placeholder="Secondary Merciless" autocomplete="off" />
+          <span class="arcane-row"><input id="arcane2-input" list="arcane-list" placeholder="Secondary Merciless" autocomplete="off" /><button type="button" class="drops-btn" hidden title="" aria-label=""><svg class="i"><use href="#i-cube"/></svg></button></span>
         </label>
         <label class="field" id="arcane3-field" hidden>
           <span>Operator arcane</span>
-          <input id="arcane3-input" list="arcane-list" placeholder="Magus Melt" autocomplete="off" />
+          <span class="arcane-row"><input id="arcane3-input" list="arcane-list" placeholder="Magus Melt" autocomplete="off" /><button type="button" class="drops-btn" hidden title="" aria-label=""><svg class="i"><use href="#i-cube"/></svg></button></span>
         </label>
         <label class="field" id="arcane4-field" hidden>
           <span>Second Operator arcane</span>
-          <input id="arcane4-input" list="arcane-list" placeholder="none" autocomplete="off" />
+          <span class="arcane-row"><input id="arcane4-input" list="arcane-list" placeholder="none" autocomplete="off" /><button type="button" class="drops-btn" hidden title="" aria-label=""><svg class="i"><use href="#i-cube"/></svg></button></span>
         </label>
       </div>
       <datalist id="arcane-list"></datalist>
+      <div class="import-row">
+        <button type="button" id="import-paste" title="Read the build on the screenshot in your clipboard">Paste screenshot</button>
+        <button type="button" id="import-shot" class="import-drop">or press Ctrl+V, drop an Upgrades screenshot anywhere on the board, or <u>choose a file</u></button>
+      </div>
+      <input type="file" id="import-file" accept="image/*" hidden />
     </section>
 
     <!-- right rail: the library, always in sight -->
@@ -246,7 +256,7 @@
     </div>
     </details>
     <details class="stage">
-      <summary><span class="ic"><svg class="i"><use href="#i-flask"/></svg></span><span class="txt"><span class="tt">Conditions &amp; stacks</span><span class="vv" data-sum="aiming:Aiming,sliding:Sliding,airborne:Airborne,sprinting:Sprint reload,throwing:Throwing,onkill:On-kill ,status-types:Status types ,viral:Viral ,corrosive:Corrosive ,cp-input:Projections ,strip-input:Strip ,shattering-input:Shattering "></span></span></summary>
+      <summary><span class="ic"><svg class="i"><use href="#i-flask"/></svg></span><span class="txt"><span class="tt">Conditions &amp; stacks</span><span class="vv" data-sum="aiming:Aiming,sliding:Sliding,airborne:Airborne,sprinting:Sprint reload,throwing:Throwing,mercy-open:Mercy-open,onkill:On-kill ,status-types:Status types ,viral:Viral ,corrosive:Corrosive ,cp-input:Projections ,strip-input:Strip ,shattering-input:Shattering "></span></span></summary>
       <div class="fields col">
       <div class="toggles">
         <label><input type="checkbox" id="aiming" /> aiming</label>
@@ -254,6 +264,7 @@
         <label><input type="checkbox" id="airborne" /> airborne</label>
         <label><input type="checkbox" id="sprinting" /> reloading while sprinting</label>
         <label><input type="checkbox" id="throwing" /> throwing (glaives)</label>
+        <label><input type="checkbox" id="mercy-open" /> target open to Mercy</label>
         <label class="stack">On-kill <input type="number" id="onkill" min="0" max="10" value="0" /></label>
         <label class="stack">Extra status types <input type="number" id="status-types" min="0" max="12" value="0" /></label>
         <label class="stack">Viral stacks <input type="number" id="viral" min="0" max="10" value="0" /></label>
@@ -351,6 +362,7 @@
   </section>
 
   <section class="panel wide"><div id="notes" class="notes"></div></section>
+  <div id="import-toast" class="import-toast" role="status" hidden><span id="import-message"></span><button type="button" id="import-action" hidden></button><button type="button" id="import-close" class="link" aria-label="close">×</button></div>
 </main>
 
 <!-- ───────────────────────────── FIND ────────────────────────────── -->
@@ -416,7 +428,7 @@
         </div>
       </details>
       <details class="stage " open>
-        <summary><span class="ic"><svg class="i"><use href="#i-flame"/></svg></span><span class="txt"><span class="tt">Goal</span><span class="vv" data-sum="find-objective,find-kills:×"></span></span><svg class="i chev"><use href="#i-chev"/></svg></summary>
+        <summary><span class="ic"><svg class="i"><use href="#i-flame"/></svg></span><span class="txt"><span class="tt">Goal</span><span class="vv" data-sum="find-objective,find-kills:×,find-mission-count:room "></span></span><svg class="i chev"><use href="#i-chev"/></svg></summary>
         <div class="fields">
           <label class="field"><span>Objective</span>
             <select id="find-objective">
@@ -424,9 +436,19 @@
               <option value="dps">highest dps</option>
               <option value="kpm">most kills/min</option>
               <option value="group">fastest group clear (5 enemies)</option>
+              <option value="mission">Mission sim (in-game)</option>
             </select></label>
           <label class="field"><span>Kills</span>
             <input id="find-kills" type="number" min="1" max="100" value="10" /></label>
+          <label class="field mission-only"><span>Enemies in the room</span>
+            <input id="find-mission-count" type="number" min="1" max="500" value="50" inputmode="numeric" /></label>
+          <label class="field mission-only"><span>Respawn (s)</span>
+            <input id="find-mission-respawn" type="number" min="0" step="0.5" value="3" inputmode="decimal" /></label>
+          <label class="switch mission-only"><input type="checkbox" id="find-mission-norespawn" /> No respawns</label>
+          <label class="field mission-only"><span>Movement</span>
+            <select id="find-mission-move"><option value="auto">Auto</option><option value="on">Move</option><option value="off">Stand</option></select></label>
+          <label class="field mission-only"><span>Seed</span>
+            <input id="find-mission-seed" type="number" min="0" step="1" value="1" inputmode="numeric" /></label>
           <div class="field brute-only full"><span>Required status (every build carries it)</span>
                   <div id="find-status" class="status-picks">
                       <label class="switch"><input type="checkbox" value="impact" /> Impact</label>
@@ -442,6 +464,10 @@
                       <label class="switch"><input type="checkbox" value="magnetic" /> Magnetic</label>
                       <label class="switch"><input type="checkbox" value="radiation" /> Radiation</label>
                       <label class="switch"><input type="checkbox" value="viral" /> Viral</label>
+                      <label class="switch"><input type="checkbox" value="tau" /> Tau</label>
+                      <label class="switch"><input type="checkbox" value="bind" /> Bind</label>
+                      <label class="switch"><input type="checkbox" value="marrow" /> Marrow</label>
+                      <label class="switch"><input type="checkbox" value="rend" /> Rend</label>
                   </div></div>
         </div>
       </details>
@@ -460,6 +486,7 @@
           <label class="field"><span>Exclude (mods you don't own)</span>
             <input id="find-exclude" placeholder="Heavy Caliber" autocomplete="off" /></label>
           <div class="full"><label class="switch"><input type="checkbox" id="find-faction-mods" /> Faction mods <small>Bane, Cleanse, Expel</small></label></div>
+          <div class="full"><label class="switch"><input type="checkbox" id="find-best-mode" checked /> Best fire mode <small>tries every attack (alt-fire, grenade…) unless Build picks one</small></label></div>
           <div class="brute-only full"><label class="switch"><input type="checkbox" id="find-arcane-auto" /> Brute force arcanes too <small>fills every empty arcane slot</small></label></div>
           <div class="field brute-only full"><label for="find-max-evals"><span>Max combinations</span></label>
             <div class="inline-pair">
@@ -517,6 +544,7 @@
                   <label><input type="checkbox" id="find-airborne" /> airborne</label>
                   <label><input type="checkbox" id="find-sprinting" /> reloading while sprinting</label>
                   <label><input type="checkbox" id="find-throwing" /> throwing (glaives)</label>
+                  <label><input type="checkbox" id="find-mercy-open" /> target open to Mercy</label>
                   <label class="stack">On-kill <input type="number" id="find-onkill" min="0" max="50" value="0" /></label>
                   <label class="stack">Extra status types <input type="number" id="find-status-types" min="0" max="12" value="0" /></label>
                   <label class="stack">Viral stacks <input type="number" id="find-viral" min="0" max="10" value="0" /></label>
@@ -661,6 +689,7 @@
         <div class="fields">
           <label class="field"><span>Goal</span>
             <select id="riven-objective"><option value="ttk">fastest kill</option><option value="dps">most damage per second</option><option value="kpm">most kills per minute</option></select></label>
+          <div class="full"><label class="switch"><input type="checkbox" id="riven-best-mode" checked /> Best fire mode <small>tries every attack unless Build picks one</small></label></div>
         </div>
       </details>
       <details class="stage opt">
@@ -711,6 +740,12 @@
           </table>
         </div>
         <p class="hint" id="drops-more" hidden></p>
+        <section class="drops-spawns" id="drops-spawns" aria-labelledby="drops-spawns-head" hidden>
+          <h4 id="drops-spawns-head">Spawns at</h4>
+          <p class="hint" id="drops-spawns-note">Approximate: no source lists exact spawn nodes. The best-known nodes are the wiki editors' picks; the rest are every node of the planets and faction the wiki gives this enemy.</p>
+          <p class="hint" id="drops-spawns-unknown" hidden>Spawn locations unknown: no source places this enemy.</p>
+          <div id="drops-spawns-lists"></div>
+        </section>
       </div>
       <p class="hint" id="drops-meta"></p>
     </div>
@@ -848,6 +883,97 @@
 
     <template id="primes-forecast-row"><tr><td class="num pos"></td><td><span class="nm"></span><span class="badge sex"></span></td><td class="expected"></td><td class="window"></td><td class="num age"></td><td class="released"></td><td class="gear"></td></tr></template>
     <template id="primes-history-row"><tr><td><span class="nm"></span><span class="badge sex"></span></td><td class="primed"></td><td class="version"></td><td class="num waited"></td><td class="num rank"></td><td class="gear"></td><td class="relics"></td></tr></template>
+  </section>
+</main>
+
+<main id="tab-portau" class="tab-panel">
+  <section class="panel wide find-panel portau-panel">
+    <div class="panel-head">
+      <h2>Portau</h2>
+      <div class="segmented" role="radiogroup" aria-label="Play or get advice">
+        <label><input type="radio" name="portau-mode" value="play" checked /><span>Play the solver</span></label>
+        <label><input type="radio" name="portau-mode" value="advise" /><span>Advise my game</span></label>
+      </div>
+    </div>
+
+    <!-- play: the in-game table against the solver at full strength; its analyses go to the debug log only -->
+    <div id="portau-play" class="portau-view card pad pt-table">
+      <div class="pt-side"><span class="pt-who">Solver</span><b id="pt-score-1">0</b><span class="hint" id="pt-trades-1"></span></div>
+      <div class="pt-hand pt-opponent" id="pt-hand-1"></div>
+      <div class="pt-board" id="pt-board"></div>
+      <div class="pt-hand pt-mine" id="pt-hand-0"></div>
+      <div class="pt-side"><span class="pt-who">You</span><b id="pt-score-0">0</b><span class="hint" id="pt-trades-0"></span></div>
+      <div class="pt-actions">
+        <button type="button" id="pt-trade" disabled>Trade selected card · 1 point</button>
+        <button type="button" id="pt-trade-all" hidden>Trade All &amp; end turn</button>
+        <button type="button" class="primary" id="pt-new">New match</button>
+      </div>
+      <p class="hint pt-status" id="pt-status" aria-live="polite"></p>
+      <ol class="pt-log" id="pt-log" reversed aria-label="Moves, newest first"></ol>
+    </div>
+
+    <!-- advise: enter (or photograph) an in-game position, get every move ranked -->
+    <div id="portau-advise" class="portau-view pt-advise" hidden>
+      <div class="pt-photo">
+        <div class="pt-actions">
+          <label class="button-like" for="pa-photo">Read a photo</label>
+          <input type="file" accept="image/*" capture="environment" id="pa-photo" class="sr-only" />
+          <button type="button" id="pa-paste" hidden>Paste screenshot</button>
+          <button type="button" class="ghost" id="pa-reset">New match</button>
+        </div>
+        <p class="hint" id="pa-photo-status" aria-live="polite">Photograph the game on your screen with the whole table in view, or enter the cards below.</p>
+      </div>
+      <div class="pt-inputs">
+        <div class="card pad">
+          <div class="panel-head"><h3>Board</h3><span class="hint">tap a slot: empty, card, Joker</span></div>
+          <div class="pt-board pt-edit" id="pa-board"></div>
+        </div>
+        <div class="card pad">
+          <div class="panel-head"><h3>Your hand</h3><button type="button" class="ghost" data-clear="0">Clear</button></div>
+          <div class="pt-hand" id="pa-hand-0"></div>
+          <div class="pt-picker" data-hand="0"></div>
+        </div>
+        <div class="card pad">
+          <div class="panel-head"><h3>Opponent's hand</h3><button type="button" class="ghost" data-clear="1">Clear</button></div>
+          <div class="pt-hand" id="pa-hand-1"></div>
+          <div class="pt-picker" data-hand="1"></div>
+        </div>
+        <div class="card pad pt-numbers">
+          <label>Your points <input type="number" min="0" id="pa-score-0" value="0" /></label>
+          <label>Their points <input type="number" min="0" id="pa-score-1" value="0" /></label>
+          <label>Your trades left <input type="number" min="0" max="4" id="pa-trades-0" value="4" /></label>
+          <label>Their trades left <input type="number" min="0" max="4" id="pa-trades-1" value="4" /></label>
+        </div>
+        <div class="card pad">
+          <div class="panel-head">
+            <h3>Card counting</h3>
+            <div class="segmented small" role="radiogroup" aria-label="Fresh or ongoing match">
+              <label><input type="radio" name="pa-count" value="fresh" checked /><span>Fresh game</span></label>
+              <label><input type="radio" name="pa-count" value="ongoing" /><span>Ongoing game</span></label>
+            </div>
+          </div>
+          <p class="hint" id="pa-count-hint"></p>
+          <div class="pt-out" id="pa-out"></div>
+        </div>
+      </div>
+      <div class="pt-answer">
+        <div class="card pad">
+          <h3>Best move</h3>
+          <div class="pt-best" id="pa-best">Enter your hand to start.</div>
+          <p class="hint" id="pa-best-meta"></p>
+        </div>
+        <div class="card pad">
+          <h3>Every move</h3>
+          <div class="table-scroll">
+            <table class="breakdown ref-table">
+              <thead><tr><th>Move</th><th class="num">Now</th><th class="num" title="Chance to win from here, a tie counting half">Win</th><th></th></tr></thead>
+              <tbody id="pa-moves"></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </div>
+    <p class="hint">In-game rules (Update 45). The solver knows every card that is out, counts the deck and searches to the end of the match when few slots are left.</p>
   </section>
 </main>
 

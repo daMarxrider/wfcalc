@@ -171,6 +171,12 @@ const ADDING_ATTACKS: [string, string, Kit, string][] = [
   ['Corufell', 'Normal Attack', 'melee', 'a melee swing, not a listed projectile'],
   ['Soma Prime', 'Fully Spooled', 'rifle', 'not in the catalog: hit-scan attacks add (wiki: "the most common way")'],
   ['Latron', 'Normal Attack', 'rifle', 'wiki: Latron Normal Attack adds, only its Incarnon Mode multiplies'],
+  // Update 45 weapons: no catalog rows yet, so the default.
+  ['Vondar', 'Normal Attack', 'shotgun', 'Update 45, not in the catalog yet'],
+  ['Rauta Prime', 'Normal Attack', 'shotgun', 'Update 45, not in the catalog yet'],
+  ['Rain & Shine', 'Normal Attack', 'melee', 'Update 45, not in the catalog yet'],
+  ['Dabormu', 'Normal Attack', 'melee', 'Update 45, not in the catalog yet'],
+  ['Vitrica Prime', 'Normal Attack', 'melee', 'Update 45, not in the catalog yet'],
 ];
 
 for (const [weapon, mode, kit, why] of ADDING_ATTACKS) {

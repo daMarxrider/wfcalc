@@ -78,10 +78,15 @@ void test('GET /api/weapon: one weapon by name, 404 with suggestions otherwise',
   assert.deepEqual(at(blank.body, 'suggestions'), []);
 });
 
-void test('GET /api/enemies: name, faction and the three pools, sorted', async () => {
+void test('GET /api/enemies: name, faction, health class and the three pools, sorted', async () => {
   const rows = list((await get('/api/enemies')).body);
   assert.equal(rows.length, Object.keys(snapshot.enemies).length);
-  assert.deepEqual(Object.keys(named(rows, 'Bombard') as object), ['name', 'faction', 'health', 'shield', 'armor']);
+  assert.deepEqual(Object.keys(named(rows, 'Bombard') as object), ['name', 'faction', 'healthClass', 'health', 'shield', 'armor']);
+  // The picker labels a sub-faction by its class (#191): the Drowners are faction sentient.
+  assert.equal(at(named(rows, 'Fornax Drowner (proxy: Battalyst stats)'), 'healthClass'), 'Fornax Drowners');
+  // A stand-in names the enemy it borrows from; a real unit has no such field.
+  assert.equal(at(named(rows, 'Fornax Drowner (proxy: Battalyst stats)'), 'proxyOf'), 'Battalyst');
+  assert.equal(at(named(rows, 'Bombard'), 'proxyOf'), undefined);
   assert.deepEqual(column(rows, 'name'), column(rows, 'name').sort(byName));
 });
 
@@ -170,6 +175,14 @@ void test('POST /api/calc: an unknown weapon or enemy is 404 with suggestions', 
   assert.equal(enemy.status, 404);
   assert.equal(at(enemy.body, 'error'), 'enemy not found: ombard');
   assert.ok(list(enemy.body, 'suggestions').includes('Bombard'));
+});
+
+void test('POST /api/calc: a result against an all-rounder proxy warns that its stats are borrowed (#191)', async () => {
+  const proxy = await post('/api/calc', { weapon: 'Braton', enemy: 'Fornax Drowner (proxy: Battalyst stats)' });
+  assert.equal(proxy.status, 200);
+  assert.ok(list(proxy.body, 'warnings').some((warning) => /borrowed from Battalyst.*assumed/.test(String(warning))), JSON.stringify(at(proxy.body, 'warnings')));
+  const real = await post('/api/calc', { weapon: 'Braton', enemy: 'Battalyst' });
+  assert.ok(!list(real.body, 'warnings').some((warning) => String(warning).includes('borrowed')));
 });
 
 void test('POST /api/calc: without an enemy there is no target, only the arsenal figures', async () => {
@@ -310,10 +323,10 @@ void test('a weapon with an Incarnon form needs the form named: 400 choose_form'
 
 void test('GET /api/bruteforce/all-rounder: the default set, one known enemy per faction', async () => {
   const names = list((await get('/api/bruteforce/all-rounder')).body, 'enemies').map(String);
-  assert.equal(names.length, 7);
+  assert.equal(names.length, 9);
   const known = new Set(list((await get('/api/enemies')).body).map((enemy) => String(at(enemy, 'name'))));
   for (const name of names) assert.ok(known.has(name), name);
-  assert.equal(new Set(names.map((name) => snapshot.enemies[name].faction)).size, 7);
+  assert.equal(new Set(names.map((name) => snapshot.enemies[name].healthClass)).size, 9);
 });
 
 void test('POST /api/bruteforce with enemies: one build scored on each, with its ratio to the best there', async () => {
@@ -397,6 +410,17 @@ const RIVEN = { weapon: 'Hek', enemy: 'Butcher', level: 30, mods: ['Primed Point
 void test('POST /api/riven-picker: unknown weapon 404, unknown sub-path 404', async () => {
   assert.equal((await post('/api/riven-picker', { weapon: 'zzzz' })).status, 404);
   assert.equal((await post('/api/riven-picker/nope', RIVEN)).status, 404);
+});
+
+void test('POST /api/riven-picker/gpu-model: a riven in the build is the only slot, the mods stay (#358)', async () => {
+  const free = await post('/api/riven-picker/gpu-model', RIVEN);
+  assert.equal(num(free.body, 'slots'), 2);
+  for (const withRiven of [{ ...RIVEN, mods: [...RIVEN.mods, 'Riven'] }, { ...RIVEN, replaceRiven: true }]) {
+    const reply = await post('/api/riven-picker/gpu-model', withRiven);
+    assert.equal(reply.status, 200);
+    assert.equal(num(reply.body, 'slots'), 1);
+    assert.equal(list(reply.body, 'candidates')[0], 'Riven');
+  }
 });
 
 void test('POST /api/riven-picker/gpu-finish: rivens must be a list of at most 20,000', async () => {

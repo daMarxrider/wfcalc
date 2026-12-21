@@ -26,7 +26,8 @@
  *       Cold       +0.1 then +0.05/stack crit multiplier to +0.5 (9 stacks), additive after mods;
  *                  the 10th stack freezes the target for 3 s at +1.0, no Cold stacks while frozen,
  *                  3 left afterwards
- *       Puncture   +5% crit chance per stack to +25%, additive after mods, 10 s
+ *       Puncture   +5% crit chance per stack to +25% (+5% per extra stack of the Piercing
+ *                  Caliber family), additive after mods, 10 s
  *       Tau        +10% status chance per stack to +100%, 8 s
  *       Blast      30% of the hit's base damage, 1.5 s after the proc
  *       Slash, Toxin, Electricity, Gas: one tick per second for the duration, Slash and Toxin
@@ -54,10 +55,11 @@ import { DAMAGE_TYPES, type DamageType, type Snapshot } from '../types.ts';
 import type { ResolvedBuild } from './build.ts';
 import { armorDamageReduction, type ScaledEnemy } from './enemy.ts';
 import { atLeastTen, COMBINED_DURATION, COMBINED_PARTS, dotTicks, effectiveArmor, ENCUMBER_TYPES, GAS_CAP, healthModifier, impactHitRatio, MERGED_TICKS, shieldTakes, TICK_COEFFICIENT, TICK_DAMAGE_TYPE, type DotContext } from './dot.ts';
-import { critAverages, hitProfile, type HitProfile } from './hit.ts';
+import { profileCrit, hitProfile, type HitProfile } from './hit.ts';
 import { lookup } from '../lookup.ts';
 import type { BuildUpSource } from './arcanes.ts';
 import { isPeacemaker, peacemakerDamageShare, peacemakerRateShare } from './exalted.ts';
+import type { TracePoint } from './room-fight.ts';
 
 interface StackRule {
   duration: number;
@@ -102,7 +104,7 @@ const MAGNETIC_BREAK_SHARE = 0.03;
 export const BEAM_RAMP_TIME = 0.6;
 export const BEAM_DECAY_DELAY = 0.8;
 export const BEAM_DECAY_TIME = 2;
-const BEAM_START: Record<string, number> = { Phage: 0.7, Embolist: 0.3, Convectrix: 0.6, 'Convectrix Alt-Fire': 0.8 };
+const BEAM_START: Record<string, number> = { Phage: 0.7, Embolist: 0.3, Convectrix: 0.6, 'Convectrix Alt-Fire': 0.8, Ignis: 0.35, 'Tenet Cycron': 0.3 };
 export function beamStart(build: Pick<ResolvedBuild, 'weapon' | 'mode'>): number | null {
   if (build.weapon.trigger !== 'Held') return null;
   const base = build.weapon.name.replace(/ (Prime|Prisma|Wraith|Vandal)$/, '');
@@ -114,7 +116,8 @@ const BLAST_DELAY = 1.5;
 /** +100% at the first stack, +25% per further stack, to +325% (Viral and Magnetic). */
 const amplifier = (stacks: number): number => (stacks <= 0 ? 1 : 1 + Math.min(3.25, 1 + 0.25 * (stacks - 1)));
 const coldCritBonus = (stacks: number): number => (stacks <= 0 ? 0 : Math.min(0.5, 0.1 + 0.05 * (stacks - 1)));
-const punctureCritBonus = (stacks: number): number => Math.min(0.25, 0.05 * Math.max(0, stacks));
+/** Stacks come capped (stackCaps: 5 plus the build's punctureCapBonus). */
+const punctureCritBonus = (stacks: number): number => 0.05 * Math.max(0, stacks);
 const tauStatusBonus = (stacks: number): number => Math.min(1, 0.1 * Math.max(0, stacks));
 
 export interface SimulationOptions {
@@ -134,6 +137,8 @@ export interface SimulationOptions {
   buildUp?: { sources: BuildUpSource[]; resolveAt: (stacks: Record<string, number>, reloadedAgo?: number) => ResolvedBuild };
   /** The trigger as the last kill left it (SimulationResult.trigger): the next target is shot at once, mid-magazine or mid-reload. */
   trigger?: TriggerState;
+  /** Record about 256 points of the fight (SimulationResult.trace) for the room's curves (#261); off, nothing is recorded. */
+  trace?: boolean;
 }
 
 /** Pulls left in the magazine and seconds still to wait (spool-up, reload) before the next one. */
@@ -176,6 +181,8 @@ export interface SimulationResult {
    * shortcut: same-profile neighbours, none beyond 3 m; the 10-stack Blast burst empties the stacks but the holder still takes their 30%.
    */
   spreadDamage: number;
+  /** The fight's pools left and spread dealt over time (only with `trace`): the room's curve (room-fight.ts). */
+  trace?: TracePoint[];
 }
 
 /** Discrete ticks: an amount put at a step comes due again at every tick offset after it. */
@@ -364,6 +371,8 @@ class KillSimulation {
   readonly blastStacks: Window;
   readonly blastFresh: Window;
   blastBurst = 0;
+  /** Armour and Viral on the target at the latest step: the 300% burst reaches the neighbours through them like the Electricity and Gas spread (#242). */
+  blastFactor = 1;
   readonly heatWindow: Window;
   /** Primary Debilitate: procs of each combined status still on the target, as a stack count. */
   readonly debilitate: number;
@@ -386,8 +395,17 @@ class KillSimulation {
   health: number;
   /** Ticking types, Heat, Blast, direct. */
   readonly bySource = new Float64Array(TICKING.length + 3);
+  /**
+   * Electricity and Gas ticks dealt so far, on shields too: what the neighbours take. A tick hits
+   * every enemy in range whatever the target's shields (wiki: Electricity Damage, "a tick of damage
+   * every second ... to all enemies in a 3-meter radius"), while bySource counts health damage only.
+   */
+  readonly spread = { electricity: 0, gas: 0 };
   readonly timeline: SimulationSample[] = [];
   readonly sampleEvery: number;
+  /** The room's trace (SimulationOptions.trace): a point every `traceEvery` steps and at the kill. */
+  readonly trace: TracePoint[] | null;
+  readonly traceEvery: number;
 
   // ---- build-up arcanes: each one's triggers in its last timer window, stacks gained since its
   // chain began (refresh-all, like Heat), and the stacks now. The build is cached per 1/40th of a cap.
@@ -437,6 +455,9 @@ class KillSimulation {
   impactWeight = 0;
   blastWeight = 0;
   blastProcs = 0;
+  /** The Blast procs (damage-weighted, 30% seed) of the killing step, and of one whole pull of it (#244). */
+  killStepBlast = 0;
+  killPullBlast = 0;
   /** Cascadia Empowered: flat damage of the proc's type, no crit, through resistances and armour. */
   procHealth = 0;
   procShield = 0;
@@ -461,7 +482,7 @@ class KillSimulation {
     this.perProjectile = initial.damage.perProjectile;
 
     this.stackWindows = STACK_TYPES.map((type) => new Window(this.slots(STACKING[type].duration)));
-    this.stackCaps = STACK_TYPES.map((type) => STACKING[type].cap + (type === 'corrosive' ? initial.corrosiveCapBonus : 0));
+    this.stackCaps = STACK_TYPES.map((type) => STACKING[type].cap + (type === 'corrosive' ? initial.corrosiveCapBonus : 0) + (type === 'puncture' ? initial.punctureCapBonus : 0));
     this.ticks = dotTicks(this.durationScale);
     this.tickLines = TICKING.map((type) => new TickLine(Array.from({ length: this.ticks }, (_, k) => Math.round((FIRST_TICK[type] + k) / dt))));
     this.tickHealthMod = TICKING.map((type) => (TICK_DAMAGE_TYPE[type] === 'true' ? 1 : this.modOf(lookup(TICK_DAMAGE_TYPE, type) ?? type)));
@@ -470,9 +491,9 @@ class KillSimulation {
     this.gasWindow = new Window(this.slots(DOT_DURATION));
     this.heatMod = this.modOf('heat');
     this.blastMod = this.modOf('blast');
-    this.blastLine = new Window(Math.round(BLAST_DELAY / dt));
-    this.blastStacks = new Window(Math.round(BLAST_DELAY / dt));
-    this.blastFresh = new Window(Math.round(BLAST_DELAY / dt));
+    this.blastLine = new Window(this.slots(BLAST_DELAY));
+    this.blastStacks = new Window(this.slots(BLAST_DELAY));
+    this.blastFresh = new Window(this.slots(BLAST_DELAY));
     this.heatWindow = new Window(this.slots(HEAT_DURATION));
     this.debilitate = Math.min(1, initial.debilitateChance);
     this.combined = this.debilitate > 0 ? (Object.keys(COMBINED_PARTS) as DamageType[]) : [];
@@ -488,6 +509,8 @@ class KillSimulation {
     this.shield = scaled.shield;
     this.health = scaled.health;
     this.sampleEvery = Math.max(1, Math.round(Math.min(maxSeconds, estimate * 1.5) / dt / 60));
+    this.traceEvery = Math.max(1, Math.round(Math.min(maxSeconds, estimate * 1.5) / dt / 256));
+    this.trace = options.trace ? [{ t: 0, left: scaled.overguard + scaled.shield + scaled.health, electricity: 0, gas: 0, blast: 0 }] : null;
     this.derive();
 
     this.buildUp = options.buildUp?.sources ?? [];
@@ -667,9 +690,8 @@ class KillSimulation {
     const { armor, armorFactor } = this.armorNow(corrosive, strip);
     this.end = { viral, corrosive, heatStrip: strip, magnetic, cold: frozen ? COLD_FREEZE_STACKS : cold, puncture, armor };
     // Crit with Cold and Puncture, additive after mods; critical headshots double the multiplier.
-    const critChance = this.hit.critChance + punctureCritBonus(puncture);
     const critDamage = Math.max(0, this.build.critMultiplier + (frozen ? COLD_FROZEN_BONUS : coldCritBonus(cold)));
-    const { averageCrit, critOnCrit } = critAverages(this.build, critChance, critDamage, this.hit.critHeadshot);
+    const { averageCrit, critOnCrit, critChance } = profileCrit(this.build, this.hit, critDamage, punctureCritBonus(puncture));
     return {
       immune, frozen, viral, corrosive, tau, heatAlive, strip, armor, armorFactor,
       viralMultiplier: amplifier(viral), magneticMultiplier: amplifier(magnetic), averageCrit, critOnCrit, pCrit: Math.min(1, critChance),
@@ -763,10 +785,12 @@ class KillSimulation {
     this.procHit(state, type, procs);
   }
 
-  /** Secondary Encumber: at most one extra random status per pull (dot.ts arcaneProcRates). */
+  /** Secondary Encumber: at most one extra random status per pull; Melee Scourge's per hit (dot.ts arcaneProcRates). */
   encumberProcs(state: StepState, pulls: number, statusChance: number): void {
-    if (this.encumber > 0 && statusChance > 0) {
-      const procs = (pulls * (1 - Math.pow(1 - this.encumber * Math.min(1, statusChance), Math.max(1, this.build.multishot)))) / ENCUMBER_TYPES.length;
+    const perPull = this.encumber > 0 && statusChance > 0 ? 1 - Math.pow(1 - this.encumber * Math.min(1, statusChance), Math.max(1, this.build.multishot)) : 0;
+    const random = perPull + this.build.scourgeProcs;
+    if (random > 0) {
+      const procs = (pulls * random) / ENCUMBER_TYPES.length;
       for (const type of ENCUMBER_TYPES) this.addProcHit(state, type, procs, state.averageCrit * this.ramp);
     }
   }
@@ -898,6 +922,8 @@ class KillSimulation {
     this.health -= (d.shot.toxinHealth * d.volley + d.dot.toxin) * spent;
     this.bySource[DIRECT_SOURCE] += d.shot.toxinHealth * d.volley * spent;
     this.bySource[T_TOXIN] += d.dot.toxin * spent;
+    this.spread.electricity += d.dot.dealt[T_ELECTRICITY] * spent;
+    this.spread.gas += d.dot.dealt[T_GAS] * spent;
     this.shield = spent < fraction ? 0 : this.shield - dealt;
     return fraction - spent;
   }
@@ -907,6 +933,8 @@ class KillSimulation {
     const dot = (d.dot.health + d.dot.toxin) * fraction;
     this.bySource[DIRECT_SOURCE] += direct;
     for (let i = 0; i < d.dot.dealt.length; i++) this.bySource[i] += d.dot.dealt[i] * fraction;
+    this.spread.electricity += d.dot.dealt[T_ELECTRICITY] * fraction;
+    this.spread.gas += d.dot.dealt[T_GAS] * fraction;
     const dealt = direct + dot;
     if (dealt >= this.health && dealt > 0) {
       this.killedAt = this.t + this.dt * (1 - fraction) + this.dt * fraction * (this.health / dealt);
@@ -938,15 +966,35 @@ class KillSimulation {
     this.magneticBreak(overguardBefore, shieldBefore);
   }
 
+  /**
+   * The killing step's Blast procs, which `advance` never sees, and the procs of one whole pull of it. Each kill is a whole
+   * projectile in game: a killing blow with at least one Blast proc sets off the full explosion (wiki, Blast Damage), but a
+   * fractional last shot carries only a fraction of the procs, and after a reload nothing else is pending (#244).
+   */
+  markKillBlast(pulls: number): void {
+    const weight = this.blastWeight * this.blastSeed;
+    // All of the killing step's procs are pending: at the kill the pending stacks burst at 300% each, so splitting a share off to `blastBurst` only double counted it when the whole-pull floor of `pendingBlast` applies (#249).
+    this.killStepBlast = weight;
+    this.killPullBlast = pulls > 0 ? weight / pulls : 0;
+  }
+
+  /** Blast damage (30% seed units) pending at the kill: the stacks up, plus the killing step's, at least one whole pull's. */
+  pendingBlast(): number {
+    return Math.max(this.blastFresh.total + this.killStepBlast, this.killPullBlast);
+  }
+
+  /**
+   * Each step's procs go to the 300% burst or stay pending. The procs of a fuse window are random, so the share that
+   * reaches 10 stacks is the Poisson chance of 10 or more at the window's count (atLeastTen, as the steady estimate's
+   * blastPendingOf): continuous in the fire rate, where a hard test on the mean (10 or not) jumped (#245).
+   */
   advanceBlast(): void {
-    this.blastLine.put(this.step, this.blastWeight * this.blastSeed);
+    const weight = this.blastWeight * this.blastSeed;
+    this.blastLine.put(this.step, weight);
     this.blastStacks.put(this.step, this.blastProcs);
-    this.blastFresh.put(this.step, this.blastWeight * this.blastSeed);
-    if (this.blastStacks.total >= 10 - 1e-9) {
-      this.blastBurst += this.blastFresh.total * this.blastMod * 10;
-      this.blastStacks.clear();
-      this.blastFresh.clear();
-    }
+    const burst = atLeastTen(this.blastStacks.total);
+    this.blastBurst += burst * weight * this.blastMod * 10 * this.blastFactor;
+    this.blastFresh.put(this.step, (1 - burst) * weight);
   }
 
   advanceHeatChain(): void {
@@ -1018,6 +1066,7 @@ class KillSimulation {
   run(): SimulationResult {
     while (this.t < this.maxSeconds) {
       const state = this.stateNow();
+      this.blastFactor = state.armorFactor * state.viralMultiplier;
       const pulls = this.fire();
       const shot = this.directHit(state);
       const volley = pulls * this.build.multishot * state.averageCrit * this.faction * this.ramp;
@@ -1029,13 +1078,26 @@ class KillSimulation {
         const { viral, corrosive, strip, armor } = state;
         this.timeline.push({ t: this.t, overguard: this.overguard, shield: this.shield, health: Math.max(0, this.health), viral, corrosive, heatStrip: strip, armor });
       }
-      if (this.killedAt !== null) break;
+      if (this.killedAt !== null) {
+        this.markKillBlast(pulls);
+        this.recordTrace(this.killedAt);
+        break;
+      }
       this.advance(pulls, state.pCrit);
+      if (this.step % this.traceEvery === 0) this.recordTrace(this.t + this.dt);
       this.rebuildForNext();
       this.t += this.dt;
       this.step++;
     }
     return this.result();
+  }
+
+  /** One point of the room's trace: the pools left at `t` and what the fight has spread by then (the Blast as it would burst now). */
+  recordTrace(t: number): void {
+    if (!this.trace) return;
+    const left = this.overguard + this.shield + Math.max(0, this.health);
+    const blast = this.blastBurst + this.pendingBlast() * this.blastMod * 10 * this.blastFactor;
+    this.trace.push({ t, left, electricity: this.spread.electricity, gas: this.spread.gas, blast });
   }
 
   result(): SimulationResult {
@@ -1045,11 +1107,12 @@ class KillSimulation {
     if (bySource[HEAT_SOURCE] > 0) damageBySource.heat = bySource[HEAT_SOURCE];
     if (bySource[BLAST_SOURCE] > 0) damageBySource.blast = bySource[BLAST_SOURCE];
     const arcaneStacks = this.buildUp.length ? Object.fromEntries(this.buildUp.map((source, i) => [source.name, Math.round(this.upStacks[i] * 100) / 100])) : undefined;
-    const spreadDamage = (lookup(damageBySource, 'electricity') ?? 0) + (lookup(damageBySource, 'gas') ?? 0)
-      + (killedAt === null ? 0 : this.blastBurst + this.blastFresh.total * this.blastMod * 10);
+    const spreadDamage = this.spread.electricity + this.spread.gas
+      + (killedAt === null ? 0 : this.blastBurst + this.pendingBlast() * this.blastMod * 10 * this.blastFactor);
     return {
       timeToKill: killedAt, shots: this.shots, damageBySource, atEnd: this.end, timeline: this.timeline, step: this.dt, arcaneStacks,
       trigger: { ammoLeft: this.ammoLeft, waitLeft: this.waitLeft, reloadedAgo: this.t + this.dt - this.reloadedAt }, spreadDamage,
+      ...(this.trace ? { trace: this.trace } : {}),
     };
   }
 }

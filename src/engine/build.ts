@@ -20,28 +20,34 @@ import {
   DAMAGE_TYPES,
   ELEMENT_COMBINATIONS,
   PHYSICAL_TYPES,
+  TAU_COMBINATIONS,
   type BaseElement,
   type DamageType,
   type Effect,
   type ModData,
+  type PhysicalType,
   type Snapshot,
   type WeaponData,
   type WeaponMode,
   type WeaponStats,
 } from '../types.ts';
 import { byExactName, findWarframe, modFitter, normalizeName } from '../data.ts';
-import { abilityStrengthFromMods, buffById, buffEffects, type BuffDefinition } from './buffs.ts';
+import { frameStatsOf, isMovementEffect, type FrameStats } from './frame-stats.ts';
+import { abilityStrengthFromMods, buffById, buffEffects, ownAbilityWeapon, type BuffContext, type BuffDefinition } from './buffs.ts';
 import { shardEffects, type ShardSpec } from './shards.ts';
-import { rivenEffects, type RivenSpec } from './riven.ts';
-import { arcaneEffectsAt, arcaneScopeMiss, energyDepletedUptime, enervateCritChance, enervateHitsPerShot, isDualPistols, reloadBuffSeconds, reloadConditionUptime, reloadUptimeIn, RESIDUAL_ARCANE_ELEMENT, type ResidualElement } from './arcanes.ts';
+import { hasRivenSlot, rivenEffects, type RivenSpec } from './riven.ts';
+import { arcaneEffectsAt, arcaneScopeMiss, GATED_OFF, energyDepletedUptime, enervateCritChance, enervateHitsPerShot, isDualPistols, reloadBuffSeconds, reloadConditionUptime, reloadUptimeIn, RESIDUAL_ARCANE_ELEMENT, type ResidualElement } from './arcanes.ts';
 import { ammoCost, incarnonAmmoEffects, modAmmoEffects, weaponAmmoEffects, type AmmoBuff } from './ammo.ts';
-import { COMBO, NEXT_SHOT, necrophagicVigor, shellReload, spoolSeconds, weaponTraitEffects } from './traits.ts';
-import { arcaneProcRates, procRates, sustainedPulls } from './dot.ts';
+import { COMBO, isBatteryWeapon, NEXT_SHOT, necrophagicVigor, shellReload, spoolSeconds, weaponTraitEffects } from './traits.ts';
+import { arcaneProcRates, ENCUMBER_TYPES, procRates, sustainedPulls } from './dot.ts';
 import { critTierAverage, hitProfile } from './hit.ts';
 import { InputError } from '../errors.ts';
 import { overloadMultiplies } from './overload.ts';
-import { EXALTED, exaltedDefaultMode, exaltedSetup, type ChromaticElement } from './exalted.ts';
+import { EXALTED, exaltedDefaultMode, exaltedSetup, hasAbilityCombo, hasFixedRate, type ChromaticElement } from './exalted.ts';
 import { lookup } from '../lookup.ts';
+import { attackModes, baseSum, incarnonFormRate, isFireMode, radialChildren, radialOf, statsForMode } from './attacks.ts';
+
+export { attackModes, pairedRadial, radialOf, statsForMode } from './attacks.ts';
 import { isPositive } from '../numbers.ts';
 
 export interface BuildMod {
@@ -61,8 +67,20 @@ export const hitZoneOf = (build: Pick<Build, 'hit' | 'headshot'>): HitZone =>
 const MIN_FIRE_RATE = 0.05;
 /** Conditions that only a weak-point or headshot hit can trigger. */
 const WEAK_POINT_CONDITION = /weakpoint|weak_point|headshot/i;
-/** Conditions that describe how the player plays: "max" stacks never assume them, the switch decides. */
-const PLAYED_CONDITIONS = ['aiming', 'surgeShot', 'sliding', 'airborne', 'sprinting', 'throwing'];
+/**
+ * Weak-point conditions that head hits trigger by themselves: every shot at the head is one
+ * (Dual Toxocyst's Frenzy, Arcane Rage, Primary Crux, Headcracker, Sequential Skullbuster).
+ * Not the kill ones (a head hit is not a kill) nor Shotgun Chipflip's weak-point/body split.
+ */
+const isHeadHitTrigger = (part: string): boolean => WEAK_POINT_CONDITION.test(part) && !/kill|split/i.test(part);
+/**
+ * Conditions that describe how the player plays: "max" stacks never assume them, the switch decides.
+ * mercyOpen (Update 45's Exploitation, Death Sender, Final Mercy): the target is open to a Mercy
+ * Kill, which only low-health enemies of mercy-capable factions are.
+ * Also the Update 45 arcanes that need a rare setup: invisible vs an Overguard target (Primary
+ * Darkshot), a blast split between weak point and body (Shotgun Chipflip), the player's own Overguard (Secondary Dauntless).
+ */
+const PLAYED_CONDITIONS = ['aiming', 'surgeShot', 'sliding', 'airborne', 'sprinting', 'throwing', 'mercyOpen', 'invisibleOverguard', 'weakPointSplit', 'playerOverguard'];
 
 /** The throw a glaive fires with the "throwing" switch on: the charged one on a heavy attack. */
 export function throwModeOf(weapon: WeaponData, heavyAttack: boolean): string | undefined {
@@ -90,7 +108,7 @@ export interface Build {
   buffs?: string[];
   /** Caster's Ability Strength as a percentage (100 = unmodded). */
   abilityStrength?: number;
-  /** Caster's Warframe mods; Ability Strength is derived from them when given. */
+  /** Caster's Warframe mods; Ability Strength is derived from them when given. Aura mods among them also buff the weapon (addAuraSources). */
   frameMods?: (string | BuildMod)[];
   /** Caster's Warframe arcanes (Arcane Avenger, Molt Augmented...). */
   warframeArcanes?: (string | BuildMod)[];
@@ -213,6 +231,8 @@ export interface ResolvedBuild {
   traitLines: string[];
   /** Multiplier on headshot damage from multiplicative sources (Cernos Prime), 1 when none. */
   headshotFactor: number;
+  /** Share of the damage a headshot multiplies: the direct hit's, the rest is radial and lands as a body hit (Update 32). */
+  headShare: number;
   /** Seconds a magazine loses to spool-up (traits.ts), 0 for weapons without one. */
   spoolSeconds: number;
   /** Durations of the on-reload buffs counted in this build (Infinity: until the next reload); empty when none (#127). */
@@ -225,6 +245,8 @@ export interface ResolvedBuild {
   incarnonLines: string[];
   /** Melee combo multiplier in effect (1 when no combo). */
   comboMultiplier: number;
+  /** Heavy attack wind-up in seconds before Wind Up Speed, 0 when the attack has none (firingOf). */
+  windUp: number;
   /** Flat punch-through in metres. */
   punchThrough: number;
   /** Per-shot crit spread, useful for shotguns where the average hides a wide range. */
@@ -265,8 +287,12 @@ export interface ResolvedBuild {
   debilitateChance: number;
   /** Secondary Encumber's chance for a second random status, 0 when none. */
   encumberChance: number;
+  /** Melee Scourge's random statuses per hit, 0 when none. */
+  scourgeProcs: number;
   /** Secondary Cryogenic's Cold stacks per Puncture proc, 0 when none. */
   cryogenicStacks: number;
+  /** Puncture stacks allowed above the usual 5 (Update 45's Piercing Caliber family: +1 at every rank). */
+  punctureCapBonus: number;
   /** Archon Continuity on an exalted weapon's frame: a Corrosive proc per Toxin proc. */
   archonContinuity: boolean;
   /** Archon Vitality on an exalted weapon's frame: a second Heat proc per Heat proc. */
@@ -277,6 +303,10 @@ export interface ResolvedBuild {
   irradiateShare: number;
   /** Exodia Force's share of the weapon's damage a status event deals to enemies within 6m (50% chance), 0 when none. */
   exodiaForceShare: number;
+  /** The modded blast radius over the weapon's (Firestorm, Volatile Quick Return; Primary Compression while aiming): scales the explosion's radius and falloff in the mission room. */
+  blastRadiusMultiplier: number;
+  /** Residual Malodor/Viremia: the zone a kitgun kill leaves (20% chance), its damage type, damage per second and seconds; null when none. */
+  residualZone: { type: DamageType; dps: number; seconds: number } | null;
   /**
    * Ammo (engine/ammo.ts): the always-on Ammo Efficiency (summed, uncapped), the multiplicative
    * sources (Energized Munitions), the timed buffs, and the ammo per shot from the always-on part.
@@ -289,12 +319,16 @@ export interface ResolvedBuild {
   baseStats: WeaponStats;
   /** Every summed bonus by target ("baseDamage", "critChance", "element:viral"...), for the GPU search's mod vectors. */
   bonusTotals: Record<string, number>;
+  /** Mods and the riven that can pair with Tau, in slot order (Collected.physicalLeads): the GPU model's pairings. */
+  physicalLeads: PhysicalLead[];
   /** Chance a critical hit gains one more tier (Vigilante Set: 5% per piece), 0 when none. */
   critTierBonus: number;
   /** Extra damage on non-critical hits (Cull the Weak: +2.4), 0 when none. */
   nonCritBonus: number;
-  /** Multiplier on damage to Overguard (Secondary Fortifier: x8), 1 when none. */
+  /** Multiplier on damage to Overguard (Secondary Fortifier: x8, times Over-Under's x1.5), 1 when none. */
   overguardDamageMultiplier: number;
+  /** Multipliers on single damage types in the final damage (Accelerant, Fornax Ante), for the GPU model. */
+  elementMultipliers: Partial<Record<DamageType, number>>;
   /** Flat damage per status proc, of the proc's own type (Cascadia Empowered: 750), 0 when none. */
   procDamage: number;
   /**
@@ -305,8 +339,12 @@ export interface ResolvedBuild {
   elementBonuses: Partial<Record<BaseElement, number>>;
   /** Status effects forced by mods (Hunter Munitions and friends). */
   forcedProcs: { type: DamageType; chance: number; requiresCrit: boolean }[];
-  /** Ability Strength used for buffs (from frame mods when provided). */
+  /** Ability Strength used for buffs (from frame mods when one carries Ability Strength). */
   abilityStrength: number;
+  /** True when abilityStrength came from the frame mods and arcanes, not the typed-in figure. */
+  strengthFromFrame: boolean;
+  /** Sprint speed, Ability Range/Duration/Efficiency and Energy Max of `build.frame`; null without a known frame. Never feeds the weapon maths. */
+  frameStats: FrameStats | null;
   /** Status debuffs kept up on the target (viral/corrosive stacks). */
   debuffs: {
     viralStacks?: number; corrosiveStacks?: number; armorStrip?: number;
@@ -356,7 +394,7 @@ function conditionStacks(effect: Effect, conditions: Conditions, context: StackC
     if (context.override !== undefined) stacks = context.override;
     else if (context.mode === 'none') stacks = 0;
     else if (context.mode === 'max') stacks = maxedStacks(effect.condition, conditions, context.hit, cap);
-    else stacks = countedStacks(effect.condition, conditions, cap);
+    else stacks = countedStacks(effect.condition, conditions, context.hit, cap);
     if (stacks <= 0) return 0;
   }
   stacks = Math.min(stacks, cap);
@@ -377,12 +415,17 @@ function maxedStacks(condition: string, conditions: Conditions, hit: HitZone, ca
   return parts.includes('surgeShot') && typeof surgeShot === 'number' ? Math.min(stacks, surgeShot) : stacks;
 }
 
-/** Stack mode "custom": every part has to be on; the stackable one carries the count. 0: inactive. */
-function countedStacks(condition: string, conditions: Conditions, cap: number): number {
+/**
+ * Stack mode "custom": every part has to be on; the stackable one carries the count. 0: inactive.
+ * With head hits, a head-hit trigger the player left unset is on at its cap, as in "max": the
+ * shots trigger it, so it should not need a switch too. A value they set (0 included) wins.
+ */
+function countedStacks(condition: string, conditions: Conditions, hit: HitZone, cap: number): number {
   let stacks = 1;
   for (const part of condition.split('+')) {
-    // A ramping buff the player picked counts as fully built unless they say otherwise.
-    const raw = part === 'buffRamp' ? (lookup(conditions, part) ?? 1) : lookup(conditions, part);
+    // A ramping buff the player picked counts as fully built (all its stacks) unless they say otherwise.
+    const assumed = part === 'buffRamp' || (hit === 'head' && isHeadHitTrigger(part)) ? cap : undefined;
+    const raw = lookup(conditions, part) ?? assumed;
     if (!raw) return 0; // undefined, false or 0 -> effect inactive
     if (typeof raw === 'number' && raw > stacks) stacks = raw;
     // Secondary Surge counts Energy: a plain "on" means a fully charged shot.
@@ -416,6 +459,12 @@ function healthPercentOf(snapshot: Snapshot, entry: string | BuildMod): number {
 }
 
 /**
+ * Extra Puncture stacks: "+1" at every rank of the mod, so a rank-scaled share still means a whole
+ * stack per mod (one such mod fits per weapon class). Mirrored in src/web/gpu-search.js.
+ */
+export const punctureCapBonusOf = (summed: number): number => Math.ceil(Math.max(0, summed) - 1e-9);
+
+/**
  * Scales an effect value from max rank down to the equipped rank.
  * Mods have `maxRank + 1` steps of equal size, so rank 0 is already 1/(maxRank+1)
  * of the max value: Serration R0 is +15%, R9 is +150%, R10 is +165%.
@@ -425,11 +474,19 @@ function rankScale(mod: ModData, rank: number | undefined): number {
   return Math.max(0, Math.min(1, (rank + 1) / (mod.maxRank + 1)));
 }
 
+/** A mod or the riven adding physical damage the attack has: the type a Tau mod would pair with if it came first. */
+export interface PhysicalLead { source: string; kind: 'mod' | 'riven'; type: PhysicalType }
+
 export type TimedBuff = NonNullable<Effect['timed']> & { name: string; off?: ResolvedBuild };
 
 interface Collected {
   byTarget: Map<string, number>;
   elementBonuses: { element: BaseElement; amount: number }[];
+  /**
+   * Each mod and the riven that adds physical damage, in slot order, with the first type it adds
+   * that the attack has as base damage: the first one is what a Tau mod pairs with (pairTau).
+   */
+  physicalLeads: PhysicalLead[];
   faction: Map<string, number>;
   elementMultipliers: Map<DamageType, number>;
   forcedProcs: { type: DamageType; chance: number; requiresCrit: boolean }[];
@@ -443,20 +500,6 @@ interface Collected {
   unsupported: string[];
   modsThatDoNotFit: string[];
   warnings: string[];
-}
-
-/**
- * The AoE explosion the arsenal block adds to the direct hit (Kuva Zarr: 50 impact + 673 blast),
- * or null when the block is the direct hit alone (an alt-fire explosion, shotgun falloff).
- */
-function summedRadial(weapon: WeaponData): WeaponMode | null {
-  const direct = lookup(weapon.modes, 0);
-  const radial = weapon.modes.slice(1).find((candidate) => candidate.trigger === 'AoE' && candidate.falloff);
-  if (!direct || !radial || direct.trigger === 'AoE') return null;
-  const total = DAMAGE_TYPES.reduce((sum, type) => sum + (lookup(weapon.stats, type) ?? 0), 0);
-  return DAMAGE_TYPES.every((type) => Math.abs((lookup(weapon.stats, type) ?? 0) - (lookup(direct.stats, type) ?? 0) - (lookup(radial.stats, type) ?? 0)) <= 0.01 * total + 0.01)
-    ? radial
-    : null;
 }
 
 /** Damage multiplier at `distance` metres from the blast centre (wiki: Damage Falloff). */
@@ -498,7 +541,7 @@ export const ARCANE_SLOTS: Record<string, string[]> = {
 
 /** Arcane slots of a weapon: zaws and kitguns add a slot of their own (wiki: Arcane Enhancement). */
 export function arcaneSlotsOf(weapon: WeaponData): string[] {
-  // Exalted weapons take no arcanes (wiki: Exalted Weapon), except Regulators.
+  // Exalted weapons take no arcanes (wiki: Exalted Weapon), except those marked `arcanes` (Regulators, Corecracker).
   if (weapon.exalted && !lookup(EXALTED, weapon.exalted.family)?.arcanes) return [];
   // The Arquebex is an Archgun without Arcane Enhancement slots (wiki: Arquebex).
   if (weapon.name === 'Arquebex') return [];
@@ -526,13 +569,27 @@ function arcaneGroupName(weapon: WeaponData, slot: string): string {
   return 'weapon';
 }
 
-export function statsForMode(weapon: WeaponData, modeName?: string): { stats: WeaponData['stats']; mode: WeaponMode | null } {
-  if (modeName) {
-    const wanted = normalizeName(modeName);
-    const mode = weapon.modes.find((m) => normalizeName(m.name) === wanted) ?? weapon.modes.find((m) => normalizeName(m.name).includes(wanted));
-    if (mode) return { stats: mode.stats, mode };
-  }
-  return { stats: weapon.stats, mode: null };
+
+/**
+ * The attacks a "best fire mode" search tries: the arsenal profile (undefined), then every attack
+ * that is a way to fire the gun (isFireMode). The first attack is left out only when it resolves
+ * to the arsenal's own stats (most guns); the arsenal is often a later charged attack (Opticor,
+ * Staticor, Epitaph) or leaves out the first attack's explosion, so it is no stand-in for it.
+ * A mode the player picked stays, and so does the Incarnon form; melee (slams, throws) is not tried.
+ */
+export function fireModeChoices(weapon: WeaponData | undefined, base: Pick<Build, 'mode' | 'incarnon'> = {}): (string | undefined)[] {
+  if (base.mode || !weapon || weapon.category.includes('melee') || incarnonFormOn(weapon, { incarnon: base.incarnon })) return [base.mode];
+  const modes = attackModes(weapon).filter((mode, index) => isFireMode(weapon, mode) && !(index === 0 && sameAsArsenal(weapon, mode)));
+  return [undefined, ...modes.map((mode) => mode.name)];
+}
+
+/** Whether naming `mode` resolves to the arsenal profile's stats (within 0.1%: the export's float noise, 8.7500002 vs 8.75). */
+function sameAsArsenal(weapon: WeaponData, mode: WeaponMode): boolean {
+  const [named, arsenal] = [statsForMode(weapon, mode.name).stats, statsForMode(weapon).stats];
+  return (Object.keys({ ...named, ...arsenal }) as (keyof WeaponStats)[]).every((key) => {
+    const [a, b] = [named[key] ?? 0, arsenal[key] ?? 0];
+    return Math.abs(a - b) <= 1e-3 * Math.max(Math.abs(a), Math.abs(b));
+  });
 }
 
 /** Where an Incarnon "Increase Base X" bonus lands in the weapon's stats. */
@@ -566,10 +623,15 @@ function ownStatusTypes(resolved: ResolvedBuild): number {
   for (const proc of resolved.forcedProcs) types.add(proc.type);
   // Arcane procs (Debilitate, Encumber, Cryogenic) count once they are up more often than not.
   const durationScale = 1 + Math.max(-0.9, resolved.statusDurationBonus);
-  for (const [type, extra] of Object.entries(arcaneExtraProcs(resolved))) {
-    if (1 - Math.exp(-extra * 6 * durationScale) >= 0.5) types.add(type);
+  // Melee Scourge spreads its procs over 13 types: each counts by the share of time it is up
+  // (gpu-search.js scourgeUpShare), so 13 rare types do not all count at once.
+  const scourgeRate = (sustainedPulls(resolved) * resolved.scourgeProcs) / ENCUMBER_TYPES.length;
+  for (const [type, extra] of Object.entries(arcaneExtraProcs(resolved)) as [DamageType, number][]) {
+    const rest = extra - (ENCUMBER_TYPES.includes(type) ? scourgeRate : 0);
+    if (1 - Math.exp(-rest * 6 * durationScale) >= 0.5) types.add(type);
   }
-  return types.size;
+  const scourgeUp = 1 - Math.exp(-scourgeRate * 6 * durationScale);
+  return types.size + ENCUMBER_TYPES.filter((type) => !types.has(type)).length * scourgeUp;
 }
 
 /** Procs per second arcanes add to the build's own (dot.ts arcaneProcRates). */
@@ -673,7 +735,7 @@ interface Source {
   incompatible: string[];
   set?: string | null;
   /** Where the bonus comes from: a melee form treats them differently. */
-  kind: 'mod' | 'weaponArcane' | 'incarnon' | 'riven' | 'warframeArcane' | 'buff' | 'shard' | 'zoom' | 'weapon';
+  kind: 'mod' | 'weaponArcane' | 'incarnon' | 'riven' | 'warframeArcane' | 'buff' | 'shard' | 'zoom' | 'weapon' | 'aura';
 }
 
 /** A source with no rank scaling and nothing incompatible. */
@@ -697,6 +759,8 @@ interface Resolving {
   collected: Collected;
   sources: Source[];
   comboMultiplier: number;
+  /** A heavy attack's wind-up in seconds (useHeavyAttack), 0 for any other attack. */
+  windUp: number;
   /** Share of base damage in the direct hit: direct-only multipliers scale by it. */
   directShare: number;
   /** Equipped pieces per set. */
@@ -737,7 +801,7 @@ function addIncarnonExtra(stats: WeaponStats, extra: NonNullable<WeaponData['inc
 function useIncarnonProfile(r: Resolving): void {
   const { weapon } = r;
   if (!r.incarnonFormActive || !weapon.incarnonForm) return;
-  const stats = { ...weapon.incarnonForm };
+  const stats = { ...incarnonFormRate(weapon, weapon.incarnonForm) };
   r.incarnonLines.push('Incarnon form profile');
   if (stats.reloadTime === 0) {
     r.incarnonLines.push(`fires its ${String(stats.magazineSize)} charges without reloading; magazine and reload mods do not apply (wiki)`);
@@ -773,13 +837,14 @@ function useElementBonus(r: Resolving, elementBonus: { type: DamageType; value: 
 /** Guaranteed procs of the attack fired (wiki ForcedProcs): one per hit, on top of the rolls. */
 function innateProcsOf(snapshot: Snapshot, weapon: WeaponData, mode: WeaponMode | null, incarnonFormActive: boolean): DamageType[] {
   const procsByAttack = snapshot.forcedProcs?.[weapon.name] ?? {};
-  if (!incarnonFormActive) return procsByAttack[mode?.name ?? ''] ?? [];
+  // A direct mode's explosion brings its own procs (the default profile '' already has them).
+  if (!incarnonFormActive) return [mode, ...(mode ? radialChildren(weapon, mode) : [])].flatMap((part) => procsByAttack[part?.name ?? ''] ?? []);
   return Object.entries(procsByAttack).filter(([attack]) => /^Incarnon Form( AoE| Radial Attack)?$/.test(attack)).flatMap(([, procs]) => procs);
 }
 
 /**
  * Melee combo multiplier: 1x below 20 hits, then 2x at 20 and +1x every 20 hits, capped at 12x.
- * Per the wiki it does NOT scale normal attacks; it scales heavy attacks and combo-scaling mods
+ * Per the wiki it does NOT scale normal attacks (except the ability combo, hasAbilityCombo); it scales heavy attacks and combo-scaling mods
  * (Blood Rush, Weeping Wounds). Venka Prime reaches 13x, Dex Nikana steps every 11 hits up to 11x (traits.ts).
  */
 function comboMultiplierOf(weapon: WeaponData, build: Build): number {
@@ -788,20 +853,68 @@ function comboMultiplierOf(weapon: WeaponData, build: Build): number {
   return comboHits < combo.hitsPerStep ? 1 : Math.min(combo.max, 2 + Math.floor((comboHits - combo.hitsPerStep) / combo.hitsPerStep));
 }
 
+/** The weapon's own swing: no named mode other than "Normal Attack", no Incarnon form. */
+const isNormalAttack = (r: Resolving): boolean => !r.incarnonFormActive && (!r.mode || /^normal attack$/i.test(r.mode.name));
+
+/** The heavy attack's total over the normal attack's (Ack & Brunt: 745 / 149 = 5x); 1 without data. */
+function heavyMultiplierOf(weapon: WeaponData): number {
+  const normalTotal = baseSum(weapon.stats);
+  return weapon.heavyAttack && normalTotal > 0 ? weapon.heavyAttack / normalTotal : 1;
+}
+
+/**
+ * Heavy attack (wiki: Melee, Heavy Attack Damage): the weapon's own heavy attack total (wiki
+ * HeavyAttack, Ack & Brunt 745 for a 149 normal attack) in the normal attack's damage split, x the
+ * combo multiplier it spends, and its wind-up (firingOf). Everything downstream (mods, crits, status,
+ * kill time) then acts on that profile. A named mode or the glaive's charged throw takes the combo
+ * multiplier alone; so does a normal attack the data gives no heavy attack, with a warning.
+ * Melee Incarnon forms: their spectral hits take neither (wiki).
+ */
+function useHeavyAttack(r: Resolving, throwing: boolean): string | null {
+  const { weapon } = r;
+  // Landslide Fists, Shadow Clones: the ability combo multiplies every hit (wiki), no heavy attack needed.
+  const abilityCombo = hasAbilityCombo(weapon);
+  if ((!r.build.heavyAttack && !abilityCombo) || r.spectralForm) return null;
+  const normalAttack = !throwing && isNormalAttack(r);
+  const factor = (normalAttack && r.build.heavyAttack ? heavyMultiplierOf(weapon) : 1) * r.comboMultiplier;
+  if (factor !== 1) r.stats = { ...r.stats, ...Object.fromEntries(DAMAGE_TYPES.map((type) => [type, (lookup(r.stats, type) ?? 0) * factor])) };
+  if (!normalAttack || !r.build.heavyAttack) return null;
+  r.windUp = weapon.windUp ?? 0;
+  return weapon.heavyAttackNote ?? (weapon.heavyAttack ? null : `${weapon.name} has no heavy attack data: the heavy attack is the normal attack x the combo multiplier`);
+}
+
 function emptyCollected(): Collected {
   return {
-    byTarget: new Map(), elementBonuses: [], faction: new Map(), elementMultipliers: new Map(), forcedProcs: [], ammoBuffs: [],
+    byTarget: new Map(), elementBonuses: [], physicalLeads: [], faction: new Map(), elementMultipliers: new Map(), forcedProcs: [], ammoBuffs: [],
     ammoMultipliers: [], timed: null, conversions: [], baseAdds: [], inactive: [], unsupported: [], modsThatDoNotFit: [], warnings: [],
   };
 }
+
+/**
+ * Update 32: "Radial damage no longer gains extra headshot damage or triggers headshot conditions".
+ * A radial attack aimed at the head lands as a body hit: the mode fired, or with none named the
+ * weapon's own first attack when that is radial (Talons, Glory: the arsenal block is the explosion).
+ * The Incarnon form keeps its zone: an Incarnon AoE mode fires the whole form, direct hit included.
+ * A direct hit with an explosion (a launcher's default) is split by headShareOf instead.
+ */
+function radialAsBody(build: Build, attack: { weapon: WeaponData; mode: WeaponMode | null; incarnonFormActive: boolean }): { build: Build; warning: string | null } {
+  const radial = attack.mode ?? lookup(attack.weapon.modes, 0);
+  if (attack.incarnonFormActive || radial?.trigger !== 'AoE' || hitZoneOf(build) !== 'head') return { build, warning: null };
+  return { build: { ...build, hit: 'body', headshot: false }, warning: `${radial.name} is radial damage: no headshot bonus (Update 32), counted as a body hit` };
+}
+
+/** Share of the damage a headshot multiplies: the direct hit's (radial damage lands as a body hit, Update 32); all of the Incarnon form. */
+const headShareOf = (r: Resolving): number => (r.incarnonFormActive ? 1 : r.directShare);
 
 /** The attack, the profile and its setup warnings: everything before the effect sources. */
 function startResolving(snapshot: Snapshot, build: Build, weapon: WeaponData): { r: Resolving; innateProcs: DamageType[]; elementBonus: ReturnType<typeof weaponElementBonus> } {
   const { throwing, throwMode, resolved } = attackOf(weapon, build);
   const { mode } = resolved;
   const incarnonFormActive = incarnonFormOn(weapon, build);
+  const radial = radialAsBody(build, { weapon, mode, incarnonFormActive });
   const r: Resolving = {
-    snapshot, build, weapon, mode, incarnonFormActive,
+    snapshot, weapon, mode, incarnonFormActive,
+    build: radial.build,
     conditions: build.conditions ?? {},
     stats: resolved.stats,
     spectralForm: Boolean(incarnonFormActive && weapon.incarnonFormSpectral),
@@ -809,11 +922,13 @@ function startResolving(snapshot: Snapshot, build: Build, weapon: WeaponData): {
     collected: emptyCollected(),
     sources: [],
     comboMultiplier: comboMultiplierOf(weapon, build),
+    windUp: 0,
     directShare: 1,
     setPieces: new Map(),
     reloadBuffs: new Set(),
   };
   useIncarnonProfile(r);
+  const heavyWarning = useHeavyAttack(r, Boolean(throwMode));
   const elementBonus = weaponElementBonus(weapon, build.elementBonus);
   const bonusWarning = elementBonusWarning(weapon, build.elementBonus);
   useElementBonus(r, elementBonus);
@@ -821,11 +936,10 @@ function startResolving(snapshot: Snapshot, build: Build, weapon: WeaponData): {
   const innateProcs = innateProcsOf(snapshot, weapon, mode, incarnonFormActive);
   for (const type of innateProcs) r.collected.forcedProcs.push({ type, chance: 1, requiresCrit: false });
   const noThrow = throwing && !build.mode && !throwMode ? `${weapon.name} has no throw attack; "throwing" ignored` : null;
-  r.collected.warnings.push(...[aoeWarning, noThrow, bonusWarning].filter((warning) => warning !== null));
+  r.collected.warnings.push(...[aoeWarning, noThrow, bonusWarning, radial.warning, heavyWarning].filter((warning) => warning !== null));
   return { r, innateProcs, elementBonus };
 }
 
-const baseSum = (block: WeaponStats): number => DAMAGE_TYPES.reduce((sum, type) => sum + (lookup(block, type) ?? 0), 0);
 
 /**
  * The radial hit: the arsenal block's own, or the summed radial modes. The Incarnon form carries
@@ -839,9 +953,7 @@ function useRadial(r: Resolving, modeStats: WeaponStats): string | null {
     r.directShare = weapon.incarnonFormExtra?.length ? weapon.incarnonFormDirectShare ?? 1 : 1;
     return null;
   }
-  let radial: WeaponMode | null = null;
-  if (!mode) radial = summedRadial(weapon);
-  else if (mode.trigger === 'AoE') radial = mode;
+  const radial = radialOf(weapon, mode);
   const distance = r.build.aoeDistance;
   const atDistance = distance !== undefined && distance >= 0;
   const radialFactor = radial?.falloff && atDistance ? falloffFactor(radial.falloff, distance) : 1;
@@ -926,6 +1038,8 @@ function arcaneMisfit(weapon: WeaponData, arcane: ArcaneData, allowed: string[])
   if ((arcane.slot === 'bow' && weapon.type !== 'Bow') || (arcane.slot === 'shotgun' && weapon.type !== 'Shotgun')) {
     return `${arcane.name} is a ${arcane.slot} arcane and does not fit a ${weapon.type}; ignored`;
   }
+  // Update 45: "This Arcane cannot be equipped on battery weapons, such as the Haalvu."
+  if (arcane.name === 'Primary Plated Round' && isBatteryWeapon(weapon.name)) return `${arcane.name} cannot go on a battery weapon (${weapon.name}); ignored`;
   return null;
 }
 
@@ -968,7 +1082,9 @@ function addWeaponArcanes(r: Resolving): number | null {
     usedGroups.set(group, [...taken, arcane.name]);
     if (arcane.name === 'Primary Compression') compressionRank = Math.min(rank ?? arcane.maxRank, arcane.maxRank);
     // Values come at the equipped rank already (arcanes.ts), so no further rank scaling.
-    const effects = arcaneEffectsAt(arcane, rank, { heavyAttack: Boolean(build.heavyAttack), dualPistols: isDualPistols(weapon) });
+    const effects = arcaneEffectsAt(arcane, rank, { heavyAttack: Boolean(build.heavyAttack), dualPistols: isDualPistols(weapon), comboMultiplier: r.comboMultiplier, pellets: r.stats.multishot });
+    const gatedOff = effects.length ? undefined : lookup(GATED_OFF, arcane.name);
+    if (gatedOff) collected.warnings.push(`${arcane.name} is ${gatedOff}`);
     r.sources.push(plainSource(arcane.name, effects, 'weaponArcane'));
   }
   return compressionRank;
@@ -1019,8 +1135,8 @@ function addIncarnonSources(r: Resolving): void {
 function addRivenSource(r: Resolving, modSourceCount: number): string[] {
   const { build, weapon, collected } = r;
   if (!build.riven) return [];
-  if (weapon.exalted) {
-    collected.warnings.push(`${weapon.name} is an exalted weapon and has no riven slot; riven ignored`);
+  if (!hasRivenSlot(weapon)) {
+    collected.warnings.push(`${weapon.name} ${weapon.exalted ? 'is an exalted weapon and ' : ''}has no riven slot; riven ignored`);
     return [];
   }
   const riven = rivenEffects(r.snapshot, weapon, build.riven);
@@ -1037,7 +1153,6 @@ type ExaltedSetup = NonNullable<ReturnType<typeof exaltedSetup>>;
 function useExalted(r: Resolving, exalted: ExaltedSetup): void {
   r.collected.warnings.push(...exalted.warnings);
   for (const source of exalted.sources) r.sources.push({ ...source, maxRank: 0, partial: false, incompatible: [], kind: 'buff' });
-  if (r.weapon.exalted?.fixedRate) r.sources.push(plainSource(r.weapon.name, [{ target: 'fireRateLock', op: 'add', value: 1, raw: 'Attack speed cannot be modified' }], 'weapon'));
   if (exalted.scale !== 1) r.stats = { ...r.stats, ...Object.fromEntries(DAMAGE_TYPES.map((type) => [type, (lookup(r.stats, type) ?? 0) * exalted.scale])) };
   if (exalted.element) {
     const physical = PHYSICAL_TYPES.reduce((sum, type) => sum + (lookup(r.stats, type) ?? 0), 0);
@@ -1048,24 +1163,34 @@ function useExalted(r: Resolving, exalted: ExaltedSetup): void {
 /**
  * Archon Shards and Ability Strength: shard weapon bonuses join the mod pools; Crimson strength
  * only adds to a strength derived from frame mods (a typed-in strength is the frame's final figure).
+ * Frame mods decide the strength only when one of them (or a frame arcane) carries Ability
+ * Strength: an aura or Vitality alone keeps the typed-in figure.
  */
-function addStrengthSources(r: Resolving): { abilityStrength: number; shards: ReturnType<typeof shardEffects>; exalted: ReturnType<typeof exaltedSetup> } {
+/** Ability Strength from the frame's mods and arcanes, when one of them carries it; null otherwise. */
+function frameStrengthOf(r: Resolving): number | null {
+  const { build } = r;
+  if (!build.frameMods?.length && !build.warframeArcanes?.length) return null;
+  const derived = abilityStrengthFromMods(r.snapshot, build.frameMods ?? [], build.warframeArcanes ?? [], r.conditions);
+  for (const warning of derived.warnings) r.collected.warnings.push(`frame: ${warning}`);
+  return derived.hasStrengthSource ? derived.strength : null;
+}
+
+function addStrengthSources(r: Resolving): { abilityStrength: number; strengthFromFrame: boolean; shards: ReturnType<typeof shardEffects>; exalted: ReturnType<typeof exaltedSetup> } {
   const { build, collected, weapon } = r;
-  // Ability Strength from the frame's mods and arcanes, when they are provided.
-  const frameStrength = build.frameMods?.length || build.warframeArcanes?.length
-    ? abilityStrengthFromMods(r.snapshot, build.frameMods ?? [], build.warframeArcanes ?? [], r.conditions)
-    : null;
-  for (const warning of frameStrength?.warnings ?? []) collected.warnings.push(`frame: ${warning}`);
+  const frameStrength = frameStrengthOf(r);
   const shards = shardEffects(build.shards, weapon.category);
   for (const warning of shards.warnings) collected.warnings.push(warning);
-  const abilityStrength = frameStrength ? frameStrength.strength + shards.abilityStrength : build.abilityStrength ?? 100;
+  const strengthFromFrame = frameStrength !== null;
+  const abilityStrength = frameStrength !== null ? frameStrength + shards.abilityStrength : build.abilityStrength ?? 100;
   const exalted = exaltedSetup(weapon, {
     strength: abilityStrength, frameMods: [...(build.frameMods ?? []), ...(build.augments ?? [])], frame: build.frame,
     modeName: r.mode?.name ?? weapon.modes[0]?.name, chromaticElement: build.chromaticElement, stackMode: build.stackMode,
   });
   if (exalted) useExalted(r, exalted);
+  // Exalted weapons with NO_ATTACK_SPEED and Hound weapons (wiki Akaten: "Attack speed mods have no effect").
+  if (hasFixedRate(weapon) || weapon.tags?.includes('HOUND_WEAPON')) r.sources.push(plainSource(weapon.name, [{ target: 'fireRateLock', op: 'add', value: 1, raw: 'Attack speed cannot be modified' }], 'weapon'));
   if (shards.effects.length) r.sources.push(plainSource('Archon Shards', shards.effects, 'shard'));
-  return { abilityStrength, shards, exalted };
+  return { abilityStrength, strengthFromFrame, shards, exalted };
 }
 
 type SniperData = NonNullable<Snapshot['snipers']>[string];
@@ -1108,6 +1233,39 @@ function addWarframeArcanes(r: Resolving): void {
   }
 }
 
+/** Why a buff gave no effects on this weapon. */
+function whyNoBuff(definition: BuffDefinition, weapon: BuffContext & { amp: boolean }): string {
+  if (definition.exaltedOnly && !ownAbilityWeapon(definition, weapon)) return `buffs ${String(definition.fixed?.frame)}'s ability weapons only`;
+  return definition.fixed?.value === 0 && !weapon.amp ? 'works on amps only' : 'no numbers in the dataset';
+}
+
+/** Aura mods name a weapon class when their bonus is for that class only (Rifle Amp, Steel Charge). */
+const CLASS_SCOPED_AURA = /\b(?:rifle|pistol|shotgun|sniper|melee|companion)\b/i;
+
+/**
+ * Aura mods among the frame mods buff the weapon like a mod of the same stat (Elemental Focus:
+ * +12% Status Chance, Worthy Comradery). Melee auras (Steel Charge, Swift Momentum) count on melee
+ * weapons only. shortcut: the other class-scoped auras (Rifle Amp, Pistol Amp, Shotgun Amp, Dead
+ * Eye) are left out with a warning.
+ */
+function addAuraSources(r: Resolving): void {
+  for (const entry of r.build.frameMods ?? []) {
+    const named = typeof entry === 'string' ? { name: entry } : entry;
+    const mod = byExactName(r.snapshot.mods, named.name);
+    if (!mod?.classes.includes('Aura') || !mod.effects.length) continue;
+    const scope = CLASS_SCOPED_AURA.exec(mod.description)?.[0].toLowerCase();
+    if (scope === 'melee' && r.weapon.category !== 'melee') {
+      r.collected.inactive.push(`${mod.name}: only buffs melee weapons`);
+      continue;
+    }
+    if (scope && scope !== 'melee') {
+      r.collected.warnings.push(`${mod.name}: weapon-class auras other than melee are not modelled yet; ignored`);
+      continue;
+    }
+    r.sources.push({ name: mod.name, maxRank: mod.maxRank, rank: named.rank, effects: mod.effects, partial: mod.partial, incompatible: [], kind: 'aura' });
+  }
+}
+
 /** Warframe buffs from the registry; returns the abilities that apply. */
 function addBuffSources(r: Resolving, abilityStrength: number): string[] {
   const { build, collected } = r;
@@ -1119,15 +1277,22 @@ function addBuffSources(r: Resolving, abilityStrength: number): string[] {
       continue;
     }
     warnNotSubsumable(r, definition);
+    if (definition.categories && !definition.categories.includes(r.weapon.category)) {
+      collected.warnings.push(`${definition.ability}: ${definition.categories.join(' and ')} only, buff ignored`);
+      continue;
+    }
     const amp = r.weapon.category === 'amp';
-    const effects = buffEffects(r.snapshot, definition, abilityStrength, { conditions: r.conditions, headshot: build.headshot, amp });
+    // The build's frame when it names one (an empty field from the UI counts as none), else the weapon's own.
+    const ownFrame = r.weapon.exalted ? lookup(EXALTED, r.weapon.exalted.family)?.frame : undefined;
+    const exaltedFrame = r.weapon.exalted ? [build.frame?.trim(), ownFrame].find(Boolean) : undefined;
+    const context = { conditions: r.conditions, headshot: build.headshot, amp, exaltedFrame };
+    const effects = buffEffects(r.snapshot, definition, abilityStrength, context);
     if (!effects.length) {
-      const why = definition.fixed?.value === 0 && !amp ? 'works on amps only' : 'no numbers in the dataset';
-      collected.warnings.push(`${definition.ability}: ${why}, buff ignored`);
+      collected.warnings.push(`${definition.ability}: ${whyNoBuff(definition, context)}, buff ignored`);
       continue;
     }
     activeBuffs.push(definition.ability);
-    const gated = definition.ramps ? effects.map((effect) => ({ ...effect, condition: effect.condition ?? 'buffRamp' })) : effects;
+    const gated = definition.ramps ? effects.map((effect) => ({ ...effect, condition: effect.condition ?? 'buffRamp', maxStacks: definition.stacks ?? effect.maxStacks })) : effects;
     r.sources.push(plainSource(definition.ability, gated, 'buff'));
   }
   return activeBuffs;
@@ -1155,8 +1320,11 @@ function setPiecesOf(sources: Source[]): Map<string, number> {
   return setPieces;
 }
 
-/** An amplify set's factor for one of its mods, at the highest threshold the equipped count reaches. */
-function amplifyFor(r: Resolving, set: string | null | undefined, modName: string): number {
+/**
+ * An amplify set's factor for one of its mods' effects, at the highest threshold the equipped count
+ * reaches: by mod name, else by effect target (`target:factionDamage`, the Kinbound Set), else `*`.
+ */
+function amplifyFor(r: Resolving, set: string | null | undefined, modName: string, target: string): number {
   if (!set) return 0;
   const bonus = lookup(r.snapshot.setBonuses, set);
   const pieces = r.setPieces.get(set) ?? 0;
@@ -1164,7 +1332,7 @@ function amplifyFor(r: Resolving, set: string | null | undefined, modName: strin
   const thresholds = Object.keys(bonus.amplify ?? {}).map(Number).filter((value) => value <= pieces).sort((a, b) => b - a);
   if (!thresholds.length) return 0;
   const targets = bonus.amplify?.[String(thresholds[0])] ?? {};
-  return lookup(targets, modName) ?? lookup(targets, '*') ?? 0;
+  return lookup(targets, modName) ?? lookup(targets, `target:${target}`) ?? lookup(targets, '*') ?? 0;
 }
 
 /** Table-style set bonuses at the highest threshold reached (Gladiator, Vigilante). */
@@ -1176,21 +1344,41 @@ function setValue(r: Resolving, set: string): number {
   return thresholds.length ? lookup(bonus.table, String(thresholds[0])) ?? 0 : 0;
 }
 
+/** Shortest recharge delay of a battery weapon (wiki Reload). */
+export const BATTERY_MIN_DELAY = 0.5;
+
 const RELOAD_CONDITION = /\bonReload(Empty)?\b/;
+
+/** reloadConditionUptime, 0 on a battery: it never reloads, so reload-triggered mods and arcanes never fire (wiki Pax Charge, Fulmin). */
+const reloadUptime = (r: Resolving, seconds: number): number => (hasBattery(r) ? 0 : reloadConditionUptime(r.stats, seconds));
+
+/** A built-in battery weapon (traits.ts), or Pax Charge on a kitgun. Read off the build, not the bonus pools: reload effects are gated before the arcanes are collected. */
+const hasBattery = (r: Resolving): boolean => isBatteryWeapon(r.weapon.name)
+  || (Boolean(r.weapon.modular?.kind.startsWith('kitgun')) && weaponArcaneNames(r.build).includes(normalizeName('Pax Charge')));
+
+/** The build's weapon arcane names, normalized: arcane lookup ignores case. */
+const weaponArcaneNames = (build: Build): string[] => (build.arcanes ?? []).map((entry) => normalizeName(typeof entry === 'string' ? entry : entry.name));
 
 /**
  * On-reload effects: up for the share of the fight after a reload, or at the fight moment the build
  * names (Build.reloadedAgo, Build.reloadFight; #127). Plated Round counts the shots inside its own
  * window (platedRoundOf), so its gate is only whether a reload has happened.
  */
-function reloadGate(r: Resolving, effect: Effect, counted: number): number {
+function reloadGate(r: Resolving, source: Source, effect: Effect, counted: number): number {
   if (!RELOAD_CONDITION.test(effect.condition ?? '')) return 1;
   const plated = effect.target === 'platedRound';
   const seconds = plated ? Infinity : reloadBuffSeconds(effect.raw);
-  const steady = reloadConditionUptime(r.stats, seconds);
+  const { reloadedAgo, reloadFight } = r.build;
+  // Wiki Arcane Awakening: a battery cannot trigger a Warframe arcane's reload buff, but keeps one
+  // started by reloading another weapon, so only a fight moment the build names turns it on.
+  // shortcut: held for the whole fight, not timed out by the simulation; time it if a build ever cares.
+  if (counted > 0 && source.kind === 'warframeArcane' && hasBattery(r)) {
+    if (reloadedAgo !== undefined) return reloadedAgo < seconds ? 1 : 0;
+    return reloadFight ? reloadUptimeIn(reloadFight.seconds, reloadFight.first, reloadFight.cycle, seconds) : 0;
+  }
+  const steady = reloadUptime(r, seconds);
   if (steady === 0 || counted === 0) return 0;
   r.reloadBuffs.add(seconds);
-  const { reloadedAgo, reloadFight } = r.build;
   if (reloadedAgo !== undefined) return reloadedAgo < seconds ? 1 : 0;
   if (reloadFight) return reloadUptimeIn(reloadFight.seconds, reloadFight.first, reloadFight.cycle, seconds);
   return plated ? 1 : steady;
@@ -1203,7 +1391,7 @@ function effectStacks(r: Resolving, source: Source, effect: Effect): number {
   // Eternal Onslaught: switched on, it is up for the share of the amp's energy cycle spent depleted.
   // Ammo Efficiency stretches that cycle; collectEffects gathers it before this effect.
   return counted * (effect.condition === 'on_energy_depleted' ? energyDepletedUptime(stats, ammoCost(r.collected.byTarget.get('ammoEfficiency') ?? 0, r.collected.ammoMultipliers)) : 1)
-    * reloadGate(r, effect, counted)
+    * reloadGate(r, source, effect, counted)
     // Primed Chamber: only the first shot of each magazine gets it, so a shot averages 1/magazine of the bonus.
     // shortcut: unmodded magazine, magazine mods over-credit it slightly; read the modded one if a sniper build ever cares.
     * (effect.condition === 'firstShot' ? 1 / Math.max(1, stats.magazineSize) : 1);
@@ -1221,8 +1409,9 @@ function noteConditional(r: Resolving, conditional: Map<string, ConditionalSourc
 /** Why an effect counts for nothing now (no stacks, or the other Incarnon form), if it does not count. */
 function inactiveReason(r: Resolving, source: Source, effect: Effect, stacks: number): string | null {
   if (stacks === 0) {
-    const neverReloads = RELOAD_CONDITION.test(effect.condition ?? '') && reloadConditionUptime(r.stats, Infinity) === 0;
-    return `${source.name}: ${effect.raw}${neverReloads ? ' (this weapon never reloads in a fight)' : ''}`;
+    const neverReloads = RELOAD_CONDITION.test(effect.condition ?? '') && reloadUptime(r, Infinity) === 0;
+    const note = source.kind === 'warframeArcane' && hasBattery(r) ? ' (this weapon cannot trigger it itself; reload another weapon)' : ' (this weapon never reloads in a fight)';
+    return `${source.name}: ${effect.raw}${neverReloads ? note : ''}`;
   }
   // Incarnon perks scoped to one form (wiki: "for Incarnon Form", "does not apply to the Incarnon form").
   if (effect.form && (effect.form === 'incarnon') !== r.incarnonFormActive) {
@@ -1255,14 +1444,44 @@ function scaledEffectValue(r: Resolving, source: Source, effect: Effect, stacks:
   const comboFactor = effect.scalesWithCombo ? Math.max(0, r.comboMultiplier - 1) : 1;
   // "(x2 for Bows)": the mod text doubles the effect on bows.
   const bowFactor = effect.doublesForBows && /bow/i.test(r.weapon.type) ? 2 : 1;
-  const setFactor = 1 + amplifyFor(r, source.set, source.name);
+  const setFactor = 1 + amplifyFor(r, source.set, source.name, effect.target);
   const directOnly = effect.perStatusType || effect.overloadBucket ? r.directShare : 1;
-  return effect.value * rankFraction * stacks * comboFactor * bowFactor * setFactor * directOnly * motovoreFactor(r, source, effect);
+  return effect.value * rankFraction * stacks * comboFactor * bowFactor * setFactor * directOnly * motovoreFactor(r, source, effect) * heavyFactor(r, source, effect);
+}
+
+/**
+ * On a heavy attack (wiki: Melee, Interactions with Heavy Attacks): True Steel's family ("x2 for
+ * Heavy Attacks") and a melee riven's Critical Chance count twice. Incarnon flat base damage skips
+ * the heavy attack multiplier but takes the combo one (useHeavyAttack scaled the profile before it).
+ */
+function heavyFactor(r: Resolving, source: Source, effect: Effect): number {
+  if (!r.build.heavyAttack || r.spectralForm) return 1;
+  if (effect.target === 'critChance' && (/x2 for heavy attacks/i.test(effect.raw) || (source.kind === 'riven' && r.weapon.category === 'melee'))) return 2;
+  return effect.target === 'baseDamage' && effect.flat ? r.comboMultiplier : 1;
 }
 
 const addTo = (map: Map<string, number>, key: string, value: number): void => {
   map.set(key, (map.get(key) ?? 0) + value);
 };
+
+/** Damage bonuses for one attack: they join the base damage bucket on that attack only. */
+function routeAttackDamage(r: Resolving, source: Source, effect: Effect, value: number): boolean {
+  const { collected } = r;
+  if (effect.target === 'throwDamage') {
+    // "Throw Damage" (Power Throw) counts on the thrown glaive only, like any other damage bonus there.
+    // shortcut: the bounce and recall explosions are left out; the wiki only names the thrown hit.
+    if (r.mode?.trigger === 'Thrown') addTo(collected.byTarget, 'baseDamage', value);
+    else collected.inactive.push(`${source.name}: ${effect.raw} (throws only: tick "throwing")`);
+  } else if (effect.target === 'heavyAttackDamage') {
+    // Killing Blow: "Damage bonus is additive to mods such as Pressure Point" (wiki), on heavy attacks;
+    // on a glaive only the explosion, it "will not affect the damage of the thrown weapon itself".
+    if (r.build.heavyAttack && r.mode?.trigger !== 'Thrown') addTo(collected.byTarget, 'baseDamage', value);
+    else collected.inactive.push(`${source.name}: ${effect.raw} (heavy attacks only, not a glaive's thrown hit)`);
+  } else {
+    return false;
+  }
+  return true;
+}
 
 /**
  * Effects kept apart from the bonus pools: throw damage, timed ammo buffs (their value is the
@@ -1270,12 +1489,8 @@ const addTo = (map: Map<string, number>, key: string, value: number): void => {
  */
 function routeSpecial(r: Resolving, source: Source, effect: Effect, value: number): boolean {
   const { collected } = r;
-  if (effect.target === 'throwDamage') {
-    // "Throw Damage" (Power Throw) counts on the thrown glaive only, like any other damage bonus there.
-    // shortcut: the bounce and recall explosions are left out; the wiki only names the thrown hit.
-    if (r.mode?.trigger === 'Thrown') addTo(collected.byTarget, 'baseDamage', value);
-    else collected.inactive.push(`${source.name}: ${effect.raw} (throws only: tick "throwing")`);
-  } else if (effect.target === 'ammoBuff' && effect.ammoBuff) {
+  if (routeAttackDamage(r, source, effect, value)) return true;
+  if (effect.target === 'ammoBuff' && effect.ammoBuff) {
     if (value > 0) collected.ammoBuffs.push({ ...effect.ammoBuff, name: source.name, chance: value });
   } else if (effect.target === 'ammoEfficiencyMult') {
     collected.ammoMultipliers.push(value);
@@ -1302,6 +1517,9 @@ function routeOverload(r: Resolving, effect: Effect, value: number): boolean {
   return true;
 }
 
+/** Targets whose flat values (no %) have a pool of their own: base damage, blast radius in metres (Volatile Quick Return, #264). */
+const FLAT_POOLS = new Set<string>(['baseDamage', 'blastRadius']);
+
 /**
  * An additive effect into its pool. A base element joins the elemental combination; "+60% Impact"
  * boosts that physical type alone, not the whole base; any other element (e.g. "+90% Radiation",
@@ -1314,8 +1532,8 @@ function routeAdd(collected: Collected, effect: Effect, value: number): void {
     if ((BASE_ELEMENTS as readonly string[]).includes(element)) collected.elementBonuses.push({ element: element as BaseElement, amount: value });
     else if ((PHYSICAL_TYPES as readonly string[]).includes(element)) addTo(collected.byTarget, element, value);
     else addTo(collected.byTarget, `element:${element}`, value);
-  } else if (effect.target === 'baseDamage' && effect.flat) {
-    addTo(collected.byTarget, 'baseDamageFlat', value);
+  } else if (effect.flat && FLAT_POOLS.has(effect.target)) {
+    addTo(collected.byTarget, `${effect.target}Flat`, value);
   } else if (effect.target === 'forcedProc' && element) {
     // Hunter Munitions wording: the proc only happens on critical hits.
     collected.forcedProcs.push({ type: element, chance: value, requiresCrit: /critical|crit/i.test(effect.raw) });
@@ -1350,6 +1568,25 @@ function routeEffect(r: Resolving, source: Source, effect: Effect, value: number
       break;
     default:
       routeAdd(collected, effect, value);
+      notePhysicalMod(r, source, effect, value);
+  }
+}
+
+/**
+ * A mod's (or the riven's) "+X% Impact/Puncture/Slash": kept apart as `physicalMod:<type>` too,
+ * because only that share combines with Tau (pairTau); arcanes, Incarnon perks and the weapon's
+ * base physical damage never do (patch notes 45.0).
+ * Assumption (#181, not measured): a riven's physical stat counts as a mod, like its elements do.
+ */
+function notePhysicalMod(r: Resolving, source: Source, effect: Effect, value: number): void {
+  const type = effect.element as PhysicalType | undefined;
+  if (effect.target !== 'element' || !type || !(PHYSICAL_TYPES as readonly string[]).includes(type) || value <= 0) return;
+  if (source.kind !== 'mod' && source.kind !== 'riven') return;
+  const { collected } = r;
+  addTo(collected.byTarget, `physicalMod:${type}`, value);
+  const kind = source.kind;
+  if ((lookup(r.stats, type) ?? 0) > 0 && !collected.physicalLeads.some((lead) => lead.source === source.name && lead.kind === kind)) {
+    collected.physicalLeads.push({ source: source.name, kind, type });
   }
 }
 
@@ -1364,11 +1601,25 @@ function collectEffects(r: Resolving): { conditional: Map<string, ConditionalSou
   for (const { source, effect } of pairs.sort((a, b) => late(a) - late(b))) {
     if (collectEffect(r, conditional, source, effect)) usesStatusTypes = true;
   }
+  flatBlastRadius(r);
   return { conditional, usesStatusTypes };
+}
+
+/**
+ * Flat blast radius (Volatile Quick Return: "+3 Blast Radius", metres; wiki, hotfix 29.5.3 changed it from +100%) as a
+ * share of the fired attack's radius, so it widens the blast like a percentage bonus does (#176, #264).
+ */
+function flatBlastRadius(r: Resolving): void {
+  const flat = r.collected.byTarget.get('blastRadiusFlat') ?? 0;
+  const end = radialOf(r.weapon, r.mode)?.falloff?.end ?? 0;
+  if (flat !== 0 && end > 0) addTo(r.collected.byTarget, 'blastRadius', flat / end);
 }
 
 /** One effect into the pools, or onto the inactive list; true when it reads the status-type count. */
 function collectEffect(r: Resolving, conditional: Map<string, ConditionalSource>, source: Source, effect: Effect): boolean {
+  // Sprint Speed and Energy Max belong to the Warframe (frame-stats.ts): not in the pools, and not in
+  // the conditional or inactive lists either, so weapon-only output stays what it was.
+  if (isMovementEffect(effect)) return false;
   const stacks = effectStacks(r, source, effect);
   const { condition } = effect;
   if (condition) noteConditional(r, conditional, source, { effect: { ...effect, condition }, stacks });
@@ -1413,7 +1664,8 @@ function applyBaseAdds(r: Resolving): void {
 
 /** The explosion radius Primary Compression reads for the attack fired. */
 function compressionEntry(r: Resolving): NonNullable<Snapshot['compression']>[string][number] | undefined {
-  const entries = r.snapshot.compression?.[r.weapon.name] ?? [];
+  // The Incarnon form's attacks have rows of their own (Braton's "Incarnon Form + AoE"); Torid's form has none (wiki: 0%, Doesn't Work).
+  const entries = (r.snapshot.compression?.[r.weapon.name] ?? []).filter((entry) => /incarnon/i.test(entry.attack) === r.incarnonFormActive);
   const wanted = normalizeName(r.mode?.name ?? '');
   return (wanted ? entries.find((candidate) => normalizeName(candidate.attack).includes(wanted)) : undefined) ?? entries[0];
 }
@@ -1424,8 +1676,8 @@ function compressionEntry(r: Resolving): NonNullable<Snapshot['compression']>[st
  * (Firestorm), read through the wiki's per-attack table; on most weapons the bonus multiplies
  * with Serration-type bonuses, on a few it adds to them.
  */
-function compressionOf(r: Resolving, rank: number | null, bonus: Bonus): { multiplier: number; add: number } {
-  const none = { multiplier: 1, add: 0 };
+function compressionOf(r: Resolving, rank: number | null, bonus: Bonus): { multiplier: number; add: number; radius: number } {
+  const none = { multiplier: 1, add: 0, radius: 1 };
   if (rank === null) return none;
   const aiming: Effect = { target: 'baseDamage', op: 'add', value: 0, condition: 'aiming', raw: 'Primary Compression: on aim' };
   const active = conditionStacks(aiming, r.conditions, {
@@ -1447,7 +1699,7 @@ function compressionOf(r: Resolving, rank: number | null, bonus: Bonus): { multi
   const value = (0.5 + 0.1 * rank) * 0.8 * radius * entry.effectiveness;
   // +3% Ammo Efficiency per metre lost, +0.5% per rank, whatever the damage bonus does (wiki).
   r.collected.byTarget.set('ammoEfficiency', bonus('ammoEfficiency') + (0.03 + 0.005 * rank) * 0.8 * radius);
-  return entry.stacking === 'adds' ? { multiplier: 1, add: value } : { multiplier: 1 + value, add: 0 };
+  return entry.stacking === 'adds' ? { multiplier: 1, add: value, radius: 0.2 } : { multiplier: 1 + value, add: 0, radius: 0.2 };
 }
 
 interface Firing { fireRate: number; magazineSize: number; reloadTime: number; shells: ReturnType<typeof shellReload> }
@@ -1461,6 +1713,16 @@ function reloadTimeOf(stats: WeaponStats, shells: Firing['shells'], magazineSize
   return reloadDelay + ((shells ? shells.delay + shells.perShell * magazineSize : stats.reloadTime) - reloadDelay) / (1 + bonus('reloadSpeed'));
 }
 
+/**
+ * Heavy attacks per second (wiki: Melee, Wind Up): the wind-up, which only Wind Up Speed shortens
+ * (Killing Blow), then the swing at the modded attack speed. shortcut: the swing takes one normal
+ * attack's time (no data on the heavy animation), and every heavy attack lands at the build's combo
+ * (Initial Combo, Heavy Attack Efficiency and rebuilding the combo between heavies are not modelled).
+ */
+function heavyRateOf(windUp: number, swingRate: number, windUpSpeed: number): number {
+  return windUp > 0 ? 1 / (windUp / Math.max(0.01, 1 + windUpSpeed) + 1 / swingRate) : swingRate;
+}
+
 function firingOf(r: Resolving, bonus: Bonus): Firing {
   const { stats, collected } = r;
   // "Fire Rate cannot be modified" (Cannonade mods) locks the rate to the weapon's own.
@@ -1468,8 +1730,9 @@ function firingOf(r: Resolving, bonus: Bonus): Firing {
   // Multiplicative fire rate traits (Dual Toxocyst's Frenzy) apply on top of the additive bucket.
   // Floor (wiki: Fire Rate): "cannot drop below 0.05 rounds per second". A riven's negative on a
   // bow (doubled) passes -100%, which would otherwise turn the rate and every DPS figure negative.
-  const fireRate = fireRateLocked ? stats.fireRate
+  const swingRate = fireRateLocked ? stats.fireRate
     : Math.max(MIN_FIRE_RATE, (stats.fireRate) * (1 + bonus('fireRate')) * (collected.byTarget.get('fireRateMult') ?? 1));
+  const fireRate = heavyRateOf(r.windUp, swingRate, bonus('heavyAttackSpeed'));
   // Magazine is an integer in game: 6 x 2.1 shows as 13, not 12.6. The Incarnon form's charges are
   // not (wiki, Boar and Phenmor: "Incarnon Form's magazine is not affected by mods", #141).
   const magazineSize = r.incarnonFormActive
@@ -1477,7 +1740,19 @@ function firingOf(r: Resolving, bonus: Bonus): Firing {
     : Math.max(1, Math.round((stats.magazineSize) * (1 + bonus('magazine'))));
   // The Incarnon forms fire from their own charges, not the shell tube.
   const shells = r.incarnonFormActive ? null : shellReload(r.weapon.name, stats.reloadTime, stats.magazineSize);
-  return { fireRate, magazineSize, shells, reloadTime: reloadTimeOf(stats, shells, magazineSize, bonus) };
+  return { fireRate, magazineSize, shells, reloadTime: batteryCycle(r, reloadTimeOf(stats, shells, magazineSize, bonus), magazineSize) };
+}
+
+/**
+ * Pax Charge (arcanes.ts): the reload time is the recharge delay, at least 0.5 s (wiki Reload:
+ * "Recharge Delay for battery weapons cannot go below 0.5s"); then the battery refills at the
+ * chamber's own rate, which mods do not change.
+ * shortcut: built-in batteries have no rechargeRate in the data, so they keep the listed reload
+ * time; model their recharge once the data has a recharge-rate table.
+ */
+function batteryCycle(r: Resolving, reloadTime: number, magazineSize: number): number {
+  const rate = r.stats.rechargeRate ?? 0;
+  return hasBattery(r) && rate > 0 ? Math.max(BATTERY_MIN_DELAY, reloadTime) + magazineSize / rate : reloadTime;
 }
 
 /**
@@ -1499,7 +1774,8 @@ function physicalDamage(r: Resolving, bonus: Bonus, scale: DamageScale): Damage 
   for (const type of PHYSICAL_TYPES) {
     const base = lookup(r.stats, type) ?? 0;
     if (base <= 0) continue;
-    damage[type] = base * (1 + bonus(type)) * scale.damageBonus;
+    // A malus (a -Impact riven) never takes a type below 0 (assumed, like the crit tiers of #136).
+    damage[type] = Math.max(0, base * (1 + bonus(type)) * scale.damageBonus);
   }
   // Madurai Phoenix Talons (wiki: Focus/Madurai): 30% of the whole base damage, elements included,
   // added after physical mods and split over the physical types by their modded weight.
@@ -1523,6 +1799,35 @@ function addInnateCombined(damage: Damage, r: Resolving, bonus: Bonus, scale: Da
     const added = scale.baseTotal * bonus(`element:${type}`) * scale.damageBonus;
     if (base > 0 || added > 0) damage[type] = base * scale.damageBonus + added;
   }
+}
+
+/**
+ * Update 45 (patch notes 45.0, "Tau Damage Expansion"): a mod's Tau and a mod's Impact, Puncture
+ * or Slash combine into Bind, Marrow or Rend. Only the mod's share of the physical type moves (the
+ * weapon's base physical damage stays), and a weapon without that base type gets nothing from the
+ * mod, so nothing to pair. The Tau is all Tau the mods add; the weapon's own Tau stays Tau.
+ * Assumptions (#181, Simulacrum checks listed there), read from the element rules (combineElements):
+ * - Tau pairs once, with the physical type of the first such mod in slot order; later mods of that
+ *   type merge into it, other physical mods stay physical (like an element pairs with one other).
+ * - A mod with two physical types leads with its first that the weapon has (Rending Strike: Slash).
+ * - Tau never combines with elements: the notes name Impact, Puncture and Slash only.
+ * Faction modifiers of the combined types: none in the data, so neutral (wiki has them commented out).
+ * Returns the line for the build's trait list, or null when nothing combined.
+ */
+function pairTau(damage: Damage, r: Resolving, bonus: Bonus, scale: DamageScale): string | null {
+  const tau = scale.baseTotal * bonus('element:tau') * scale.damageBonus;
+  const physical = r.collected.physicalLeads.at(0)?.type;
+  if (!isPositive(tau) || !physical) return null;
+  // Only positive physical mods are noted, so a riven's negative stat on that type can leave less
+  // damage than their sum: no more than the type has moves (never below zero).
+  const moved = Math.min(Math.max(0, damage[physical] ?? 0), (lookup(r.stats, physical) ?? 0) * bonus(`physicalMod:${physical}`) * scale.damageBonus);
+  const combined = TAU_COMBINATIONS[physical];
+  damage[physical] = (damage[physical] ?? 0) - moved;
+  const ownTau = (damage.tau ?? 0) - tau;
+  if (ownTau > 0) damage.tau = ownTau;
+  else delete damage.tau;
+  damage[combined] = (damage[combined] ?? 0) + moved + tau;
+  return `Tau + ${physical[0].toUpperCase()}${physical.slice(1)} mod = ${combined[0].toUpperCase()}${combined.slice(1)} (its status adds nothing to kill speed)`;
 }
 
 interface ElementAmount { element: BaseElement; amount: number }
@@ -1661,6 +1966,10 @@ interface Modded extends Firing, DamageScale {
   flatBase: number;
   finalFactor: number;
   sniperComboMultiplier: number;
+  /** The modded blast radius over the weapon's (Firestorm, Volatile Quick Return; Primary Compression shrinks it to 20% while aiming). */
+  blastRadiusMultiplier: number;
+  /** What a Tau mod combined into (pairTau), for the trait lines. */
+  tauLine: string | null;
 }
 
 function moddedDamage(r: Resolving, bonus: Bonus, { compressionRank, shards, sniper }: { compressionRank: number | null; shards: ReturnType<typeof shardEffects>; sniper: SniperData | undefined }): Modded {
@@ -1680,6 +1989,7 @@ function moddedDamage(r: Resolving, bonus: Bonus, { compressionRank, shards, sni
   const scale = { baseTotal, damageBonus };
   const damage = physicalDamage(r, bonus, scale);
   addInnateCombined(damage, r, bonus, scale);
+  const tauLine = pairTau(damage, r, bonus, scale);
   combineElements(damage, r, scale, shards.electricity);
   quantizeDamage(damage, r, scale);
   const sniperComboMultiplier = sniperComboOf(r, sniper);
@@ -1690,7 +2000,8 @@ function moddedDamage(r: Resolving, bonus: Bonus, { compressionRank, shards, sni
   if (flatBase > 0) spreadFlatBase(damage, flatBase * damageBonus);
   applyElementMultipliers(damage, r.collected.elementMultipliers);
   const projectileTotal = Object.values(damage).reduce((sum, value) => sum + value, 0);
-  return { ...firing, baseTotal, damageBonus, damage, projectileTotal, flatBase, finalFactor, sniperComboMultiplier };
+  const blastRadiusMultiplier = (1 + bonus('blastRadius')) * compression.radius;
+  return { ...firing, baseTotal, damageBonus, damage, projectileTotal, flatBase, finalFactor, sniperComboMultiplier, blastRadiusMultiplier, tauLine };
 }
 
 /**
@@ -1781,21 +2092,25 @@ function averageCritOf(critChance: number, crit: number, vigilante: number, nonC
  * Hit location (wiki: Enemy Body Parts). The arsenal figure assumes the usual 3x head; the
  * target's own faction multiplier is applied in hit.ts.
  */
-function weakPointsOf(r: Resolving, bonus: Bonus): { hitZone: HitZone; weakPointOverride: number; weakPointCritChance: number; headshotMultiplier: number } {
+function weakPointsOf(r: Resolving, bonus: Bonus): { hitZone: HitZone; weakPointOverride: number; weakPointCritChance: number; headshotMultiplier: number; headWeight: number } {
   const hitZone = hitZoneOf(r.build);
   const weakPointOverride = r.collected.byTarget.get('weakPointOverride') ?? 0;
   const weakPointCritChance = (r.stats.critChance) * bonus('weakPointCritChance');
-  const headshotMultiplier = hitZone === 'head'
-    ? ((weakPointOverride || 3) + 1.5 * bonus('weakPointDamage')) * (1 + bonus('headshotMultiplier'))
-    : Math.max(0, 1 + bonus('bodyshotMultiplier'));
-  return { hitZone, weakPointOverride, weakPointCritChance, headshotMultiplier };
+  const body = Math.max(0, 1 + bonus('bodyshotMultiplier'));
+  if (hitZone !== 'head') return { hitZone, weakPointOverride, weakPointCritChance, headshotMultiplier: body, headWeight: 0 };
+  // The radial share of the shot lands as a body hit (headShareOf).
+  const head = ((weakPointOverride || 3) + 1.5 * bonus('weakPointDamage')) * (1 + bonus('headshotMultiplier'));
+  const share = headShareOf(r);
+  const headshotMultiplier = share * head + (1 - share) * body;
+  return { hitZone, weakPointOverride, weakPointCritChance, headshotMultiplier, headWeight: headshotMultiplier > 0 ? (share * head) / headshotMultiplier : share };
 }
 
-/** Head crits double the critical multiplier (wiki: Critical Headshots), weak point crit chance included. */
-function shownCritOf(hit: { hitZone: HitZone; critChance: number; weakPointCritChance: number; crit: number; vigilante: number; nonCritBonus: number; averageCritMultiplier: number }): number {
+/** Head crits double the critical multiplier (wiki: Critical Headshots), weak point crit chance included; the body share keeps the plain average. */
+function shownCritOf(hit: { hitZone: HitZone; headWeight: number; critChance: number; weakPointCritChance: number; crit: number; vigilante: number; nonCritBonus: number; averageCritMultiplier: number }): number {
   if (hit.hitZone !== 'head') return hit.averageCritMultiplier;
   const chance = hit.critChance + hit.weakPointCritChance;
-  return critTierAverage(chance, hit.vigilante, 2 * hit.crit - 1) + (1 - Math.min(1, chance)) * hit.nonCritBonus;
+  const head = critTierAverage(chance, hit.vigilante, 2 * hit.crit - 1) + (1 - Math.min(1, chance)) * hit.nonCritBonus;
+  return hit.headWeight * head + (1 - hit.headWeight) * hit.averageCritMultiplier;
 }
 
 /**
@@ -1850,11 +2165,10 @@ function shotOf(r: Resolving, bonus: Bonus, modded: Modded): Shot {
   const crit = Math.max(0, critMultiplier);
   const nonCritBonus = bonus('nonCritDamage');
   const averageCritMultiplier = averageCritOf(critChance, crit, vigilante, nonCritBonus);
-  const { hitZone, weakPointOverride, weakPointCritChance, headshotMultiplier } = weakPointsOf(r, bonus);
-  // Heavy attacks spend the combo counter for a damage multiplier (wiki: Melee Combo).
-  const heavyMultiplier = r.build.heavyAttack && !r.spectralForm ? r.comboMultiplier : 1;
-  const shotDamage = modded.projectileTotal * multishot * headshotMultiplier * heavyMultiplier;
-  const averageShotDamage = shotDamage * shownCritOf({ hitZone, critChance, weakPointCritChance, crit, vigilante, nonCritBonus, averageCritMultiplier });
+  const { hitZone, weakPointOverride, weakPointCritChance, headshotMultiplier, headWeight } = weakPointsOf(r, bonus);
+  // A heavy attack's multipliers are in the profile already (useHeavyAttack).
+  const shotDamage = modded.projectileTotal * multishot * headshotMultiplier;
+  const averageShotDamage = shotDamage * shownCritOf({ hitZone, headWeight, critChance, weakPointCritChance, crit, vigilante, nonCritBonus, averageCritMultiplier });
   // How many of the pellets crit: with 10 pellets at 35% you get ~3.5 crits, and the
   // chance of a shot with no crit at all is (1 - 0.35)^10 ≈ 1.3%.
   const critVariance = {
@@ -1871,15 +2185,16 @@ function shotOf(r: Resolving, bonus: Bonus, modded: Modded): Shot {
   };
 }
 
-/** The weapon's own lines: guaranteed procs, traits that apply, Motovore, spool-up, exalted. */
-function traitLinesOf(r: Resolving, parts: { innateProcs: DamageType[]; weaponTraits: Effect[]; motovoreLine: string | null; spool: number; exalted: ReturnType<typeof exaltedSetup> }): string[] {
-  const { innateProcs, weaponTraits, motovoreLine, spool, exalted } = parts;
+/** The weapon's own lines: guaranteed procs, traits that apply, Motovore, spool-up, exalted; and what a Tau mod combined into. */
+function traitLinesOf(r: Resolving, parts: { innateProcs: DamageType[]; weaponTraits: Effect[]; motovoreLine: string | null; spool: number; exalted: ReturnType<typeof exaltedSetup>; tauLine: string | null }): string[] {
+  const { innateProcs, weaponTraits, motovoreLine, spool, exalted, tauLine } = parts;
   return [
     ...(innateProcs.length ? [`Guaranteed ${innateProcs.join(' and ')} proc on every hit`] : []),
     ...weaponTraits.filter((effect) => !r.collected.inactive.includes(`${r.weapon.name}: ${effect.raw}`)).map((effect) => effect.raw),
     ...(motovoreLine ? ['Impact, Puncture and Slash mods x6', motovoreLine] : []),
     ...(spool > 0 ? [`Spool-up: ${spool.toFixed(2)}s lost per magazine`] : []),
     ...(exalted?.lines ?? []),
+    ...(tauLine ? [tauLine] : []),
   ];
 }
 
@@ -1889,6 +2204,14 @@ function traitLinesOf(r: Resolving, parts: { innateProcs: DamageType[]; weaponTr
  * P(no other forced proc).
  * shortcut: body-shot crit chance; head hits crit more often, so a crit-gated overlap is slightly larger there.
  */
+/** Residual Malodor/Viremia's zone (arcanes.ts): the equipped Residual arcane's element, its damage per second and seconds. */
+function residualZoneOf(build: Build, bonus: Bonus): ResolvedBuild['residualZone'] {
+  const dps = bonus('residualZone');
+  const names = weaponArcaneNames(build);
+  const type = Object.entries(RESIDUAL_ARCANE_ELEMENT).find(([name]) => names.includes(normalizeName(name)))?.[1];
+  return dps > 0 && type ? { type, dps, seconds: bonus('residualZoneSeconds') } : null;
+}
+
 function impactProcsOf(r: Resolving, bonus: Bonus, fireRate: number, critChance: number): Partial<Record<DamageType, number>> {
   const uncovered = (type: DamageType): number => r.collected.forcedProcs.filter((proc) => proc.type === type)
     .reduce((none, proc) => none * (1 - Math.min(1, proc.chance * (proc.requiresCrit ? Math.min(1, Math.max(0, critChance)) : 1))), 1);
@@ -1926,6 +2249,7 @@ function gatherSources(r: Resolving): { weaponTraits: Effect[]; compressionRank:
   const sniper = r.snapshot.snipers?.[weapon.name];
   addZoomSource(r, sniper);
   addWarframeArcanes(r);
+  addAuraSources(r);
   const activeBuffs = addBuffSources(r, strength.abilityStrength);
   return { weaponTraits, compressionRank, rivenLines, activeBuffs, strength, sniper };
 }
@@ -1934,9 +2258,14 @@ function resolveOnce(snapshot: Snapshot, build: Build): ResolvedBuild {
   const weapon = lookup(snapshot.weapons, build.weapon);
   if (!weapon) throw new InputError(`unknown weapon: ${build.weapon}`, 'unknown_weapon');
   checkDuplicateMods(snapshot, build);
-  const { r, innateProcs, elementBonus } = startResolving(snapshot, build, weapon);
+  // Landslide Fists, Shadow Clones (wiki): no heavy attack; the ability combo multiplies every hit instead.
+  const abilityCombo = hasAbilityCombo(weapon);
+  const noHeavy = abilityCombo && build.heavyAttack;
+  const { r, innateProcs, elementBonus } = startResolving(snapshot, noHeavy ? { ...build, heavyAttack: false } : build, weapon);
+  if (noHeavy) r.collected.warnings.push(`${weapon.name} cannot heavy attack; "heavy attack" ignored`);
+  if (abilityCombo && !build.comboHits) r.collected.warnings.push('combo not set: the ability combo multiplies every hit, up to 12x at 220 hits');
   const { weaponTraits, compressionRank, rivenLines, activeBuffs, strength, sniper } = gatherSources(r);
-  const { abilityStrength, shards, exalted } = strength;
+  const { abilityStrength, strengthFromFrame, shards, exalted } = strength;
   r.setPieces = setPiecesOf(r.sources);
   const { conditional, usesStatusTypes } = collectEffects(r);
   const bonus = bonusReader(r.collected);
@@ -1946,6 +2275,9 @@ function resolveOnce(snapshot: Snapshot, build: Build): ResolvedBuild {
   const shot = shotOf(r, bonus, modded);
   const { collected } = r;
   const { fireRate, damage, projectileTotal } = modded;
+
+  const frameStats = frameStatsOf(snapshot, build, (effect, source) => conditionStacks(effect, r.conditions, { mode: build.stackMode ?? 'custom', override: build.sourceStacks?.[source], hit: hitZoneOf(build) }));
+  if (!frameStats && build.frame?.trim()) collected.warnings.push(`frame stats: unknown frame "${build.frame.trim()}"`);
 
   return {
     weapon,
@@ -1967,7 +2299,7 @@ function resolveOnce(snapshot: Snapshot, build: Build): ResolvedBuild {
     factionBonus: Object.fromEntries(collected.faction),
     activeBuffs,
     rivenLines,
-    traitLines: traitLinesOf(r, { innateProcs, weaponTraits, motovoreLine, spool: shot.spool, exalted }),
+    traitLines: traitLinesOf(r, { innateProcs, weaponTraits, motovoreLine, spool: shot.spool, exalted, tauLine: modded.tauLine }),
     spoolSeconds: shot.spool,
     reloadBuffSeconds: [...r.reloadBuffs],
     shellReload: modded.shells,
@@ -1979,6 +2311,7 @@ function resolveOnce(snapshot: Snapshot, build: Build): ResolvedBuild {
     weakPointDamageBonus: bonus('weakPointDamage'),
     headshotMultiplierBonus: bonus('headshotMultiplier'),
     headshotFactor: collected.byTarget.get('headshotMultiplierMult') ?? 1,
+    headShare: headShareOf(r),
     bodyshotMultiplierBonus: bonus('bodyshotMultiplier'),
     weakPointCritChance: shot.weakPointCritChance,
     weakPointOverride: shot.weakPointOverride,
@@ -1993,23 +2326,32 @@ function resolveOnce(snapshot: Snapshot, build: Build): ResolvedBuild {
     elementBonus,
     debilitateChance: bonus('debilitate'),
     encumberChance: bonus('encumber'),
+    scourgeProcs: bonus('scourge'),
     cryogenicStacks: bonus('cryogenic'),
+    punctureCapBonus: punctureCapBonusOf(bonus('punctureStacks')),
     archonContinuity: Boolean(exalted?.continuity),
     archonVitality: Boolean(exalted?.vitality),
     impactProcs: impactProcsOf(r, bonus, fireRate, shot.critChance),
     irradiateShare: bonus('irradiate'),
     exodiaForceShare: bonus('exodiaForce'),
+    blastRadiusMultiplier: modded.blastRadiusMultiplier,
+    residualZone: residualZoneOf(build, bonus),
     ammo: shot.ammo,
     timedBuff: collected.timed ?? undefined,
     critTierBonus: shot.vigilante,
     nonCritBonus: shot.nonCritBonus,
     bonusTotals: Object.fromEntries(collected.byTarget),
+    physicalLeads: collected.physicalLeads,
     baseStats: r.stats,
-    overguardDamageMultiplier: bonus('overguardDamage') || 1,
+    windUp: r.windUp,
+    overguardDamageMultiplier: (bonus('overguardDamage') || 1) * (collected.byTarget.get('overguardDamageMult') ?? 1),
+    elementMultipliers: Object.fromEntries(collected.elementMultipliers),
     procDamage: bonus('procDamage'),
     elementBonuses: elementBonusTotals(collected),
     forcedProcs: collected.forcedProcs,
     abilityStrength,
+    strengthFromFrame,
+    frameStats,
     debuffs: build.debuffs ?? {},
     elements: elementsOf(modded),
     unsupportedMods: collected.unsupported,

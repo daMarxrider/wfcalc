@@ -11,6 +11,7 @@ import { addModularWeapons } from './engine/modular.ts';
 import { necrophagicVigor } from './engine/traits.ts';
 import type { EnemyData, ModData, Snapshot, WarframeData, WeaponData } from './types.ts';
 import { lookup } from './lookup.ts';
+import { RENAMED_MODS } from './web/renamed-mods.js';
 
 const DEFAULT_PATH = new URL('../data/snapshot.json', import.meta.url).pathname;
 
@@ -44,8 +45,13 @@ interface LookupOptions {
 }
 
 /** The exact or normalised name only, no partial match: for builds, where a typo must not pick another item. */
+/** A mod's current name: DE renamed some (RENAMED_MODS); saved builds may carry the old one. */
+export const currentModName = (name: string): string => lookup(RENAMED_MODS, name) ?? name;
+
 export function byExactName<T extends { name: string }>(items: Record<string, T>, name: string): T | undefined {
   if (lookup(items, name)) return items[name];
+  const renamed = lookup(RENAMED_MODS, name);
+  if (renamed && lookup(items, renamed)) return items[renamed];
   const wanted = normalizeName(name);
   return wanted ? Object.values(items).find((item) => normalizeName(item.name) === wanted) : undefined;
 }
@@ -114,7 +120,6 @@ export function modFitter(weapon: WeaponData): (mod: ModData) => boolean {
     archmelee: ['archmelee'],
     sentinel: ['companion', 'companion weapon', 'sentinel', 'robotic'],
   };
-  const extra = categoryWildcards[weapon.category] ?? [];
   // The game's tags (#117). A weapon tag blocks a mod (Tactical Reload never on an AOE weapon). Of the
   // tags a mod needs only the ammo pool counts: the wiki leaves the rest off many weapons (no glaive
   // has THROWN, no launcher LAUNCHER_AMMO), so Rifle Ammo Mutation needs ASSAULT_AMMO only where the
@@ -124,6 +129,10 @@ export function modFitter(weapon: WeaponData): (mod: ModData) => boolean {
   // Exalted weapon, but Blood Rush and the rest still list POWER_WEAPON as blocking.
   tags.delete('POWER_WEAPON');
   if (weapon.type === 'Launcher') tags.add('LAUNCHER_AMMO');
+  // Hound weapons have no heavy attack: Tennokai mods carry NO_HEAVY_ATTACK, not HOUND_WEAPON (wiki Akaten, Update 36.0).
+  if (tags.has('HOUND_WEAPON')) tags.add('NO_HEAVY_ATTACK');
+  // Hound weapons are sentinel-slot but take Melee mods only (wiki: Akaten, Brysko passive).
+  const extra = tags.has('HOUND_WEAPON') ? [] : categoryWildcards[weapon.category] ?? [];
   const isAmmo = (tag: string): boolean => tag.endsWith('_AMMO');
   const knowsAmmo = [...tags].some(isAmmo);
   const tagsAllow = (mod: ModData): boolean => {

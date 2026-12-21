@@ -1,0 +1,335 @@
+/**
+ * The fights the room (room.ts) asks about (#261, part A): a FightCurve per fight of a run of
+ * kills, from the steady estimate or the simulation (a trace of the fight) or from the plain hit
+ * (linear). Statuses start fresh on each target, so a target that needs `x` enemies' worth of
+ * damage dies when a fresh fight has dealt `x`: the curve answers every pre-damaged or
+ * falloff-weakened target, where "kill time x health left" is up to 2x off (docs/formulas.md, Room).
+ */
+import { falloffFactor } from './build.ts';
+import type { ResolvedBuild } from './build.ts';
+import { curveAt, ROOM_SIDE, runRoom } from './room.ts';
+import type { FightAt, FightCurve, MissionOptions, MissionResult, Movement, RoomSetup } from './room.ts';
+import { movementAbilitiesOf } from './movement.ts';
+import { aoeOf } from './room-aoe.ts';
+import { findWarframe } from '../data.ts';
+import type { Snapshot } from '../types.ts';
+
+/** One source whose damage a kill spreads to the enemies around the dying target. */
+export interface SpreadSource { source: string; radius: number; shared?: boolean }
+
+/**
+ * Where a kill's damage goes, in the order of FightCurve.spreadAt. Radii from the wiki: Electricity 3 m (Damage/Electricity
+ * Damage), Blast 5 m with no falloff (Damage/Blast Damage), Gas 3 m growing 0.3 m per stack (gasRadius); Exodia Force 6 m
+ * (arcanes.ts), the residual zone 9 m (docs/formulas.md, Residual zones), Corecracker's overspheres 30 m with 3 beams
+ * shared by the enemies in reach (exalted.ts).
+ */
+export const SPREADS: SpreadSource[] = [
+  { source: 'electricity', radius: 3 },
+  { source: 'gas', radius: 3 },
+  { source: 'blast', radius: 5 },
+  { source: 'exodia', radius: 6 },
+  { source: 'zone', radius: 9 },
+  { source: 'overspheres', radius: 30, shared: true },
+];
+
+/** How long a Gas proc stays on the target: the stacks that are up at once. */
+const GAS_SECONDS = 6;
+
+/**
+ * Gas cloud radius: 3 m, 0.3 m more per stack after the first, 10 stacks (wiki, Damage/Gas Damage says "up to 6 meters in
+ * total after 10 stacks"; the steps give 5.7 m, and the steps are followed).
+ */
+export function gasRadius(procsPerSecond: number): number {
+  const stacks = Math.min(10, Math.max(1, Math.round(procsPerSecond * GAS_SECONDS)));
+  return 3 + 0.3 * (stacks - 1);
+}
+
+/** The target's state at a moment of a fight: pools left (all three summed) and the spread dealt so far. */
+export interface TracePoint { t: number; left: number; electricity: number; gas: number; blast?: number }
+
+/** What one fight of a run gives a curve. */
+export interface CurveFight {
+  points: TracePoint[];
+  /** Seconds the fight took; null when it never killed (the points then end where it gave up). */
+  seconds: number | null;
+  /** The Blast burst (health damage) of a fight that ends at `seconds`; absent: read off the points (the simulation's). */
+  blastAt?: (seconds: number) => number;
+  /** Exodia Force, residual zone and overspheres damage of a fight that ends at `seconds`; absent: none. */
+  extrasAt?: (seconds: number) => number[];
+}
+
+/** The value of `field` between the trace's points at `seconds` (clamped to the trace). */
+function along(points: TracePoint[], seconds: number, field: 'left' | 'electricity' | 'gas' | 'blast'): number {
+  const read = (point: TracePoint): number => point[field] ?? 0;
+  const last = points.length - 1;
+  if (seconds >= points[last].t) return read(points[last]);
+  if (seconds <= points[0].t) return read(points[0]);
+  let low = 0;
+  let high = last;
+  while (high - low > 1) {
+    const mid = (low + high) >> 1;
+    if (points[mid].t <= seconds) low = mid;
+    else high = mid;
+  }
+  const a = points[low];
+  const b = points[high];
+  return b.t > a.t ? read(a) + ((read(b) - read(a)) * (seconds - a.t)) / (b.t - a.t) : read(b);
+}
+
+/** Extras (Exodia Force, zone, overspheres) at a few knots of the fight, then interpolated: one hit evaluation each, not one per kill. */
+const EXTRA_KNOTS = 4;
+
+/** A fight's trace as a FightCurve. `unscaled` is the pools of one enemy: the unit of `x`. */
+export class TraceCurve implements FightCurve {
+  readonly phase: number;
+  readonly fight: CurveFight;
+  readonly unscaled: number;
+  private extras: number[][] | null = null;
+
+  constructor(fight: CurveFight, phase: number, unscaled: number) {
+    this.fight = fight;
+    this.phase = phase;
+    this.unscaled = unscaled;
+  }
+
+  private dealtAt(index: number): number {
+    const { points } = this.fight;
+    return (points[0].left - points[index].left) / this.unscaled;
+  }
+
+  timeFor(x: number): number | null {
+    const { points } = this.fight;
+    const last = points.length - 1;
+    if (x <= 0) return 0;
+    if (this.dealtAt(last) < x - 1e-9) return null;
+    if (this.dealtAt(last) <= x) return points[last].t;
+    let low = 0;
+    let high = last;
+    while (high - low > 1) {
+      const mid = (low + high) >> 1;
+      if (this.dealtAt(mid) < x) low = mid;
+      else high = mid;
+    }
+    const [d0, d1] = [this.dealtAt(low), this.dealtAt(high)];
+    return d1 > d0 ? points[low].t + ((x - d0) / (d1 - d0)) * (points[high].t - points[low].t) : points[high].t;
+  }
+
+  dealtBy(seconds: number): number {
+    const { points } = this.fight;
+    return (points[0].left - along(points, seconds, 'left')) / this.unscaled;
+  }
+
+  spreadAt(seconds: number): number[] {
+    const { points, blastAt } = this.fight;
+    const blast = blastAt ? blastAt(seconds) : along(points, seconds, 'blast');
+    return [along(points, seconds, 'electricity'), along(points, seconds, 'gas'), blast, ...this.extrasAt(seconds)];
+  }
+
+  private extrasAt(seconds: number): number[] {
+    const { extrasAt, points } = this.fight;
+    if (!extrasAt) return [];
+    const end = points[points.length - 1].t;
+    const knots = this.extras ?? Array.from({ length: EXTRA_KNOTS + 1 }, (_, k) => (k === 0 ? extrasAt(0).map(() => 0) : extrasAt((end * k) / EXTRA_KNOTS)));
+    this.extras = knots;
+    const position = end > 0 ? Math.min(EXTRA_KNOTS, Math.max(0, (seconds / end) * EXTRA_KNOTS)) : 0;
+    const low = Math.min(EXTRA_KNOTS - 1, Math.floor(position));
+    const share = position - low;
+    return knots[low].map((value, i) => value + (knots[low + 1][i] - value) * share);
+  }
+}
+
+/** The plain hit: `x` enemies' worth of damage takes `x` kill times, the spread grows in proportion. */
+export class LinearCurve implements FightCurve {
+  readonly phase: number;
+  readonly seconds: number | null;
+  readonly rate: number;
+  readonly spread: (seconds: number) => number[];
+
+  /** `rate`: enemies' worth of damage per second (what a build that never kills still deals). */
+  constructor(seconds: number | null, rate: number, spread: (seconds: number) => number[], phase = 0) {
+    this.phase = phase;
+    this.seconds = seconds;
+    this.rate = rate;
+    this.spread = spread;
+  }
+
+  timeFor(x: number): number | null {
+    return this.seconds === null ? null : x * this.seconds;
+  }
+
+  dealtBy(seconds: number): number {
+    return this.seconds === null ? seconds * this.rate : seconds / this.seconds;
+  }
+
+  spreadAt(seconds: number): number[] {
+    return this.spread(seconds);
+  }
+}
+
+/** The pool scales the room runs a fight against: 1, then geometric steps to `xMax` (each at most 1.7x the last, but at most 6 of them: past an xMax of about 11 the cap wins and the steps are wider, 2.39x for Felarx at 188). */
+export function knotScales(xMax: number): number[] {
+  if (xMax <= 1 + 1e-9) return [1];
+  const steps = Math.min(6, Math.max(1, Math.ceil(Math.log(xMax) / Math.log(1.7))));
+  return Array.from({ length: steps + 1 }, (_, k) => xMax ** (k / steps));
+}
+
+/**
+ * Curves of fights against pools scaled by several factors (range falloff). A target at falloff f is a fight against pools
+ * scaled by 1 / f (shields and Overguard are not "left over health": a fight against 5x pools spends its time and its statuses
+ * differently from a fresh fight run on to 5 enemies' worth, #262 review), so the answer is read off the knots around that
+ * scale and interpolated between them in log scale. Each knot has its own run of kills, so the magazine phase picks among them.
+ */
+export class KnotCurve implements FightCurve {
+  readonly phase = 0;
+  readonly knots: { scale: number; curves: FightCurve[] }[];
+  readonly cycle: number;
+
+  constructor(knots: { scale: number; curves: FightCurve[] }[], cycle: number) {
+    this.knots = knots;
+    this.cycle = cycle;
+  }
+
+  /** The knot at or above the scale, the one below it, and the weight of the upper one. */
+  private around(at: FightAt | undefined, x: number): { lower: FightCurve | null; upper: FightCurve; weight: number } {
+    const scale = at?.scale ?? Math.max(1, x);
+    const phase = at?.phase ?? 0;
+    const found = this.knots.findIndex((knot) => knot.scale >= scale - 1e-9);
+    const index = found < 0 ? this.knots.length - 1 : found;
+    const upper = curveAt(this.knots[index].curves, phase, this.cycle);
+    if (found <= 0 || Math.abs(this.knots[index].scale - scale) < 1e-9) return { lower: null, upper, weight: 1 };
+    const below = this.knots[index - 1];
+    const lower = curveAt(below.curves, phase, this.cycle);
+    return { lower, upper, weight: Math.log(scale / below.scale) / Math.log(this.knots[index].scale / below.scale) };
+  }
+
+  timeFor(x: number, at?: FightAt): number | null {
+    const { lower, upper, weight } = this.around(at, x);
+    const high = upper.timeFor(x, at);
+    if (high === null || lower === null) return high;
+    // The knot below may be too small to hold `x`: then the upper one alone answers.
+    const low = lower.timeFor(x, at);
+    return low === null ? high : low + (high - low) * weight;
+  }
+
+  dealtBy(seconds: number, at?: FightAt): number {
+    const { lower, upper, weight } = this.around(at, 1);
+    const high = upper.dealtBy(seconds, at);
+    if (lower === null) return high;
+    const low = lower.dealtBy(seconds, at);
+    return low + (high - low) * weight;
+  }
+
+  spreadAt(seconds: number, at?: FightAt): number[] {
+    const { lower, upper, weight } = this.around(at, 1);
+    const high = upper.spreadAt(seconds, at);
+    if (lower === null) return high;
+    const low = lower.spreadAt(seconds, at);
+    return high.map((value, i) => (low[i] ?? 0) + (value - (low[i] ?? 0)) * weight);
+  }
+}
+
+/** The magazine cycle's phase after a fight of `seconds` that began at `phase`: the next target is shot at once, wherever the cycle stands. */
+export function nextPhase(phase: number, seconds: number | null, cycle: number): number {
+  return seconds !== null && Number.isFinite(cycle) ? (phase + seconds) % cycle : phase;
+}
+
+/** Range falloff of the attack fired and its reach: what the distance to the player does to the damage. */
+export interface Range {
+  falloff: (distance: number) => number;
+  reach: number;
+  /** `x` of the farthest target in reach. */
+  xMax: number;
+  /** Metres from a target within which the weapon deals full damage: min(reach, falloff start); the reach alone without range falloff. */
+  engage: number;
+}
+
+/**
+ * The falloff of the mode fired (`build.mode`, else the weapon's first) when it is not an AoE mode: an AoE mode's falloff is
+ * the explosion's, not a range falloff (wiki, Damage Falloff). Reach: the mode's `range` when the data has one, else unlimited.
+ */
+export function rangeOf(build: ResolvedBuild): Range {
+  const mode = build.mode ?? build.weapon.modes.at(0);
+  const falloff = mode && mode.trigger !== 'AoE' ? mode.falloff : undefined;
+  const reach = mode?.range ?? Infinity;
+  const far = Math.min(reach, Math.hypot(ROOM_SIDE / 2, ROOM_SIDE / 2));
+  const factor = (distance: number): number => (falloff ? falloffFactor(falloff, distance) : 1);
+  return { falloff: factor, reach, xMax: 1 / Math.max(1e-3, factor(far)), engage: Math.min(reach, falloff?.start ?? Infinity) };
+}
+
+/** The room of a run of curves: this build's spread radii and range, the enemy's health, the magazine cycle. */
+export interface RoomInput {
+  options: MissionOptions;
+  curves: FightCurve[];
+  build: ResolvedBuild;
+  /** The enemy's health: the unit the spread is paid in. */
+  health: number;
+  /** Gas procs per second of the fight (the cloud grows with the stacks). */
+  gasProcs: number;
+  cycle: number;
+  /** Radii instead of SPREADS' (tests). */
+  radii?: number[];
+  /** Leave the radial hit out of the room (tests, #264). */
+  noAoe?: boolean;
+  /** The snapshot, for the frame's movement abilities (#270); without it a moving room has none. */
+  snapshot?: Snapshot;
+}
+
+/** An `auto` room moves for a weapon that engages within this many metres (melee, shotguns, flamethrowers, short beams): a 30 m circle covers 28% of the room. */
+export const SHORT_REACH = 30;
+/** The sprint a build without a frame walks at: 7.5 m/s at the stat 1.0 (docs/formulas.md). */
+export const DEFAULT_SPRINT = 7.5;
+const DEFAULT_ACCELERATION = 12;
+
+/** Whether `auto` moves: a melee weapon, or one whose full damage ends within SHORT_REACH. */
+export const movesInAuto = (build: ResolvedBuild): boolean => build.weapon.category.includes('melee') || rangeOf(build).engage <= SHORT_REACH;
+
+/**
+ * The movement of a room, or none when the player stands: `off`, `auto` with a gun, or a weapon that needs no walking
+ * (unlimited reach and no falloff). Without a frame in the build: sprint 7.5 m/s, no abilities, and a warning.
+ */
+export function movementOf(input: Pick<RoomInput, 'options' | 'build' | 'snapshot'>): { movement: Movement | undefined; warnings: string[] } {
+  const { options, build, snapshot } = input;
+  const on = options.move === 'on' || (options.move === 'auto' && movesInAuto(build));
+  const { engage } = rangeOf(build);
+  if (!on || !Number.isFinite(engage)) return { movement: undefined, warnings: [] };
+  const stats = build.frameStats;
+  if (!stats) {
+    return {
+      movement: { stats: { metersPerSecond: DEFAULT_SPRINT, acceleration: DEFAULT_ACCELERATION, abilityRange: 1 }, abilities: [], engage },
+      warnings: [`mission movement: the build has no warframe (or an unknown one); sprint ${String(DEFAULT_SPRINT)} m/s and no movement abilities assumed`],
+    };
+  }
+  const known = snapshot && stats ? findWarframe(snapshot, stats.frame).item : null;
+  return { movement: { stats, abilities: movementAbilitiesOf(known?.abilities ?? []), engage }, warnings: [] };
+}
+
+export function roomSetupOf(input: RoomInput, movement?: Movement): RoomSetup {
+  const { options, curves, build, health, cycle } = input;
+  const range = rangeOf(build);
+  const radii = input.radii ?? SPREADS.map((spread) => (spread.source === 'gas' ? gasRadius(input.gasProcs) : spread.radius));
+  const aoe = input.noAoe ? null : aoeOf(build);
+  return {
+    options, curves, cycle, reloadTime: Math.max(0, build.reloadTime), minSeconds: 1 / Math.max(0.01, build.fireRate),
+    falloff: range.falloff, reach: range.reach, radii, shared: SPREADS.map((spread) => spread.shared === true), health,
+    ...(movement ? { movement } : {}),
+    // Absent without a radial hit: the setup of a weapon with none is the setup it always was.
+    ...(aoe ? { aoe } : {}),
+  };
+}
+
+/** The room of the curves, and what it leaves out for this build. */
+export function roomOf(input: RoomInput, onSetup?: (setup: RoomSetup) => void): { room: MissionResult; warnings: string[] } {
+  const moves = movementOf(input);
+  const setup = roomSetupOf(input, moves.movement);
+  onSetup?.(setup);
+  const room = runRoom(setup);
+  const warnings: string[] = [...moves.warnings];
+  const { weapon } = input.build;
+  // A beam: the weapon's trigger is Held, or the mode is named Held (Basmu's), since a mode's `trigger` holds the shot type.
+  const beam = weapon.trigger === 'Held' || (input.build.mode ?? weapon.modes.at(0))?.name === 'Held';
+  if (!Number.isFinite(rangeOf(input.build).reach) && (weapon.category.includes('melee') || beam)) {
+    warnings.push(`reach is not modelled for ${input.build.weapon.name}: every enemy in the room counts as in range`);
+  }
+  if (room.capped) warnings.push('room: the run stopped at 20,000 kills');
+  return { room, warnings };
+}

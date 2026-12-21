@@ -27,6 +27,14 @@ void test('a found build is legal: eight slots, capacity respected, formes withi
   }
 });
 
+void test('a heavy attack build takes the Wind Up Speed mod: Amalgam Organ Shatter over Organ Shatter (#175)', () => {
+  const names = (heavyAttack: boolean) => defined(search(snapshot, { weapon: 'Ack & Brunt', enemy: 'Heavy Gunner', level: 100, base: { heavyAttack } }).builds[0]).mods.map((mod) => mod.name);
+  const heavy = names(true);
+  const normal = names(false);
+  assert.ok(heavy.includes('Amalgam Organ Shatter') && !heavy.includes('Organ Shatter'), heavy.join(', '));
+  assert.ok(normal.includes('Organ Shatter') && !normal.includes('Amalgam Organ Shatter'), normal.join(', '));
+});
+
 void test('no Forma available still yields a build that fits', () => {
   const result = search(snapshot, { weapon: 'Soma Prime', objective: 'dps', enemy: 'Bombard', level: 150, maxForma: 0 });
   assert.ok(result.builds.length > 0);
@@ -182,18 +190,36 @@ void test('equal-damage ties prefer the mod without an unmodelled accuracy penal
   assert.ok(names.includes('Serration'), `Serration should take its place: ${names.join(', ')}`);
 });
 
+/** The fastest (ttk) and the most kills a minute (kpm) Tigris Prime builds, the fight simulated one kill at a time. */
+function tigrisObjectives(exclude: string[]) {
+  const request = { weapon: 'Tigris Prime', enemy: 'Bombard', level: 150, simulate: true, kills: 1, exclude };
+  return { fastest: search(snapshot, { ...request, objective: 'ttk' }).builds[0], most: search(snapshot, { ...request, objective: 'kpm' }).builds[0] };
+}
+
 void test('kills per minute is its own objective: Tigris Prime trades a slower first kill for more kills', () => {
   // With the fight simulated, as the CLI and UI run it: the first kill fires a full magazine.
   // One kill at a time: over a run of kills the reload is shared and the two objectives agree.
-  const request = { weapon: 'Tigris Prime', enemy: 'Bombard', level: 150, simulate: true, kills: 1 };
-  const fastest = search(snapshot, { ...request, objective: 'ttk' }).builds[0];
-  const most = search(snapshot, { ...request, objective: 'kpm' }).builds[0];
+  // Caustic Ruinate (Update 45) left out: the pool before Update 45. The next test keeps it.
+  const { fastest, most } = tigrisObjectives(['Caustic Ruinate']);
   assert.ok(most.killsPerMinute > fastest.killsPerMinute, `${String(most.killsPerMinute)} <= ${String(fastest.killsPerMinute)}`);
   assert.ok(defined(most.timeToKill) >= defined(fastest.timeToKill));
 });
 
+// #200: with Caustic Ruinate the ttk search stopped at 2.77s, two swaps short of the kpm search's 2.75s.
+void test('the time-to-kill search is never beaten on time to kill by the kills-per-minute one (Tigris Prime + Caustic Ruinate)', () => {
+  const { fastest, most } = tigrisObjectives([]);
+  assert.ok(defined(most.timeToKill) >= defined(fastest.timeToKill), `kpm ${String(most.timeToKill)}s beats ttk ${String(fastest.timeToKill)}s`);
+});
+
+void test('the local-search restarts respect the evaluation budget (#200)', () => {
+  // The steps after the mod search (alternatives, element order) still score a few dozen builds past it.
+  const { evaluated } = search(snapshot, { weapon: 'Lex Prime', enemy: 'Heavy Gunner', level: 100, budget: 200 });
+  assert.ok(evaluated <= 300, `${String(evaluated)} evaluations for a budget of 200`);
+});
+
 void test('quick search keeps the riven slot and pays its drain (#5)', () => {
-  const request = { weapon: 'Soma Prime', objective: 'dps' as const, enemy: 'Bombard', level: 150, maxForma: 0, capacity: 60 };
+  // Forma allowed: since #209 (real drains from DE's export) eight mods no longer fit Soma Prime unforma'd.
+  const request = { weapon: 'Soma Prime', objective: 'dps' as const, enemy: 'Bombard', level: 150, capacity: 60 };
   const plain = search(snapshot, request);
   const withRiven = search(snapshot, { ...request, base: { riven: { stats: ['critChance', 'multishot'], drain: 18 } } });
   assert.ok(plain.builds[0].mods.length === 8);

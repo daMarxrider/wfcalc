@@ -26,6 +26,7 @@ import { loadSnapshot, findEnemy, findMod, findWeapon, modsForWeapon } from './d
 import { RESIDUAL_ELEMENTS } from './engine/arcanes.ts';
 import { CHROMATIC_ELEMENTS } from './engine/exalted.ts';
 import { resolveBuild, type Build, type BuildMod, type HitZone, type StackMode } from './engine/build.ts';
+import { frameStatsLine } from './engine/frame-stats.ts';
 import { search, type SearchRequest } from './engine/search.ts';
 import { modularParts } from './engine/modular.ts';
 import { partSearch } from './engine/part-search.ts';
@@ -38,13 +39,15 @@ import { abilityCast } from './engine/ability.ts';
 import { resolveStrip, type StripDebuff } from './engine/strip.ts';
 import { buildFromJson } from './request.ts';
 import { InputError } from './errors.ts';
-import { scaleEnemy } from './engine/enemy.ts';
+import { enemyWarnings, scaleEnemy } from './engine/enemy.ts';
 import { DEFAULT_KILLS, hitEnemy } from './engine/damage.ts';
 import { BUFFS, availableBuffs } from './engine/buffs.ts';
 import { RIVEN_ATTRIBUTES, type RivenSpec } from './engine/riven.ts';
 import { SHARD_BONUSES, type ShardColor, type ShardSpec } from './engine/shards.ts';
 import type { ModularKind, Snapshot } from './types.ts';
 import { lookup } from './lookup.ts';
+import { hitWithRoom, missionAsked, type MissionFields, type MissionRow, type Objective } from './engine/mission.ts';
+import { MISSION_MOVES, type MissionMove, type MissionResult } from './engine/room.ts';
 
 interface Args {
   command: string;
@@ -69,6 +72,8 @@ function parseArgs(argv: string[]): Args {
   return { command: positional.shift() ?? 'help', positional, flags };
 }
 
+/** The weapon, with the attack a best-fire-mode search chose. */
+const weaponLabel = (result: { weapon: string; mode?: string | null }): string => (result.mode ? `${result.weapon} (${result.mode})` : result.weapon);
 const flag = (args: Args, name: string): string | undefined => args.flags.get(name)?.at(-1);
 const flagAll = (args: Args, name: string): string[] => args.flags.get(name) ?? [];
 
@@ -323,10 +328,58 @@ function bruteForceTarget(result: BruteForceResult): string {
 }
 
 /** The brute force's first line: the target with its pools, or the all-rounder set. */
+/** `--mission-count N`, `--mission-respawn S|off`, `--mission-seed N`, `--mission-move auto|on|off`: the room of the mission objective. */
+function missionFieldsFromArgs(args: Args): MissionFields {
+  const number = (name: string): number | undefined => {
+    const raw = flag(args, name);
+    if (raw === undefined) return undefined;
+    const value = Number(raw);
+    if (raw.trim() === '' || !Number.isFinite(value)) throw new CliError(`--${name} expects a number`, 'invalid_argument');
+    return value;
+  };
+  const respawn = flag(args, 'mission-respawn');
+  const move = flag(args, 'mission-move');
+  const moveOf = (value: string): MissionMove => {
+    if ((MISSION_MOVES as readonly string[]).includes(value)) return value as MissionMove;
+    throw new CliError('--mission-move must be auto, on or off', 'invalid_argument');
+  };
+  return {
+    missionCount: number('mission-count'),
+    missionRespawn: respawn === 'off' ? null : number('mission-respawn'),
+    missionSeed: number('mission-seed'),
+    missionMove: move === undefined ? undefined : moveOf(move),
+  };
+}
+
+const OBJECTIVES: Objective[] = ['ttk', 'dps', 'kpm', 'group', 'mission'];
+
+/** `--objective`, checked. */
+function objectiveFromArgs(args: Args): Objective {
+  const objective = flag(args, 'objective') ?? 'ttk';
+  if (!(OBJECTIVES as string[]).includes(objective)) throw new CliError('--objective must be ttk, dps, kpm, group or mission', 'invalid_argument');
+  return objective as Objective;
+}
+
+/** What a build reports of its room, in one line. */
+function missionLine(row: MissionRow, extra = ''): string {
+  const rate = `${num(row.killsPerMinute, 1)} kills/min`;
+  const head = row.cleared && row.clearTime !== null ? `cleared in ${num(row.clearTime, 2)} s (${rate}` : `${rate} over 60 s (${num(row.kills, 1)} kills`;
+  const reach = row.outOfReach > 0 ? `, ${num(row.outOfReach, 1)} out of reach` : '';
+  const casts = Object.entries(row.casts).map(([name, count]) => `${name} ${num(count, 1)}`).join(', ');
+  const travel = row.moving ? `, moved ${num(row.moved, 0)} m in ${num(row.travelSeconds, 1)} s${casts ? `, casts ${casts}` : ', no casts'}` : '';
+  return `${head}, ${num(row.spreadKills, 1)} by spread${reach}${travel}${extra})`;
+}
+
+/** The mission of a `calc`, with its room. */
+function calcMissionLine(mission: MissionResult): string {
+  const respawn = mission.respawn === null ? 'no respawns' : `respawn ${String(mission.respawn)} s`;
+  return missionLine(mission, `, ${String(mission.count)} enemies, ${respawn}, ${String(mission.layouts)} layouts`);
+}
+
 function bruteForceHeader(result: BruteForceResult, target: string): string {
   if (result.set) return `${result.weapon} vs ${target}`;
   const overguard = result.overguard > 0 ? `  overguard ${num(result.overguard, 0)}` : '';
-  return `${result.weapon} vs ${target}  —  hp ${num(result.health, 0)}  shields ${num(result.shield, 0)}  armor ${num(result.armor, 0)}${overguard}`;
+  return `${weaponLabel(result)} vs ${target}  —  hp ${num(result.health, 0)}  shields ${num(result.shield, 0)}  armor ${num(result.armor, 0)}${overguard}`;
 }
 
 /** `--eximus` / `--overguard N`: the target's extra layer. `--steel-path`: health and shields x2.5. */
@@ -407,7 +460,7 @@ function calcBriefLine(
     ...(hit.multiTargetDps !== null ? [`${String(hit.multiTargetTargets)} targets = ${num(hit.multiTargetDps)} dps`] : []),
     ...(fit?.mods.length ? [`${String(fit.capacityUsed)}/${String(fit.capacity)} cap${fit.fits ? '' : ' OVER'}`, `${String(fit.formaNeeded)}F`] : []),
     ...(arcanes?.length ? [`arcane ${arcanes.map((arcane) => arcane.name).join(' + ')}`] : []),
-    ...(resolved.usesStatusTypes ? [`statusTypes ${String(resolved.statusTypes)}`] : []),
+    ...(resolved.usesStatusTypes ? [`statusTypes ${num(resolved.statusTypes, 2)}`] : []),
   ];
   const warnings = resolved.warnings.length + hit.warnings.length + resolved.unsupportedMods.length;
   if (warnings) parts.push(`${String(warnings)} warning(s)`);
@@ -448,13 +501,16 @@ function report(snapshot: Snapshot, args: Args, mods: BuildMod[], label: string)
   const resolved = resolveBuild(snapshot, build);
   const { enemy, level } = resolveEnemy(snapshot, args);
   const scaled = scaleEnemy(snapshot, enemy, level, targetScale(args));
-  const hit = hitEnemy(snapshot, resolved, scaled, {
+  const mission = missionAsked(missionFieldsFromArgs(args));
+  // The room is priced over at least 10 kills, as the searches price it; the rest of the report keeps the kills asked for.
+  const hit = hitWithRoom((priced) => hitEnemy(snapshot, resolved, scaled, {
     attenuation: attenuationFromArgs(args),
     targets: flag(args, 'targets') ? Number(flag(args, 'targets')) : undefined,
     simulate: !args.flags.has('no-sim'),
     input: build,
-    kills: flag(args, 'kills') ? Number(flag(args, 'kills')) : DEFAULT_KILLS,
-  });
+    ...priced,
+  }), flag(args, 'kills') ? Number(flag(args, 'kills')) : undefined, mission);
+  hit.warnings.push(...enemyWarnings(enemy));
   const allWarnings = [...resolved.warnings, ...hit.warnings];
   const capacityLimit = flag(args, 'capacity') ? Number(flag(args, 'capacity')) : 60;
   const fit = capacityOf(snapshot, resolved.weapon, build.mods, { capacity: capacityLimit, riven: build.riven });
@@ -519,6 +575,7 @@ function report(snapshot: Snapshot, args: Args, mods: BuildMod[], label: string)
           statusTypes: resolved.usesStatusTypes ? resolved.statusTypes : null,
           activeBuffs: resolved.activeBuffs,
           abilityStrength: resolved.abilityStrength,
+          ...(resolved.frameStats ? { frameStats: resolved.frameStats } : {}),
           riven: resolved.rivenLines,
           incarnon: resolved.incarnonLines,
           comboMultiplier: resolved.comboMultiplier,
@@ -567,7 +624,7 @@ function report(snapshot: Snapshot, args: Args, mods: BuildMod[], label: string)
     console.log(`  capacity     ${String(fit.capacityUsed)}/${String(fit.capacity)}${fit.fits ? '' : ' over'}${fit.formaNeeded ? `   ${String(fit.formaNeeded)} forma` : ''}`);
   }
   if (resolved.usesStatusTypes) {
-    console.log(`  status types ${String(resolved.statusTypes)}${build.conditions?.statusTypes === undefined ? ' (the build\'s own + extra)' : ''}`);
+    console.log(`  status types ${num(resolved.statusTypes, 2)}${build.conditions?.statusTypes === undefined ? ' (the build\'s own + extra)' : ''}`);
   }
   console.log(
     `  target       hp ${num(scaled.health)}  shields ${num(scaled.shield)}  armor ${num(hit.armor)}` +
@@ -592,6 +649,7 @@ function report(snapshot: Snapshot, args: Args, mods: BuildMod[], label: string)
   if (hit.groupTimeToKill !== null) {
     console.log(`  group clear   ${num(hit.groupTimeToKill, 2)} s for ${String(hit.multiTargetTargets)} enemies (${num(hit.groupTimeToKill / hit.multiTargetTargets, 2)} s each, spread counted)`);
   }
+  if (hit.mission) console.log(`  mission       ${calcMissionLine(hit.mission)}`);
   if (hit.attenuation) {
     console.log(`  attenuation  ${hit.attenuation.id}  caps ${num(hit.attenuation.mdpi)}/hit · ${num(hit.attenuation.mdps)}/s`
       + (hit.attenuation.flatDr ? ` · ${(hit.attenuation.flatDr * 100).toFixed(0)}% DR` : ''));
@@ -601,6 +659,7 @@ function report(snapshot: Snapshot, args: Args, mods: BuildMod[], label: string)
     console.log(`  arcane       ${build.arcanes.map((entry) => (typeof entry === 'string' ? entry : `${entry.name}${entry.rank !== undefined ? ` R${String(entry.rank)}` : ''}`)).join(', ')}`);
   }
   if (resolved.activeBuffs.length) console.log(`  buffs        ${resolved.activeBuffs.join(', ')} @ ${num(resolved.abilityStrength)}% strength`);
+  if (resolved.frameStats) console.log(`  frame        ${frameStatsLine(resolved.frameStats)}`);
   if (resolved.rivenLines.length) console.log(`  riven        ${resolved.rivenLines.join(', ')}`);
   if (resolved.traitLines.length) console.log(`  traits       ${resolved.traitLines.join(' · ')}`);
   if (resolved.incarnonLines.length) console.log(`  incarnon     ${resolved.incarnonLines.join(' / ')}`);
@@ -681,7 +740,8 @@ function searchOptionsFromArgs(snapshot: Snapshot, args: Args): Omit<SearchReque
   const commaList = (name: string): string[] =>
     flagAll(args, name).flatMap((entry) => entry.split(',')).map((entry) => entry.trim()).filter(Boolean);
   return {
-    objective: (flag(args, 'objective') as 'ttk' | 'dps' | 'kpm' | 'group' | undefined) ?? 'ttk',
+    objective: objectiveFromArgs(args),
+    ...missionFieldsFromArgs(args),
     enemy: flag(args, 'enemy') ?? 'Bombard',
     level: flag(args, 'level') ? Number(flag(args, 'level')) : 150,
     capacity: flag(args, 'capacity') ? Number(flag(args, 'capacity')) : 60,
@@ -693,6 +753,7 @@ function searchOptionsFromArgs(snapshot: Snapshot, args: Args): Omit<SearchReque
     budget: flag(args, 'budget') ? Number(flag(args, 'budget')) : undefined,
     chooseIncarnon: commaList('incarnon').includes('auto'),
     chooseArcane: commaList('arcane').some((name) => name.toLowerCase() === 'auto'),
+    bestMode: args.flags.has('best-mode'),
     simulate: !args.flags.has('no-sim'),
     kills: flag(args, 'kills') ? Number(flag(args, 'kills')) : undefined,
     ...targetScale(args),
@@ -881,7 +942,7 @@ async function main(): Promise<void> {
       const brief = briefMode(args);
       if (brief !== 'off') {
         if (brief === 'full') {
-          console.log(`${result.weapon} vs ${result.enemy} ${String(result.level)}${result.overguard > 0 ? ` (overguard ${num(result.overguard)})` : ''} · ${String(result.builds.length)} of ${String(result.evaluated)} builds`);
+          console.log(`${weaponLabel(result)} vs ${result.enemy} ${String(result.level)}${result.overguard > 0 ? ` (overguard ${num(result.overguard)})` : ''} · ${String(result.builds.length)} of ${String(result.evaluated)} builds`);
         }
         result.builds.forEach((build, index) => {
           const ttk = build.timeToKill === null ? 'cannot kill' : `${num(build.timeToKill, 2)}s`;
@@ -889,6 +950,7 @@ async function main(): Promise<void> {
             `${num(build.totalDps)} dps`,
             ...(result.overguard > 0 ? [`overguard ${num(result.overguard)}`] : []),
             ...(result.attenuation ? [`attenuation ${result.attenuation.id}`] : []),
+            ...(build.mission ? [`mission ${missionLine(build.mission)}`] : []),
             ...(build.arcanes.length ? [`arcane ${build.arcanes.map((arcane) => arcane.name).join(' + ')}`] : []),
             ...(build.conditionalMods.length ? [`conditional ${build.conditionalMods.join(', ')}`] : []),
             ...(build.incarnonNames.length ? [`incarnon ${build.incarnonNames.join(' + ')}`] : []),
@@ -901,10 +963,11 @@ async function main(): Promise<void> {
         if (brief === 'full' && result.notes.length) console.log(`notes: ${result.notes.join(' · ')}`);
         break;
       }
-      console.log(`${result.weapon} vs ${result.enemy} level ${String(result.level)} — best ${String(result.builds.length)} of ${String(result.evaluated)} builds tried (${String(result.elapsedMs)}ms)\n`);
+      console.log(`${weaponLabel(result)} vs ${result.enemy} level ${String(result.level)} — best ${String(result.builds.length)} of ${String(result.evaluated)} builds tried (${String(result.elapsedMs)}ms)\n`);
       result.builds.forEach((build, index) => {
         const ttk = build.timeToKill === null ? 'cannot kill' : `${build.timeToKill.toFixed(2)}s (${String(Math.ceil(build.shotsToKill ?? 0))} shots)`;
         console.log(`${String(index + 1)}. ${build.timeToKill === null ? '' : `${ttk}  ${num(build.killsPerMinute, 1)} kills/min  `}${num(build.totalDps, 0)} dps on target (${num(build.sustainedDps, 0)} direct)  crit ${pct(build.critChance)}x${num(build.critMultiplier, 1)}  status ${pct(build.statusChance)}  multishot ${num(build.multishot, 2)}`);
+        if (build.mission) console.log(`   Mission: ${missionLine(build.mission)}`);
         if (build.arcanes.length) console.log(`   Arcane: ${build.arcanes.map((arcane) => arcane.name).join(', ')}`);
         if (build.conditionalMods.length) console.log(`   Conditional: ${build.conditionalMods.join(', ')} (activate with --stacks/--aiming)`);
         if (build.incarnonNames.length) console.log(`   Incarnon: ${build.incarnonNames.join(' | ')}`);
@@ -953,8 +1016,7 @@ async function main(): Promise<void> {
         if (!Number.isFinite(value) || value < 0) throw new CliError(`--${name} expects a non-negative number`, 'invalid_argument');
         return value;
       };
-      const objective = flag(args, 'objective') ?? 'ttk';
-      if (objective !== 'ttk' && objective !== 'dps' && objective !== 'kpm' && objective !== 'group') throw new CliError('--objective must be ttk, dps, kpm or group', 'invalid_argument');
+      const objective = objectiveFromArgs(args);
       if (commaList('incarnon').includes('auto')) {
         throw new CliError('bruteforce takes the Incarnon evolutions as input: --incarnon "EVO2:0,EVO4:1" (see `wfcalc incarnon`)', 'invalid_argument');
       }
@@ -962,6 +1024,7 @@ async function main(): Promise<void> {
       const result = await bruteForce(snapshot, {
         weapon: item.name,
         objective,
+        ...missionFieldsFromArgs(args),
         enemy: resolveEnemy(snapshot, args).enemy.name,
         ...enemySetFromArgs(args),
         level: numeric('level') ?? 150,
@@ -975,6 +1038,7 @@ async function main(): Promise<void> {
         maxEvaluations: numeric('max-evals'),
         allCombinations: Boolean(flag(args, 'all-combinations')),
         chooseArcane: commaList('arcane').some((name) => name.toLowerCase() === 'auto'),
+        bestMode: args.flags.has('best-mode'),
         limit: numeric('top') ?? 5,
         workers: numeric('workers'),
         simulate: !args.flags.has('no-sim'),
@@ -983,7 +1047,7 @@ async function main(): Promise<void> {
         attenuation: attenuationFromArgs(args),
         base: { ...base, mods: [] },
         onProgress: showProgress
-          ? (done, total) => process.stderr.write(`\r  ${num(done, 0)} / ~${num(total, 0)} combinations`)
+          ? (done, total, phase) => { if (total > 0) process.stderr.write(`\r\x1b[K  ${num(done, 0)} / ~${num(total, 0)} ${phase === 'planning' ? 'greedy searches' : 'combinations'}`); }
           : undefined,
       });
       if (showProgress) process.stderr.write('\r\x1b[K');
@@ -1001,15 +1065,19 @@ async function main(): Promise<void> {
           console.log(`${String(index + 1)}. ${ttk} · ${num(build.totalDps)} dps · ${String(build.formaNeeded)}F · ${String(build.capacityUsed)}/${String(build.capacity)} cap · ${modList(build)}`);
           if (build.enemies) console.log(`   ${perEnemyLine(build)}`);
         });
-        if (briefMode(args) === 'full') console.log(`${result.weapon} vs ${target} · ${result.exhaustive ? 'exhaustive' : `shortlist ${String(result.candidates.length)}`} · ${num(result.combinations, 0)} combinations`);
+        if (briefMode(args) === 'full') console.log(`${weaponLabel(result)} vs ${target} · ${result.exhaustive ? 'exhaustive' : `shortlist ${String(result.candidates.length)}`} · ${num(result.combinations, 0)} combinations`);
         break;
       }
       console.log(bruteForceHeader(result, target));
+      if (result.budget !== null && result.plannedCombinations > result.budget) {
+        console.log(`planned ${num(result.plannedCombinations, 0)} combinations against a budget of ${num(result.budget, 0)} (${num(result.plannedCombinations / result.budget, 1)}x), see the notes`);
+      }
       console.log(`${num(result.combinations, 0)} combinations, ${num(result.evaluated, 0)} builds scored on ${String(result.workers)} thread(s) in ${(result.elapsedMs / 1000).toFixed(1)}s`
         + ` — ${result.exhaustive ? `exhaustive over all ${String(result.candidates.length)} candidate mods` : `exhaustive over a shortlist of ${String(result.candidates.length)}`}\n`);
       result.builds.forEach((build, index) => {
         const ttk = build.timeToKill === null ? 'cannot kill' : `${build.timeToKill.toFixed(2)}s (${String(Math.ceil(build.shotsToKill ?? 0))} shots)`;
         console.log(`${String(index + 1)}. ${ttk}${build.timeToKill === null ? '' : `  ${num(build.killsPerMinute, 1)} kills/min`}  ${num(build.totalDps, 0)} dps on target (${num(build.sustainedDps, 0)} direct)  crit ${pct(build.critChance)}x${num(build.critMultiplier, 1)}  status ${pct(build.statusChance)}  multishot ${num(build.multishot, 2)}`);
+        if (build.mission) console.log(`   mission ${missionLine(build.mission)}`);
         console.log(`   elements ${build.elements.slice(0, 4).map((entry) => `${entry.type} ${pct(entry.share)}`).join(', ')}`);
         console.log(`   capacity ${String(build.capacityUsed)}/${String(build.capacity)}${build.formaNeeded ? ` — ${String(build.formaNeeded)} forma` : ''}`);
         if (build.enemies && build.aggregateRatio !== undefined) console.log(`   all-rounder ${pct(1 / build.aggregateRatio)} of the best: ${perEnemyLine(build)}`);
@@ -1226,6 +1294,7 @@ async function main(): Promise<void> {
                 }
               : undefined),
           });
+          hit.warnings.push(...enemyWarnings(enemy));
           const fit = capacityOf(snapshot, resolved.weapon, build.mods, { capacity: record.capacity === undefined ? 60 : Number(record.capacity), riven: build.riven });
           if (jsonOut) {
             // Rounded on purpose: a batch line is for comparing, and full float noise costs
@@ -1299,9 +1368,11 @@ Options: --mod NAME[:R<rank>]  --arcane NAME[:R<rank>] (search: auto)  --buff ro
          --augment "Chromatic Blade:R3"  (the frame's augments for its exalted weapon)
          --chromatic cold            (Chromatic Blade element on Exalted Blade; default heat)
          --stacks surgeShot=1400     (Secondary Surge: Energy on the next shot)
+         --stacks mercyOpen=1        (target open to a Mercy Kill: Exploitation, Death Sender, Final Mercy)
          --aoe-distance 4            (AoE falloff distance in metres)
          --capacity 30|60            (Orokin Catalyst: 60, default)
          --enemy NAME  --level N  --faction NAME  --mode "Name"
+         --best-mode                  search, bruteforce: try every attack (alt-fire, grenade) without --mode
          --eximus                     target is an Eximus (raised base health/shields + Overguard)
          --steel-path                 Steel Path target: health and shields x2.5
                                       (--level is the actual enemy level, i.e. node level + 100)
@@ -1336,7 +1407,11 @@ Ability options:
 
 Search options:
          --kills N                (kills the time to kill is averaged over, one target after another: default 10, 1 = a single kill)
-         --objective ttk|dps|kpm|group  (default ttk: kill the target fastest; kpm: most kills per minute, one target after another; group: fastest clear of 5 enemies in range, Electricity/Gas/Blast spreading)
+         --objective ttk|dps|kpm|group|mission  (default ttk: kill the target fastest; kpm: most kills per minute, one target after another; group: fastest clear of 5 enemies in range, Electricity/Gas/Blast spreading; mission: most kills in a 100 m room, see --mission-*)
+         --mission-count N     enemies in the 100 m room (default 50, 1 to 500)
+         --mission-respawn S|off  seconds until a killed enemy is replaced (default 3); off: no respawns, scored by the clear rate
+         --mission-seed N      seed of the room layouts (default 1; the score is the mean of 8 layouts)
+         --mission-move auto|on|off  the player walks, dashes or teleports to the targets (default auto: melee and short-reach weapons move, guns stand; the warframe's sprint and movement abilities are used)
          --capacity 30|60      (default 60, i.e. with an Orokin Catalyst)
          --forma N             maximum Forma the search may spend
          --must "A,B"          mods that must be in the build
@@ -1352,14 +1427,16 @@ buffs, --strength, --incarnon and --arcane are fixed inputs, not searched):
          --fixed "A,B:R3"      mods always equipped (an Exilus mod goes in the Exilus slot)
          --require-status blast,viral   only builds that deal these damage types
          --top N               how many builds to return (default 5)
-         --max-evals N         combination budget; decides the shortlist (default 2000000)
+         --max-evals N         combination budget; sizes the shortlist (default 2000000); builds that
+                               beat every plain seed may add mods past it (the result says by how much)
          --all-combinations    no shortlist: every candidate mod, however long it takes
-         --pool N              force a shortlist of N candidate mods
+         --pool N              a shortlist of N candidate mods (never fewer than the seed builds' mods); nothing is added past it
          --workers N           threads (default: every core)
          --enemies "A,B,C"     all-rounder: one build for several enemies (shared --level, --steel-path);
                                each enemy's time to kill is divided by the best any build reaches there
          --all-rounder         the default set: Heavy Gunner, Corpus Tech, Ancient Healer, Corrupted
-                               Bombard, Rogue Culverin, Techrot Obsolyte, Scaldra Eradicator
+                               Bombard, Rogue Culverin, Techrot Obsolyte, Scaldra Eradicator, and
+                               proxies for Fornax Drowners and Sump Dazannah (borrowed stats)
          --weights 1,1,1       one weight per enemy of the set (default: equal)
          --aggregate mean|max  minimise the weighted mean of the ratios (default) or the worst one`);
   }

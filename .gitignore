@@ -20,3 +20,6 @@ data/snapshot.prev.json
 
 # Creator builds read from YouTube videos (local research data)
 creator-builds/
+
+# Portau GA binary (tools/portau-ga/README.md), built locally for the one-time run
+tools/portau-ga/portau-ga

@@ -100,6 +100,8 @@ const WEAPON_SCOPE: Record<string, { label: string; fits: (weapon: WeaponData) =
   'Arcane Strike': { label: 'melee weapons', fits: (w) => w.category === 'melee' },
   'Arcane Tempo': { label: 'shotguns', fits: (w) => w.type === 'Shotgun' },
   'Arcane Velocity': { label: 'secondary weapons', fits: (w) => w.category === 'secondary' },
+  // Companion weapons (category 'sentinel', Stena-Zix included).
+  'Arcane Rapport': { label: 'companion weapons', fits: (w) => w.category === 'sentinel' },
 };
 
 /**
@@ -132,7 +134,17 @@ export interface ArcaneContext {
   residualElement?: ResidualElement;
   /** The weapon is a pair of pistols (Akimbo Slip Shot). */
   dualPistols?: boolean;
+  /** Melee combo multiplier of the attack (Melee Scourge works below 5x); 1 when unset. */
+  comboMultiplier?: number;
+  /** Pellets per shot before mods (Shotgun Chipflip); 1 when unset. */
+  pellets?: number;
 }
+
+/** Why a gated CURATED arcane gives no effects on this attack, for a warning. */
+export const GATED_OFF: Record<string, string> = {
+  'Melee Scourge': 'off at 5x combo or more (searches assume 12x when combo is unset; set 1-79 hits)',
+  'Shotgun Chipflip': 'off: the shot has fewer base pellets than this rank needs (8 - rank)',
+};
 
 const CURATED: Record<string, (r: number, context: ArcaneContext) => Effect[]> = {
   'Arcane Awakening': (r) => [effect('baseDamage', 0.25 * (r + 1), `On Reload: +${pct(0.25 * (r + 1))} Damage to Pistols`, { condition: 'onReload' })],
@@ -214,6 +226,47 @@ const CURATED: Record<string, (r: number, context: ArcaneContext) => Effect[]> =
   'Virtuos Null': (r) => [effect('reloadSpeed', 0.05 * (r + 1), `On Kill: +${pct(0.05 * (r + 1))} Amp Energy Regeneration for 4s`, { condition: 'onKill' })],
   // Multiplies the Heat the amp deals (a Virtuos Forge conversion), like Accelerant does.
   'Magus Melt': (r) => [effect('elementMultiplier', 0.3, `On Void Sling: +30% Heat Damage in Operator Mode for 15s, up to ${String(r + 2)}x`, { op: 'mult', element: 'heat', condition: 'onVoidSling', maxStacks: r + 2 })],
+  // Kitgun arcanes (DE's ExportArcanes, wiki Pax Charge / Residual Malodor / Residual Viremia).
+  // Pax Charge: the magazine becomes a battery. Its recharge delay is the reload time over (1 + this
+  // + reload speed mods); the refill rate is the chamber's (modular.ts KITGUN_RECHARGE). build.ts
+  // turns 'battery' into the refill and switches reload-triggered effects off.
+  'Pax Charge': (r) => [
+    effect('reloadSpeed', 0.125 * (r + 1), `Battery Recharge Delay is reduced by ${pct(0.125 * (r + 1))}`),
+    effect('battery', 1, 'Battery magazine: refills at the chamber\'s rate after the delay; reload-triggered effects never fire'),
+  ],
+  // On kitgun kill, 20% chance of a zone dealing damage per second for 3/6/9/12 s (damage.ts groupClear).
+  // Residual Boils (80 Heat per hive explosion) and Shock (200 Electricity per zap) give no rate, so no zone damage.
+  ...Object.fromEntries((['Malodor', 'Viremia'] as const).map((name) => [
+    `Residual ${name}`,
+    (r: number) => [
+      effect('residualZone', 40, `On kitgun kill: 20% chance of a ${String(3 * (r + 1))}s zone dealing 40 ${name === 'Malodor' ? 'Cold' : 'Toxin'} Damage/s`),
+      effect('residualZoneSeconds', 3 * (r + 1), `Residual zone lasts ${String(3 * (r + 1))}s`),
+    ],
+  ])),
+  // Update 45 arcanes, rank tables from DE's ExportRelicArcane (patch notes 45.0 give max rank).
+  // One stack per pickup for 20 s, up to 10x: the stacks are the pickup rate the player sets.
+  'Arcane Thermodynamic': (r) => [
+    effect('element', 0.04 * (r + 1), `On Energy Pickup: +${pct(0.04 * (r + 1))} Weapon Cold Damage, up to 10x`, { condition: 'onEnergyPickup', maxStacks: 10, element: 'cold' }),
+    effect('element', 0.04 * (r + 1), `On Health Pickup: +${pct(0.04 * (r + 1))} Weapon Heat Damage, up to 10x`, { condition: 'onHealthPickup', maxStacks: 10, element: 'heat' }),
+  ],
+  // Needs invisibility and an Overguard target: a played condition, "max" never assumes it.
+  // shortcut: once triggered the buff counts for the whole fight; at low ranks it lasts 4-20 s.
+  'Primary Darkshot': (r) => [effect('critChance', 0.5 * (r + 1), `While invisible, on damaging Overguard: +${pct(0.5 * (r + 1))} Critical Chance for ${String(4 * (r + 1))}s`, { condition: 'invisibleOverguard' })],
+  // A shot with `8 - r` pellets off the weak point buffs the next 4 s of weak-point hits. The engine
+  // hits all-head or all-body, where neither half ever applies, so a played switch says the shots
+  // split; the Non-Weak Point Status Chance half is left out (no body pellets on a head shot here).
+  // shortcut: base pellets, multishot mods ignored; a split model would need a per-pellet head share.
+  'Shotgun Chipflip': (r, { pellets = 1 }) => (pellets >= 8 - r
+    ? [effect('weakPointDamage', 2, `Non-Weak Point hits with ${String(8 - r)} pellets: +200% Weak Point Damage for 4s`, { condition: 'weakPointSplit' })]
+    : []),
+  // 200% of the 3..18 Overguard consumed per hit as flat base damage; needs the player's own Overguard.
+  'Secondary Dauntless': (r) => [effect('baseDamage', 6 * (r + 1), `Consume ${String(3 * (r + 1))} Overguard per hit: +${String(6 * (r + 1))} Base Damage`, { flat: true, condition: 'playerOverguard' })],
+  // Value = random statuses per hit (15% chance of 2..7); dot.ts and simulate.ts add them like Encumber's.
+  'Melee Scourge': (r, { comboMultiplier = 1 }) => (comboMultiplier < 5
+    ? [effect('scourge', 0.15 * (r + 2), `On Melee Hit: 15% chance to apply ${String(r + 2)} random Status Effects below 5x Combo`)]
+    : []),
+  // Assumed additive with damage mods (Serration's bucket): the text does not say.
+  'Arcane Rapport': (r) => [effect('baseDamage', 0.5 * (r + 1), `On Ability Blast Damage: +${pct(0.5 * (r + 1))} Companion Weapon Damage for 5s`, { condition: 'onAbilityBlast' })],
   // Per Cold stack on the target (10 at most); additive to Hornet Strike.
   'Secondary Shiver': (r) => [effect('baseDamage', 0.075 * (r + 1), `+${pct(0.075 * (r + 1))} damage per Cold stack on the target`, { condition: 'on_cold_status_effect', maxStacks: 10, overloadBucket: true })],
 };

@@ -19,9 +19,10 @@ void test('bow and melee utility mods are not marked partial', () => {
   // Split Flights' multishot is the reason it matters, and it is applied.
   const split = snapshot.mods['Split Flights'];
   assert.ok(split.effects.some((effect) => effect.target === 'multishot' && effect.value === 1));
-  // The only remaining partial Melee mod is Strain Infection (crit damage per Cyst), which is
-  // a real conditional damage effect that still needs a flag.
+  // The remaining partial Melee mod: Strain Infection (crit damage per Cyst), a real conditional
+  // damage effect that still needs a flag. Update 45's Auger Strike ("+1 max Puncture stacks") is read since #185.
   assert.equal(snapshot.mods['Strain Infection'].partial, true);
+  assert.equal(snapshot.mods['Auger Strike'].partial, false);
   const partials = (classes: string) => Object.values(snapshot.mods)
     .filter((mod) => mod.classes.includes(classes) && mod.partial).length;
   assert.equal(partials('Bow'), 0);

@@ -10,10 +10,10 @@ import assert from 'node:assert/strict';
 import { falloffFactor, resolveBuild as resolveQuantized, type Build } from '../src/engine/build.ts';
 import { arcaneEffectsAt, arcaneRankScale, enervateCritChance } from '../src/engine/arcanes.ts';
 import { armorDamageReduction, eximusBaseHealth, overguardForLevel, scaleEnemy } from '../src/engine/enemy.ts';
-import { elementalOrders } from '../src/engine/bruteforce.ts';
+import { elementalOrders } from '../src/engine/element-orders.ts';
 import { hitProfile, weakPointBase } from '../src/engine/hit.ts';
 import { hitEnemy } from '../src/engine/damage.ts';
-import { objectiveScore } from '../src/engine/search.ts';
+import { objectiveScore, rankArcaneSets } from '../src/engine/search.ts';
 import { simulateKill } from '../src/engine/simulate.ts';
 import { parseModEffects } from '../src/mods/parse.ts';
 import { byExactName } from '../src/data.ts';
@@ -556,6 +556,41 @@ void test('only heavy attacks get the combo damage multiplier', () => {
   const heavy = resolveBuild(snap, { weapon: 'Test Weapon', mods: [], comboHits: 120, heavyAttack: true });
   close(normal.shotDamage, 100);
   close(heavy.shotDamage, 100 * 7); // 120 hits -> 7x
+  // No heavy attack data: the normal attack x combo, and the report says so.
+  assert.ok(heavy.warnings.some((line) => line.includes('no heavy attack data')), JSON.stringify(heavy.warnings));
+});
+
+// A sword with a 100 normal attack (80 Slash, 20 Impact) at 1 swing/s, a 500 heavy attack and 0.5 s wind-up.
+const heavySword = weapon({ slash: 80, impact: 20, fireRate: 1 }, { category: 'melee', type: 'Melee', modClasses: ['Melee'], heavyAttack: 500, windUp: 0.5 });
+const killingBlow = mod('Killing Blow', 5, ['+120% Melee Damage on Heavy Attack', '+60% Heavy Attack Wind Up Speed'], { classes: ['Melee'] });
+const pressurePoint = mod('Pressure Point', 5, ['+120% Melee Damage'], { classes: ['Melee'] });
+
+void test('a heavy attack deals the weapon\'s heavy attack total in the normal split, x combo, after its wind-up', () => {
+  const snap = snapshot([heavySword], []);
+  const heavy = resolveBuild(snap, { weapon: 'Test Weapon', mods: [], heavyAttack: true });
+  close(heavy.damage.projectileTotal, 500);
+  close(defined(heavy.damage.perProjectile.slash), 400);
+  close(defined(heavy.damage.perProjectile.impact), 100);
+  close(heavy.fireRate, 1 / (0.5 + 1)); // 0.5 s wind-up, then one 1 s swing
+  close(heavy.windUp, 0.5);
+  assert.ok(!heavy.warnings.some((line) => line.includes('heavy attack')), JSON.stringify(heavy.warnings));
+  // 120 hits -> 7x combo on top: 3,500.
+  close(resolveBuild(snap, { weapon: 'Test Weapon', mods: [], heavyAttack: true, comboHits: 120 }).damage.projectileTotal, 3500);
+  // Without --heavy nothing changes.
+  const normal = resolveBuild(snap, { weapon: 'Test Weapon', mods: [] });
+  close(normal.damage.projectileTotal, 100);
+  close(normal.fireRate, 1);
+});
+
+void test('Killing Blow adds to Pressure Point and shortens the wind-up, on heavy attacks only', () => {
+  const snap = snapshot([heavySword], [killingBlow, pressurePoint]);
+  const heavy = resolveBuild(snap, { weapon: 'Test Weapon', mods: ['Killing Blow', 'Pressure Point'], heavyAttack: true });
+  close(heavy.damage.projectileTotal, 500 * (1 + 1.2 + 1.2));
+  close(heavy.fireRate, 1 / (0.5 / 1.6 + 1));
+  const normal = resolveBuild(snap, { weapon: 'Test Weapon', mods: ['Killing Blow', 'Pressure Point'] });
+  close(normal.damage.projectileTotal, 100 * 2.2);
+  close(normal.fireRate, 1);
+  assert.ok(normal.inactiveConditions.some((line) => line.includes('Killing Blow')), JSON.stringify(normal.inactiveConditions));
 });
 
 void test('Incarnon flat base damage is added and scaled by damage mods', () => {
@@ -863,6 +898,62 @@ void test('Encumber, Cryogenic, Irradiate, Surge and Theorem Demulcent', () => {
   // Theorem Demulcent: +180% of the zone's element at 15 stacks, like an elemental mod.
   const zone = build(snap, [], { warframeArcanes: ['Theorem Demulcent'], residualElement: 'heat', stackMode: 'max' });
   close(zone.damage.perProjectile.heat ?? 0, 180, 1e-6);
+});
+
+void test('Update 45 arcanes (#186): Thermodynamic, Darkshot, Chipflip, Dauntless, Scourge, Rapport', () => {
+  const arcane = (name: string, slot: string): ArcaneData => ({ id: name, name, category: '', rarity: 'Rare', maxRank: 5, description: '', effects: [], slot });
+  const arcanes = [arcane('Arcane Thermodynamic', 'warframe'), arcane('Arcane Rapport', 'warframe'), arcane('Primary Darkshot', 'primary'),
+    arcane('Shotgun Chipflip', 'shotgun'), arcane('Secondary Dauntless', 'secondary'), arcane('Melee Scourge', 'melee')];
+  const of = (data: Partial<WeaponData>, overrides: Partial<WeaponStats> = {}) => snapshot([weapon({ impact: 100, critChance: 0.2, magazineSize: 1000, reloadTime: 0, ...overrides }, data)], [], [dummy], { arcanes });
+
+  // Thermodynamic: +24% Cold per Energy pickup stack and +24% Heat per Health pickup stack, 10x each; together Blast.
+  const rifle = of({});
+  const cold = build(rifle, [], { warframeArcanes: ['Arcane Thermodynamic'], conditions: { onEnergyPickup: 10 } }).damage.perProjectile;
+  close(cold.cold ?? 0, 240, 1e-6);
+  const both = build(rifle, [], { warframeArcanes: ['Arcane Thermodynamic'], conditions: { onEnergyPickup: 10, onHealthPickup: 5 } }).damage.perProjectile;
+  close(both.blast ?? 0, 360, 1e-6);
+  close(build(rifle, [], { warframeArcanes: [{ name: 'Arcane Thermodynamic', rank: 0 }], conditions: { onEnergyPickup: 10 } }).damage.perProjectile.cold ?? 0, 40, 1e-6);
+
+  // Darkshot: +300% crit chance only with the switch; "max" never assumes invisibility vs Overguard.
+  close(build(rifle, [], { arcanes: ['Primary Darkshot'], stackMode: 'max' }).critChance, 0.2, 1e-9);
+  close(build(rifle, [], { arcanes: ['Primary Darkshot'], conditions: { invisibleOverguard: true } }).critChance, 0.8, 1e-9);
+
+  // Chipflip: +200% Weak Point Damage with the split switch, only when the shot has the pellets the rank needs (8 - rank).
+  const shotgun = (pellets: number) => of({ type: 'Shotgun', modClasses: ['Shotgun'] }, { multishot: pellets });
+  const chip = (pellets: number, rank = 5) => build(shotgun(pellets), [], { hit: 'head', arcanes: [{ name: 'Shotgun Chipflip', rank }], conditions: { weakPointSplit: true } }).weakPointDamageBonus;
+  close(chip(3), 2, 1e-9);
+  assert.equal(chip(2), 0);
+  close(chip(8, 0), 2, 1e-9);
+  assert.equal(chip(7, 0), 0);
+  assert.ok(build(shotgun(2), [], { arcanes: ['Shotgun Chipflip'] }).warnings.some((line) => line.startsWith('Shotgun Chipflip is off')));
+  assert.equal(build(shotgun(7), [], { hit: 'head', arcanes: ['Shotgun Chipflip'], stackMode: 'max' }).weakPointDamageBonus, 0);
+
+  // Dauntless: 18 Overguard consumed per hit, 200% of it as +36 base damage, with the player's Overguard only.
+  const pistol = of({ category: 'secondary', type: 'Pistol', modClasses: ['Pistol'] });
+  close(build(pistol, [], { arcanes: ['Secondary Dauntless'], stackMode: 'max' }).damage.projectileTotal, 100, 1e-6);
+  close(build(pistol, [], { arcanes: ['Secondary Dauntless'], conditions: { playerOverguard: true } }).damage.projectileTotal, 136, 1e-6);
+
+  // Scourge: 15% x 7 random statuses per hit over 13 types, below 5x combo only, whatever the status chance.
+  const sword = of({ category: 'melee', type: 'Sword', modClasses: ['Melee'] }, { statusChance: 0, fireRate: 1 });
+  const slash = (extra: Partial<Build>) => hitEnemy(sword, build(sword, [], { arcanes: ['Melee Scourge'], ...extra }), scaleEnemy(sword, dummy, 1)).dot.find((entry) => entry.type === 'slash')?.procsPerSecond ?? 0;
+  close(slash({}), 1.05 / 13, 1e-9);
+  // 79 hits is 4x, 80 is 5x (2x at 20, +1x every 20).
+  close(slash({ comboHits: 79 }), 1.05 / 13, 1e-9);
+  assert.equal(slash({ comboHits: 80 }), 0);
+  assert.ok(build(sword, [], { arcanes: ['Melee Scourge'], comboHits: 80 }).warnings.some((line) => line.startsWith('Melee Scourge is off at 5x combo')));
+  // Each of its 13 types counts toward per-status-type mods by the share of time it is up, not as a whole type.
+  const overload = mod('Condition Overload', 5, ['+80% Melee Damage per Status Type affecting the target'], { classes: ['Melee'] });
+  const withOverload = snapshot([...Object.values(sword.weapons)], [overload], [dummy], { arcanes });
+  close(resolveBuild(withOverload, { weapon: 'Test Weapon', mods: ['Condition Overload'], arcanes: ['Melee Scourge'] }).statusTypes, 13 * (1 - Math.exp(-6 * 1.05 / 13)), 1e-9);
+  // The arcane auto-pick takes it at a low combo; at the search's assumed 12x it does nothing.
+  const picked = (base: Partial<Build>) => rankArcaneSets(sword, { weapon: 'Test Weapon', enemy: 'Dummy', level: 1, limit: 1, chooseArcane: true, objective: 'dps', base })[0].arcanes.map((entry) => entry.name);
+  assert.deepEqual(picked({ comboHits: 0 }), ['Melee Scourge']);
+  assert.deepEqual(picked({}), []);
+
+  // Rapport: companion weapons only, +300% damage after a Blast ability.
+  const companion = of({ category: 'sentinel', type: 'Companion Weapon' });
+  close(build(companion, [], { warframeArcanes: ['Arcane Rapport'], stackMode: 'max' }).damage.projectileTotal, 400, 1e-6);
+  close(build(rifle, [], { warframeArcanes: ['Arcane Rapport'], stackMode: 'max' }).damage.projectileTotal, 100, 1e-6);
 });
 
 void test('wiki DoT example: Toxin, 40 seed, +225% Toxin and +55% faction -> 158.68 per tick', () => {
@@ -1498,6 +1589,56 @@ void test('Focus: Void Strike and Lethal Levitation add to the base damage bonus
   close(strike.damage.perProjectile.impact ?? 0, 100 * (1 + 10 + 2));
   const fuel = resolveBuild(snap, { weapon: 'Test Weapon', mods: [], buffs: ['void-fuel'] });
   close(fuel.ammo.cost, plain.ammo.cost * 0.6);
+});
+
+void test('Fornax Ante: Rain Soaked and Street Thug multiply the final Cold/Radiation and Impact/Puncture/Slash damage (patch notes 45.0)', () => {
+  const snap = snapshot([weapon({ impact: 100, slash: 40, cold: 50, radiation: 20, void: 10 })], []);
+  const damage = resolveBuild(snap, { weapon: 'Test Weapon', mods: [], buffs: ['fornax-rain-soaked', 'fornax-street-thug'] }).damage.perProjectile;
+  close(damage.impact ?? 0, 125);
+  close(damage.slash ?? 0, 50);
+  close(damage.cold ?? 0, 62.5);
+  close(damage.radiation ?? 0, 25);
+  close(damage.void ?? 0, 10);
+});
+
+void test('Fornax Ante: Heavy Metal is +25% vs Sentients on archguns only (patch notes 45.0)', () => {
+  const archgun = weapon({ impact: 100 }, { category: 'archgun', type: 'Arch-Gun' });
+  const onArchgun = resolveBuild(snapshot([archgun], []), { weapon: 'Test Weapon', mods: [], buffs: ['fornax-heavy-metal'] });
+  close(onArchgun.factionBonus.sentient, 0.25);
+  const onRifle = resolveBuild(snapshot([weapon({ impact: 100 })], []), { weapon: 'Test Weapon', mods: [], buffs: ['fornax-heavy-metal'] });
+  assert.equal(onRifle.factionBonus.sentient, undefined);
+  assert.ok(onRifle.warnings.includes('Heavy Metal: archgun only, buff ignored'), onRifle.warnings.join('; '));
+});
+
+void test('Fornax Ante: Over-Under multiplies damage to Overguard by 1.5, on top of the other Overguard multipliers', () => {
+  const snap = snapshot([weapon({ impact: 100 })], []);
+  assert.equal(resolveBuild(snap, { weapon: 'Test Weapon', mods: [] }).overguardDamageMultiplier, 1);
+  close(resolveBuild(snap, { weapon: 'Test Weapon', mods: [], buffs: ['fornax-over-under'] }).overguardDamageMultiplier, 1.5);
+  // Secondary Fortifier at max rank: x8, times 1.5.
+  const real = loadSnapshot();
+  const fortified = { weapon: 'Lex Prime', mods: [], arcanes: [{ name: 'Secondary Fortifier', rank: 5 }] };
+  close(resolveBuild(real, fortified).overguardDamageMultiplier, 8);
+  close(resolveBuild(real, { ...fortified, buffs: ['fornax-over-under'] }).overguardDamageMultiplier, 12);
+});
+
+void test('Update 45 augments: Blazing Glory adds 10% Heat, melee only (a warning elsewhere)', () => {
+  const melee = weapon({ impact: 100 }, { category: 'melee', type: 'Sword' });
+  const glory = resolveBuild(snapshot([melee], []), { weapon: 'Test Weapon', mods: [], buffs: ['blazing-glory'] }).damage.perProjectile;
+  close(glory.heat ?? 0, 10);
+  close(glory.impact ?? 0, 100);
+  const rifle = resolveBuild(snapshot([weapon({ impact: 100 })], []), { weapon: 'Test Weapon', mods: [], buffs: ['blazing-glory', 'undying-rampage'] });
+  close(rifle.damage.perProjectile.impact ?? 0, 100);
+  assert.equal(rifle.damage.perProjectile.heat ?? 0, 0);
+  assert.ok(rifle.warnings.includes('Blazing Glory: melee only, buff ignored'), rifle.warnings.join('; '));
+});
+
+void test('Undying Rampage: +20% melee damage per kill, 40 stacks by default, fewer from the stack picker or none', () => {
+  const snap = snapshot([weapon({ impact: 100 }, { category: 'melee', type: 'Sword' })], []);
+  const at = (extra: Partial<Build>) => resolveBuild(snap, { weapon: 'Test Weapon', mods: [], buffs: ['undying-rampage'], ...extra }).damage.perProjectile.impact ?? 0;
+  close(at({}), 100 * (1 + 8));
+  close(at({ stackMode: 'max' }), 100 * (1 + 8));
+  close(at({ sourceStacks: { 'Undying Rampage': 1 } }), 120);
+  close(at({ stackMode: 'none' }), 100);
 });
 
 // ------------------------------------------------------------------ Archon Shards

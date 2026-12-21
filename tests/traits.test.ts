@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { loadSnapshot } from '../src/data.ts';
 import { resolveBuild, type Build } from '../src/engine/build.ts';
-import { COMBO, NEXT_SHOT, necrophagicVigor, spoolSeconds } from '../src/engine/traits.ts';
+import { COMBO, isBatteryWeapon, NEXT_SHOT, necrophagicVigor, spoolSeconds } from '../src/engine/traits.ts';
 
 const snapshot = loadSnapshot();
 const close = (actual: number, expected: number, tolerance = 1e-6) => { assert.ok(Math.abs(actual - expected) <= tolerance, `${String(actual)} != ${String(expected)}`); };
@@ -24,6 +24,28 @@ void test('guaranteed procs of the attack fired: Daikyu Impact, Epitaph Prime Im
   assert.deepEqual(procs('Epitaph Prime'), ['impact:1', 'cold:1']);
   assert.deepEqual(procs('Hystrix', { mode: 'Fire Quill' }), ['heat:1']);
   assert.deepEqual(procs('Soma Prime'), []);
+  // The wiki entry of Vitrica Prime is named "Vitrica"; its slam keeps its own Impact proc.
+  assert.deepEqual(procs('Vitrica Prime', { mode: 'Slam Attack' }), ['impact:1']);
+  assert.deepEqual(procs('Vitrica', { mode: 'Slam Attack' }), ['impact:1']);
+});
+
+void test('Update 45: Primary Plated Round cannot go on a battery weapon (Haalvu), other primaries keep it', () => {
+  for (const name of ['Basmu', 'Bubonico', 'Coda Bubonico', 'Flux Rifle', 'Fulmin', 'Fulmin Prime', 'Haalvu', 'Shedu', 'Cycron', 'Tenet Cycron', 'Plinx', 'Tenet Plinx']) {
+    assert.ok(isBatteryWeapon(name) && snapshot.weapons[name], `battery weapon not in the data: ${name}`);
+  }
+  const plated = (weapon: string) => resolve(weapon, { arcanes: ['Primary Plated Round'], stackMode: 'max' });
+  assert.equal(plated('Haalvu').shotDamage, resolve('Haalvu').shotDamage);
+  assert.ok(plated('Haalvu').warnings.some((line) => line.includes('battery weapon')));
+  assert.ok(plated('Braton').shotDamage > resolve('Braton').shotDamage);
+});
+
+void test('Update 45: Primary Compression works on arch-guns and AoE alt-fires (Kuva Ayanga, Stahlta, Tenet Tetra)', () => {
+  const gain = (weapon: string, mode: string) =>
+    resolve(weapon, { mode, arcanes: ['Primary Compression'], conditions: { aiming: true }, stackMode: 'max' }).shotDamage / resolve(weapon, { mode }).shotDamage;
+  // Rank 5 multiplies: 1 + (0.5 + 0.5) x 0.8 x radius (9 m, 7.2 m, 8 m in the wiki table).
+  close(gain('Kuva Ayanga', 'Explosion'), 1 + 0.8 * 9);
+  close(gain('Stahlta', 'Alt-Fire AoE'), 1 + 0.8 * 7.2);
+  close(gain('Tenet Tetra', 'Grenade AoE'), 1 + 0.8 * 8);
 });
 
 void test('signature bonuses need their Warframe', () => {

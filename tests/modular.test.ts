@@ -5,6 +5,9 @@ import { resolveBuild, type Build } from '../src/engine/build.ts';
 import { partSearch } from '../src/engine/part-search.ts';
 import { handleApi } from '../src/api.ts';
 import { search } from '../src/engine/search.ts';
+import { hitProfile } from '../src/engine/hit.ts';
+import { hitEnemy } from '../src/engine/damage.ts';
+import { scaleEnemy } from '../src/engine/enemy.ts';
 import { energyDepletedUptime } from '../src/engine/arcanes.ts';
 import { defined } from './builders.ts';
 
@@ -39,6 +42,13 @@ void test('zaw: Slam and Heavy Slam radial hits from the melee class template (#
   assert.equal(polearm.falloff?.end, 7);
   // Hammer slams knock down instead of forcing Impact.
   assert.deepEqual(resolve('Rabvee / Kroostra / Vargeet Jai II', { mode: 'Slam Attack' }).forcedProcs, []);
+});
+
+void test('zaw heavy attack: the class default, a Balla staff 5x its 230 total after a 0.5 s wind-up', () => {
+  const heavy = resolve('Balla / Kroostra / Vargeet Jai II', { heavyAttack: true, quantize: false });
+  close(heavy.damage.projectileTotal, 230 * 5);
+  close(heavy.fireRate, 1 / (0.5 + 1 / 1.1));
+  assert.ok(!heavy.warnings.some((line) => line.includes('heavy attack')), JSON.stringify(heavy.warnings));
 });
 
 void test('kitgun: damage and fire rate from the chamber per grip, crit/status/magazine from the loader', () => {
@@ -229,6 +239,19 @@ void test('kitgun explosions: Tombfinger quick/charged AoE modes with falloff, G
   assert.equal(snapshot.weapons['Sporelacer / Brash / Zip'].modes.length, 1);
 });
 
+void test('radial damage gets no headshot bonus (Update 32): a kitgun explosion aimed at the head is a body hit (#22)', () => {
+  const tomb = 'Tombfinger / Brash / Zip';
+  const head = resolve(tomb, { mode: 'Quick-shot Explosion', hit: 'head' });
+  const body = resolve(tomb, { mode: 'Quick-shot Explosion' });
+  assert.equal(head.hitZone, 'body');
+  close(head.averageShotDamage, body.averageShotDamage);
+  assert.ok(head.warnings.some((line) => line.includes('no headshot bonus')));
+  // The direct hit still gets the 3x head multiplier.
+  const direct = resolve(tomb, { hit: 'head' });
+  assert.equal(direct.hitZone, 'head');
+  close(direct.shotDamage, resolve(tomb).shotDamage * 3);
+});
+
 void test('arcane auto fills the weapon and the modular slot: a Residual arcane for Theorem Demulcent, Exodia Force for a group (#26)', () => {
   const kitgun = 'Catchmoon / Gibber / Bashrack';
   const withTheorem = search(snapshot, {
@@ -236,9 +259,11 @@ void test('arcane auto fills the weapon and the modular slot: a Residual arcane 
     base: { warframeArcanes: ['Theorem Demulcent'], conditions: { inResidualZone: 15 } },
   }).builds[0];
   assert.deepEqual(withTheorem.arcanes.map((arcane) => snapshot.arcanes[arcane.name].slot).sort(), ['kitgun', 'secondary']);
-  // Without Theorem a Residual arcane does no damage, so it is not picked.
+  // Without Theorem a Residual arcane does no single-target damage, so it is not picked. Pax Charge
+  // is: this chamber's battery (1.7 / 1.5 + 11 / 50 = 1.35 s) cycles faster than its 1.7 s reload.
   const plain = search(snapshot, { weapon: kitgun, objective: 'dps', enemy: 'Bombard', level: 100, limit: 1, chooseArcane: true }).builds[0];
-  assert.deepEqual(plain.arcanes.map((arcane) => snapshot.arcanes[arcane.name].slot), ['secondary']);
+  assert.deepEqual(plain.arcanes.map((arcane) => snapshot.arcanes[arcane.name].slot).sort(), ['kitgun', 'secondary']);
+  assert.ok(plain.arcanes.some((arcane) => arcane.name === 'Pax Charge'));
 
   const zaw = search(snapshot, { weapon: 'Balla / Kroostra / Vargeet Jai II', objective: 'group', enemy: 'Bombard', level: 100, limit: 1, chooseArcane: true }).builds[0];
   assert.ok(zaw.arcanes.some((arcane) => arcane.name === 'Exodia Force'));
@@ -247,4 +272,71 @@ void test('arcane auto fills the weapon and the modular slot: a Residual arcane 
 void test('a Residual arcane on the weapon sets the Theorem Demulcent element', () => {
   const total = (arcane: string) => resolve('Catchmoon / Gibber / Bashrack', { mods: [{ name: 'Deep Freeze' }], arcanes: [arcane], warframeArcanes: ['Theorem Demulcent'], conditions: { inResidualZone: 15 } }).damage.perProjectile;
   assert.ok(total('Residual Boils').blast && total('Residual Shock').magnetic && total('Residual Viremia').viral);
+});
+
+void test('radial attacks aimed at the head: slams and launcher explosions are body hits, the Incarnon form is not (#22)', () => {
+  const same = (weapon: string, mode?: string): void => {
+    close(resolve(weapon, { mode, hit: 'head' }).averageShotDamage, resolve(weapon, { mode }).averageShotDamage);
+  };
+  same('Skana', 'Slam Attack');
+  same('Ogris', 'Rocket Explosion');
+  // The default profile that is the radial first attack, and that attack named, agree.
+  same('Talons');
+  same('Talons', 'Mid-Flight Detonation');
+  same('Glory');
+  same('Glory', 'Normal Attack');
+  // An Incarnon AoE mode fires the whole form, direct hit included: still a headshot.
+  close(resolve('Braton Prime', { mode: 'Incarnon Form AoE', hit: 'head' }).averageShotDamage, resolve('Braton Prime', { mode: 'Incarnon Form', hit: 'head' }).averageShotDamage);
+  assert.equal(resolve('Braton Prime', { mode: 'Incarnon Form AoE', hit: 'head' }).hitZone, 'head');
+});
+
+void test('a launcher head shot is a headshot on the direct hit only: Ogris 100 Blast rocket + 600 Blast explosion (#22)', () => {
+  const head = resolve('Ogris', { hit: 'head' });
+  const body = resolve('Ogris');
+  close(head.headShare, 100 / 700);
+  // 100 x 3 (head) + 600 x 1 (body) = 900, not 700 x 3.
+  close(head.shotDamage, 900);
+  close(body.shotDamage, 700);
+  // Crits: the head third of the damage (300 of 900) doubles its tiers, the rest does not.
+  const cd = head.critMultiplier;
+  close(head.averageShotDamage, 300 * (1 + 0.05 * (2 * cd - 1)) + 600 * (1 + 0.05 * (cd - 1)), 1e-3);
+  // The enemy-side profile splits the same way.
+  const hit = hitProfile(head, 'grineer');
+  close(hit.location, 9 / 7);
+  close(hit.averageCrit, (1 / 3) * (1 + 0.05 * (2 * cd - 1)) + (2 / 3) * (1 + 0.05 * (cd - 1)));
+});
+
+void test('Pax Charge: the kitgun becomes a battery, reload-triggered effects never fire (#26)', () => {
+  const kitgun = 'Catchmoon / Gibber / Bashrack'; // secondary Catchmoon: 11 rounds, 1.7 s reload, refills at 50/s
+  // Delay 1.7 / (1 + 50%) at rank 3, 1.7 / (1 + 12.5%) at rank 0, then 11 rounds / 50 per second.
+  close(resolve(kitgun, { arcanes: ['Pax Charge'] }).reloadTime, 1.7 / 1.5 + 11 / 50);
+  close(resolve(kitgun, { arcanes: [{ name: 'Pax Charge', rank: 0 }] }).reloadTime, 1.7 / 1.125 + 11 / 50);
+  close(resolve(kitgun).reloadTime, 1.7);
+  // Arcane Awakening (On Reload: +150% pistol damage) does nothing on a battery.
+  const awakening = { warframeArcanes: ['Arcane Awakening'], stackMode: 'max' as const };
+  close(resolve(kitgun, { arcanes: ['Pax Charge'], ...awakening }).averageShotDamage, resolve(kitgun, { arcanes: ['Pax Charge'] }).averageShotDamage);
+  assert.ok(resolve(kitgun, awakening).averageShotDamage > resolve(kitgun).averageShotDamage * 2);
+  // Arcane names match without case, as the arcane lookup does.
+  close(resolve(kitgun, { arcanes: ['pax charge'] }).reloadTime, 1.7 / 1.5 + 11 / 50);
+});
+
+void test('Pax Charge: the recharge delay never drops below 0.5 s (wiki Reload) (#26)', () => {
+  // Tombfinger secondary: 0.9 s reload, 9 rounds at 50/s. 0.9 / (1 + 50% + 48% Quickdraw) = 0.455 s -> 0.5 s.
+  close(resolve('Tombfinger / Gibber / Zip', { mods: ['Quickdraw'], arcanes: ['Pax Charge'] }).reloadTime, 0.5 + 9 / 50);
+});
+
+void test('Residual Malodor: 20% of kills leave a 40 Cold/s zone on the group (#26)', () => {
+  const kitgun = 'Catchmoon / Gibber / Bashrack';
+  const charger = scaleEnemy(snapshot, defined(snapshot.enemies.Charger), 30); // Infested, no armour: Cold at 1x
+  const zone = resolve(kitgun, { arcanes: ['Residual Malodor'] });
+  assert.deepEqual(zone.residualZone, { type: 'cold', dps: 40, seconds: 12 });
+  const plain = hitEnemy(snapshot, resolve(kitgun), charger, { targets: 5 });
+  const withZone = hitEnemy(snapshot, zone, charger, { targets: 5 });
+  const ttk = defined(plain.timeToKill);
+  close(defined(withZone.timeToKill), ttk); // a single target never stands in its own zone
+  // Each kill: 0.2 x 40 x min(12 s, kill time) on each neighbour; enemy j needs 1 - j x that share.
+  const carried = (0.2 * 40 * Math.min(12, ttk)) / charger.health;
+  close(defined(withZone.groupTimeToKill), ttk * (5 - (1 + 2 + 3 + 4) * carried), 1e-6);
+  assert.equal(resolve(kitgun, { arcanes: ['Residual Shock'] }).residualZone, null); // no damage rate known
+  assert.deepEqual(resolve(kitgun, { arcanes: ['residual malodor'] }).residualZone, zone.residualZone);
 });

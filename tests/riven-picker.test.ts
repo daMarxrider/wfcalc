@@ -143,3 +143,28 @@ void test('riven GPU model: the build mods first, then one vector per riven stat
   assert.ok(model.rivenIndex.every((index) => Number.isInteger(index) && index >= model.slots));
   assert.deepEqual(model.rivenSpecs[0], { stats: rivens[0].stats, malus: rivens[0].malus });
 });
+
+void test('riven picker, build with a riven (#358): every riven takes that riven\'s slot and all mods stay', async () => {
+  const free = await rivenPicker(world(), request());
+  const result = await rivenPicker(world(), request({ replaceRiven: true }));
+  assert.ok(result.picks.length > 0);
+  assert.ok(result.picks.every((pick) => pick.replaces === 'Riven'), 'a pick replaced a build mod');
+  assert.deepEqual(Object.keys(result.replacedCounts), ['Riven']);
+  assert.equal(result.replacedCounts.Riven, result.rivens);
+  // Keeping Serration and the element mods beats giving one up.
+  assert.ok(result.picks[0].score > free.picks[0].score);
+});
+
+void test('riven picker, build with only a riven (#358): the riven slot is still there to fill', async () => {
+  const result = await rivenPicker(world(), request({ mods: [], replaceRiven: true }));
+  assert.ok(result.picks.length > 0);
+  assert.ok(result.picks.every((pick) => pick.replaces === 'Riven'));
+});
+
+void test('riven GPU model, build with a riven (#358): one slot, the riven\'s, and the mods are not slots', () => {
+  const model = rivenGpuModel(world(), request({ replaceRiven: true }));
+  assert.equal(model.slots, 1);
+  assert.equal(model.candidates[0], 'Riven');
+  assert.ok(!model.candidates.includes('Serration'));
+  assert.ok(model.rivenIndex.every((index) => index >= 1));
+});

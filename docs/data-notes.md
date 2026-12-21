@@ -250,13 +250,30 @@ previously parsed broke (`npm test` covers the important cases).
 
 ## Refresh order
 
-`npm run update` runs, in order: the fetchers (`fetch.ts` for WFCD + wiki pages,
+`npm run update` runs, in order: the fetchers (`fetch.ts` for WFCD, wiki pages and DE's Public
+Export mod, arcane and weapon files,
 `fetch-abilities.ts`, `fetch-damage-abilities.ts`, `fetch-incarnon.ts`, `fetch-sets.ts`), then
 `npm run rebuild`: `build-data.ts` (snapshot from `data/raw/`) followed by `npm run patch`, the
 tools that write what build-data does not build: `public-export.ts` (DE's weapon stats),
 `fetch-compression.ts`, `fetch-snipers.ts` and `fetch-forced-procs.ts` (guaranteed procs).
+`tools/patch-weapon-reach.ts` (#265) writes each mode's `range` (hit-scan beam `Range` below 300 m, melee `MeleeRange`)
+into the snapshot from the cached wiki modules without a rebuild; `build-data.ts` computes the same values through
+`tools/lib/attack-facts.ts`, so a rebuild keeps them and the tool is only the shortcut (`--check` exits 1 when the
+snapshot would change; `--raw=DIR` points at another checkout's `data/raw`). After a data update run
+`node tools/patch-weapon-reach.ts --check`; a weapon module that is not cached (archwing) keeps its old values. Once `module-weapons-archwing.lua` is fetched, the snapshot comparison in `tests/weapon-reach-data.test.ts` fails until a rebuild or this tool has run.
+`data/enemy-spawns.json` (#302, where each drop-table enemy spawns, for the Drops tab) is not built by `build-data.ts`
+and a rebuild does not touch it. It comes from the wiki's enemy modules and "Farming Locations" tables, WFCD's solNodes
+and DE's ExportRegions: `npm run drops` runs `tools/fetch-enemy-spawns.ts` (downloads them into `data/raw/enemy-spawns`)
+and `tools/patch-enemy-spawns.ts` (writes the file). After a data update, a new `drops.json` or a wiki change run
+`node tools/patch-enemy-spawns.ts --check` (exit 1 = stale; `--raw=DIR` for a checkout without `data/raw`) and re-run
+without `--check` to refresh. Coverage was 284 of 1086 enemies on 2026-12-14 (fetched that day); check the count after a refresh.
 `tools/sync.ts` runs the same patch list after its rebuild. Running `build-data.ts` on its own
 leaves those sections out, so always follow it with `npm run patch`.
+
+`build-exalted.ts` also adds `data/curated-weapons.json`: weapons no source has yet (Update 45's
+Corecracker and Stena-Zix), typed in from the export, the wiki ability page and Overframe, with
+the sources in the weapon's `curated` field. An entry stops being used once the wiki module
+has an exalted weapon of that name or the rebuilt snapshot has it from another source; delete it then.
 
 The last step of `npm run rebuild` (and step 3 of sync) is `tools/guard-snapshot.ts`. build-data
 saves the snapshot it replaces as `data/snapshot.prev.json`; the guard prints every section whose
@@ -267,7 +284,29 @@ entries, or validation failed. `npm run rebuild -- --force` keeps the rebuild an
 `build-data.ts` reads `data/raw/ability-stats.json` and `data/raw/set-bonuses.json`, so running it
 alone after a fresh checkout fails (or loses the set bonuses) until those fetchers ran once. The
 riven tables come from the wiki's per-class tabs through `tools/lib/riven-stats.ts`, the same
-parser `npm run riven-stats` uses; Helminth flags come from Module:Warframes/data (`Subsumed`).
+parser `npm run riven-stats` uses, with DE's riven cards (ExportUpgrades) laid over them: per-level
+value x 90 is the wiki's base value, and DE had Update 45's Impact/Puncture/Slash x1.5 and the
+archgun table first. Helminth flags come from Module:Warframes/data (`Subsumed`).
+
+Where WFCD lags the game, build-data takes from the Public Export copies fetch.ts saved
+(`data/raw/Export*_en.json`): DE's per-rank mod and arcane lines replace WFCD's when they differ,
+mods and arcanes neither WFCD nor the wiki module has are added (a wiki entry without an
+InternalName finds DE's card by name), and weapons the wiki weapon modules have but WFCD lacks are
+built from the module. The console says `taken from the Public Export` / `taken from the wiki
+module` for each; once WFCD catches up those lines disappear on their own. The riven values are
+the exception: where DE's card lists a stat, DE's value always wins over the wiki's.
+
+fetch.ts is the only tool that downloads these three export files (check-warframes.ts and
+fetch-recipes.ts download other ones for their own checks). It saves them together with the
+index they came from (`data/raw/PublicExport-index_en.txt`, which names each file's version), and
+build-data and `public-export.ts` both read those copies, so one rebuild never mixes two export
+versions. The index is written last, after all three files, so a failed download is retried by
+the next run. A missing copy stops the rebuild before build-data writes anything, instead of
+reading as empty: without it the rebuild would drop every mod, arcane and riven value only DE
+has. Unlike the other raw files, fetch.ts
+checks the export index on every run and downloads all three again when a version changed, so
+`npm run update` always builds from the current export; `node tools/fetch.ts --export` runs just
+that step. `npm run rebuild` downloads nothing and uses the copies as they are.
 
 After a game update, `node tools/survey-weapon-traits.ts --force --new` re-reads every weapon page
 and lists only the weapons whose trait text is new or changed since the last review

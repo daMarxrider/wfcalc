@@ -14,25 +14,29 @@
  * against every other mod that fits the weapon.
  *
  * Capacity is not checked: the riven takes the replaced mod's slot whatever the drain. It only
- * takes a standard slot: the Exilus and stance mods (`fixed`) always stay.
+ * takes a standard slot: the Exilus and stance mods (`fixed`) always stay. A build that already
+ * holds a riven (`replaceRiven`) can only swap that riven: every other mod stays (#358).
  */
-import type { Build, BuildMod } from './build.ts';
-import { elementalOrders, modElement, makeScorer, scaleTarget, runOnPool } from './bruteforce.ts';
+import { fireModeChoices, type Build, type BuildMod } from './build.ts';
+import { makeScorer, scaleTarget, runOnPool } from './bruteforce.ts';
+import { elementalOrders, modElement } from './element-orders.ts';
 import type { ScaledEnemy } from './enemy.ts';
 import { DEFAULT_KILLS } from './damage.ts';
-import { rivenClass, rivenEffects, RIVEN_ATTRIBUTES, type RivenSpec } from './riven.ts';
-import { searchableMods } from './search.ts';
+import { hasRivenSlot, rivenClass, rivenEffects, RIVEN_ATTRIBUTES, type RivenSpec } from './riven.ts';
+import { pickFireMode, searchableMods } from './search.ts';
 import { BASE_ELEMENTS, ELEMENT_COMBINATIONS, type BaseElement, type Snapshot } from '../types.ts';
 import { vectorModel, type GpuModel, type ModelItem, type ModelPlan } from './gpu-model.ts';
 import { InputError } from '../errors.ts';
 import { availableParallelism } from 'node:os';
-import { loadSnapshot } from '../data.ts';
+import { currentModName, loadSnapshot } from '../data.ts';
 import { lookup } from '../lookup.ts';
 
 export interface RivenPickerRequest {
   weapon: string;
   /** The build's mods (Build tab), riven excluded. */
   mods: BuildMod[];
+  /** The build already holds a riven (left out of `mods`): the new one takes its slot and every mod stays. */
+  replaceRiven?: boolean;
   /** Mods the riven cannot replace (Exilus, stance slot); Exilus mods in `mods` count as fixed too. */
   fixed?: BuildMod[];
   /** Everything else of the build: arcanes, buffs, Incarnon, conditions... (its riven is ignored). */
@@ -55,6 +59,10 @@ export interface RivenPickerRequest {
   gpu?: { rivens: number; replacedCounts: Record<string, number>; elapsedMs: number; adapter?: string };
   workers?: number;
   snapshotPath?: string;
+  /** With no mode in `base`: one pass per attack of the weapon (fireModeChoices), the best kept. */
+  bestMode?: boolean;
+  /** Aborting it stops the worker threads; the picker then rejects with the signal's reason. */
+  signal?: AbortSignal;
 }
 
 export interface RivenPick {
@@ -62,7 +70,7 @@ export interface RivenPick {
   malus: string;
   /** The riven's stat lines as rolled at maximum. */
   lines: string[];
-  /** The build mod the riven replaces. */
+  /** The build mod the riven replaces ("Riven" when it swaps the build's riven). */
   replaces: string;
   score: number;
   timeToKill: number | null;
@@ -92,17 +100,23 @@ export interface RivenPickerResult {
   device?: string;
   /** For every build mod, how many of all rivens replace it. */
   replacedCounts: Record<string, number>;
+  /** The attack the build fires (null: the arsenal profile); set when the picker chose it (bestMode). */
+  mode?: string | null;
   assumptions: string[];
 }
 
 /** The request's mods split into the slots a riven can take and the ones it cannot (Exilus, stance). */
 function splitMods(snapshot: Snapshot, request: RivenPickerRequest): { mods: BuildMod[]; fixed: BuildMod[] } {
   const known = (mod: BuildMod): boolean => Boolean(mod.name && snapshot.mods[mod.name]);
-  const all = request.mods.filter(known);
+  const current = (mods: BuildMod[]): BuildMod[] => mods.map((mod) => ({ ...mod, name: currentModName(mod.name) }));
+  const all = current(request.mods).filter(known);
   const mods = all.filter((mod) => !snapshot.mods[mod.name].isExilus);
-  if (!mods.length) throw new InputError('the build has no mods to replace', 'invalid_argument');
-  return { mods, fixed: [...(request.fixed ?? []).filter(known), ...all.filter((mod) => snapshot.mods[mod.name].isExilus)] };
+  if (!mods.length && !request.replaceRiven) throw new InputError('the build has no mods to replace', 'invalid_argument');
+  return { mods, fixed: [...current(request.fixed ?? []).filter(known), ...all.filter((mod) => snapshot.mods[mod.name].isExilus)] };
 }
+
+/** The name a riven has in the build's mod list (riven.ts rivenMod). */
+const RIVEN_MOD = 'Riven';
 
 /** Placeholder for the riven while elemental orders are tried. */
 const RIVEN_SLOT = '\u0000riven';
@@ -208,14 +222,16 @@ function placedScore(context: ShardContext, shardRiven: ShardRiven, kept: BuildM
   return top;
 }
 
-/** The build mod whose slot the riven takes best. */
-function bestReplacement(context: ShardContext, shardRiven: ShardRiven): { index: number; score: number } {
-  const { mods } = context.request;
-  let best = { index: -1, score: -Infinity };
-  mods.forEach((_, index) => {
-    const score = placedScore(context, shardRiven, mods.filter((__, i) => i !== index));
-    if (score > best.score) best = { index, score };
-  });
+/** The build mod whose slot the riven takes best, and the mods that stay; the build's own riven when it has one. */
+function bestReplacement(context: ShardContext, shardRiven: ShardRiven): { replaces: string; kept: BuildMod[]; score: number } | null {
+  const { mods, replaceRiven } = context.request;
+  if (replaceRiven) return { replaces: RIVEN_MOD, kept: mods, score: placedScore(context, shardRiven, mods) };
+  let best: { replaces: string; kept: BuildMod[]; score: number } | null = null;
+  for (const [index, mod] of mods.entries()) {
+    const kept = mods.filter((_, i) => i !== index);
+    const score = placedScore(context, shardRiven, kept);
+    if (score > (best?.score ?? -Infinity)) best = { replaces: mod.name, kept, score };
+  }
   return best;
 }
 
@@ -263,11 +279,11 @@ export function rivenShard(snapshot: Snapshot, job: RivenShardJob): RivenShardRe
     const element = rivenElements(riven).find((entry) => entry && (BASE_ELEMENTS as readonly string[]).includes(entry)) as BaseElement | undefined;
     const shardRiven = { riven, element };
     const best = bestReplacement(context, shardRiven);
-    if (best.index < 0) continue;
+    if (!best) continue;
     const pick: RivenShardResult['picks'][number] = {
-      stats: riven.stats, malus: riven.malus, replaces: mods[best.index].name, score: best.score, timeToKill: timeToKillOf(context.objective, best.score),
+      stats: riven.stats, malus: riven.malus, replaces: best.replaces, score: best.score, timeToKill: timeToKillOf(context.objective, best.score),
     };
-    const swap = elementSwap(context, shardRiven, mods.filter((_, i) => i !== best.index), best.score);
+    const swap = elementSwap(context, shardRiven, best.kept, best.score);
     if (swap) pick.swap = swap;
     picks.push(pick);
   }
@@ -339,25 +355,28 @@ function assumptionsOf(request: RivenPickerRequest, enemyName: string, level: nu
 }
 
 /** Scores the representatives here (one worker) or split over the worker pool. */
-async function scoreShards(snapshot: Snapshot, { request, rivens, workers }: { request: RivenPickerRequest; rivens: RolledRiven[]; workers: number }): Promise<RivenShardResult[]> {
+async function scoreShards(snapshot: Snapshot, { request, rivens, workers, signal }: { request: RivenPickerRequest; rivens: RolledRiven[]; workers: number; signal?: AbortSignal }): Promise<RivenShardResult[]> {
   if (workers === 1) return [rivenShard(snapshot, { kind: 'riven', request, rivens })];
   const size = Math.ceil(rivens.length / workers);
   return runOnPool<RivenShardResult>(request.snapshotPath, Array.from({ length: workers }, (_, shard) => (
-    { kind: 'riven', request, rivens: rivens.slice(shard * size, (shard + 1) * size) })));
+    { kind: 'riven', request, rivens: rivens.slice(shard * size, (shard + 1) * size) })), signal);
 }
 
 /** The request checked against the snapshot, with its defaults filled in. */
 function pickerSetup(snapshot: Snapshot, request: RivenPickerRequest) {
   const weapon = lookup(snapshot.weapons, request.weapon);
   if (!weapon) throw new InputError(`unknown weapon: ${request.weapon}`, 'unknown_weapon');
+  if (!hasRivenSlot(weapon)) throw new InputError(`${weapon.name} has no riven slot`, 'invalid_argument');
   const enemyName = request.enemy ?? 'Bombard';
   const enemy = lookup(snapshot.enemies, enemyName);
   if (!enemy) throw new InputError(`unknown enemy: ${enemyName}`, 'unknown_enemy');
   const { mods, fixed } = splitMods(snapshot, request);
   const objective = request.objective ?? 'ttk';
+  // The room is priced per build in the search and the brute force; the picker scores thousands of rivens and does not carry it.
+  if ((objective as string) === 'mission') throw new InputError('the riven picker does not support the mission objective (use ttk, dps, kpm or group)', 'invalid_argument');
   const level = request.level ?? 150;
   const base: Partial<Build> = { ...(request.base ?? {}), riven: undefined, mods: [] };
-  const job = { ...request, mods, fixed, base, objective, enemy: enemyName };
+  const job = { ...request, signal: undefined, mods, fixed, base, objective, enemy: enemyName };
   return {
     weapon, enemy, enemyName, mods, fixed, objective, level, base, job,
     kills: request.kills ?? DEFAULT_KILLS, limit: request.limit ?? 200, faction: (enemy.faction ?? '').toLowerCase(),
@@ -366,6 +385,13 @@ function pickerSetup(snapshot: Snapshot, request: RivenPickerRequest) {
 
 /** Plans, scores every effect group on the warm worker threads, and reports the best rivens. */
 export async function rivenPicker(snapshot: Snapshot, request: RivenPickerRequest): Promise<RivenPickerResult> {
+  const modes = request.bestMode ? fireModeChoices(lookup(snapshot.weapons, request.weapon), request.base) : [];
+  if (modes.length > 1) {
+    const tries: { mode: string | undefined; result: RivenPickerResult }[] = [];
+    for (const mode of modes) tries.push({ mode, result: await rivenPicker(snapshot, { ...request, bestMode: false, base: { ...request.base, mode } }) });
+    const top = (result: RivenPickerResult): number => Math.max(result.picks[0]?.score ?? -Infinity, result.picks[0]?.swap?.score ?? -Infinity);
+    return pickFireMode(tries, top);
+  }
   const started = performance.now();
   const { weapon, enemy, enemyName, mods, fixed, objective, level, base, job, kills, limit, faction } = pickerSetup(snapshot, request);
   const rivens = requestedRivens(enumerateRivens(snapshot, weapon.name), request);
@@ -373,10 +399,10 @@ export async function rivenPicker(snapshot: Snapshot, request: RivenPickerReques
   const representatives = [...groups.values()].map((members) => members[0]);
 
   const workers = workerCount(snapshot, request, representatives.length);
-  const shards = await scoreShards(snapshot, { request: job, rivens: representatives, workers });
+  const shards = await scoreShards(snapshot, { request: job, rivens: representatives, workers, signal: request.signal });
 
   // Every riven of a group shares its representative's result; the counts cover all rivens.
-  const replacedCounts: Record<string, number> = Object.fromEntries(mods.map((mod) => [mod.name, 0]));
+  const replacedCounts: Record<string, number> = Object.fromEntries((request.replaceRiven ? [RIVEN_MOD] : mods.map((mod) => mod.name)).map((name) => [name, 0]));
   const rows = pickRows(groups, shards, request, replacedCounts);
   const best = (pick: RivenPick): number => Math.max(pick.score, pick.swap?.score ?? -Infinity);
   rows.sort((a, b) => best(b) - best(a));
@@ -436,14 +462,17 @@ export interface RivenGpuModel extends GpuModel {
 export function rivenGpuModel(snapshot: Snapshot, request: RivenPickerRequest): RivenGpuModel {
   const weapon = lookup(snapshot.weapons, request.weapon);
   if (!weapon) throw new InputError(`unknown weapon: ${request.weapon}`, 'unknown_weapon');
+  if (!hasRivenSlot(weapon)) throw new InputError(`${weapon.name} has no riven slot`, 'invalid_argument');
   const enemyName = request.enemy ?? 'Bombard';
   if (!lookup(snapshot.enemies, enemyName)) throw new InputError(`unknown enemy: ${enemyName}`, 'unknown_enemy');
   const { mods, fixed } = splitMods(snapshot, request);
   const rivens = enumerateRivens(snapshot, weapon.name);
   const ids = [...new Set(rivens.flatMap((riven) => riven.stats))];
   const maluses = [...new Set(rivens.map((riven) => riven.malus))];
+  // With a riven in the build, its (empty) slot is the only one: the build's mods stay as fixed ones.
+  const slots: ModelItem[] = request.replaceRiven ? [{ name: RIVEN_MOD, mods: [] }] : mods.map((mod) => ({ name: mod.name, mods: [mod] }));
   const items: ModelItem[] = [
-    ...mods.map((mod) => ({ name: mod.name, mods: [mod] })),
+    ...slots,
     ...ids.map((id) => {
       const element = RIVEN_ATTRIBUTES.find((entry) => entry.id === id)?.element;
       return {
@@ -456,7 +485,7 @@ export function rivenGpuModel(snapshot: Snapshot, request: RivenPickerRequest): 
     ...maluses.map((id) => ({ name: `-${id}`, riven: { stats: [], malus: id, values: { [id]: cardValue(snapshot, weapon.name, id, true) } } })),
   ];
   const plan: ModelPlan = {
-    weapon: weapon.name, enemy: enemyName, fixed, exilus: null,
+    weapon: weapon.name, enemy: enemyName, fixed: request.replaceRiven ? [...mods, ...fixed] : fixed, exilus: null,
     base: { ...(request.base ?? {}), riven: undefined, mods: [] },
     level: request.level ?? 150, eximus: Boolean(request.eximus), overguard: undefined, steelPath: Boolean(request.steelPath),
     simulate: true, objective: request.objective ?? 'ttk', kills: request.kills ?? DEFAULT_KILLS, requireStatus: [], capacity: 1e9, maxForma: null, freeSlots: 0,
@@ -470,7 +499,7 @@ export function rivenGpuModel(snapshot: Snapshot, request: RivenPickerRequest): 
   };
   return {
     ...model,
-    slots: mods.length,
+    slots: slots.length,
     rivenIndex: rivens.flatMap((riven) => [...riven.stats.map((id) => indexOf(`+${id}`)), indexOf(`-${riven.malus}`)]),
     rivenSpecs: rivens.map((riven) => ({ stats: riven.stats, malus: riven.malus })),
   };

@@ -44,6 +44,44 @@ Elements combine in mod-slot order (top-left to bottom-right), following the wik
 | Electricity + Toxin | Corrosive | | Cold + Electricity | Magnetic |
 | Heat + Toxin | Gas | | Heat + Electricity | Radiation |
 
+### Tau combinations (Update 45, `build.ts` `pairTau`)
+
+Patch notes 45.0 ("Tau Damage Expansion"): a mod's Tau (Sensate mods) and a mod's Impact,
+Puncture or Slash combine. Only the physical **mod's** share moves; the weapon's base physical
+damage stays physical, and a weapon without that base type gets nothing from the mod, so nothing
+pairs. The weapon's own Tau stays Tau.
+
+```
+combined = base_physical × physical_mod_bonus × damage_bonus + base_total × tau_mod_bonus × damage_bonus
+```
+
+| Pair | Result | Status (no kill-speed effect, modelled as a status type with no stack) |
+|---|---|---|
+| Impact mod + Tau mod | Bind | kills pull enemies in (room clear, #182) |
+| Puncture mod + Tau mod | Marrow | redirects damage the player takes (#183) |
+| Slash mod + Tau mod | Rend | health / energy orbs (#184); no Slash bleed |
+
+Assumptions until checked in the Simulacrum (#181):
+
+- Tau pairs once, with the physical type of the first physical mod in slot order whose type the
+  weapon has as base damage (a mod adds nothing of a type the weapon lacks, so it cannot pair).
+  Later mods of that type merge into it, other physical mods stay physical, like an element pairs
+  with one other. The brute force tries each such mod type first.
+- A mod with two physical types (Rending Strike: +Slash, +Puncture) pairs with its first listed
+  type, Slash; its Puncture stays Puncture. Open: the game may pair the Puncture too, or pick by
+  amount.
+- A riven's physical stat counts as a mod. The riven sits after the mods unless its slot is set,
+  so it only pairs when no mod adds physical damage (or it is in the first slot). In a later slot
+  (`rivenSlot` 1 or more, API only) it leads when no physical mod sits before it. The exact pass
+  follows the slot order; the GPU pre-filter does not know it, so it offers both leads and may
+  rank such a build higher than the exact pass, never lower.
+- With a lead but nothing left to move (a negative riven stat ate the type), the mod Tau still
+  becomes the combined type.
+- A riven's negative physical stat lowers the type, and no more than is left moves.
+- Tau never combines with elements.
+- Bind, Marrow and Rend are neutral to every faction (the wiki's `Module:DamageTypes` has them
+  commented out); a Tau entry in the modifier table is read like any other type.
+
 ### Crit (`Damage/Calculation → Average Shot`)
 
 ```
@@ -80,6 +118,10 @@ Rate, doubled on bows (wiki `Riven Mods`, the table of each weapon class). So af
   scores such a build 0. Wiki `Riven Mods/Patch History`: Update 19.5.4 "Fixed negative Damage Rivens
   healing enemies", and 25.0.4 has enemies "properly take 0 Damage from a negative Critical Multiplier
   weapon, the same way regular enemies do". Zero is read from the second note; not measured in game;
+- each physical type stops at 0: a rifle riven's -Impact (-178% at the top roll on Soma Prime) leaves
+  Impact at 0 rather than subtracting from Puncture and Slash. Same reasoning as the damage bucket,
+  but no wiki note covers a single type: assumed, not measured in game. The GPU proxy and shader
+  clamp the same way;
 - status chance stops at 0. The wiki states no floor, and the real data never needs one: a riven's
   worst is -89.1% and no mod lowers status chance. The 0 only keeps proc counts from turning negative;
 - reload speed has no floor: the wiki's `time / (1 + bonus)` has no answer at -100%, and the worst real
@@ -200,7 +242,17 @@ So there is one modifier table per class, and every pool of an enemy takes the s
 | Scaldra | Impact, Corrosive | Gas |
 | Techrot | Gas, Magnetic | Cold |
 | Anarchs | Impact, Electricity | Radiation |
+| Fornax Drowners (assumed) | Cold, Electricity | Toxin |
+| Sump Dazannah (assumed) | Impact, Tau | Radiation |
 | Overguard | Void | — |
+
+Update 45's sub-factions (#191) are named on the wiki's faction pages, but its table had no
+values for them on 2026-12-10, so the ±50 above is assumed (`tools/lib/new-factions.ts`) and
+drops out as soon as the wiki names them. They keep the parent's faction key (`sentient`,
+`anarchs`): level curves (assumed, the wiki does not say) and weak points are the parent's, and
+the Sentient faction bonuses (Kinbound's x1.33, riven "Damage to Sentient") apply to the Drowners.
+No faction mod targets Anarchs, so none applies to Sump Dazannah. Until either faction has units,
+the all-rounder set uses stand-ins with a sibling's stats (`proxyOf`; results against them carry a warning).
 
 The snapshot stores them as `modifiers[damage_type][health_class]`, and each enemy carries
 the `healthClass` its faction maps to (`Grineer`, `Kuva Grineer`, `Corpus`, ... `Object`).
@@ -255,6 +307,27 @@ Notes:
 - Weapon arcanes are parsed from the same text format as mods and obey their stack
   conditions (`--stacks onKill=5`). Arcane slots are enforced (a Melee arcane on a rifle
   gives a warning, not a silent wrong answer).
+- **Pax Charge** (kitgun slot; DE: "Battery Recharge Delay is reduced by 12.5/25/37.5/50%",
+  wiki `Pax_Charge`): every kitgun becomes a battery weapon.
+  ```
+  cycle pause = reload time / (1 + Pax + Σ reload speed) + modded magazine / recharge rate
+  ```
+  The recharge rate is the chamber's and mods do not change it. Primary/secondary rounds per second:
+  Catchmoon 5/50, Gaze 50/50, Rattleguts 50/50, Sporelacer 5/25, Tombfinger 50/50, Vermisplicer
+  50/25. Reload-triggered mods and arcanes (Pressurized Magazine, Arcane Awakening) never fire.
+  The GPU pre-filter mirrors the refill (`rechargePerRound`).
+- **Residual Malodor / Viremia** (DE: 20% chance on kitgun kill, 40 Cold / Toxin damage per
+  second for 3/6/9/12 s): the zone sits at the kill spot, so it counts only in the group
+  objective, where the other enemies stand together. Each kill adds to every neighbour
+  `0.2 × 40 × min(zone seconds, kill time) × health modifier × (1 − armour DR) × Viral`
+  through the group clear (section 14). Shortcut: a zone still up after the next kill and the
+  two-zone cap are left out (conservative), and Malodor's Cold does not combine with the
+  weapon's elements here. Residual Boils (80 Heat per hive explosion) and Residual Shock
+  (200 Electricity per zap) deal no zone damage in the engine: no source says how often they hit.
+- Not modelled: Pax Seeker (seeking projectiles on headshot kill; the wiki's per-chamber formula
+  is a medium-confidence community note with integer multishot, doubled crit and no value for
+  Sporelacer or Vermisplicer), Exodia Triumph and Valor (combo count chance: the engine takes
+  the combo count as an input and has no build-up model).
 
 ## 6. Status damage over time (`Damage_over_Time`)
 
@@ -306,12 +379,66 @@ hits >= 20       -> min(12, 2 + floor((hits - 20) / 20))     (2x at 20, 12x at 2
 ```
 
 The wiki is explicit: **the combo multiplier does not scale normal melee attacks**. It
-scales heavy attacks (which spend the counter) and combo-scaling effects:
+scales heavy attacks (which spend the counter) and combo-scaling effects. The exception is the
+pseudo-exalted "ability combo" of Landslide Fists and Shadow Clones: there the multiplier scales
+every hit (1.0x per tier, up to 12x), and those two cannot heavy attack. Combo-scaling effects:
 
 - Blood Rush: `+40% critical chance × (multiplier − 1)` — at 12x that is +440%.
 - Weeping Wounds: same shape for status chance.
 
 Mods marked `scalesWithCombo` by the parser are multiplied by `(multiplier − 1)`.
+
+### Heavy attacks (`Melee`, Heavy Attack Damage and Wind Up)
+
+```
+heavy base   = the weapon's HeavyAttack total (wiki Module:Weapons), in the normal attack's damage split
+             = base damage x the class's heavy attack multiplier (Ack & Brunt: 745 = 5 x 149)
+heavy damage = heavy base x (1 + damage mods + Killing Blow) x ... x combo multiplier
+heavy rate   = 1 / (WindUp / (1 + Wind Up Speed) + 1 / modded attack speed)
+```
+
+`--heavy` (Build.heavyAttack) puts `heavy base x combo` in the weapon's profile before any mod,
+so crits, status, DoT and the kill time all follow it (`useHeavyAttack` in build.ts). Killing
+Blow's "Melee Damage on Heavy Attack" adds to Pressure Point (wiki: Killing Blow). Attack speed
+does not shorten the wind-up, only the time between heavy attacks (wiki: Wind Up); Wind Up Speed
+(Killing Blow, Melee Elementalist, Amalgam Organ Shatter) shortens the wind-up alone. The GPU
+pre-filter mirrors the rate (`P.windUp`, the `heavyAttackSpeed` channel).
+
+- A named mode (Heavy Slam Attack, a "First Heavy Attack" mode) and a glaive's charged throw take
+  the combo multiplier alone: their base damage is already that attack's. Killing Blow does not
+  touch a glaive's thrown hit, only the explosion (wiki: Killing Blow).
+- True Steel's family ("x2 for Heavy Attacks") and a melee riven's Critical Chance count twice on
+  a heavy attack (wiki: Melee, Interactions with Heavy Attacks): Ack & Brunt with True Steel goes
+  from 44% to 68%.
+- Incarnon flat base damage takes the combo multiplier but not the heavy attack multiplier (wiki:
+  Melee): Ack & Brunt with Templar's Wrath (+150) at 12x is (745 + 150) x 12 = 10,740.
+- A normal attack the wiki gives no HeavyAttack (glaives, Amanata, Arch-melee) keeps the normal
+  attack x combo, with a warning.
+- Gunblades (Redeemer, Redeemer Prime, Sarpa, Stropha, Vastilok) and Corufell fire their gun on a
+  heavy attack (wiki: Gunblade, Corufell; Sarpa: 4x the 175 shot, 700). The snapshot's Ranged
+  Attack modes lack the pellet counts that needs, so they keep the normal attack x combo with a
+  warning; Corufell's projectile is its Charged Projectile mode.
+- Data checks (`tools/lib/heavy-attacks.ts`): Hespar, Pride and Wrath carry the bugged 18x arsenal
+  figure in the wiki module; wiki Hespar, Bugs, gives the real total, 1,680 = 6x, set in
+  data/weapon-overrides.json (Pride and Wrath by the same rule). Every other weapon whose multiple
+  differs by more than 2% from its class's most common one keeps the wiki value and warns: Argo &
+  Vel, Tenet Agendus (4x) and Tak & Lug (12x) against Sword and Shield 5x, Cadus 6.54x (Staff 5x),
+  Coda Caustacyst 5.47x (Scythe 6x), Hirudo, Coda Hirudo 6.5x and Korrudo 10.7x (Sparring 12x),
+  Edun 4x (Polearm 6x), Keratinos 7x (Claws 5x), Prisma Machete 3.92x (Machete 6x), Thalys 2.67x
+  (Heavy Scythe 6x), Wolf Sledge 4x (Hammer 6x). Exalted weapons have no class to compare.
+- The per-weapon data and the Melee page's class table disagree for some classes: every Dagger and
+  Dual Daggers has 2x in the wiki module and DE's export (page: 5x, two 250% hits), every Machete 6x
+  (page: 5x), Dual Swords, Tonfa and Warfan 4x (page: 5x). The engine uses the per-weapon data, and
+  the zaw defaults (Dagger 2x, Machete 6x) follow it, not the page.
+- Zaws: the class default from #24 (Dagger 2x, Rapier 4.5x, Sword, Nikana and Staff 5x, Machete,
+  Scythe, Polearm, Hammer and Heavy Blade 6x the total; wind-up per class), `ZAW_HEAVY` in modular.ts.
+- shortcut: the swing after the wind-up takes one normal attack's time; there is no data on the
+  heavy animation.
+- shortcut: every heavy attack lands at the build's combo. Heavy attacks spend the combo; Initial
+  Combo, Heavy Attack Efficiency and rebuilding the combo between heavies are not modelled.
+- The wiki module and DE's Public Export `heavyAttackDamage` also disagree on a few weapons; the
+  wiki is used (exalted: Desert Wind 3,750 vs 2,083, Shadow Claws 2,000 vs 960; Sun & Moon 1,140 vs
+  3,420; Thalys 800 vs 5,400; Wolf Sledge 1,036 vs 1,554).
 
 ## 8. Incarnon evolutions
 
@@ -453,13 +580,15 @@ the GPU proxy takes the pulls the first kill needed, N times over, through the m
 | Cold | +0.1, then +0.05/stack critical multiplier (to +0.5), additive after mods | 6 s, 10 |
 | Puncture | +5%/stack critical chance (to +25%), additive after mods | 10 s, 5 |
 | Tau | +10%/stack status chance | 8 s, 10 |
+| Bind, Marrow, Rend | none on kill speed: they take their share of the status rolls only | — |
 | Blast | 30% of the hit's base damage, 1.5 s after the proc | — |
 | Slash, Toxin, Electricity, Gas | one tick per second; Slash/Toxin from 1 s, Electricity/Gas at once; Gas at most 10 stacks | 6 s |
 
 **Spread to a group** (`targets` > 1, simulation on; wiki: Electricity, Gas, Blast Damage): every
 Electricity tick (3 m) and Gas tick (3-6 m) also hits each neighbour, and Blast stacks still pending
 at the kill detonate at 300% instead of 30% (5 m). `SimulationResult.spreadDamage` is that health
-damage per neighbour. Each kill leaves the others with a share c = spread / health gone, so enemy j
+damage per neighbour, counted from the first tick: a tick hits the neighbours while the target's
+shields are still up too (#352; until then the spread started only once they were gone). Each kill leaves the others with a share c = spread / health gone, so enemy j
 needs 1 - j c of a kill and `groupTimeToKill` = time to kill x sum of those. Neighbours are taken
 as identical and in range; the Blast burst at 10 stacks is not modelled. Without the simulation
 the steady estimate uses the Electricity and Gas dps over the kill plus 1.5 s of pending Blast.
@@ -470,19 +599,58 @@ time to kill, and the exact pass on its shortlist re-ranks by group time.
 A tick is seeded when it procs (crit, location, faction, status damage of that hit) and lands
 through the target's state at that moment. Heat on expected values: a chain is alive with
 probability `1 − e^−W` (W = expected procs in the window). Continuous weapons ramp from 20% (Phage
-70%, Embolist 30%, Convectrix 60/80%) to full damage over 0.6 s and decay 0.8 s after stopping.
+70%, Embolist 30%, Convectrix 60/80%, Ignis 35%, Tenet Cycron 30%) to full damage over 0.6 s and decay 0.8 s after stopping.
 Fights longer than four times the steady-state estimate (two hours at most) keep that estimate.
 Searches rank every build with a fast estimate of the same fight and simulate the best few
 hundred for the final order. The estimate puts the target's state `t` seconds in from the pulls
 fired by then (a magazine at the fire rate, then the reload): each stacking status holds the
 procs of its last duration up to its cap (Viral, Corrosive, Puncture, Cold without the freeze,
 Tau), Heat strips 15/30/40/50% at 0.5/1/1.5/2 s, and a DoT deals the share of its ticks that
-procced inside its window (Slash, Toxin and Heat from 1 s, Blast 1.5 s late). The kill falls where
-`∫ dt / ttk(state at t)` reaches 1, summed over growing time steps (midpoint rule, with the pulls
-of each step); after 8 s × status duration + 1.5 s nothing changes and the rest runs at the
-settled rate. On random builds of six weapon/target pairs it lands within 1.5–3.6% of the
+procced inside its window (Slash, Toxin and Heat from 1 s, Blast 1.5 s late). The window of a
+ticking DoT is its tick count, not its duration: a proc ticks once a second whatever its duration,
+so Status Duration only adds whole ticks (wiki: Damage over Time). The kill falls where
+`∫ dt / ttk(state at t)` reaches 1, summed over time steps (midpoint rule, with the pulls of each
+step). The steps depend on the time alone, never on the build (#352): 0.05 s first, each 1.6×
+the last, none longer than the fight so far nor than max(0.5 s, t / 8), and cut at 1, 1.5 and
+1.75 s (the DoT delays and Blast) and, with a Heat chain only, at Heat's strip steps. The
+stacking statuses are averaged over each step's pulls (the hits land only while the trigger
+fires) in closed form, and a beam's DoT takes the ramp of the fire that seeded its procs, not of
+the step's own fire. After 8 s × status duration + 1.5 s nothing changes; the steps go on to the
+kill (at most 48), then the rest runs at the settled rate. On random builds of six weapon/target pairs it lands within 1.5–3.6% of the
 simulation on average and ranks them with a Spearman correlation of 0.997–0.999 (the earlier
 estimate, stacks at their cap from the first shot: 16–38% and 0.90–0.99).
+
+### Which stats only ever help (#352)
+
+The brute force's pruning (#351) needs to know which stats can only lower the steady time to kill.
+Survey: each of 8 weapons (Soma Prime, Hek, Lex Prime, Nikana Prime, Ignis Wraith, Lanka, Kuva
+Bramma, Acceltra) with its best 7-mod build and a one-stat riven raised from 0 to 300% in steps of
+3, against Heavy Gunner, Corpus Tech, Ancient Healer and Corrupted Bombard (Steel Path, level 150),
+each drop checked against the simulation.
+
+- **One kill: more never hurts** for damage, multishot, crit chance, crit damage, status chance,
+  fire rate, magazine and reload (left over: under 0.1%, the kill step's shrink tolerance and
+  rounding). The estimate's own flaws that broke this are fixed: the DoT window counted the
+  stretched duration instead of the ticks, the time grid moved with the stats, the settled skip
+  started its last steps at a time that moved with Status Duration, a beam's DoT took the ramp of
+  the step's own fire (Ignis Wraith, +144% Fire Rate 1.1% slower than +141%), and a shrunk kill step
+  that fell just short added a step.
+- **Real exceptions (the game does it too):**
+  - Status Duration slows Heat's armour strip ramp (+100%: each step 1 s instead of 0.5 s; wiki:
+    Heat Damage) and stretches Blast's 1.5 s fuse (wiki: Blast Damage). Kuva Bramma: up to 0.14%.
+  - A new damage type takes a share of the status rolls (wiki: Status Effect, weights by damage
+    share): a small Cold, Toxin or Electricity on Nikana Prime's Slash build costs up to 2.3% (the
+    simulation 2.3% too) until it is big enough to pay for its own procs. Impact, Puncture, Slash
+    and Viral do the same, and damage quantization moves the shares in steps.
+- **A run of kills** (`kills` > 1, the default 10): each kill starts where the last left the
+  magazine, and a kill that starts at a reload pays it (Soma Prime: 18.3 s against 15.8 s
+  mid-magazine). Anything that changes the kill time moves those phases, so the run's mean is not
+  monotone in fire rate, magazine or reload (up to 4.0% for Acceltra's fire rate and 6.4% for
+  Lanka's magazine in the steady estimate; the simulation has the same kind of drops, at other
+  steps). In the survey damage, multishot and crit damage never dropped, but nothing proves that
+  either.
+
+`tests/steady-monotone.test.ts` pins each fixed case.
 
 ## 15. Hit location (`Enemy_Body_Parts`, `Critical_Hit → Critical Headshots`)
 
@@ -497,13 +665,35 @@ body  multiplier = 1 + Σ bodyshot damage   (Meticulous Aim −45%)
 Verified against the wiki's worked example: `(3 + 1.5 × (3.5 + 0.75)) × (1 + 0.3 + 0.4) = 15.9375`.
 The multiplier and head crits carry into status ticks.
 
+Radial damage gets no headshot bonus and triggers no headshot conditions (Update 32, wiki
+`Area_of_Effect`):
+
+- A radial attack aimed at the head is a body hit: an `AoE` mode (kitgun explosions, slams,
+  launcher explosions), or with no mode named the weapon's first attack when that is radial
+  (Talons, Glory, Stug, Balefire Charger).
+- A direct hit with its explosion in one profile (the default of Ogris, Kuva Bramma, Kuva Zarr,
+  Gaze...) is a headshot on its direct share `s` (share of base damage, the same one Condition
+  Overload uses) and a body hit on the rest:
+  ```
+  location   = s × head + (1 − s) × body
+  head share of the damage  w = s × head / location
+  crit       = w × average crit (head chance, doubled tiers) + (1 − w) × average crit (body)
+  ```
+  Ogris (100 Blast rocket + 600 Blast explosion) at the head: 100 × 3 + 600 = 900, not 2,100.
+- The Incarnon form keeps its zone: its AoE modes fire the whole form, direct hit included.
+
+The GPU pre-filter mirrors the split (`headShare`).
+
 ## 16. Conditional effects and stacks
 
 Each effect's cap is the "Stacks up to Nx" of its text; DE's Public Export (`ExportUpgrades`,
 `ExportRelicArcane`) is checked against the snapshot by `npm run public-export` (all 108
 conditional effects agree). An effect without a cap does not stack and counts once. Modes:
 `custom` reads the conditions (`--stacks onKill=12`), `none` turns every conditional effect off,
-`max` puts each at its cap, with weak-point conditions only on head hits. `--source-stacks`
+`max` puts each at its cap, with weak-point conditions only on head hits. In `custom` with head
+hits, the weak-point *hit* triggers the player left unset (Dual Toxocyst's Frenzy, Arcane Rage,
+Primary Crux, Headcracker) are on at their cap as well, since every shot triggers them; weak-point
+*kill* triggers (Deadhead, Overdrive) still need their condition. `--source-stacks`
 pins one source. Max-rank passives that DE repeats on their own line (Merciless' reload,
 Deadhead's headshot multiplier) are unconditional.
 
@@ -668,11 +858,53 @@ both               10% status chance, crit and attack speed of the normal attack
 | Hammer | 9 / 10 m |
 
 As for ordinary melee, the direct slam hit (DE: 3x, heavy slam 3.5-5x) is not a mode: the wiki
-data the engine reads lists only the radial hit. Heavy attacks are not a mode either: for every
-melee weapon `--heavy` is the normal attack × the combo multiplier (section 7), without the class's
-heavy attack multiplier or wind-up. Upgrade when an in-game check of a zaw differs from its class.
+data the engine reads lists only the radial hit. Heavy attacks are not a mode either: `--heavy`
+uses the class's heavy attack multiple and wind-up (`ZAW_HEAVY`, section 7). Upgrade when an
+in-game check of a zaw differs from its class.
 
 **Zaw slides** use the strike's `Multi[hand type].Slide` from `Module:Modular/data` (2.14x to 3x).
 These values date from January 2019 (the module's history), before the melee rework, and differ
 from today's ordinary-weapon class values (DE and wiki: 1x for Sword, Staff and Rapier, 2x for the
 other classes zaws use). Kept, since nothing zaw-specific confirms either; open question on #24.
+
+## Room (mission sim engine, #261 part A)
+
+`src/engine/room.ts` runs a build in a 100 m x 100 m room for 60 s: the player stands in the centre, `count` enemies (default 50) stand on seeded spots (mulberry32, spawn number k always at the same spot), the nearest one is shot first, and a killed enemy is replaced `respawn` seconds later (default 3 s, `null` = never) at the next new spot. The result is the mean of 8 layouts (seeds `seed` ... `seed + 7`). `HitOptions.mission` asks for it (`EnemyHit.mission`); only the `mission` objective reads it, and nothing changes without it. The defaults are the owner's (#271): the community puts the spawn cap at about 30 to 50 live enemies, and the only developer source (Brewer, "Managing Pacing in Procedural Levels in Warframe", Game AI Pro 2021) confirms a cap but gives no number; the respawn delay is unpublished, 3 s being the middle of a 2 to 5 s estimate until it is timed in the game.
+
+- **Score**: kills per minute over the run. With respawns: whole kills plus the share dealt to the target in work, over 60 s. Without: `count x 60 / clearTime`, or the kills in 60 s when not cleared. A 1e-4 idle nudge (idle seconds / 60) breaks ties when respawns limit the kills; it never reorders different kill counts.
+- **Fights are curves, not "kill time x health left"**: a target needing `x` enemies' worth of damage dies when a fresh fight has dealt `x`. `room-fight.ts` builds one curve per fight of the run of kills (the run's fights are priced from a fresh magazine for the first and from the cycle's phase after: with `kills` 1 every fight starts at phase 0, so the mission must be run with `kills` of 10 or more, as the brute force does) (steady estimate: a trace of `SteadyFight`; simulation: `SimulationOptions.trace`; plain hit: linear). The simulated/steady mission score of every build against Bombard 150, Corpus Tech 100, Crewman 150 and Crewman 80, at count 100 (instant respawn, none) and 300 (instant, 2 s): Hek plain 0.980-1.010, Hek Blast 0.938-1.049, Hek chain 0.902-1.043, Hek gas 0.994-1.027, Braton Prime Blast 0.906-1.007, Amprex 0.913-1.035 (the bands in `tests/room-fight.test.ts` are these, 0.02 wider). Measured, the linear rule is 28-43% off for Hek vs Bombard 100 at 50% and 25% health.
+- **Range falloff** by the target's distance to the player (the fired non-AoE mode's `falloff`): damage, statuses included, scales by `f`, so a target at `left` health needs `x = left / f` enemies' worth, and it is a fight against pools scaled by `1 / f` (a 5x shield or Overguard is spent first and in full, which a fresh fight run on to 5 enemies' worth does not model: it priced a target at x = 1 up to 2.7x off). The room runs the kills against a few pool scales (1, then steps of at most 1.7x up to `1 / f` at its farthest spot, but at most 6 steps: past xMax of about 11 the cap wins and the steps are wider, Felarx (xMax 188) gets 7 knots 2.39x apart) and reads between them in log scale; the unscaled run is the one the hit makes anyway. Against a real fight with the damage and the status seed scaled by `f`: x = 1 is exact, x = 2 within 4% steady and up to 8% simulated (Hek plain vs Heavy Gunner Eximus 1.083), x = 5 within 0.5% for Hek (Felarx vs Heavy Gunner Eximus is 0.976 at x = 5). The 2-4% at x = 2 comes from `KnotCurve.timeFor`: a full-health target between two knots is read off the upper knot only, and the lower knot only gives its weight when it can hold the target. Shortcuts: status ticks scale with `f` (to check in game; the flat +1 of each tick does not), boss attenuation is not scaled, a damaged enemy is spread-damaged across all pools (so the spread is overstated against shields: damage over health is taken off a share of every pool, the spec's shortcut).
+- **Gas** cloud radius is 3 m + 0.3 m per stack up to 10 stacks, from the procs per second times 6 s; Status Duration does not stretch it. Exodia Force, the residual zone and the overspheres are read at 5 points of the fight (`EXTRA_KNOTS` 4) and interpolated.
+- **Reach**: `WeaponMode.range` (unset: unlimited). Melee and beam weapons say so in a warning until the weapon data has their reach.
+- **Spread** (`SPREADS` in room-fight.ts): Electricity 3 m, Gas 3 m + 0.3 m per stack up to 10 stacks (5.7 m by the steps), Blast 5 m (no falloff), Exodia Force 6 m, residual zone 9 m, Corecracker overspheres 30 m shared by the enemies in reach. Each source's damage is dealt to the live enemies inside its radius of the dying target, times the target's falloff. A spread kill counts, respawns, and spreads nothing.
+- Not modelled: projectile speed moving the falloff distances. The radial hit is in "Room AoE" below; player movement in "Room movement".
+
+### Room movement (#270, part I)
+
+`missionMove` = `auto` (default) | `on` | `off` (CLI `--mission-move`). `off` is the standing room above, to the bit. `on` moves every weapon that has somewhere to go; `auto` moves with melee weapons and with weapons whose full damage ends within `SHORT_REACH` = 30 m (`min(reach, falloff start)`: a 30 m circle covers 28% of the room; Hek 10 m, Amprex 18 m, Ignis Wraith 27 m) and stands with guns. A weapon with unlimited reach and no range falloff never needs to move, whatever the setting.
+
+- **The player has a position**, starting at the centre. The target is the nearest live enemy to where the player stands (ties: lower spawn number), in reach or not.
+- **Per target at distance `d` beyond the engage distance `e = min(reach, falloff start)`**: stand (only if `d` is within the reach): the fight at `f(d)`; or move: `travelPlan(d, ..., stopWithin = e).seconds` plus the fight at full damage. The shorter total wins, a tie stands. A target within `e` is shot where the player stands.
+- **Travel** is a straight line to the point `e` metres from the target; the player stays there after the kill. Nothing is fired while travelling; a trip of at least the reload time resets the magazine phase to 0 (as an idle wait does). Cooldowns carry from trip to trip: the plan's remaining cooldowns, less the fight time (`cooldownsAfter`), less any wait. A trip that ends after 60 s gives no progress on its target.
+- **Estimate and simulation travel identically**: `travelPlan` reads no fight, so the travel times are the same in both. Only the stand-or-move choice compares two fight times; near a tie the two options kill at nearly the same time.
+- **Stats**: sprint = 7.5 m/s x the frame's Sprint Speed x (1 + Sprint Speed bonuses) with 12 m/s^2 acceleration (Gauss 20), Ability Range, and the frame's movement abilities (`movement.ts`: Excalibur's Slash Dash, Kullervo's Wrathful Advance), from `ResolvedBuild.frameStats` (the Build tab's frame, frame mods and arcanes). Without a frame in the build: 7.5 m/s x 1.0, no abilities, and the warning `mission movement: the build has no warframe ...`.
+- **Result**: `moved` (metres), `travelSeconds` and `casts` per ability (means over the layouts) in `hit.mission` and the mission rows; `moving` says whether the player moved at all. The CLI line gains `moved <m> m in <s> s, casts ...`.
+- **Shortcuts**: energy is unlimited (#272); straight lines, no obstacles, line of sight or aiming limit; enemies stand still; no shooting while moving; no bullet jumps, slides or rolls (#274); no other abilities (#275); a dash's own damage is not counted (#273). The stand-or-move choice reads the fight curve at the phase it would start from; `auto`'s 30 m threshold is a judgement, not a game number. Known: Ignis Wraith (27 m reach, no falloff, so no stand-or-move choice) scores 1.119 simulated over steady with movement because the steady fight curve kills in 3.787 s against 3.423 s simulated (1.106); the standing room hides this because respawns limit its kills (ratio 1.041).
+
+### Room AoE (#264, part C)
+
+The aimed target is the blast centre. When it dies, every other live enemy within the explosion's radius loses `spent x centre x falloff(distance)`, `distance` being its distance to the **target** (not to the player), `spent` the share of its health the fight took off the target (1 for a fresh one) and `centre` the radial hit's share of the whole hit at the centre. The range falloff of the target (its distance to the player) only decides how long its fight takes; it does not scale the explosion. Enemies the explosion kills are spread kills (counted, respawned) and explode nothing themselves, as for the spread sources; a neighbour hit by both loses both and dies once. The standing and the moving loop both do it (a walked kill explodes where the target stands). Nothing changes for a weapon with no radial hit: its `RoomSetup` has no `aoe`.
+
+- **Which explosion** (`room-aoe.ts`): the attack fired decides. A swing has no slam and a glaive's swing no throw explosion; the throw's explosion mode is the whole hit (`centre` 1). Kuva Zarr, whose arsenal block sums its explosion: 673 of 723. A gun whose explosion the arsenal block lists apart (`pairedRadial`: Acceltra 44 / (35 + 44), Opticor 400 / 1400, Trumna, Zhuge Prime, Staticor) gets explosion / (impact + explosion). An Incarnon form has its own: `incarnonFormExtra` with `1 - incarnonFormDirectShare` (Braton Prime: 3 m, half the hit); Torid's form has none (its chain is not modelled in the room).
+- **Radius** = the mode's `falloff.end` x `blastRadiusMultiplier`, and the falloff start and end are scaled with it. Wiki, Firestorm: "Due to the range increase, this mod lessens the damage falloff from the epicenter of the explosion" (https://wiki.warframe.com/w/Firestorm). The multiplier is `1 + Σ blast radius` times Primary Compression's 0.2 while aiming. Firestorm +24% and Primed Firestorm +44% (https://wiki.warframe.com/w/Primed_Firestorm; Update 32 cut it from 66%). Volatile Quick Return: "+3 Blast Radius", metres, since hotfix 29.5.3 (it was +100%; https://wiki.warframe.com/w/Volatile_Quick_Return): flat radius is added in its own pool (`blastRadiusFlat`) and read as `3 / end` of the fired attack's radius, so the Glaive Prime throw explosion goes from 4.8 m to 7.8 m. Primary Compression: "On aim: x0.2 explosion radius" (https://wiki.warframe.com/w/Primary_Compression); its table rows are filtered by form: the Incarnon form uses its own row (Braton "Incarnon Form + AoE", 100%), a plain attack never uses it, and Torid's "Incarnon Form + AoE" row is 0% (Doesn't Work), so the form gets no damage bonus. Outside the room this changes `shotDamage` with Primary Compression (rank 5, aiming) for 16 primaries, all matching the wiki table: Braton (x3.4), Burston (x2.6), Gorgon (x5.0), Latron and Strun (x4.2) families, plain attack, fall from the form's bonus to x1 (they have no explosion row for the plain attack); Torid's Incarnon form falls from x3.4 to x1 (it took its Toxin Cloud row); Miter's Incarnon form rises from x1.16 to x3.4 (its own "Incarnon Form + AoE" row instead of "Charged Shot").
+- **Not modelled**: statuses and procs of the explosion on the neighbours (only damage); self-damage and stagger; Primary Compression leaving some radii alone (Torid's Toxin Cloud, Alternox's pulse, Ambassador: the wiki's notes; all take the 0.2 here); Firestorm having no effect on Komorex, Shedu and Trumna's primary fire (wiki); the explosion's line of sight and the enemies' size; Primary Compression's and Firestorm's effect on a weapon's second explosion (Zarr's cluster bombs).
+- **GPU**: untouched; `mission` is still refused there.
+
+### The `mission` objective (#263, part B)
+
+`objective: mission` scores a build by `MissionResult.score` of its room (above). `hit.mission` is asked for by `missionCount` / `missionRespawn` / `missionSeed` / `missionMove` (CLI `--mission-count`, `--mission-respawn S|off`, `--mission-seed`, `--mission-move auto|on|off`) and the search, the brute force (tree walk, simulated re-rank, final report) and the part search all price it the same way: the steady estimate while ranking, the simulation in the final order, the plain hit when `simulate` is off. The fights are run over `max(kills, 10)` kills.
+
+- **Exact**: the brute force walks every combination as for the other objectives and `objectiveValue` is `mission.score x tie`; the simulated re-rank learns its margin from the simulated / estimate ratios as always.
+- **GPU**: not yet. The pre-filter ranks by single-target time to kill and keeps 20,000 of up to 4.4e9 combinations; on Kuva Nukor vs Charger 30 (500 enemies) it kept nothing within 8.8% of the CPU's best, and with two pinned mods the winner sat at proxy rank 18,314 (#282 review). `gpuPlan` therefore refuses `mission` (`invalid_argument`) until part F (#267) models the room; the CPU brute force is exact. The keep is not widened to hide this.
+- **Cost**: the room loop keeps the live enemies sorted by (distance, spawn number) and on a 10 m grid, so a kill costs its neighbours, not the room (`tests/room-reference.test.ts` runs a scan of every enemy beside it). A steady evaluation costs 1 to 11 ms more than without the room (Hek: the range-falloff knots run the fights again at larger pools); a simulated one 0.5 to 4 s for shotguns, almost all of it the simulations of those knots.
+- **Time**: the default budget of 2,000,000 evaluations is a long run for the mission (1 to 9 ms per steady evaluation, 0.5 to 4 s per simulated one for shotguns): pass `maxEvaluations` or `pool` to size it.

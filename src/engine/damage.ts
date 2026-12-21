@@ -10,14 +10,18 @@
  * protect more, a vulnerability makes it protect less) — see docs/formulas.md.
  */
 import { DAMAGE_TYPES, type DamageType, type Snapshot } from '../types.ts';
-import { resolveBuild, type Build, type ResolvedBuild } from './build.ts';
+import { radialOf, resolveBuild, statsForMode, type Build, type ResolvedBuild } from './build.ts';
 import { arcaneBuildUp, buildUpStacksAt, type BuildUpSource } from './arcanes.ts';
 import { armorDamageReduction, type ScaledEnemy } from './enemy.ts';
-import { arcaneProcRates, atLeastTen, computeDot, procRates, pullsBy, shieldTakes, sustainedPulls, effectiveArmor, TICK_DAMAGE_TYPE, viralMultiplier, type DotContext, type DotEntry } from './dot.ts';
+import { arcaneProcRates, atLeastTen, computeDot, firingStretches, procRates, pullsBy, pullsIntegral, shieldTakes, sustainedPulls, effectiveArmor, TICK_DAMAGE_TYPE, viralMultiplier, type DotContext, type DotEntry } from './dot.ts';
 import { automaticAttenuation, resolveAttenuation, type AttenuationProfile, type ResolvedAttenuation } from './attenuation.ts';
 import { hitProfile, type HitProfile } from './hit.ts';
 import { AMMO_EFFICIENCY_CAP, ammoBuffUptime, expectedAmmoCost } from './ammo.ts';
 import { BEAM_DECAY_DELAY, BEAM_DECAY_TIME, BEAM_RAMP_TIME, beamStart, simulateKill, type SimulationOptions, type SimulationResult } from './simulate.ts';
+import { OVERSPHERE, spawnsOverspheres } from './exalted.ts';
+import { marrowNote } from './marrow.ts';
+import { KnotCurve, knotScales, LinearCurve, nextPhase, rangeOf, roomOf, TraceCurve, type CurveFight, type RoomInput, type TracePoint } from './room-fight.ts';
+import { blendRoom, ROOM_SECONDS, type FightCurve, type MissionOptions, type MissionResult, type RoomSetup } from './room.ts';
 import { lookup } from '../lookup.ts';
 import { exceeds, isPositive } from '../numbers.ts';
 
@@ -76,6 +80,12 @@ export interface HitOptions {
   at?: number;
   /** With `at`: the share of the sustained pull rate the trigger delivers then (a magazine fires faster, a reload not at all). */
   firing?: number;
+  /**
+   * With `at`: half the step's length. The status windows are then averaged over the step
+   * (pullsIntegral) instead of read at its midpoint, so the price does not depend on which phase of
+   * the magazine cycle the midpoint falls in (#352).
+   */
+  span?: number;
   /** With `at`: the beam ramp's share of full damage over that step (beamShare). */
   beam?: number;
   /**
@@ -88,6 +98,60 @@ export interface HitOptions {
   kills?: number;
   /** With `at`: the Cold crit multiplier bonus the settled magazine cycle averages (settledColdBonus), instead of the one the window's stacks give. */
   coldBonus?: number;
+  /**
+   * With `steadyStatus` and `targets`: the fight this group is priced over (#240), instead of the
+   * settled state's kill: its seconds, and the Electricity and Gas damage its steps dealt (the
+   * statuses build up, so the settled rate overshoots it several times over).
+   */
+  fight?: { seconds: number; chainDamage: number; blast: BlastFight | null };
+  /**
+   * The room clear (#261): the 100 m room's result for this build, in `EnemyHit.mission`. Priced from the fights the hit runs
+   * anyway (a trace of each), so it needs `steadyStatus` or `simulate` to price the statuses; plain, it scales the settled hit.
+   */
+  mission?: MissionOptions;
+  /** Test hooks into the room: spread radii instead of SPREADS' (all 0 shows what the spread is worth), and the curves it was priced from. */
+  missionHook?: { radii?: number[]; curves?: (curves: FightCurve[]) => void; setup?: (setup: RoomSetup) => void; /** The radial hit switched off (tests, #264). */ noAoe?: boolean };
+  /** Internal: receives every steady fight of the run, for the room's curves. */
+  collect?: CollectedFight[];
+}
+
+/** A steady fight of a run and the hit it ended in (null fight: the settled hit, which cannot kill). */
+export interface CollectedFight { fight: SteadyFight | null; hit: EnemyHit }
+
+/** The Blast a fight's steps put up, priced step by step (#249): stacks, pending burst and every proc's burst, all at the state of the step that fired them. */
+export interface BlastFight {
+  /** Blast stacks in the last fuse of the kill (at least one pull's). */
+  stacks: number;
+  /** Burst damage of those stacks at 300% each. */
+  pending: number;
+  /** Burst damage of every proc of the fight, at 300% each. */
+  bursting: number;
+}
+
+/** One stretch of a fight: its Blast procs per second and the burst of one proc (300%) at the state of the stretch. */
+interface BlastSegment { from: number; to: number; procs: number; burst: number }
+interface BlastRate { procs: number; burst: number; perPull: number }
+
+/**
+ * Blast procs per second and the burst of one proc (300% of its damage, through the state's armour and Viral) in a stretch
+ * of a fight. The trigger's `firing` share scales the procs; a beam's ramp share (`beam`) scales only the burst, as the
+ * simulation does: its procs are unscaled, its damage weight carries the ramp (simulate.ts addProcs).
+ */
+export function blastStretchOf(entry: Pick<DotEntry, 'procsPerSecond' | 'damagePerProc'>, firing: number, beam: number, sustained: number): BlastRate {
+  return { procs: entry.procsPerSecond * firing, burst: 10 * entry.damagePerProc * beam, perPull: entry.procsPerSecond / sustained };
+}
+
+/**
+ * The Blast of a fight from its stretches (SteadyFight.blastAt). Every proc of the fight bursts at the state of its own stretch
+ * (`bursting`, what 10-stack bursts deal). The pending stacks are the pulls fired in the last fuse (`pulls`, never fewer than
+ * one whole pull: a killing blow with a Blast proc sets off the full explosion, wiki), and they burst at the kill, through the
+ * state of the kill (`killBurst`, the burst of one proc there), as the simulation does.
+ */
+export function blastFightOf(segments: BlastSegment[], seconds: number, { perPull, pulls, killBurst }: { perPull: number; pulls: number; killBurst: number }): BlastFight {
+  let all = 0;
+  for (const { from, to, procs, burst } of segments) all += Math.max(0, Math.min(to, seconds) - from) * procs * burst;
+  const stacks = perPull * Math.max(1, pulls);
+  return { stacks, pending: stacks * killBurst, bursting: all };
 }
 
 export interface EnemyHit {
@@ -135,6 +199,8 @@ export interface EnemyHit {
   /** Highest single-type damage multiplier found (useful to sanity check element choice). */
   bestType: { type: DamageType; multiplier: number } | null;
   warnings: string[];
+  /** The room clear, when `HitOptions.mission` asked for it. */
+  mission?: MissionResult;
 }
 
 /** Damage per second on each layer: Overguard, shields, health, and the Toxin that reaches health while shields are up. */
@@ -206,7 +272,7 @@ const healthModifier = (snapshot: Snapshot, type: DamageType, healthType: string
 export function hitEnemy(snapshot: Snapshot, build: ResolvedBuild, scaled: ScaledEnemy, options: HitOptions = {}): EnemyHit {
   const on = builtUpHit(snapshot, build, scaled, options);
   const timed = build.timedBuff;
-  if (!timed?.off || on.timeToKill === null) return on;
+  if (!timed?.off || on.timeToKill === null) return withMarrowNote(build, on);
   // shortcut: arcane build-up runs in the buffed state only; the off state keeps its counted stacks.
   const off = ammoHit(snapshot, timed.off, scaled, { ...options, input: undefined });
   const interval = timed.trigger === 'weakPointKill'
@@ -215,7 +281,13 @@ export function hitEnemy(snapshot: Snapshot, build: ResolvedBuild, scaled: Scale
   const uptime = ammoBuffUptime({ chance: 1, seconds: timed.seconds, refresh: timed.refresh }, interval);
   const refresh = timed.refresh ? '' : ' (no refresh)';
   const blended = blendedHit({ ...on, timeToKill: on.timeToKill }, off, uptime);
-  return { ...blended, warnings: [...on.warnings, `${timed.name}: ${String(timed.seconds)}s buff up ${(uptime * 100).toFixed(0)}% of the fight${refresh}`] };
+  return withMarrowNote(build, { ...blended, warnings: [...on.warnings, `${timed.name}: ${String(timed.seconds)}s buff up ${(uptime * 100).toFixed(0)}% of the fight${refresh}`] });
+}
+
+/** The Marrow line (marrow.ts) for the kill time the hit finally reports. */
+function withMarrowNote(build: ResolvedBuild, hit: EnemyHit): EnemyHit {
+  if (!isPositive(build.damage.perProjectile.marrow ?? 0)) return hit;
+  return { ...hit, warnings: [...hit.warnings, marrowNote(steadyProcRate(build, sustainedPulls(build))('marrow'), hit.timeToKill)] };
 }
 
 /**
@@ -228,33 +300,50 @@ export function hitEnemy(snapshot: Snapshot, build: ResolvedBuild, scaled: Scale
  * shortcut: one round from the counted state's kill time, so a slow build-up is priced a bit high.
  */
 function builtUpHit(snapshot: Snapshot, build: ResolvedBuild, scaled: ScaledEnemy, options: HitOptions): EnemyHit {
-  const first = ammoHit(snapshot, build, scaled, options);
   const { input } = options;
-  if (!input || !options.steadyStatus || options.simulate || options.at !== undefined || first.timeToKill === null) return first;
+  if (!input || !options.steadyStatus || options.simulate || options.at !== undefined) return ammoHit(snapshot, build, scaled, options);
+  // The probe fights are priced without the mission; the mission is priced once, on the build they settle on.
+  const rounds = options.mission === undefined ? options : { ...options, mission: undefined };
+  const first = ammoHit(snapshot, build, scaled, rounds);
+  const asked = (): EnemyHit => (rounds === options ? first : ammoHit(snapshot, build, scaled, options));
+  if (first.timeToKill === null) return asked();
   const sources = arcaneBuildUp(snapshot, input, build);
   const half = first.timeToKill / 2;
   const stacks = sources.map((source) => buildUpStacksAt(source, triggersPerPull(build, source), (seconds) => pullsBy(build, seconds), half));
   const builtUp = sources.some((source, i) => stacks[i] < source.stacks);
   const reloads = build.reloadBuffSeconds.length > 0;
-  if (!builtUp && !reloads) return first;
+  if (!builtUp && !reloads) return asked();
   const kills = Math.min(MAX_KILLS, Math.max(1, Math.floor(options.kills ?? 1)));
   const next: Build = { ...input };
   if (builtUp) next.sourceStacks = { ...(input.sourceStacks ?? {}), ...Object.fromEntries(sources.map((source, i) => [source.name, stacks[i]])) };
   if (!reloads) return ammoHit(snapshot, resolveBuild(snapshot, next), scaled, options);
+  const settled = settleReloads({ snapshot, build, scaled, rounds }, next, first, kills);
+  return rounds === options ? settled.hit : ammoHit(snapshot, settled.build, scaled, options);
+}
+
+/** The build the reload buffs settle on and its hit (priced without the mission, as the rounds are). */
+function settleReloads(
+  { snapshot, build, scaled, rounds }: { snapshot: Snapshot; build: ResolvedBuild; scaled: ScaledEnemy; rounds: HitOptions },
+  next: Build,
+  first: EnemyHit,
+  kills: number,
+): { build: ResolvedBuild; hit: EnemyHit } {
   // The first magazine fires with every reload buff off: its cycle from that build (one more resolve).
   const firstReload = magazineCycle(resolveBuild(snapshot, { ...next, reloadedAgo: Infinity }));
   // The buffs' share depends on the kill time they change, so iterate to the fixed point; halving
   // the step keeps a kill near the first reload from jumping back and forth across it.
-  let seconds = first.timeToKill * kills;
+  let seconds = (first.timeToKill ?? 0) * kills;
+  let settled = build;
   let hit = first;
   for (let round = 0; round < RELOAD_ROUNDS; round++) {
-    hit = ammoHit(snapshot, resolveBuild(snapshot, { ...next, reloadFight: { seconds, first: firstReload, cycle: magazineCycle(build) } }), scaled, options);
-    if (hit.timeToKill === null) return hit;
+    settled = resolveBuild(snapshot, { ...next, reloadFight: { seconds, first: firstReload, cycle: magazineCycle(build) } });
+    hit = ammoHit(snapshot, settled, scaled, rounds);
+    if (hit.timeToKill === null) break;
     const target = hit.timeToKill * kills;
     if (Math.abs(target / seconds - 1) < 0.005) break;
     seconds = round === 0 ? target : (seconds + target) / 2;
   }
-  return hit;
+  return { build: settled, hit };
 }
 
 /** Most extra resolves builtUpHit spends on reload buffs; in practice 1-3. */
@@ -283,8 +372,10 @@ function blendedHit(on: EnemyHit & { timeToKill: number }, off: EnemyHit, uptime
   const offPullRate = off.timeToKill ? off.shotsToKill / off.timeToKill : 0;
   const speed = blend(1 / on.timeToKill, offSpeed);
   const timeToKill = speed > 0 ? 1 / speed : null;
+  const room = on.mission && off.mission ? blendRoom(on.mission, off.mission, uptime) : on.mission;
   return {
     ...on,
+    ...(room ? { mission: room } : {}),
     timeToKill,
     shotsToKill: timeToKill === null ? Infinity : timeToKill * blend(on.shotsToKill / on.timeToKill, offPullRate),
     totalDps: blend(on.totalDps, off.totalDps),
@@ -294,7 +385,10 @@ function blendedHit(on: EnemyHit & { timeToKill: number }, off: EnemyHit, uptime
 
 function ammoHit(snapshot: Snapshot, build: ResolvedBuild, scaled: ScaledEnemy, options: HitOptions): EnemyHit {
   const { ammo } = build;
-  let hit = hitOnce(snapshot, build, scaled, options);
+  // The rounds of the ammo loop are priced without the room; the room is priced once, at the cost the loop settles on.
+  const looped = ammo.buffs.length > 0 && build.reloadTime > 0;
+  const rounds = options.mission !== undefined && looped ? { ...options, mission: undefined } : options;
+  let hit = hitOnce(snapshot, build, scaled, rounds);
   let uptimes = ammo.buffs.map(() => 0);
   let cost = ammo.cost;
   for (let round = 0; ammo.buffs.length && build.reloadTime > 0 && round < 20; round++) {
@@ -303,8 +397,9 @@ function ammoHit(snapshot: Snapshot, build: ResolvedBuild, scaled: ScaledEnemy, 
     if (next.every((uptime, i) => Math.abs(uptime - uptimes[i]) < 1e-6)) break;
     uptimes = next;
     cost = expectedAmmoCost(ammo.efficiency, ammo.multipliers, ammo.buffs, uptimes);
-    hit = hitOnce(snapshot, { ...build, ammo: { ...ammo, cost } }, scaled, options);
+    hit = hitOnce(snapshot, { ...build, ammo: { ...ammo, cost } }, scaled, rounds);
   }
+  if (rounds !== options) hit = hitOnce(snapshot, { ...build, ammo: { ...ammo, cost } }, scaled, options);
   if (cost < 1) hit.warnings.push(ammoWarning(ammo, cost, uptimes));
   return hit;
 }
@@ -334,6 +429,16 @@ function ammoWarning(ammo: ResolvedBuild['ammo'], cost: number, uptimes: number[
  * the sustained rate.
  */
 function fightLengthHit(snapshot: Snapshot, build: ResolvedBuild, scaled: ScaledEnemy, options: HitOptions): EnemyHit {
+  if (options.mission === undefined || options.collect !== undefined) return fightRun(snapshot, build, scaled, options);
+  // The room's curves come from the fights of the run itself, which `collect` hands over.
+  const collect: CollectedFight[] = [];
+  const hit = fightRun(snapshot, build, scaled, { ...options, collect });
+  const { room, warnings } = steadyRoom({ snapshot, build, scaled, options: { ...options, mission: options.mission }, hit }, collect);
+  return { ...hit, mission: room, warnings: [...hit.warnings, ...warnings] };
+}
+
+/** The run of kills of fightLengthHit. */
+function fightRun(snapshot: Snapshot, build: ResolvedBuild, scaled: ScaledEnemy, options: HitOptions): EnemyHit {
   const kills = Math.min(MAX_KILLS, Math.max(1, Math.floor(options.kills ?? 1)));
   const first = singleFight(snapshot, build, scaled, options);
   const cycle = magazineCycle(build);
@@ -341,15 +446,17 @@ function fightLengthHit(snapshot: Snapshot, build: ResolvedBuild, scaled: Scaled
   // The next target is shot the moment this one dies: wherever the magazine cycle is then.
   let seconds = first.timeToKill;
   let pulls = first.shotsToKill;
+  let groups = first.groupTimeToKill;
   let phase = seconds % cycle;
   for (let kill = 1; kill < kills; kill++) {
     const next = singleFight(snapshot, { ...build, startPhase: phase }, scaled, options);
     if (next.timeToKill === null) return next;
     seconds += next.timeToKill;
     pulls += next.shotsToKill;
+    groups = groups === null || next.groupTimeToKill === null ? null : groups + next.groupTimeToKill;
     phase = (phase + next.timeToKill) % cycle;
   }
-  return { ...first, timeToKill: seconds / kills, shotsToKill: pulls / kills, killsPerMinute: (60 * kills) / seconds, totalDps: (first.totalDps * first.timeToKill * kills) / seconds };
+  return { ...first, timeToKill: seconds / kills, shotsToKill: pulls / kills, killsPerMinute: (60 * kills) / seconds, totalDps: (first.totalDps * first.timeToKill * kills) / seconds, groupTimeToKill: groups === null ? null : groups / kills };
 }
 
 /** Seconds of one magazine cycle: firing, spool-up and reload (Infinity: it never reloads). */
@@ -364,16 +471,165 @@ function magazineFireTime(build: ResolvedBuild): number {
   return cost > 1e-9 ? Math.max(1, build.magazineSize) / cost / Math.max(0.01, build.fireRate) : Infinity;
 }
 
-/** One target's fight (fightLengthHit), from the trigger state `build.startPhase` says. */
-function singleFight(snapshot: Snapshot, build: ResolvedBuild, scaled: ScaledEnemy, options: HitOptions): EnemyHit {
+/** The fight of one target (fightLengthHit) before it runs, or the settled hit when it cannot kill. */
+function openFight(snapshot: Snapshot, build: ResolvedBuild, scaled: ScaledEnemy, options: HitOptions): SteadyFight | EnemyHit {
   const full = hitOnce(snapshot, build, scaled, { ...options, at: Infinity });
   const { timeToKill } = full;
   if (timeToKill === null || timeToKill <= 0) return full;
-  return new SteadyFight({ snapshot, build, scaled, options }, { ...full, timeToKill }).run();
+  return new SteadyFight({ snapshot, build, scaled, options }, { ...full, timeToKill });
+}
+
+/** One target's fight (fightLengthHit), from the trigger state `build.startPhase` says. */
+function singleFight(snapshot: Snapshot, build: ResolvedBuild, scaled: ScaledEnemy, options: HitOptions): EnemyHit {
+  const fight = openFight(snapshot, build, scaled, options);
+  const hit = fight instanceof SteadyFight ? fight.run() : fight;
+  options.collect?.push({ fight: fight instanceof SteadyFight ? fight : null, hit });
+  return hit;
+}
+
+/** A steady fight's Blast (SteadyFight.blastAt) with the seconds it took, for tests: null when it has no kill or no Blast. */
+export function fightBlast(snapshot: Snapshot, build: ResolvedBuild, scaled: ScaledEnemy, options: HitOptions): { seconds: number; blast: BlastFight } | null {
+  const fight = openFight(snapshot, build, scaled, options);
+  if (!(fight instanceof SteadyFight)) return null;
+  const { timeToKill: seconds } = fight.run();
+  const blast = seconds === null ? null : fight.blastAt(seconds);
+  return seconds === null || blast === null ? null : { seconds, blast };
+}
+
+/** The pools of one enemy: the unit the room's `x` counts in. */
+const poolsOf = (scaled: ScaledEnemy): number => scaled.overguard + scaled.shield + scaled.health;
+
+/** The enemy with every pool `x` times as big: a target that needs `x` enemies' worth of damage (range falloff, #261). */
+function scaledPools(scaled: ScaledEnemy, x: number): ScaledEnemy {
+  return { ...scaled, health: scaled.health * x, shield: scaled.shield * x, overguard: scaled.overguard * x };
+}
+
+/** Gas procs per second of a hit: the cloud's radius grows with the stacks. */
+const gasProcsOf = (dot: DotEntry[]): number => dot.find((entry) => entry.type === 'gas')?.procsPerSecond ?? 0;
+
+/**
+ * What Exodia Force, the residual zone and Corecracker's overspheres spread to the neighbours of a target that dies `seconds`
+ * into the fight (groupClear prices the same three per kill), at the state halfway through it. The overspheres' damage is the
+ * beams' whole (one neighbour); the room shares it among the neighbours in reach.
+ */
+export function extraSpreadOf(snapshot: Snapshot, input: ResolvedBuild, scaled: ScaledEnemy, seconds: number): number[] {
+  const options: HitOptions = { steadyStatus: true, at: seconds / 2 };
+  const { build, overguardBuild } = steadyBuilds(input, scaled, options);
+  const context = hitContext(snapshot, build, scaled, options);
+  const shot = shotDamage(context, overguardBuild);
+  const exodia = exodiaDpsOf(build, shot.health * sustainedPulls(build) * beamShare(build, Infinity)) * seconds;
+  return [exodia, residualZoneDamage(context, seconds), oversphereDamage(context, 2)];
+}
+
+/** The extras of a build that has any (Exodia Force, a residual zone, overspheres), else none. */
+function extrasOf(snapshot: Snapshot, build: ResolvedBuild, scaled: ScaledEnemy): CurveFight['extrasAt'] {
+  const wanted = build.exodiaForceShare > 0 || build.residualZone !== null || spawnsOverspheres(build.weapon);
+  return wanted ? (seconds: number) => extraSpreadOf(snapshot, build, scaled, seconds) : undefined;
+}
+
+/** The room of these curves, with the test hooks of the hit options. */
+function priceRoom(options: HitOptions, input: Omit<RoomInput, 'options' | 'radii' | 'noAoe'>): { room: MissionResult; warnings: string[] } {
+  if (!options.mission) throw new Error('priceRoom without room options');
+  options.missionHook?.curves?.(input.curves);
+  return roomOf({ ...input, options: options.mission, radii: options.missionHook?.radii, noAoe: options.missionHook?.noAoe }, options.missionHook?.setup);
+}
+
+/** What a steady room needs besides the fights: the build, the target, the hit options and the hit of the run. */
+interface SteadyRoomInput { snapshot: Snapshot; build: ResolvedBuild; scaled: ScaledEnemy; options: HitOptions & { mission: MissionOptions }; hit: EnemyHit }
+
+/** The curves of one run of steady fights, each starting where the magazine cycle stood when the last one died. */
+function steadyCurves(input: SteadyRoomInput, fights: CollectedFight[], cycle: number): FightCurve[] {
+  const { snapshot, build, scaled } = input;
+  const extrasAt = extrasOf(snapshot, build, scaled);
+  let phase = 0;
+  return fights.map(({ fight, hit: fought }) => {
+    const seconds = fought.timeToKill;
+    const trace = fight?.trace;
+    const at = phase;
+    phase = nextPhase(phase, seconds, cycle);
+    if (!fight || !trace) return new LinearCurve(seconds, fought.totalDps / poolsOf(scaled), () => [0, 0, 0, 0, 0, 0], at);
+    return new TraceCurve({ points: trace, seconds, blastAt: (at2) => fight.blastBy(at2), extrasAt }, at, poolsOf(scaled));
+  });
+}
+
+/**
+ * The room of a steady run (fightLengthHit): a curve per fight of the run. With range falloff a target is a fight against
+ * pools scaled by 1 / f, so the run is repeated against a few scales (knotScales) and KnotCurve reads between them; the
+ * unscaled fights the hit ran anyway are the first knot.
+ */
+function steadyRoom(input: SteadyRoomInput, collected: CollectedFight[]): { room: MissionResult; warnings: string[] } {
+  const { snapshot, build, scaled, options, hit } = input;
+  const cycle = magazineCycle(build);
+  const scales = knotScales(rangeOf(build).xMax);
+  let curves = steadyCurves(input, collected, cycle);
+  if (scales.length > 1) {
+    const knots = scales.map((scale, k) => {
+      if (k === 0) return { scale, curves };
+      const fights: CollectedFight[] = [];
+      fightLengthHit(snapshot, build, scaledPools(scaled, scale), { ...options, mission: undefined, collect: fights });
+      return { scale, curves: steadyCurves(input, fights, cycle) };
+    });
+    curves = [new KnotCurve(knots, cycle)];
+  }
+  return priceRoom(options, { curves, build, snapshot, health: scaled.health, gasProcs: gasProcsOf(hit.dot), cycle });
+}
+
+/** The curves of a simulated run of kills: the first fight (which may not kill) and the ones after it. */
+function simulatedCurves(context: HitContext, shot: { first: SimulationResult; fights: SimFight[] }, cycle: number): FightCurve[] {
+  const { snapshot, build, scaled } = context;
+  const { first, fights } = shot;
+  const extrasAt = extrasOf(snapshot, build, scaled);
+  const found: { points: TracePoint[]; seconds: number | null }[] = first.timeToKill === null
+    ? [{ points: first.trace ?? [], seconds: null }]
+    : fights.map((fight) => ({ points: fight.trace ?? [], seconds: fight.seconds }));
+  let phase = 0;
+  return found.map(({ points, seconds }) => {
+    const at = phase;
+    phase = nextPhase(phase, seconds, cycle);
+    return new TraceCurve({ points, seconds, extrasAt }, at, poolsOf(scaled));
+  });
+}
+
+/** The room of a simulated run: the traces of its fights, repeated against scaled pools (as steadyRoom) when the range falloff needs them. */
+function simulatedRoom(context: HitContext, shot: { run: SimulationOptions; first: SimulationResult; fights: SimFight[] }, estimate: number | null): { room: MissionResult; warnings: string[] } | undefined {
+  const { snapshot, build, scaled, options } = context;
+  if (!options.mission) return undefined;
+  const cycle = magazineCycle(build);
+  const scales = knotScales(rangeOf(build).xMax);
+  let curves = simulatedCurves(context, shot, cycle);
+  if (scales.length > 1) {
+    const knots = scales.map((scale, k) => {
+      if (k === 0) return { scale, curves };
+      const bigger = { ...context, scaled: scaledPools(scaled, scale) };
+      // No room fight can use more than the run's 60 s.
+      const run = { ...shot.run, estimate: Math.min(ROOM_SECONDS, (estimate ?? 30) * scale), maxSeconds: ROOM_SECONDS, trace: true };
+      const first = simulateKill(snapshot, build, bigger.scaled, run);
+      return { scale, curves: simulatedCurves(context, { first, fights: killRun(bigger, run, first).fights }, cycle) };
+    });
+    curves = [new KnotCurve(knots, cycle)];
+  }
+  return priceRoom(options, { curves, build, snapshot, health: scaled.health, gasProcs: gasProcsOf(hitDot(context)), cycle });
+}
+
+/** The room of a plain hit (no statuses over time): a target needs `x` kill times, and the spread of the settled fight grows in proportion. */
+function plainRoom(context: HitContext, hit: { kill: Kill; dot: DotEntry[]; totalDps: number }): { room: MissionResult; warnings: string[] } | undefined {
+  const { snapshot, build, scaled, options } = context;
+  if (!options.mission) return undefined;
+  const { dot } = hit;
+  const seconds = hit.kill.timeToKill;
+  const rate = (type: string): number => dot.filter((entry) => entry.type === type).reduce((sum, entry) => sum + entry.dps, 0);
+  const extrasAt = extrasOf(snapshot, build, scaled);
+  const spread = (at: number): number[] => [rate('electricity') * at, rate('gas') * at, blastPendingOf(build, dot, at), ...(extrasAt ? extrasAt(at) : [0, 0, 0])];
+  const curve = new LinearCurve(seconds, hit.totalDps / poolsOf(scaled), spread);
+  return priceRoom(options, { curves: [curve], build, snapshot, health: scaled.health, gasProcs: gasProcsOf(dot), cycle: magazineCycle(build) });
 }
 
 /** What a fight is about: the build, the target and the hit options. */
 interface FightInput { snapshot: Snapshot; build: ResolvedBuild; scaled: ScaledEnemy; options: HitOptions }
+
+/** The steady fight's first step, and the longest one early in the fight (#352). */
+const FIRST_STEP = 0.05;
+const LONGEST_STEP = 0.5;
 
 /**
  * The steady estimate's fight in time steps (fightLengthHit): each step spends its damage on the
@@ -390,17 +646,28 @@ class SteadyFight {
   readonly total: number;
   /** Past this the state no longer changes (Infinity with a Heat chain, which keeps growing). */
   readonly settled: number;
-  /** Where the state jumps (Heat's strip steps, the DoT delays, Blast's window). */
+  /** Where the state jumps (the DoT delays, Blast's window, and with Heat its strip steps). */
   readonly breaks: number[];
-  readonly first: number;
   readonly cycle: number;
-  /** Longest step once settled, and while the statuses build up. */
-  readonly longest: number;
-  readonly buildUp: number;
   t = 0;
+  /** Electricity and Gas damage dealt so far (what the group clear spreads), up to `chainAt` seconds, and the rate since. */
+  chain = 0;
+  chainAt = 0;
+  chainRate = 0;
+  /** The Blast stretches up to `chainAt`, and the one since (Blast priced per step like the chain, #249). */
+  blastSegments: BlastSegment[] = [];
+  blastRate: BlastRate | null = null;
   step: number;
-  skipped = false;
-  settledRates: LayerDps | null = null;
+  /** Whether the settled rate was checked for a kill at all (run). */
+  checked = false;
+  /** The layer rates of the last step priced (progress). */
+  rates: LayerDps = { overguard: 0, shield: 0, health: 0, bypass: 0 };
+  /** Cold stepped through this fight as the simulation steps it (null: no Cold procs), built on first use. */
+  cold: ColdTimeline | null | undefined;
+  /** The room's trace (HitOptions.collect): the pools left and the Electricity and Gas dealt, after each step. Null: not asked, nothing is recorded. */
+  readonly trace: TracePoint[] | null;
+  split: { electricity: number; gas: number } = { electricity: 0, gas: 0 };
+  splitRate: { electricity: number; gas: number } = { electricity: 0, gas: 0 };
 
   constructor(input: FightInput, full: EnemyHit & { timeToKill: number }) {
     const { build, scaled } = input;
@@ -410,32 +677,91 @@ class SteadyFight {
     this.pools = { overguard: scaled.overguard, shield: scaled.shield, health: scaled.health };
     this.after = this.pools;
     this.total = this.pools.overguard + this.pools.shield + this.pools.health;
+    this.trace = input.options.collect ? [{ t: 0, left: this.total, electricity: 0, gas: 0 }] : null;
     // Corrosive's 8 s is the longest timer; Heat ticks 1 s late and Blast lands 1.5 s late.
     const duration = 1 + Math.max(-0.9, build.statusDurationBonus);
     // A refreshing Heat chain keeps growing, so with Heat the fight never settles: step to the kill.
     this.settled = full.dot.some((entry) => entry.type === 'heat' && entry.procsPerSecond > 0) ? Infinity : 8 * duration + 1.5;
-    // Steps end where the state jumps, so no midpoint lands on the wrong side of one: a slightly
-    // different kill time no longer shifts it.
-    this.breaks = [0.5 * duration, duration, 1.5 * duration, 2 * duration, 1, 1.5, 1.75].sort((x, y) => x - y);
-    this.first = Math.min(full.timeToKill / 4, this.settled / 8);
-    this.step = this.first;
-    // A midpoint samples one phase of the magazine cycle: steps near a whole cycle see the state
-    // just after a reload (or mid-magazine) every time, up to 17% off (Acceltra vs Kela, #62).
-    // A fifth of a cycle follows the simulation within 0.3%.
-    // shortcut: at least a 32nd of the kill time, so long fights fit in the 48 steps; aliasing comes back there if the stacks swing with the cycle.
+    // Steps end where the state jumps, so no midpoint lands on the wrong side of one. Heat's strip
+    // steps move with Status Duration; they only cut the grid of a build with a Heat chain.
+    const heat: number[] = Number.isFinite(this.settled) ? [] : [0.5 * duration, duration, 1.5 * duration, 2 * duration];
+    this.breaks = [...heat, 1, 1.5, 1.75].sort((x, y) => x - y);
+    this.step = FIRST_STEP;
     this.cycle = magazineCycle(build);
-    this.longest = Math.max(this.cycle / 5, full.timeToKill / 32);
-    // While the statuses still build up, stacks rise to their caps within a few seconds: a longer step prices that kink at its midpoint (Viral, #73).
-    this.buildUp = this.settled / 16;
   }
 
   /** totalDps is the pools over the kill time, as everywhere else. */
   finish(seconds: number): EnemyHit {
     const { build } = this.input;
     const { full } = this;
+    this.closeTrace(seconds);
     return {
       ...full, timeToKill: seconds, shotsToKill: pullsBy(build, seconds), killsPerMinute: killRate(build, pullsBy(build, seconds)), totalDps: (full.totalDps * full.timeToKill) / seconds,
+      groupTimeToKill: this.groupAt(seconds),
     };
+  }
+
+  /**
+   * The group clear of a fight that took `seconds` (#240): the settled hit prices it at its own,
+   * faster kill (every status up, no first magazine), so the group is priced again over this kill.
+   */
+  groupAt(seconds: number): number | null {
+    const { snapshot, build, scaled, options } = this.input;
+    if (this.full.groupTimeToKill === null) return null;
+    const chainDamage = this.chain + this.chainRate * Math.max(0, seconds - this.chainAt);
+    const blast = this.blastAt(seconds);
+    // The group clear is priced at the fight's midpoint (#242). The Blast stacks are the reason: the bursts land through the armour and Viral of the moment, spread over the fight, and the settled state (at: Infinity) priced them 1.4-1.5x too strong against Bombard, the end of the fight (at: seconds) 1.25-1.4x. `at` also sets the state of the overspheres, the residual zone and Exodia Force in groupClear, so their group estimates move too (Corecracker vs Bombard 30: simulated/steady 1.23 on main, 1.01 here). Blast no longer reads it: its bursts are priced per step (#249, blastAt).
+    return hitOnce(snapshot, build, scaled, { ...options, at: seconds / 2, fight: { seconds, chainDamage, blast } }).groupTimeToKill;
+  }
+
+  /** The Blast of a fight that took `seconds`: each step's procs burst through the armour and Viral of that step (blastFightOf); the fuse's stacks are the pulls fired in the kill's last fuse, as blastPendingOf counts them. */
+  blastAt(seconds: number, killBurst?: number): BlastFight | null {
+    const { build } = this.input;
+    const rate = this.blastRate;
+    // Blast procs depend on the build alone, so a step has them or none does.
+    if (!rate) return null;
+    const known = rate;
+    const tail = seconds > this.chainAt ? [{ from: this.chainAt, to: seconds, procs: rate.procs, burst: rate.burst }] : [];
+    const fuse = 1.5 * (1 + Math.max(-0.9, build.statusDurationBonus));
+    const pulls = pullsBy(build, seconds) - pullsBy(build, Math.max(0, seconds - fuse));
+    return blastFightOf([...this.blastSegments, ...tail], seconds, { perPull: known.perPull, pulls, killBurst: killBurst ?? known.burst });
+  }
+
+  /** The Blast burst of the fight if the target died at `seconds` (the room's curve): the kill is priced at the stretch that contains it, not the last one. */
+  blastBy(seconds: number): number {
+    const stretch = seconds >= this.chainAt ? undefined : this.blastSegments.find((segment) => segment.to >= seconds)?.burst;
+    const blast = this.blastAt(seconds, stretch);
+    return blast === null ? 0 : blendBlast(blast);
+  }
+
+  /** Whether the fight records what it spreads: the group clear asks for it, and so does the room's trace. */
+  spreads(): boolean {
+    return (this.input.options.targets ?? 1) > 1 || this.trace !== null;
+  }
+
+  /** One point of the room's trace at `to`, the Electricity and Gas of the stretch since `chainAt` added (call before `chainAt` moves). */
+  recordTo(to: number): void {
+    const { trace } = this;
+    if (!trace) return;
+    this.split.electricity += this.splitRate.electricity * (to - this.chainAt);
+    this.split.gas += this.splitRate.gas * (to - this.chainAt);
+    trace.push({ t: to, left: this.pools.overguard + this.pools.shield + this.pools.health, electricity: this.split.electricity, gas: this.split.gas });
+  }
+
+  /** The last point of the trace: the target dead at `seconds`. */
+  closeTrace(seconds: number): void {
+    const { trace } = this;
+    if (!trace) return;
+    const since = Math.max(0, seconds - this.chainAt);
+    const at = Math.max(seconds, trace[trace.length - 1].t);
+    trace.push({ t: at, left: 0, electricity: this.split.electricity + this.splitRate.electricity * since, gas: this.split.gas + this.splitRate.gas * since });
+  }
+
+  /** The Blast of a step or settled stretch (blastStretchOf). */
+  blastRateOf(hit: Pick<EnemyHit, 'dot'>, firing: number, beam: number): BlastRate | null {
+    const entry = hit.dot.find((candidate) => candidate.type === 'blast');
+    if (!entry) return null;
+    return blastStretchOf(entry, firing, beam, this.sustained);
   }
 
   /**
@@ -445,8 +771,15 @@ class SteadyFight {
   progress(a: number, b: number): number | null {
     const { snapshot, build, scaled, options } = this.input;
     const firing = (pullsBy(build, b) - pullsBy(build, a)) / ((b - a) * this.sustained);
-    const hit = hitOnce(snapshot, build, scaled, { ...options, at: (a + b) / 2, firing, beam: beamShare(build, a, b) });
+    if (this.cold === undefined) this.cold = ColdTimeline.of(build);
+    const coldBonus = this.cold?.bonus(a, b);
+    const hit = hitOnce(snapshot, build, scaled, { ...options, at: (a + b) / 2, span: (b - a) / 2, firing, beam: beamShare(build, a, b), ...(coldBonus === undefined ? {} : { coldBonus }) });
     this.after = { ...this.pools };
+    // The step's DoT already carries the beam ramp of the fire that seeded it (hitDot).
+    this.chainRate = this.spreads() ? beamed(hit.dot, 1) : 0;
+    this.blastRate = this.spreads() ? this.blastRateOf(hit, firing, beamShare(build, a, b)) : null;
+    if (this.trace) this.splitRate = beamedEach(hit.dot, 1);
+    this.rates = hit.layerDps;
     return spendLayers(this.after, b - a, hit.layerDps);
   }
 
@@ -460,61 +793,121 @@ class SteadyFight {
     return coldBonus === null ? this.full.layerDps : hitOnce(snapshot, build, scaled, { ...options, at: Infinity, coldBonus }).layerDps;
   }
 
-  /**
-   * Settled: whole magazine cycles at the settled rate, then step the last one or two, so DoTs
-   * ticking through the final reload can still land the kill (Soma Prime: 3 s early, #61).
-   * False when the settled rate never kills.
-   */
-  skipSettled(): boolean {
-    this.skipped = true;
-    this.settledRates = this.cycleRates();
-    const left = spendLayers({ ...this.pools }, Infinity, this.settledRates);
-    if (left === null) return false;
-    const skip = Math.max(0, Math.floor(left / this.cycle) - 1) * this.cycle;
-    if (skip > 0) {
-      spendLayers(this.pools, skip, this.settledRates);
-      this.t += skip;
-    }
-    return true;
+  /** Closes the Blast stretch since `chainAt` at `to`. */
+  commitBlast(to: number): void {
+    const rate = this.blastRate;
+    if (rate && to > this.chainAt) this.blastSegments.push({ from: this.chainAt, to, procs: rate.procs, burst: rate.burst });
   }
 
-  /** No step longer than the fight so far: a midpoint far ahead would see a Heat chain that big. */
+  /**
+   * The next grid point (#352). The grid depends on the time alone, never on the build's stats, so a
+   * stat that only helps cannot move the steps and with them the error: the first steps are short,
+   * each is 1.6x the last, none longer than the fight so far (a midpoint far ahead would see a Heat
+   * chain that big), at most LONGEST_STEP (an eighth of the time once that is longer, so a long
+   * build-up fits in the 48 steps). The status windows are averaged over each step (span), so a step
+   * near a whole magazine cycle no longer sees one phase of it every time (the aliasing of #62, which
+   * a fifth-of-a-cycle cap used to avoid).
+   */
   stepEnd(): number {
-    const { t, settled } = this;
-    const building = t < settled;
-    const length = Math.min(this.step, Math.max(this.first, t), building ? Math.min(this.longest, this.buildUp) : this.longest);
-    return Math.min(building ? settled : Infinity, t + length, this.breaks.find((x) => x > t + 1e-9) ?? Infinity);
+    const { t } = this;
+    const length = Math.min(this.step, Math.max(FIRST_STEP, t), Math.max(LONGEST_STEP, t / 8));
+    return Math.min(t + length, this.breaks.find((x) => x > t + 1e-9) ?? Infinity);
   }
 
   /** One step: the finished fight when it kills in it, else null with the pools spent. */
   advance(): EnemyHit | null {
     const { t } = this;
-    let next = this.stepEnd();
-    let kill = this.progress(t, next);
-    // The kill falls inside this step: shrink it onto the kill (the pulls depend on where it ends).
-    for (let k = 0; k < 4 && kill !== null && kill < (next - t) * (1 - 1e-3); k++) {
-      next = t + kill;
-      kill = this.progress(t, next);
-    }
-    if (kill !== null) return this.finish(t + kill);
+    const next = this.stepEnd();
+    const kill = this.progress(t, next);
+    if (kill !== null) return this.finish(t + this.killIn(next - t, kill));
     this.pools = this.after;
     if (this.pools.overguard + this.pools.shield + this.pools.health <= 1e-3 * this.total) return this.finish(next);
+    this.chain += this.chainRate * (next - this.chainAt);
+    this.commitBlast(next);
+    this.recordTo(next);
+    this.chainAt = next;
     this.t = next;
     this.step *= 1.6;
     return null;
   }
 
+  /**
+   * The kill inside a step of `length` seconds that kills `kill` seconds into it: the step is cut at
+   * the kill (the pulls and the midpoint depend on where it ends), found as a root (killRoot). A
+   * shorter step has an earlier midpoint and less DoT, so shrinking onto each estimate fell just
+   * short every time; a step that fell short was booked and the kill came a step later (#352: Soma
+   * Prime died 0.04% later with more Status Duration). The last call prices the step that kills.
+   */
+  killIn(length: number, kill: number): number {
+    const { t } = this;
+    return killRoot((end) => {
+      this.progress(t, t + end);
+      return spendLayers({ ...this.pools }, Infinity, this.rates) ?? Infinity;
+    }, length, kill);
+  }
+
   run(): EnemyHit {
     const { build } = this.input;
+    // The grid runs to the kill (#352): skipping whole magazine cycles once settled started the last
+    // steps at a time that moved with Status Duration. A build whose settled rate never kills stops there.
     for (let i = 0; i < 48; i++) {
-      if (this.t >= this.settled && !this.skipped && !this.skipSettled()) break;
+      if (this.t >= this.settled && !this.checked) {
+        this.checked = true;
+        if (spendLayers({ ...this.pools }, Infinity, this.cycleRates()) === null) break;
+      }
       const done = this.advance();
       if (done) return done;
     }
     // The rest at the settled rate: the pulls it needs, then the time to fire them with whole reloads.
-    const rest = spendLayers(this.pools, Infinity, this.settledRates ?? this.full.layerDps) ?? Infinity;
+    const rest = spendLayers(this.pools, Infinity, this.t >= this.settled ? this.cycleRates() : this.full.layerDps) ?? Infinity;
     return this.finish(secondsToFire(build, pullsBy(build, this.t) + rest * this.sustained));
   }
+}
+
+/**
+ * Where a step cut at `e` seconds kills exactly at its end: the root of e - lasts(e), where
+ * lasts(e) is how long the pools last at the rates of the step cut at e (positive when that step
+ * kills inside it). Fixed-point steps (e = lasts(e)) until the root is bracketed, then Illinois
+ * regula falsi; to a millionth of the step, at most 16 tries. Mirrored in gpu-search.js (killIn,
+ * and flattened in the shader). Returns the kill time of the last try.
+ */
+export function killRoot(lasts: (end: number) => number, length: number, kill: number): number {
+  let low = 0;
+  let lowF = Number.NaN;
+  let high = length;
+  let highF = length - kill;
+  let end = kill;
+  let side = 0;
+  let found = kill;
+  for (let k = 0; k < 16; k++) {
+    found = lasts(end);
+    const f = end - found;
+    if (Math.abs(f) <= 1e-6 * length) return found;
+    if (f > 0) {
+      [high, highF] = [end, f];
+      if (side > 0) lowF /= 2;
+      side = 1;
+    } else {
+      [low, lowF] = [end, f];
+      if (side < 0) highF /= 2;
+      side = -1;
+    }
+    if (Number.isNaN(lowF)) end = found;
+    else if (Number.isFinite(lowF)) end = (low * highF - high * lowF) / (highF - lowF);
+    else end = (low + high) / 2;
+  }
+  return found;
+}
+
+/** The Electricity and Gas damage per second (what spreads to a group) of a hit's DoT, at a beam's share of full damage. */
+function beamed(dot: DotEntry[], beam: number): number {
+  return beam * dot.filter((entry) => entry.type === 'electricity' || entry.type === 'gas').reduce((sum, entry) => sum + entry.dps, 0);
+}
+
+/** The Electricity and Gas damage per second each, at a beam's share of full damage (the room's trace; `beamed` is their sum). */
+function beamedEach(dot: DotEntry[], beam: number): { electricity: number; gas: number } {
+  const of = (type: string): number => beam * dot.filter((entry) => entry.type === type).reduce((sum, entry) => sum + entry.dps, 0);
+  return { electricity: of('electricity'), gas: of('gas') };
 }
 
 /** Seconds to fire `pulls` trigger pulls from the start of a fight (the inverse of dot.ts pullsBy). */
@@ -551,9 +944,34 @@ function rampAt(seconds: number, delay: number, length: number): number {
  * Seconds' worth of sustained fire in the `life` seconds up to `seconds` into the fight: what a
  * status with that duration has collected. Early on less than `life`, inside a magazine more.
  */
-function firedWithin(build: ResolvedBuild, seconds: number, life: number): number {
+function firedWithin(build: ResolvedBuild, seconds: number, life: number, half = 0): number {
   if (seconds === Infinity) return life;
-  return (pullsBy(build, seconds) - pullsBy(build, seconds - life)) / sustainedPulls(build);
+  if (half <= 0 || life === Infinity) return (pullsBy(build, seconds) - pullsBy(build, seconds - life)) / sustainedPulls(build);
+  // The mean over [seconds - half, seconds + half]: pullsBy integrated in closed form (dot.ts pullsIntegral).
+  const area = (from: number, to: number): number => pullsIntegral(build, to) - pullsIntegral(build, from);
+  const fired = area(seconds - half, seconds + half) - area(seconds - half - life, seconds + half - life);
+  return fired / (2 * half) / sustainedPulls(build);
+}
+
+/**
+ * firedWithin averaged over the pulls of the step [seconds - half, seconds + half] rather than over
+ * its time: what the hits of that step see. Stacks are highest while the trigger fires and the hits
+ * land only then, so the time mean prices them too low near a reload (#352). With P = pullsBy and
+ * p its rate, the mean is (integral of (P(t) - P(t - life)) p(t) dt) / (P(b) - P(a)): the first part
+ * is (P(b)^2 - P(a)^2) / 2, the second the fire rate times the integral of P(t - life) over the firing
+ * stretches. A step with no pulls falls back to the time mean.
+ */
+function pulledWithin(build: ResolvedBuild, seconds: number, life: number, half: number): number {
+  if (seconds === Infinity) return life;
+  if (half <= 0 || life === Infinity) return firedWithin(build, seconds, life);
+  const from = seconds - half;
+  const to = seconds + half;
+  const pulled = pullsBy(build, to) - pullsBy(build, from);
+  if (!isPositive(pulled)) return firedWithin(build, seconds, life, half);
+  const own = (pullsBy(build, to) ** 2 - pullsBy(build, from) ** 2) / 2;
+  const behind = firingStretches(build, from, to)
+    .reduce((sum, [a, b]) => sum + build.fireRate * (pullsIntegral(build, b - life) - pullsIntegral(build, a - life)), 0);
+  return (own - behind) / pulled / sustainedPulls(build);
 }
 
 /**
@@ -646,7 +1064,7 @@ function hitContext(snapshot: Snapshot, build: ResolvedBuild, scaled: ScaledEnem
   if (!health.length) warnings.push('enemy has no health pool in the dataset; health damage is still reported');
   // The pool's amount is the level-1 armour, which a base-armour reduction has to be scaled by.
   const debuffs: DotContext = { ...build.debuffs, armorBase: armor?.amount };
-  if (options.steadyStatus) Object.assign(debuffs, steadyStatusDebuffs(build, options.at));
+  if (options.steadyStatus) Object.assign(debuffs, steadyStatusDebuffs(build, options.at, options.span));
   const armorAfterStatus = effectiveArmor(scaled.armor, debuffs);
   return {
     snapshot, build, scaled, options, warnings, debuffs, armorAfterStatus,
@@ -752,17 +1170,35 @@ function shotDamage(context: HitContext, overguardBuild: ResolvedBuild | null): 
 }
 
 /** Share of a DoT's sustained ticks that land by `at` seconds into the fight. */
-function dotShareAt(build: ResolvedBuild, entry: DotEntry, at: number): number {
+function dotShareAt(build: ResolvedBuild, entry: DotEntry, at: number, half = 0): number {
   const durationScale = 1 + Math.max(-0.9, build.statusDurationBonus);
   const timing = lookup(DOT_TIMING, entry.type) ?? { delay: 0, length: 6 };
   const length = entry.type === 'blast' ? timing.length : timing.length * durationScale;
-  if (entry.type !== 'heat') return firedWithin(build, at - timing.delay, length) / length;
+  // A proc ticks once a second whatever its duration, so the ticks landing by `at` are those of the
+  // procs fired within its tick count, not within its stretched duration: Status Duration adds whole
+  // ticks and never thins out the early ones (wiki: Damage over Time, ticks = floor(rate x (duration - delay)) + 1).
+  if (entry.type !== 'heat') {
+    const ticking = entry.type === 'blast' ? length : entry.ticks;
+    return (firedWithin(build, at - timing.delay, ticking, half) / ticking) * seededBeam(build, at - timing.delay, ticking);
+  }
   // Heat (simulate.ts): once the chain is 1 s old every stack on it ticks, and dense procs
   // keep refreshing them all: the stacks blend from the window's procs to all since it began.
   const window = entry.procsPerSecond * firedWithin(build, at, length);
   const all = entry.procsPerSecond * firedWithin(build, at, at);
   const stacks = at >= timing.delay ? window + (1 - Math.exp(-window)) * (all - window) : 0;
-  return entry.procsPerSecond > 0 ? stacks / (entry.procsPerSecond * entry.ticks) : 0;
+  return entry.procsPerSecond > 0 ? (stacks / (entry.procsPerSecond * entry.ticks)) * seededBeam(build, at, length) : 0;
+}
+
+/**
+ * A beam's ramp share of the procs ticking at `seconds`: those fired in the `life` seconds before,
+ * weighted by the pulls (beamShare). A proc deals the damage of the hit that seeded it, so the DoT
+ * of a step takes the ramp of the fire behind it, not of the step's own fire: a step in the reload
+ * with a sliver of fresh fire at its end used to price all its ticks at the restart's low share
+ * (Ignis Wraith, fire rate up and slower, #352).
+ */
+function seededBeam(build: ResolvedBuild, seconds: number, life: number): number {
+  if (seconds <= 0 || beamStart(build) === null) return 1;
+  return beamShare(build, Math.max(0, seconds - life), seconds);
 }
 
 /** The DoTs on the target; a short fight only sees the ticks that land before the kill. */
@@ -770,9 +1206,10 @@ function hitDot(context: HitContext): DotEntry[] {
   const { snapshot, build, scaled, debuffs, factionMultiplier, options } = context;
   const dot = computeDot(snapshot, build, { scaled, context: debuffs, factionMultiplier });
   const { at } = options;
+  // Mid-fight the share includes the beam ramp of the fire that seeded the ticks (seededBeam).
   if (!options.steadyStatus || at === undefined || at === Infinity) return dot;
   for (const entry of dot) {
-    const share = dotShareAt(build, entry, at);
+    const share = dotShareAt(build, entry, at, options.span);
     entry.dps *= share;
     entry.shieldDps *= share;
   }
@@ -836,7 +1273,19 @@ function layerRates(context: HitContext, shot: ShotDamage, dot: { health: number
 }
 
 /** The kill: time and pulls, how many kills the run averaged over, and the simulation behind it. */
-interface Kill { timeToKill: number | null; shotsToKill: number; runKills: number; simulation: SimulationResult | null }
+interface Kill {
+  timeToKill: number | null;
+  shotsToKill: number;
+  runKills: number;
+  simulation: SimulationResult | null;
+  /** A simulated run of several kills: each one's seconds and the damage it spread, for the group clear (#240). */
+  fights?: SimFight[];
+  /** The room, from the simulated run's traces (HitOptions.mission). */
+  mission?: { room: MissionResult; warnings: string[] };
+}
+
+/** One kill of a simulated run: its seconds, the damage it spread, and with `trace` the fight's trace. */
+interface SimFight { seconds: number; spread: number; trace?: TracePoint[] }
 
 /** Arcanes whose stacks move in the fight (arcaneBuildUp) and on-reload buffs (#127), with a resolve per state. */
 function buildUpOf(context: HitContext, input: Build): SimulationOptions['buildUp'] {
@@ -852,20 +1301,22 @@ function buildUpOf(context: HitContext, input: Build): SimulationOptions['buildU
 }
 
 /** A run of kills: each next target is shot from the trigger state the last one left. */
-function killRun(context: HitContext, run: SimulationOptions, first: SimulationResult): { seconds: number; pulls: number; done: number } {
+function killRun(context: HitContext, run: SimulationOptions, first: SimulationResult): { seconds: number; pulls: number; done: number; fights: SimFight[] } {
   const { snapshot, build, scaled } = context;
   const kills = Math.min(MAX_KILLS, Math.max(1, Math.floor(context.options.kills ?? 1)));
   let seconds = first.timeToKill ?? 0;
   let pulls = first.shots;
   let done = first.timeToKill === null ? 0 : 1;
+  const fights: SimFight[] = first.timeToKill === null ? [] : [{ seconds: first.timeToKill, spread: first.spreadDamage, trace: first.trace }];
   for (let trigger = first.trigger; done > 0 && done < kills; done++) {
     const next = simulateKill(snapshot, build, scaled, { ...run, trigger });
     if (next.timeToKill === null) break;
     seconds += next.timeToKill;
     pulls += next.shots;
+    fights.push({ seconds: next.timeToKill, spread: next.spreadDamage, trace: next.trace });
     trigger = next.trigger;
   }
-  return { seconds, pulls, done };
+  return { seconds, pulls, done, fights };
 }
 
 /** The step simulation of the fight, replacing the steady kill where it found one. */
@@ -874,20 +1325,23 @@ function simulatedKill(context: HitContext, steady: Kill): Kill {
   const run = {
     factionMultiplier: context.factionMultiplier, debuffs: context.debuffs, estimate: steady.timeToKill,
     buildUp: options.input ? buildUpOf(context, options.input) : undefined,
+    ...(options.mission ? { trace: true } : {}),
   };
-  const simulation = simulateKill(snapshot, build, scaled, run);
-  const { seconds, pulls, done } = killRun(context, run, simulation);
+  const traced = simulateKill(snapshot, build, scaled, run);
+  const { seconds, pulls, done, fights } = killRun(context, run, traced);
+  const room = options.mission ? simulatedRoom(context, { run, first: traced, fights }, steady.timeToKill) : undefined;
+  const simulation = withoutTrace(traced);
   const stacks = Object.entries(simulation.arcaneStacks ?? {});
   if (stacks.length) {
     const atKill = stacks.map(([name, value]) => `${name} ${String(value)} at the kill`).join(', ');
     warnings.push(`arcane stacks build up in the fight: ${atKill}`);
   }
   if (simulation.timeToKill !== null) {
-    return { timeToKill: seconds / done, shotsToKill: pulls / done, runKills: done > 1 ? done : 1, simulation };
+    return { timeToKill: seconds / done, shotsToKill: pulls / done, runKills: done > 1 ? done : 1, simulation, fights, mission: room };
   }
   // Killable, but slower than the simulation's horizon: keep the steady-state estimate.
   if (steady.timeToKill !== null) warnings.push(`fight longer than the simulation horizon; time to kill is the steady-state estimate`);
-  return { ...steady, simulation };
+  return { ...steady, simulation, mission: room };
 }
 
 /** The multi-target result so far: the factor on the primary target's damage, and that damage. */
@@ -920,15 +1374,16 @@ function incarnonAreaShare(build: ResolvedBuild, extra: NonNullable<ResolvedBuil
   return (1 - (build.weapon.incarnonFormDirectShare ?? 1)) * falloff;
 }
 
-const DAMAGE_KEYS = ['impact', 'puncture', 'slash', 'heat', 'cold', 'electricity', 'toxin', 'blast', 'corrosive', 'gas', 'magnetic', 'radiation', 'viral', 'true', 'void', 'tau'] as const;
-
 /** The radial mode's damage relative to the direct hit, at the build's distance. */
 function radialShare(build: ResolvedBuild): number {
-  const radial = build.weapon.modes.find((mode) => mode.falloff);
+  // The attack's own explosion; with no mode picked, a weapon whose first attack is radial (Talons) is all radial.
+  const first = lookup(build.weapon.modes, 0);
+  const radial = !build.mode && first?.trigger === 'AoE' ? first : radialOf(build.weapon, build.mode);
   if (!radial?.falloff) return 0;
-  const sum = (stats: Record<string, number>): number => DAMAGE_KEYS.reduce((total, key) => total + (lookup(stats, key) ?? 0), 0);
+  const sum = (stats: Record<string, number>): number => DAMAGE_TYPES.reduce((total, key) => total + (lookup(stats, key) ?? 0), 0);
   const radialTotal = sum(radial.stats as unknown as Record<string, number>);
-  const baseTotal = sum(build.weapon.stats as unknown as Record<string, number>);
+  const attack = build.mode ? statsForMode(build.weapon, build.mode.name).stats : build.weapon.stats;
+  const baseTotal = sum(attack as unknown as Record<string, number>);
   const distance = build.aoeDistance ?? 0;
   const { start, end, reduction } = radial.falloff;
   let falloff = 1 - reduction * ((distance - start) / (end - start));
@@ -977,15 +1432,66 @@ function irradiate(context: HitContext, group: Group, rates: { targets: number; 
 interface FightRates { targets: number; totalDps: number; pullsPerSecond: number; directHealthDps: number; beam: number; dot: DotEntry[] }
 
 /**
- * Blast stacks pending at death: fewer than 10 in the 1.5 s delay are those pending (300% each);
- * otherwise every 10 procs burst at 300% each.
+ * Blast stacks pending at death. Stacks live one fuse (1.5 s, scaled by Status Duration), so the pending ones are the
+ * procs of the trigger pulls fired in the last fuse of the kill (a kill that straddles a reload fired fewer, and a
+ * kill shorter than the fuse only its own, #245), never fewer than the killing pull's own (#244). Under 10 stacks in
+ * that window the pending ones burst at 300% each; at 10 or more every 10 procs burst, so all the kill's procs do.
+ * The procs' counts are random, so the share of fuse windows reaching 10 (Poisson, dot.ts atLeastTen) blends the
+ * two and the estimate moves smoothly with the fire rate and Status Duration instead of jumping at a mean of 10
+ * (#245). The simulation (simulate.ts advanceBlast) splits its procs by the same share.
  */
-function blastPendingOf(build: ResolvedBuild, dot: DotEntry[], timeToKill: number): number {
+export function blastPendingOf(build: ResolvedBuild, dot: DotEntry[], timeToKill: number, pullShare = 1): number {
   const blastEntry = dot.find((entry) => entry.type === 'blast');
   if (!blastEntry) return 0;
-  const blastStacks = blastEntry.procsPerSecond * 1.5 * (1 + Math.max(-0.9, build.statusDurationBonus));
-  if (blastStacks < 10) return 10 * blastEntry.damagePerProc * blastStacks;
-  return 10 * blastEntry.damagePerProc * blastEntry.procsPerSecond * timeToKill;
+  const procsPerPull = blastEntry.procsPerSecond / sustainedPulls(build);
+  const fuse = 1.5 * (1 + Math.max(-0.9, build.statusDurationBonus));
+  // The pulls fired in the last fuse: a reload inside it leaves fewer (#240); a kill is at least one whole pull (wiki).
+  const lastFired = pullsBy(build, timeToKill) - pullsBy(build, Math.max(0, timeToKill - fuse));
+  const blastStacks = procsPerPull * Math.max(1, lastFired);
+  const pending = 10 * blastEntry.damagePerProc * blastStacks;
+  // Every proc of the kill, never fewer than the stacks pending (the fuse's procs are among them).
+  const bursting = Math.max(pending, 10 * blastEntry.damagePerProc * blastEntry.procsPerSecond * pullShare * timeToKill);
+  return blendBlast({ stacks: blastStacks, pending, bursting });
+}
+
+/** The pending stacks burst at 300% each below 10; at 10 or more every proc of the fight does: blended by the share of fuse windows reaching 10 (#245). */
+export function blendBlast({ stacks, pending, bursting }: BlastFight): number {
+  const reach = atLeastTen(stacks);
+  return (1 - reach) * pending + reach * Math.max(pending, bursting);
+}
+
+/**
+ * Residual Malodor/Viremia (build.ts residualZone): a kitgun kill leaves a zone at the kill spot
+ * with 20% chance, dealing its damage per second to the enemies standing in it. In the group
+ * objective the others stand together, so each kill gives each of them the zone's damage while the
+ * next one dies: 20% x dps x min(zone seconds, kill time), through the enemy's health modifier,
+ * armour and Viral. Single target: the next enemy is not in the zone, so nothing.
+ * shortcut: a zone still up after the next kill is not counted (conservative), nor the two-zone cap
+ * (rarely reached at 20%), nor Malodor's Cold combining with the weapon's elements.
+ */
+function residualZoneDamage(context: HitContext, timeToKill: number): number {
+  const zone = context.build.residualZone;
+  if (!zone) return 0;
+  const perHealth = (1 + healthModifier(context.snapshot, zone.type, context.healthClass)) * (1 - context.dr) * context.viral;
+  return 0.2 * zone.dps * Math.min(zone.seconds, timeToKill) * perHealth;
+}
+
+/**
+ * Corecracker's overspheres (exalted.ts OVERSPHERE): each kill fires 3 beams of 7,500 Tau x Ability
+ * Strength at the enemies around it, through their Tau modifier, armour and Viral. Damage per kill on
+ * each neighbour, the beams shared evenly by the others; single target: no neighbour, nothing.
+ * shortcut: the guaranteed Tau procs, crits on beams and oversphere kills seeding nothing are left out.
+ */
+function oversphereDamage(context: HitContext, targets: number): number {
+  const { build } = context;
+  if (!spawnsOverspheres(build.weapon) || targets < 2) return 0;
+  const perHealth = (1 + healthModifier(context.snapshot, 'tau', context.healthClass)) * (1 - context.dr) * context.viral;
+  return (OVERSPHERE.tau * (build.abilityStrength / 100) * OVERSPHERE.beams / (targets - 1)) * perHealth;
+}
+
+/** Exodia Force (zaw arcane): half of the status events hit every enemy within 6m for its share of the weapon's damage; per second. */
+function exodiaDpsOf(build: ResolvedBuild, directHealthDps: number): number {
+  return 0.5 * build.exodiaForceShare * Math.min(1, build.statusChance) * directHealthDps;
 }
 
 /**
@@ -1001,17 +1507,36 @@ function groupClear(context: HitContext, group: Group, kill: Kill & { timeToKill
   const { timeToKill, simulation } = kill;
   const { targets, totalDps } = rates;
   // Exodia Force (zaw arcane): half of the status events hit every enemy within 6m for its share of the weapon's damage.
-  const exodiaDps = 0.5 * build.exodiaForceShare * Math.min(1, build.statusChance) * rates.directHealthDps;
-  const steadySpread = exodiaDps * timeToKill + rates.beam * rates.dot.filter((entry) => entry.type === 'electricity' || entry.type === 'gas').reduce((sum, entry) => sum + entry.dps, 0) * timeToKill + blastPendingOf(build, rates.dot, timeToKill);
+  const exodiaDps = exodiaDpsOf(build, rates.directHealthDps);
+  const zone = residualZoneDamage(context, timeToKill);
+  const orbs = oversphereDamage(context, targets);
+  // The steady fight's own kill: the pulls it fired (a first magazine fires faster than the mean over reloads) against the sustained rate the DoT rates are built on (#240).
+  const { fight } = context.options;
+  const pullShare = fight === undefined ? 1 : pullsBy(build, timeToKill) / (timeToKill * sustainedPulls(build));
+  const chain = fight === undefined ? rates.beam * rates.dot.filter((entry) => entry.type === 'electricity' || entry.type === 'gas').reduce((sum, entry) => sum + entry.dps, 0) * timeToKill : fight.chainDamage;
+  const steadySpread = orbs + zone + exodiaDps * timeToKill + chain + (fight === undefined ? blastPendingOf(build, rates.dot, timeToKill, pullShare) : fight.blast === null ? 0 : blendBlast(fight.blast));
   const spreadSeconds = simulation?.timeToKill ?? timeToKill;
-  const spread = simulation?.timeToKill ? simulation.spreadDamage + exodiaDps * spreadSeconds : steadySpread;
+  const spread = simulation?.timeToKill ? simulation.spreadDamage + orbs + residualZoneDamage(context, spreadSeconds) + exodiaDps * spreadSeconds : steadySpread;
   const carried = Math.min(1, spread / scaled.health);
-  let work = 0;
-  for (let enemy = 0; enemy < targets; enemy++) work += Math.max(0, 1 - enemy * carried);
-  const groupTimeToKill = timeToKill * work;
+  // Each simulated kill clears the group with its own spread, over its own seconds (#240).
+  const workOf = (share: number): number => {
+    let work = 0;
+    for (let enemy = 0; enemy < targets; enemy++) work += Math.max(0, 1 - enemy * share);
+    return work;
+  };
+  const { fights } = kill;
+  const shares = fights && fights.length > 1
+    ? fights.map((fight) => Math.min(1, (fight.spread + orbs + residualZoneDamage(context, fight.seconds) + exodiaDps * fight.seconds) / scaled.health))
+    : [carried];
+  const groupTimeToKill = fights && fights.length > 1
+    ? fights.reduce((sum, fight, i) => sum + fight.seconds * workOf(shares[i]), 0) / fights.length
+    : timeToKill * workOf(carried);
+  const meanShare = shares.reduce((sum, share) => sum + share, 0) / shares.length;
   if (!isPositive(spread)) return { group, groupTimeToKill };
   const dps = (group.dps ?? totalDps) + (targets - 1) * spread / spreadSeconds;
-  context.warnings.push(`Spread: Electricity/Gas/Blast take ${(carried * 100).toFixed(0)}% of each neighbour's health per kill; ${String(targets)} enemies cleared in ${groupTimeToKill.toFixed(1)} s`);
+  if (orbs > 0) context.warnings.push(`Overspheres: ${orbs.toFixed(0)} Tau damage per kill on each neighbour (3 beams of ${(OVERSPHERE.tau * context.build.abilityStrength / 100).toFixed(0)} shared by ${String(targets - 1)})`);
+  if (zone > 0) context.warnings.push(`Residual zone (20% of kills): ${zone.toFixed(1)} expected damage per kill on each neighbour`);
+  context.warnings.push(`Spread: Electricity/Gas/Blast take ${(meanShare * 100).toFixed(0)}% of each neighbour's health per kill; ${String(targets)} enemies cleared in ${groupTimeToKill.toFixed(1)} s`);
   return { group: { factor: dps / totalDps, dps }, groupTimeToKill };
 }
 
@@ -1031,6 +1556,23 @@ function multiTarget(context: HitContext, kill: Kill, rates: FightRates): { grou
   const { timeToKill } = kill;
   if (timeToKill === null || !isPositive(scaled.health)) return { group, groupTimeToKill: null };
   return groupClear(context, group, { ...kill, timeToKill }, rates);
+}
+
+/** A simulation result without the trace the mission asked for: the trace is not part of the result. */
+/** The mission of a hit, with its warnings: the run's own when it priced one, else the plain hit's (which a simulation under attenuation falls back to). */
+function missionOf(context: HitContext, kill: Kill, rates: { dot: DotEntry[]; totalDps: number }): { room: MissionResult; warnings: string[] } | undefined {
+  const { options, warnings } = context;
+  const roomed = kill.mission ?? (options.mission && !options.steadyStatus ? plainRoom(context, { kill, ...rates }) : undefined);
+  if (!roomed) return undefined;
+  warnings.push(...roomed.warnings);
+  if (options.simulate && !kill.mission) warnings.push(PLAIN_FALLBACK);
+  return roomed;
+}
+
+const PLAIN_FALLBACK = 'mission: the simulation does not model boss attenuation, so the mission is priced from the plain hit';
+
+function withoutTrace(result: SimulationResult): SimulationResult {
+  return Object.fromEntries(Object.entries(result).filter(([key]) => key !== 'trace')) as unknown as SimulationResult;
 }
 
 function attenuationWarnings(context: HitContext, attenuation: ResolvedAttenuation | null): void {
@@ -1072,8 +1614,8 @@ function steadyBuilds(build: ResolvedBuild, scaled: ScaledEnemy, options: HitOpt
   if (!options.steadyStatus) return { build, overguardBuild: null };
   const at = options.at ?? Infinity;
   // Overguard takes only Cold (at most 4 stacks), so its layer gets a crit of its own.
-  const overguardBuild = scaled.overguard > 0 ? withSteadyCrit(build, at, { overguard: true }) : null;
-  return { build: withSteadyCrit(build, at, { boss: scaled.enemy.boss === true, settledCold: options.coldBonus }), overguardBuild };
+  const overguardBuild = scaled.overguard > 0 ? withSteadyCrit(build, at, { overguard: true, half: options.span }) : null;
+  return { build: withSteadyCrit(build, at, { boss: scaled.enemy.boss === true, settledCold: options.coldBonus, half: options.span }), overguardBuild };
 }
 
 /** Pulls per second, and with the steady estimate the beam ramp and the share of them firing now. */
@@ -1086,15 +1628,16 @@ function hitOnce(snapshot: Snapshot, input: ResolvedBuild, scaled: ScaledEnemy, 
   // Sequential kill, as rates rather than shots so status damage counts:
   // shields first (shield-capable direct damage + DoT), then health (direct + DoT).
   const dot = hitDot(context);
-  // A ramping beam's hits and the procs they seed are weaker early on (steady estimate only).
+  // A ramping beam's hits and the procs they seed are weaker early on (steady estimate only). Mid-fight the DoT already carries the ramp of the fire that seeded it (hitDot).
   const beam = options.steadyStatus ? options.beam ?? beamShare(build, Infinity) : 1;
+  const dotBeam = options.steadyStatus && options.at !== undefined && options.at !== Infinity ? 1 : beam;
   const pullsPerSecond = sustainedPulls(build);
   // Mid-fight (steady estimate): the trigger fires faster inside a magazine, not at all reloading.
   const firePulls = pullsPerSecond * (options.firing ?? 1) * beam;
   const attenuationProfile = options.attenuation === undefined ? automaticAttenuation(scaled.enemy) : options.attenuation;
   const attenuation = resolveAttenuation(attenuationProfile, scaled.health);
   // Shield-bypassing damage (Toxin) chews health while the shields are up.
-  const layerDps = layerRates(context, shot, dotRates(context, dot, beam), { pullsPerSecond, firePulls, attenuation });
+  const layerDps = layerRates(context, shot, dotRates(context, dot, dotBeam), { pullsPerSecond, firePulls, attenuation });
   const kill = killOf(context, layerDps, pullsPerSecond, attenuation);
   const { timeToKill, shotsToKill } = kill;
 
@@ -1104,8 +1647,9 @@ function hitOnce(snapshot: Snapshot, input: ResolvedBuild, scaled: ScaledEnemy, 
   const totalPool = scaled.overguard + scaled.shield + scaled.health;
   const totalDps = timeToKill !== null && timeToKill > 0 ? totalPool / timeToKill : layerDps.health + layerDps.overguard;
   const targets = Math.max(1, Math.floor(options.targets ?? 1));
-  const { group, groupTimeToKill } = multiTarget(context, kill, { targets, totalDps, pullsPerSecond, directHealthDps: shot.health * firePulls, beam, dot });
+  const { group, groupTimeToKill } = multiTarget(context, options.fight === undefined ? kill : { ...kill, timeToKill: options.fight.seconds }, { targets, totalDps, pullsPerSecond, directHealthDps: shot.health * firePulls, beam: dotBeam, dot });
   attenuationWarnings(context, attenuation);
+  const roomed = missionOf(context, kill, { dot, totalDps });
 
   return {
     level: scaled.level,
@@ -1136,12 +1680,13 @@ function hitOnce(snapshot: Snapshot, input: ResolvedBuild, scaled: ScaledEnemy, 
     totalDps,
     bestType: bestTypeOf(shot.breakdown),
     warnings: context.warnings,
+    ...(roomed ? { mission: roomed.room } : {}),
   };
 }
 
 /** Stacks `seconds` into the fight: the procs of the last `life` seconds, up to the cap. */
-function stacksAt(build: ResolvedBuild, seconds: number, { procs, life, cap }: { procs: number; life: number; cap: number }): number {
-  return Math.min(cap, procs * firedWithin(build, seconds, life));
+function stacksAt(build: ResolvedBuild, seconds: number, { procs, life, cap, half }: { procs: number; life: number; cap: number; half?: number }): number {
+  return Math.min(cap, procs * pulledWithin(build, seconds, life, half ?? 0));
 }
 
 /** Procs per second of each type from the build's own procs and its arcanes (Cryogenic's Cold per Puncture included). */
@@ -1153,11 +1698,11 @@ function steadyProcRate(build: ResolvedBuild, pulls: number): (type: DamageType)
 }
 
 /** Where the steady crit is priced: Overguard (Cold only, 4 stacks), a boss (Cold to 4, no freeze), and a settled Cold bonus to use instead. */
-interface SteadyCritTarget { overguard?: boolean; boss?: boolean; settledCold?: number }
+interface SteadyCritTarget { overguard?: boolean; boss?: boolean; settledCold?: number; half?: number }
 
 /**
  * Puncture, Cold and Tau from the build's own procs, as the simulation applies them (simulate.ts),
- * all additive after mods: Puncture +5% crit chance per stack (5, 10 s); Cold +0.1, then +0.05 per
+ * all additive after mods: Puncture +5% crit chance per stack (5 plus punctureCapBonus, 10 s); Cold +0.1, then +0.05 per
  * stack, to the crit multiplier (+0.5 at 9, 6 s; Cryogenic adds stacks per Puncture proc); Tau
  * +10% status chance per stack (10, 8 s). Ten Cold procs in a window freeze the target: +1.0 for
  * 3 s, then 3 stacks back and 7 more procs to the next freeze. On Overguard only Cold lands, at
@@ -1168,8 +1713,8 @@ function withSteadyCrit(build: ResolvedBuild, seconds: number, target: SteadyCri
   const canFreeze = !overguard && target.boss !== true;
   const duration = 1 + Math.max(-0.9, build.statusDurationBonus);
   const rate = steadyProcRate(build, sustainedPulls(build));
-  const window = (procs: number, life: number, cap: number): number => stacksAt(build, seconds, { procs, life, cap });
-  const puncture = overguard ? 0 : window(rate('puncture'), 10 * duration, 5);
+  const window = (procs: number, life: number, cap: number): number => stacksAt(build, seconds, { procs, life, cap, half: target.half });
+  const puncture = overguard ? 0 : window(rate('puncture'), 10 * duration, 5 + build.punctureCapBonus);
   const coldRate = rate('cold');
   const cold = window(coldRate, 6 * duration, canFreeze ? Infinity : COLD_OVERGUARD_CAP);
   const tau = overguard ? 0 : window(rate('tau'), 8 * duration, 10);
@@ -1238,8 +1783,81 @@ function settledColdBonus(build: ResolvedBuild, cycle: number): number | null {
   return pulls > 0 ? weighted / pulls : null;
 }
 
+/**
+ * Cold through one fight, stepped as the simulation steps it (settledColdBonus's window and freeze)
+ * from the fight's start on a fixed 0.05 s grid, with the crit bonus summed over the shots. A step
+ * of the steady fight takes the bonus its shots average: the freeze and the +0.5 cap act on the
+ * stacks inside each magazine, which their mean over the step never reaches (Soma Prime Gas + Cold:
+ * 36% of the shots frozen, #68). The grid is the time alone, so the stats do not move it (#352).
+ */
+class ColdTimeline {
+  static readonly DT = 0.05;
+  /** At most this many grid steps of window (25.5 s, Status Duration over +325%): the GPU shader's rings hold 512 (gpu-search.js COLD_RING). */
+  static readonly WINDOW_CAP = 511;
+  readonly build: ResolvedBuild;
+  readonly perPull: number;
+  readonly cold: ColdWindow;
+  /** At grid point i: the shots fired since the start, and the bonus summed over them. */
+  readonly pulls: number[] = [0];
+  readonly weighted: number[] = [0];
+  /** The bonus at each grid step, for a step with no shots in it. */
+  readonly bonusAt: number[] = [];
+
+  static of(build: ResolvedBuild): ColdTimeline | null {
+    const perPull = coldProcsPerPull(build);
+    return isPositive(perPull) ? new ColdTimeline(build, perPull) : null;
+  }
+
+  constructor(build: ResolvedBuild, perPull: number) {
+    this.build = build;
+    this.perPull = perPull;
+    const duration = 1 + Math.max(-0.9, build.statusDurationBonus);
+    this.cold = { procs: new Float64Array(64), total: 0, frozenUntil: -1, window: Math.min(ColdTimeline.WINDOW_CAP, Math.max(1, Math.floor((6 * duration) / ColdTimeline.DT + 0.5))), freezeSeconds: COLD_FREEZE_SECONDS * duration };
+  }
+
+  /** Steps the stacks up to grid point `n`. */
+  extend(n: number): void {
+    const { DT } = ColdTimeline;
+    while (this.bonusAt.length < n) {
+      const i = this.bonusAt.length;
+      if (i + 1 >= this.cold.procs.length) {
+        const grown = new Float64Array(this.cold.procs.length * 2);
+        grown.set(this.cold.procs);
+        this.cold.procs = grown;
+      }
+      const t = i * DT;
+      stepColdWindow(this.cold, i, t);
+      const frozen = this.cold.frozenUntil >= 0;
+      const bonus = coldBonusAt(this.cold.total, frozen);
+      const fired = pullsBy(this.build, t + DT) - pullsBy(this.build, t);
+      this.bonusAt.push(bonus);
+      this.pulls.push(this.pulls[i] + fired);
+      this.weighted.push(this.weighted[i] + fired * bonus);
+      if (!frozen) {
+        this.cold.procs[i] += fired * this.perPull;
+        this.cold.total += fired * this.perPull;
+      }
+    }
+  }
+
+  /** A running sum read between grid points (linear inside a grid step). */
+  static read(sums: number[], x: number): number {
+    const i = Math.floor(x);
+    return sums[i] + (sums[i + 1] - sums[i]) * (x - i);
+  }
+
+  /** The bonus the shots between `a` and `b` seconds average; with no shots, its mean over the time. */
+  bonus(a: number, b: number): number {
+    const { DT } = ColdTimeline;
+    this.extend(Math.ceil(b / DT) + 1);
+    const pulled = ColdTimeline.read(this.pulls, b / DT) - ColdTimeline.read(this.pulls, a / DT);
+    if (pulled > 1e-9) return (ColdTimeline.read(this.weighted, b / DT) - ColdTimeline.read(this.weighted, a / DT)) / pulled;
+    return this.bonusAt[Math.min(this.bonusAt.length - 1, Math.floor((a + b) / 2 / DT))];
+  }
+}
+
 /** Cold stacks by step over the window, and the freeze. */
-interface ColdWindow { procs: Float64Array; total: number; frozenUntil: number; window: number; freezeSeconds: number }
+interface ColdWindow { procs: Float64Array<ArrayBuffer>; total: number; frozenUntil: number; window: number; freezeSeconds: number }
 
 /** Step `i` (`t` seconds): old procs leave the window, a freeze ends (3 stacks back) or 10 stacks start one. */
 function stepColdWindow(cold: ColdWindow, i: number, t: number): void {
@@ -1288,14 +1906,14 @@ export function statusProcs(build: ResolvedBuild): { type: DamageType; procs: nu
  * With a time into the fight, the state by then: stacks rise at the proc rate from 0, and Heat's
  * strip climbs 15/30/40/50% every 0.5 s (simulate.ts).
  */
-export function steadyStatusDebuffs(build: ResolvedBuild, seconds = Infinity): Pick<DotContext, 'viralStacks' | 'magneticStacks' | 'corrosiveStacks' | 'heatStrip'> {
+export function steadyStatusDebuffs(build: ResolvedBuild, seconds = Infinity, half = 0): Pick<DotContext, 'viralStacks' | 'magneticStacks' | 'corrosiveStacks' | 'heatStrip'> {
   const pulls = sustainedPulls(build);
   const duration = 1 + Math.max(-0.9, build.statusDurationBonus);
   const rates = procRates(build, pulls, hitProfile(build, null).critChance);
   const rate = (type: DamageType): number => rates(type).natural + rates(type).forced;
   // Arcanes add procs: Encumber's random statuses, Debilitate's base statuses (dot.ts).
   const extra = arcaneProcRates(build, pulls, rate);
-  const stacks = (procs: number, life: number, cap: number): number => stacksAt(build, seconds, { procs, life, cap });
+  const stacks = (procs: number, life: number, cap: number): number => stacksAt(build, seconds, { procs, life, cap, half });
   const viral = stacks(rate('viral') + (extra.viral ?? 0), 6 * duration, 10);
   const magnetic = stacks(rate('magnetic') + (extra.magnetic ?? 0), 6 * duration, 10);
   const corrosive = stacks(rate('corrosive') + (extra.corrosive ?? 0), 8 * duration, 10 + (build.corrosiveCapBonus));

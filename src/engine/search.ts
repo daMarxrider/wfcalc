@@ -10,17 +10,20 @@
  * do is stated in `notes` rather than hidden: the stance slot and Exilus slot are not searched,
  * and a mod marked `partial` makes the result a lower bound.
  */
+import { isMovementEffect } from './frame-stats.ts';
 import type { Build, ResolvedBuild } from './build.ts';
-import { arcaneGroupOf, arcaneSlotsOf, COMPRESSION_NOT_AIMING, needsAiming, resolveBuild } from './build.ts';
+import { arcaneGroupOf, arcaneSlotsOf, COMPRESSION_NOT_AIMING, fireModeChoices, needsAiming, resolveBuild } from './build.ts';
 import { arcaneEffectsAt, RESIDUAL_ARCANE_ELEMENT } from './arcanes.ts';
 import { DEFAULT_KILLS, GROUP_SIZE, hitEnemy, type EnemyHit, type HitOptions } from './damage.ts';
 import { scaleEnemy, type ScaledEnemy } from './enemy.ts';
 import { automaticAttenuation, resolveAttenuation, type AttenuationProfile, type ResolvedAttenuation } from './attenuation.ts';
 import type { ModData, Snapshot, WeaponData } from '../types.ts';
 import { LOWER_IS_BETTER } from '../types.ts';
-import { byExactName, modsForWeapon } from '../data.ts';
-import { rivenAsMod } from './riven.ts';
+import { byExactName, currentModName, modsForWeapon } from '../data.ts';
+import { hasRivenSlot, rivenAsMod } from './riven.ts';
 import { InputError } from '../errors.ts';
+import { killsFor, missionAssumption, missionFrom, missionRow, missionScoreOf, type MissionFields, type MissionRow, type Objective as ObjectiveName } from './mission.ts';
+import type { MissionOptions } from './room.ts';
 import { lookup } from '../lookup.ts';
 import { byCodeUnit } from '../sort.ts';
 
@@ -28,7 +31,7 @@ import { byCodeUnit } from '../sort.ts';
 export const DAMAGE_TARGETS = new Set([
   'baseDamage', 'multishot', 'critChance', 'critDamage', 'statusChance', 'statusDuration',
   'statusDamage', 'fireRate', 'reloadSpeed', 'magazine', 'element', 'forcedProc',
-  'directDamage', 'factionDamage', 'headshotMultiplier', 'heavyAttackSpeed', 'comboDuration',
+  'directDamage', 'factionDamage', 'headshotMultiplier', 'heavyAttackDamage', 'heavyAttackSpeed', 'comboDuration',
   'convert', 'ammoMax', 'blastRadius',
 ]);
 
@@ -68,11 +71,18 @@ const DAMAGE_SETS = new Set(['Vigilante Set', 'Gladiator Set']);
 
 /** Slots the search fills: the eight standard ones, not the Exilus or stance slot. */
 const SEARCH_SLOTS = 8;
+/**
+ * Local search restarts from the best builds one swap away (#200). 2 cost 1.6-1.8x the evaluations
+ * of none. 3 (#352) add about 20% more and reach Tigris Prime's 2.67 s build (2.77 s with 2).
+ */
+const RESTARTS = 3;
+/** Share of the budget the restarts may use, so the alternative builds still get evaluations (#352). */
+const RESTART_SHARE = 0.8;
 
-export interface SearchRequest {
+export interface SearchRequest extends MissionFields {
   weapon: string;
   /** `ttk` minimises time to kill the target; `dps` maximises sustained damage. */
-  objective?: 'ttk' | 'dps' | 'kpm' | 'group';
+  objective?: ObjectiveName;
   /** Kills in the run the time to kill is averaged over (default 10, see HitOptions.kills). */
   kills?: number;
   enemy?: string;
@@ -114,6 +124,8 @@ export interface SearchRequest {
   limit?: number;
   /** Evaluation budget; roughly 20k evaluations per second. */
   budget?: number;
+  /** With no mode in `base`: search every attack of the weapon (fireModeChoices) and keep the best. */
+  bestMode?: boolean;
 }
 
 export interface SearchBuild {
@@ -134,6 +146,9 @@ export interface SearchBuild {
   killsPerMinute: number;
   /** Seconds to clear GROUP_SIZE enemies in range (only for the group objective). */
   groupTimeToKill: number | null;
+  /** The `mission` objective only: the room's result (mean over its layouts) and the score the builds are ranked by (null: never kills). */
+  mission?: MissionRow | null;
+  missionScore?: number | null;
   critChance: number;
   critMultiplier: number;
   statusChance: number;
@@ -153,7 +168,7 @@ export interface SearchBuild {
 
 export interface SearchResult {
   weapon: string;
-  objective: 'ttk' | 'dps' | 'kpm' | 'group';
+  objective: ObjectiveName;
   enemy: string;
   level: number;
   capacity: number;
@@ -164,6 +179,8 @@ export interface SearchResult {
   /** Damage attenuation applied to the target, if any. */
   attenuation: ResolvedAttenuation | null;
   builds: SearchBuild[];
+  /** The attack the builds fire (null: the arsenal profile); set when the search chose it (bestMode). */
+  mode?: string | null;
   assumptions: string[];
   notes: string[];
 }
@@ -328,6 +345,8 @@ interface SearchSetup {
   /** Says that faction mods were left out (factionModsAssumption), or nothing. */
   factionNote: string[];
   objective: Objective;
+  /** The room of the `mission` objective. */
+  mission: MissionOptions | undefined;
   level: number;
   capacity: number;
   maxForma: number | null;
@@ -336,6 +355,8 @@ interface SearchSetup {
   mustInclude: string[];
   /** A melee search assumes a 12x combo when the request left it open. */
   assumedCombo: boolean;
+  /** The request gave a riven the weapon has no slot for. */
+  rivenIgnored: boolean;
   base: Partial<Build>;
   /** A riven takes one of the eight slots and its card drain, as in brute force. */
   rivenMod: ModData | null;
@@ -349,15 +370,16 @@ interface SearchSetup {
 }
 
 /** The request's numbers with their defaults. */
-function searchDefaults(request: SearchRequest): Pick<SearchSetup, 'objective' | 'level' | 'capacity' | 'maxForma' | 'limit' | 'budget' | 'mustInclude'> {
+function searchDefaults(request: SearchRequest): Pick<SearchSetup, 'objective' | 'mission' | 'level' | 'capacity' | 'maxForma' | 'limit' | 'budget' | 'mustInclude'> {
   return {
     objective: request.objective ?? 'ttk',
+    mission: missionFrom(request, request.objective),
     level: request.level ?? 150,
     capacity: request.capacity ?? 60,
     maxForma: request.maxForma ?? null,
     limit: request.limit ?? 3,
     budget: request.budget ?? 12000,
-    mustInclude: (request.mustInclude ?? []).filter(Boolean),
+    mustInclude: (request.mustInclude ?? []).filter(Boolean).map(currentModName),
   };
 }
 
@@ -381,10 +403,11 @@ function searchSetup(snapshot: Snapshot, request: SearchRequest): SearchSetup {
   if (!weapon) throw new Error(`weapon not found: ${request.weapon}`);
   const defaults = searchDefaults(request);
   const { mustInclude } = defaults;
-  const excluded = new Set((request.exclude ?? []).map((n) => n.toLowerCase()));
+  const excluded = new Set((request.exclude ?? []).map((n) => currentModName(n).toLowerCase()));
   // Melee without a stated combo: assumed at 12x (220 hits).
   const assumedCombo = weapon.category === 'melee' && request.base?.comboHits === undefined;
-  const base = assumedCombo ? { ...request.base, comboHits: 220 } : request.base ?? {};
+  const given = hasRivenSlot(weapon) ? request.base ?? {} : { ...request.base, riven: undefined };
+  const base = assumedCombo ? { ...given, comboHits: 220 } : given;
   const fitsWeapon = searchableMods(snapshot, weapon, excluded, { factionMods: request.factionMods });
   const rivenMod = base.riven ? rivenAsMod(base.riven) : null;
   const rivenSlots = rivenMod ? 1 : 0;
@@ -396,11 +419,12 @@ function searchSetup(snapshot: Snapshot, request: SearchRequest): SearchSetup {
     if (mod) pool.set(name, mod);
   }
   const factionNote = factionModsAssumption(snapshot, weapon, request.factionMods);
-  return { weapon, factionNote, ...defaults, assumedCombo, base, rivenMod, slots, pool, ...searchTarget(snapshot, request, defaults.level) };
+  return { weapon, factionNote, ...defaults, assumedCombo, rivenIgnored: Boolean(request.base?.riven) && !hasRivenSlot(weapon), base, rivenMod, slots, pool, ...searchTarget(snapshot, request, defaults.level) };
 }
 
 /** The objective's score for one hit, higher is better. */
 function hitScore(objective: Objective, hit: EnemyHit): number {
+  if (objective === 'mission') return hit.mission && Number.isFinite(hit.mission.score) ? hit.mission.score : -1;
   if (objective === 'group') return hit.groupTimeToKill ? 1 / hit.groupTimeToKill : -1;
   if (objective === 'kpm') return hit.killsPerMinute || -1;
   if (objective === 'ttk') {
@@ -439,6 +463,7 @@ function incarnonCombinations(tiers: { options: { selection: string }[] }[], for
 /** Builds by the objective, best first. */
 function compareBuilds(objective: Objective): (a: SearchBuild, b: SearchBuild) => number {
   if (objective === 'ttk') return (a, b) => (a.timeToKill ?? Infinity) - (b.timeToKill ?? Infinity);
+  if (objective === 'mission') return (a, b) => (b.missionScore ?? -Infinity) - (a.missionScore ?? -Infinity);
   if (objective === 'group') return (a, b) => (a.groupTimeToKill ?? Infinity) - (b.groupTimeToKill ?? Infinity);
   if (objective === 'kpm') return (a, b) => b.killsPerMinute - a.killsPerMinute;
   return (a, b) => b.totalDps - a.totalDps;
@@ -453,6 +478,8 @@ const modNamesKey = (names: string[]): string => names.toSorted(byCodeUnit).join
  */
 class ModSearch {
   evaluated = 0;
+  /** Where overBudget stops: the whole budget, or less while the restarts run. */
+  stopAt: number;
   readonly scoreCache = new Map<string, Scored>();
   /**
    * Incarnon evolutions are part of the build: the same mods score differently depending on
@@ -476,10 +503,11 @@ class ModSearch {
       .filter((mod) => !setup.mustInclude.includes(mod.name))
       .map((mod) => ({ mod, rank: mod.maxRank }));
     this.twins = drawbackTwins([...setup.pool.values()]);
+    this.stopAt = setup.budget;
   }
 
   overBudget(): boolean {
-    return this.evaluated >= this.setup.budget;
+    return this.evaluated >= this.stopAt;
   }
 
   keyOf(names: string[]): string {
@@ -487,7 +515,7 @@ class ModSearch {
   }
 
   hitOptions(): HitOptions {
-    return { attenuation: this.request.attenuation, kills: this.request.kills ?? DEFAULT_KILLS, targets: this.setup.objective === 'group' ? GROUP_SIZE : undefined };
+    return { attenuation: this.request.attenuation, kills: killsFor(this.setup.objective, this.request.kills, DEFAULT_KILLS), targets: this.setup.objective === 'group' ? GROUP_SIZE : undefined, mission: this.setup.mission };
   }
 
   evaluateOrder(names: string[], quick = false): number {
@@ -614,7 +642,32 @@ class ModSearch {
 
   /** Greedy fill plus local search for the current Incarnon selection. */
   optimizeMods(seed: string[]): string[] {
-    return this.localSearch(this.greedyFill(seed)).names;
+    let best = this.localSearch(this.greedyFill(seed));
+    // Time to kill moves in reload-sized steps, so two swaps can win where each alone loses
+    // (#200): the local search runs again from the best few builds one swap away.
+    // The restarts stop early enough to leave the alternative builds part of the budget.
+    this.stopAt = Math.floor(this.setup.budget * RESTART_SHARE);
+    for (const start of this.neighbours(best.names).slice(0, RESTARTS)) {
+      if (this.overBudget()) break;
+      const found = this.localSearch(start);
+      if (found.score > best.score + 1e-9) best = found;
+    }
+    this.stopAt = this.setup.budget;
+    return best.names;
+  }
+
+  /** The builds one swap away from `names`, best first. */
+  neighbours(names: string[]): Best[] {
+    const found = new Map<string, Best>();
+    for (let slot = 0; slot < this.setup.slots; slot++) {
+      if (this.setup.mustInclude.includes(names[slot] ?? '')) continue;
+      for (const { mod } of this.candidates) {
+        if (this.overBudget()) break;
+        const trial = this.replaced(names, slot, mod.name);
+        if (trial) found.set(modNamesKey(trial), { names: trial, score: this.evaluateOrder(trial, true) });
+      }
+    }
+    return [...found.values()].sort((a, b) => b.score - a.score);
   }
 
   /**
@@ -669,7 +722,8 @@ class ModSearch {
   preferAccurate(names: string[]): string[] {
     let current = names;
     for (let index = 0; index < current.length; index++) {
-      if (this.hasAccuracyPenalty(current[index])) current = this.lessBurdened(current, index);
+      // A pinned mod (Heavy Caliber the player asked for) is not the search's to swap out.
+      if (this.hasAccuracyPenalty(current[index]) && !this.setup.mustInclude.includes(current[index])) current = this.lessBurdened(current, index);
     }
     return current;
   }
@@ -711,13 +765,14 @@ class ModSearch {
       shotsToKill: hit.shotsToKill,
       killsPerMinute: hit.killsPerMinute,
       groupTimeToKill: hit.groupTimeToKill,
+      ...(this.setup.mission ? { mission: missionRow(hit.mission), missionScore: missionScoreOf(hit.mission) } : {}),
       critChance: resolved.critChance,
       critMultiplier: resolved.critMultiplier,
       statusChance: resolved.statusChance,
       multishot: resolved.multishot,
       warnings: [...resolved.warnings, ...hit.warnings],
       arcanes: (this.setup.base.arcanes ?? []).map((entry) => (typeof entry === 'string' ? { name: entry } : { name: entry.name, rank: entry.rank })),
-      conditionalMods: names.filter((name) => (modOf(name)?.effects ?? []).some((effect) => effect.condition)),
+      conditionalMods: names.filter((name) => (modOf(name)?.effects ?? []).some((effect) => effect.condition && !isMovementEffect(effect))),
       incarnon: [...this.incarnonSelection],
       incarnonNames: this.incarnonNames(),
       partialMods: names.filter((name) => modOf(name)?.partial),
@@ -786,12 +841,13 @@ function arcaneLabels(arcanes: NonNullable<Build['arcanes']>): string {
 
 function objectiveAssumption(setup: SearchSetup): string {
   const { enemy, level } = setup;
+  if (setup.mission) return missionAssumption(enemy.name, level, setup.mission);
   return {
     ttk: `Objective: kill ${enemy.name} at level ${String(level)} in the fewest shots`,
     dps: `Objective: highest damage per second against ${enemy.name} at level ${String(level)}, status damage included`,
     group: `Objective: fastest clear of ${String(GROUP_SIZE)} ${enemy.name} at level ${String(level)} in range of each other (Electricity, Gas and Blast spread to the others)`,
     kpm: `Objective: most kills per minute of ${enemy.name} at level ${String(level)}, one after the other (reloads between kills count)`,
-  }[setup.objective];
+  }[setup.objective as Exclude<Objective, 'mission'>];
 }
 
 /** What the build itself brings: conditions, combo, arcanes. */
@@ -803,6 +859,7 @@ function buildAssumptions(setup: SearchSetup): string[] {
     assumptions.push(`Conditions: ${conditions}`);
   }
   if (setup.assumedCombo) assumptions.push('Melee combo assumed at 12x (220 hits)');
+  if (setup.rivenIgnored) assumptions.push(`${setup.weapon.name} has no riven slot; riven ignored`);
   if (base.arcanes?.length) {
     assumptions.push(`Arcane: ${arcaneLabels(base.arcanes)}`);
     if (needsAiming(base)) assumptions.push(COMPRESSION_NOT_AIMING);
@@ -811,7 +868,10 @@ function buildAssumptions(setup: SearchSetup): string[] {
 }
 
 /** The target and the buffs around the build. */
-function contextAssumptions(setup: SearchSetup, request: SearchRequest, strength: number | undefined): string[] {
+/** The Ability Strength the buffs used, and whether the frame mods gave it. */
+type UsedStrength = { abilityStrength: number; strengthFromFrame: boolean } | undefined;
+
+function contextAssumptions(setup: SearchSetup, request: SearchRequest, strength: UsedStrength): string[] {
   const { base, scaled, attenuation } = setup;
   const assumptions: string[] = [];
   if (request.steelPath) assumptions.push('Steel Path: target health and shields x2.5');
@@ -821,13 +881,13 @@ function contextAssumptions(setup: SearchSetup, request: SearchRequest, strength
   if (base.buffs?.length) assumptions.push(`Buffs: ${base.buffs.join(', ')}`);
   if (base.frame) assumptions.push(`Warframe: ${base.frame}`);
   // Ability Strength decides how much a Roar or Eclipse is worth, so it is stated, not implied.
-  if (base.buffs?.length && typeof strength === 'number') {
-    assumptions.push(`Ability Strength: ${strength.toFixed(0)}%${base.frameMods?.length ? ' (from the frame mods)' : ''}`);
+  if (base.buffs?.length && strength) {
+    assumptions.push(`Ability Strength: ${strength.abilityStrength.toFixed(0)}%${strength.strengthFromFrame ? ' (from the frame mods)' : ''}`);
   }
   return assumptions;
 }
 
-function searchAssumptions(setup: SearchSetup, request: SearchRequest, strength: number | undefined): string[] {
+function searchAssumptions(setup: SearchSetup, request: SearchRequest, strength: UsedStrength): string[] {
   const { capacity } = setup;
   return [
     `All mods at max rank, ${String(capacity)} capacity${capacity === 60 ? ' (Orokin Catalyst)' : ''}`,
@@ -874,7 +934,7 @@ function searchOnce(snapshot: Snapshot, request: SearchRequest): SearchResult {
   const current = search.bestMods(tiers);
   const builds = search.alternatives(current);
   // Looked up by the bare mod list, which is not how the cache is keyed (see keyOf).
-  const strength = search.scoreCache.get(current.join('|'))?.resolved.abilityStrength;
+  const strength = search.scoreCache.get(current.join('|'))?.resolved;
   return {
     weapon: setup.weapon.name,
     objective: setup.objective,
@@ -901,12 +961,33 @@ function searchOnce(snapshot: Snapshot, request: SearchRequest): SearchResult {
  * combined and searched again. Arcanes the player already chose stay; only free slots are filled.
  */
 export function search(snapshot: Snapshot, request: SearchRequest, shortlist = 3): SearchResult {
+  const modes = request.bestMode ? fireModeChoices(lookup(snapshot.weapons, request.weapon), request.base) : [];
+  if (modes.length > 1) {
+    const tries = modes.map((mode) => ({ mode, result: search(snapshot, { ...request, bestMode: false, base: { ...request.base, mode } }, shortlist) }));
+    return pickFireMode(tries, (result) => objectiveScore(result.builds[0], result.objective));
+  }
   return request.chooseArcane ? rankArcaneSets(snapshot, request, shortlist)[0].result : searchOnce(snapshot, request);
 }
 
+/**
+ * The best of one search per fire mode (fireModeChoices), naming the mode that won.
+ * Every try is the same search with another `base.mode`, so their scores compare directly.
+ */
+export function pickFireMode<R extends { mode?: string | null; notes?: string[]; assumptions?: string[] }>(tries: { mode: string | undefined; result: R }[], score: (result: R) => number): R {
+  const scored = tries.map((entry) => ({ ...entry, score: score(entry.result) }));
+  const first = lookup(scored, 0);
+  if (!first) throw new Error('no fire mode was searched');
+  const best = scored.reduce((a, b) => (b.score > a.score + 1e-9 ? b : a), first);
+  const label = (mode: string | undefined): string => mode ?? 'arsenal';
+  const note = `Best fire mode: ${label(best.mode)} (tried ${scored.map((entry) => label(entry.mode)).join(', ')}).`;
+  const { result } = best;
+  return { ...result, mode: best.mode ?? null, ...(result.notes ? { notes: [note, ...result.notes] } : { assumptions: [note, ...(result.assumptions ?? [])] }) };
+}
+
 /** How a build scores on the objective, higher is better (search and brute-force builds alike). */
-export function objectiveScore(build: { totalDps: number; timeToKill: number | null; killsPerMinute: number; groupTimeToKill?: number | null } | undefined, objective?: string): number {
+export function objectiveScore(build: { totalDps: number; timeToKill: number | null; killsPerMinute: number; groupTimeToKill?: number | null; missionScore?: number | null } | undefined, objective?: string): number {
   if (!build) return -Infinity;
+  if (objective === 'mission') return build.missionScore ?? -Infinity;
   if (objective === 'kpm') return build.killsPerMinute || -Infinity;
   if (objective === 'group') return build.groupTimeToKill ? -build.groupTimeToKill : -Infinity;
   if (objective === 'dps') return build.totalDps;
@@ -922,6 +1003,7 @@ const RELEVANT_ARCANE_TARGETS = new Set([
   'element', 'directDamage', 'factionDamage', 'headshotMultiplier', 'reloadSpeed',
   'statusDamage', 'weakPointOverride', 'weakPointCritChance', 'damageMultiplier', 'doughty', 'duplicateChance',
   'elementMultiplier', 'platedRound', 'enervateResets', 'overguardDamage', 'procDamage', 'debilitate', 'encumber', 'cryogenic', 'exodiaForce',
+  'weakPointDamage', 'scourge',
 ]);
 
 /** The slot group of an arcane that fits the weapon. */
@@ -955,9 +1037,10 @@ function arcaneCandidates(snapshot: Snapshot, request: SearchRequest, { weapon, 
     && request.base?.residualElement === undefined;
   const givenNames = new Set(given.map((entry) => entry.name));
   const heavyAttack = Boolean(request.base?.heavyAttack);
+  // Malodor's and Viremia's zone damage is too small to pick them for (at most 96 per kill per neighbour).
   const useful = (arcane: ArcaneData): boolean => (arcane.name in RESIDUAL_ARCANE_ELEMENT
     ? theorem
-    : arcaneEffectsAt(arcane, arcane.maxRank, { heavyAttack }).some((effect) => RELEVANT_ARCANE_TARGETS.has(String(effect.target))));
+    : arcaneEffectsAt(arcane, arcane.maxRank, { heavyAttack, pellets: weapon.stats.multishot }).some((effect) => RELEVANT_ARCANE_TARGETS.has(String(effect.target))));
   return Object.values(snapshot.arcanes).filter(
     (arcane) => arcane.slot && allowed.includes(arcane.slot) && !givenNames.has(arcane.name)
       && (free.get(arcaneGroupOf(weapon, arcane.slot).group) ?? 0) > 0 && useful(arcane),

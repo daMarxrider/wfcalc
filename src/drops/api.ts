@@ -10,9 +10,11 @@ import { baroBacktest, baroForecast, baroHistory, nextVisitDate, type BaroBackte
 import { primeBacktest, primeForecast, primeHistory, primePace, standalonePrimes, type PrimeData } from './primes.ts';
 import { recipeOf, type RecipeData } from './recipes.ts';
 import { DROP_SECTIONS, dropsAt, dropsOf, effectiveChance, searchDrops, unpackDrop, type Drop, type DropData } from './droptables.ts';
+import { spawnHint, spawnsOf, type EnemySpawnData } from './spawns.ts';
 import { BARO_PERIOD, readDeWorldState, traderView, type WorldState, type WorldStateData } from './worldstate.ts';
 
 const DROPS_PATH = new URL('../../data/drops.json', import.meta.url).pathname;
+const SPAWNS_PATH = new URL('../../data/enemy-spawns.json', import.meta.url).pathname;
 const BARO_PATH = new URL('../../data/baro.json', import.meta.url).pathname;
 const PRIMES_PATH = new URL('../../data/primes.json', import.meta.url).pathname;
 const RECIPES_PATH = new URL('../../data/recipes.json', import.meta.url).pathname;
@@ -21,6 +23,7 @@ const WORLD_STATE_PATH = new URL('../../data/worldstate.json', import.meta.url).
 const MAX_LINES = 300;
 
 let drops: DropData | null = null;
+let spawns: EnemySpawnData | null = null;
 let baro: BaroData | null = null;
 let backtest: BaroBacktest | null = null;
 let primes: PrimeData | null = null;
@@ -51,9 +54,30 @@ interface DropsReply {
 /** A drop line as the UI shows it: the section's label and the chance per kill or roll. */
 const shown = (drop: Drop): object => ({ ...drop, sectionLabel: DROP_SECTIONS[drop.section], effectiveChance: effectiveChance(drop) });
 
-function linesReply(name: string, lines: Drop[]): DropsReply {
+function spawnData(): EnemySpawnData {
+  spawns ??= JSON.parse(readFileSync(SPAWNS_PATH, 'utf8')) as EnemySpawnData;
+  return spawns;
+}
+
+const isEnemy = (drop: Drop): boolean => DROP_SECTIONS[drop.section].startsWith('Enemy');
+
+/**
+ * The extra a lookup carries about where enemies spawn (#302). An enemy lookup gets `spawns`, its locations or null
+ * when the data has none ("spawn locations unknown"). An item lookup gets `hints`, one per enemy on its lines
+ * (null for an enemy without locations). Lookups of other sources carry neither.
+ */
+function spawnFields(kind: 'item' | 'source', lines: Drop[]): object {
+  const drops = dropData();
+  if (kind === 'source') return isEnemy(lines[0]) ? { spawns: spawnsOf(spawnData(), drops, lines[0].source) } : {};
+  const hints: Record<string, unknown> = {};
+  for (const line of lines.filter(isEnemy)) hints[line.source] ??= spawnHint(spawnsOf(spawnData(), drops, line.source));
+  return Object.keys(hints).length ? { hints } : {};
+}
+
+function linesReply(name: string, lines: Drop[], kind: 'item' | 'source'): DropsReply {
   if (!lines.length) return { status: 404, body: { error: `not in the drop tables: ${name}`, code: 'unknown_drop' } };
-  return { status: 200, body: { name, total: lines.length, drops: lines.slice(0, MAX_LINES).map(shown), updated: dropData().updated } };
+  const shownLines = lines.slice(0, MAX_LINES);
+  return { status: 200, body: { name, total: lines.length, drops: shownLines.map(shown), updated: dropData().updated, ...spawnFields(kind, shownLines) } };
 }
 
 function baroReply(): DropsReply {
@@ -171,9 +195,9 @@ const ROUTES: Record<string, Route> = {
     return { status: 200, body: { source: data.source, fetchedAt: data.fetchedAt, updated: data.updated, lines: data.rows.length, items: data.items.length, sources: data.sources.length } };
   },
   '/api/drops/search': (query) => ({ status: 200, body: searchDrops(dropData(), query.get('q') ?? '') }),
-  '/api/drops/item': (query) => linesReply(query.get('name') ?? '', dropsOf(dropData(), query.get('name') ?? '')),
+  '/api/drops/item': (query) => linesReply(query.get('name') ?? '', dropsOf(dropData(), query.get('name') ?? ''), 'item'),
   '/api/drops/best': (query) => ({ status: 200, body: { name: query.get('name') ?? '', source: itemSource(query.get('name') ?? '') } }),
-  '/api/drops/source': (query) => linesReply(query.get('name') ?? '', dropsAt(dropData(), query.get('name') ?? '')),
+  '/api/drops/source': (query) => linesReply(query.get('name') ?? '', dropsAt(dropData(), query.get('name') ?? ''), 'source'),
   '/api/baro': baroReply,
   '/api/baro/backtest': () => ({ status: 200, body: backtestOnce() }),
   '/api/primes': primesReply,

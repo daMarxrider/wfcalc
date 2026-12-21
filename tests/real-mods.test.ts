@@ -10,8 +10,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { augmentFits, loadSnapshot, modsForWeapon } from '../src/data.ts';
+import { isMovementEffect } from '../src/engine/frame-stats.ts';
 import { resolveBuild, type Build } from '../src/engine/build.ts';
 import { arcaneEffectsAt } from '../src/engine/arcanes.ts';
+import { hitEnemy } from '../src/engine/damage.ts';
+import { scaleEnemy } from '../src/engine/enemy.ts';
 import { parseModEffects } from '../src/mods/parse.ts';
 import type { Effect, ModData, Snapshot, WeaponData } from '../src/types.ts';
 import { close, defined } from './builders.ts';
@@ -42,7 +45,7 @@ const cardOf = (name: string): string[] => modNamed(name).effects.map(line);
 const CARDS: [string, string[]][] = [
   // Plain damage, crit, multishot and status mods.
   ['Serration', ['baseDamage +1.65']],
-  ['Amalgam Serration', ['baseDamage +1.55']],
+  ['Amalgam Serration', ['baseDamage +1.55', 'sprintSpeed +0.25']],
   ['Heavy Caliber', ['baseDamage +1.65', 'accuracy -0.55']],
   ['Split Chamber', ['multishot +0.9']],
   ['Vigilante Armaments', ['multishot +0.6']],
@@ -78,9 +81,10 @@ const CARDS: [string, string[]][] = [
   ['Thermite Rounds', ['element:heat +0.6', 'statusChance +0.6']],
   ['Toxic Barrage', ['element:toxin +0.6', 'statusChance +0.6']],
   ['Blaze', ['baseDamage +0.6', 'element:heat +0.6']],
-  ['Rupture', ['element:impact +0.9']],
-  ['Crash Course', ['element:impact +1.2']],
-  ['Fanged Fusillade', ['element:slash +1.2']],
+  // Update 45 reworked the Impact/Puncture/Slash mods (DE's Public Export): 90% -> 150%, 120% -> 180% plus a second stat.
+  ['Rupture', ['element:impact +1.5']],
+  ['Crash Course', ['element:impact +1.8', 'baseDamage +0.6']],
+  ['Fanged Fusillade', ['element:slash +1.8', 'statusDuration +0.45']],
   ['Primed Bane of Grineer', ['factionDamage:grineer +0.55']],
   ['Sacrificial Steel', ['critChance +2.2', 'factionDamage:sentient +0.33']],
   // Fire rate and flat stats.
@@ -331,6 +335,54 @@ void test('Glaive Prime throwing with a heavy attack: the Charged Throw, 54 + 54
   close(resolve({ weapon: 'Glaive Prime', mods: [], quantize: false, heavyAttack: true, conditions: { throwing: true } }).damage.projectileTotal, 360);
 });
 
+void test('Ack & Brunt heavy attack: wiki HeavyAttack 745 (5x the 149 normal), x combo, after its 0.7 s wind-up', () => {
+  const at = (comboHits: number) => resolve({ weapon: 'Ack & Brunt', mods: [], quantize: false, heavyAttack: true, comboHits });
+  const single = at(0);
+  close(single.damage.projectileTotal, 745);
+  // The normal split: 119.2 of 149 is Slash, so 596 of 745.
+  close(defined(single.damage.perProjectile.slash), 745 * 119.2 / 149, 1e-3);
+  // 0.7 s wind-up, then a swing at 0.8333/s (1.2 s): 0.526 heavy attacks a second.
+  close(single.fireRate, 1 / (0.7 + 1 / 0.83333337));
+  // 100 hits: 2 + floor(80 / 20) = 6x combo, so 745 x 6 = 4,470.
+  close(at(100).damage.projectileTotal, 4470);
+});
+
+void test('a heavy attack changes the kill time, not just the shown damage (#175)', () => {
+  const gunner = scaleEnemy(snap, defined(snap.enemies['Heavy Gunner']), 100);
+  const ttk = (heavyAttack: boolean) => defined(hitEnemy(snap, resolve({ weapon: 'Ack & Brunt', mods: [], comboHits: 220, heavyAttack }), gunner).timeToKill);
+  // 12 x 745 per hit at 0.53/s against 149 at 0.83/s: far faster.
+  assert.ok(ttk(true) < ttk(false) / 10, `heavy ${String(ttk(true))} s vs normal ${String(ttk(false))} s`);
+});
+
+void test('True Steel and a melee riven\'s crit chance count twice on a heavy attack (wiki: Melee)', () => {
+  const crit = (heavyAttack: boolean, extra: Partial<Build> = {}) => resolve({ weapon: 'Ack & Brunt', mods: ['True Steel'], heavyAttack, ...extra }).critChance;
+  close(crit(false), 0.2 * (1 + 1.2));
+  close(crit(true), 0.2 * (1 + 2 * 1.2)); // 0.68
+  const riven = (heavyAttack: boolean) => resolve({ weapon: 'Ack & Brunt', mods: [], heavyAttack, riven: { stats: ['crit-chance', 'damage'] } }).critChance;
+  assert.ok(riven(false) > 0.3);
+  close(riven(true) - 0.2, 2 * (riven(false) - 0.2));
+});
+
+void test('Incarnon flat base damage takes the combo but not the heavy multiplier: (745 + 150) x 12', () => {
+  const heavy = resolve({ weapon: 'Ack & Brunt', mods: [], quantize: false, heavyAttack: true, comboHits: 220, incarnon: ["EVO2:Templar's Wrath"] });
+  close(heavy.damage.projectileTotal, (745 + 150) * 12);
+});
+
+void test('Killing Blow skips a glaive\'s thrown hit (wiki: Killing Blow)', () => {
+  const thrown = resolve({ weapon: 'Glaive Prime', mods: ['Killing Blow'], quantize: false, heavyAttack: true, conditions: { throwing: true } });
+  close(thrown.damage.projectileTotal, 360);
+  assert.ok(thrown.inactiveConditions.some((line) => line.includes('Killing Blow')), JSON.stringify(thrown.inactiveConditions));
+});
+
+void test('heavy attack data: Hespar\'s bugged 18x is corrected to 6x, odd multiples and gunblades warn', () => {
+  close(resolve({ weapon: 'Hespar', mods: [], quantize: false, heavyAttack: true }).damage.projectileTotal, 1680);
+  assert.ok(resolve({ weapon: 'Thalys', mods: [], heavyAttack: true }).warnings.some((line) => line.includes('usually has 6x')));
+  // A gunblade's heavy attack fires its gun: not modelled, so the normal attack x combo, with the reason.
+  const redeemer = resolve({ weapon: 'Redeemer Prime', mods: [], quantize: false, heavyAttack: true, comboHits: 220 });
+  close(redeemer.damage.projectileTotal, 212 * 12, 1e-3);
+  assert.ok(redeemer.warnings.some((line) => line.includes('fires a projectile')), JSON.stringify(redeemer.warnings));
+});
+
 void test('Glaive Prime throwing with 3 Power Throw stacks: 180 x (1 + 3 x 1.0) = 720', () => {
   close(resolve({ weapon: 'Glaive Prime', mods: ['Power Throw'], quantize: false, conditions: { throwing: true, consecutiveThrow: 3 } }).damage.projectileTotal, 720);
 });
@@ -354,7 +406,7 @@ function weaponFor(snapshot: Snapshot, modClass: string): WeaponData | undefined
 /** Weapon mods (not Warframe, companion or vehicle mods) that carry at least one conditional effect. */
 function conditionalWeaponMods(snapshot: Snapshot): { mod: ModData; weapon: WeaponData }[] {
   return Object.values(snapshot.mods)
-    .filter((mod) => mod.effects.some((effect) => effect.condition) && !mod.classes.includes('Warframe'))
+    .filter((mod) => mod.effects.some((effect) => effect.condition && !isMovementEffect(effect)) && !mod.classes.includes('Warframe'))
     .map((mod) => ({ mod, weapon: defined(mod.classes.map((modClass) => weaponFor(snapshot, modClass)).find(Boolean)) }))
     .filter((entry) => entry.weapon);
 }
@@ -364,7 +416,7 @@ function conditionalLines(snapshot: Snapshot, state: 'off' | 'on', build: Partia
   return conditionalWeaponMods(snapshot).flatMap(({ mod, weapon }) => {
     const resolved = resolveBuild(snapshot, { weapon: weapon.name, mods: [mod.name], ...build });
     return mod.effects
-      .filter((effect) => effect.condition)
+      .filter((effect) => effect.condition && !isMovementEffect(effect))
       .filter((effect) => resolved.inactiveConditions.some((entry) => entry.startsWith(`${mod.name}: ${effect.raw}`)) === (state === 'off'))
       .map((effect) => `${mod.name} on ${weapon.name}: ${effect.raw}`);
   });
@@ -372,7 +424,7 @@ function conditionalLines(snapshot: Snapshot, state: 'off' | 'on', build: Partia
 
 void test('snapshot: every conditional weapon mod finds a weapon that takes it', () => {
   const orphans = Object.values(snap.mods)
-    .filter((mod) => mod.effects.some((effect) => effect.condition) && !mod.classes.includes('Warframe'))
+    .filter((mod) => mod.effects.some((effect) => effect.condition && !isMovementEffect(effect)) && !mod.classes.includes('Warframe'))
     .filter((mod) => !mod.classes.some((modClass) => weaponFor(snap, modClass)))
     .map((mod) => mod.name);
   assert.deepEqual(orphans, []);
@@ -383,7 +435,7 @@ void test('snapshot: stack mode none turns every conditional effect of every wea
 });
 
 void test('snapshot: stack mode max with every switch on and head hits turns every conditional effect on', () => {
-  const allSwitches = { aiming: true, sliding: true, airborne: true, firstShot: true, throwing: true };
+  const allSwitches = { aiming: true, sliding: true, airborne: true, firstShot: true, throwing: true, mercyOpen: true };
   assert.deepEqual(conditionalLines(snap, 'off', { stackMode: 'max', hit: 'head', conditions: allSwitches }), []);
 });
 
@@ -450,4 +502,15 @@ void test('Arcane Fury on Dark Split-Sword (0% crit): no damage in max mode, lis
 
 void test('Arcane Fury on Skana (crits): +180% damage in max mode', () => {
   assert.equal(resolve({ weapon: 'Skana', mods: [], warframeArcanes: ['Arcane Fury'], stackMode: 'max' }).bonusTotals.baseDamage, 1.8);
+});
+
+void test('Sensate Rounds + Rupture on Soma Prime: the Tau and Rupture\'s Impact share become Bind (#181)', () => {
+  const tauOnly = resolveBuild(snap, { weapon: 'Soma Prime', mods: ['Sensate Rounds'], quantize: false }).damage.perProjectile;
+  const paired = resolveBuild(snap, { weapon: 'Soma Prime', mods: ['Sensate Rounds', 'Rupture'], quantize: false });
+  const damage = paired.damage.perProjectile;
+  const impact = snap.weapons['Soma Prime'].stats.impact;
+  close(damage.bind ?? 0, defined(tauOnly.tau) + impact * 1.5);
+  close(damage.impact ?? 0, impact);
+  assert.equal(damage.tau ?? 0, 0);
+  assert.ok(paired.traitLines.some((line) => line.includes('Bind')), paired.traitLines.join('; '));
 });

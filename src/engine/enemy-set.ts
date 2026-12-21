@@ -26,9 +26,14 @@ export const AGGREGATES: readonly Aggregate[] = ['mean', 'max'];
  * The default all-rounder set: one common heavy unit per faction a player meets in mixed missions.
  * At level 200 on the Steel Path their effective health (armour counted) spans about 0.5M to 4M;
  * the normalisation by each enemy's best keeps the weaker ones from counting less.
+ *
+ * Update 45's Fornax Drowners and Sump Dazannah have no unit data yet: their entries are proxies
+ * (tools/lib/new-factions.ts) with a sibling unit's stats and the sub-faction's assumed
+ * multipliers, to be swapped for a real heavy once one is in the snapshot (#191).
  */
 export const ALL_ROUNDER_ENEMIES: readonly string[] = [
   'Heavy Gunner', 'Corpus Tech', 'Ancient Healer', 'Corrupted Bombard', 'Rogue Culverin', 'Techrot Obsolyte', 'Scaldra Eradicator',
+  'Fornax Drowner (proxy: Battalyst stats)', 'Sump Dazannah (proxy: Anarch Libritor stats)',
 ];
 
 /** The best score any build reaches on one enemy: while ranking (fast estimate), and in the final order. */

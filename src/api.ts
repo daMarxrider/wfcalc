@@ -4,11 +4,12 @@
  * two cannot drift apart. See docs/api.md for the endpoints.
  */
 import { findEnemy, findWeapon, loadSnapshot, modsForWeapon } from './data.ts';
-import { arcaneSlotsOf, hasBonusElement, resolveBuild, type Build, type BuildMod } from './engine/build.ts';
-import { scaleEnemy } from './engine/enemy.ts';
+import { arcaneSlotsOf, attackModes, fireModeChoices, hasBonusElement, resolveBuild, type Build, type BuildMod } from './engine/build.ts';
+import { enemyWarnings, scaleEnemy } from './engine/enemy.ts';
 import type { AttenuationProfile } from './engine/attenuation.ts';
-import { DEFAULT_KILLS, hitEnemy, statusProcs } from './engine/damage.ts';
+import { hitEnemy, statusProcs } from './engine/damage.ts';
 import { availableBuffs } from './engine/buffs.ts';
+import { isMovementEffect } from './engine/frame-stats.ts';
 import { search, type SearchRequest } from './engine/search.ts';
 import { modularParts } from './engine/modular.ts';
 import { partSearch } from './engine/part-search.ts';
@@ -26,6 +27,8 @@ import { capacityOf } from './engine/capacity.ts';
 import { exaltedInfo } from './engine/exalted.ts';
 import { handleDropsApi } from './drops/api.ts';
 import { lookup } from './lookup.ts';
+import { hitWithRoom, missionAsked, type MissionFields, type Objective } from './engine/mission.ts';
+import { MISSION_MOVES, type MissionMove } from './engine/room.ts';
 
 export const snapshot = loadSnapshot();
 
@@ -49,7 +52,39 @@ const reply = (status: number, body: unknown): ApiReply => ({ status, body });
 const GONE: ApiReply = { status: 0, body: null };
 
 const pick = <T extends object, K extends keyof T>(value: T, keys: K[]): Pick<T, K> => Object.fromEntries(keys.map((key) => [key, value[key]])) as Pick<T, K>;
-const objectiveOf = (value: unknown): 'ttk' | 'dps' | 'kpm' | 'group' => (value === 'dps' || value === 'kpm' || value === 'group' ? value : 'ttk');
+const objectiveOf = (value: unknown): Objective => (value === 'dps' || value === 'kpm' || value === 'group' || value === 'mission' ? value : 'ttk');
+
+/** The Riven tab's objectives: the room is priced per build by the searches, not per riven. */
+const rivenObjectiveOf = (value: unknown): 'ttk' | 'dps' | 'kpm' | 'group' => {
+  const objective = objectiveOf(value);
+  if (objective === 'mission') throw new InputError('the riven picker does not support the mission objective (use ttk, dps, kpm or group)', 'invalid_argument');
+  return objective;
+};
+
+/**
+ * The mission fields of a body: `missionCount`, `missionRespawn` (a number of seconds, or null for no respawns) and
+ * `missionSeed` and `missionMove` (auto, on or off). Absent or an empty string is "not given"; anything else is checked later (InputError `invalid_argument`).
+ */
+function missionFieldsFrom(body: JsonBody): MissionFields {
+  const given = (value: unknown): boolean => value !== undefined && value !== '';
+  // A number, or a string that is one: a boolean or a list is not "1".
+  const number = (value: unknown, name: string): number | undefined => {
+    if (!given(value) || value === null) return undefined;
+    if (typeof value === 'number' || (typeof value === 'string' && value.trim() !== '')) return Number(value);
+    throw new InputError(`${name} must be a number`, 'invalid_argument');
+  };
+  const moveOf = (value: unknown): MissionMove => {
+    if (typeof value === 'string' && (MISSION_MOVES as readonly string[]).includes(value)) return value as MissionMove;
+    throw new InputError('missionMove must be auto, on or off', 'invalid_argument');
+  };
+  return {
+    missionCount: number(body.missionCount, 'missionCount'),
+    // null is no respawns, absent is the default (3 s).
+    missionRespawn: body.missionRespawn === null ? null : number(body.missionRespawn, 'missionRespawn'),
+    missionSeed: number(body.missionSeed, 'missionSeed'),
+    missionMove: given(body.missionMove) ? moveOf(body.missionMove) : undefined,
+  };
+}
 
 /** A list field: a JSON list, or a comma-separated string. */
 function asList(value: unknown): string[] {
@@ -144,6 +179,7 @@ function bruteForceRequestFrom(body: JsonBody): BruteForceRequest | NotFound {
   return {
     weapon: weapon.name,
     objective: objectiveOf(body.objective),
+    ...missionFieldsFrom(body),
     ...enemyFrom(body),
     capacity: numberOr(body.capacity, 60),
     maxForma: body.maxForma === null ? null : numberOr(body.maxForma, null),
@@ -159,6 +195,7 @@ function bruteForceRequestFrom(body: JsonBody): BruteForceRequest | NotFound {
     kills: numberOr(body.kills, undefined),
     limit: clamp(body.limit, 1, 1000) ?? 5,
     chooseArcane: body.chooseArcane === true,
+    bestMode: body.bestMode === true,
     base,
   };
 }
@@ -174,16 +211,20 @@ function rivenRequestFrom(body: JsonBody): RivenPickerRequest | NotFound {
   if (!weapon) return { error: `weapon not found: ${text(body.weapon)}`, suggestions };
   const build = buildFromJson(snapshot, body, weapon.name);
   const incarnon = incarnonWithForm(weapon, body, build.incarnon ?? []);
+  const mods = build.mods.map((mod) => (typeof mod === 'string' ? { name: mod } : mod));
   return {
     weapon: weapon.name,
-    mods: build.mods.map((mod) => (typeof mod === 'string' ? { name: mod } : mod)).filter((mod) => mod.name && mod.name !== 'Riven'),
+    mods: mods.filter((mod) => mod.name && mod.name !== 'Riven'),
+    // A weapon takes one riven: with one in the build, the new riven can only take its slot (#358).
+    replaceRiven: body.replaceRiven === true || mods.some((mod) => mod.name === 'Riven'),
     fixed: fixedModsFrom(body.fixed),
     base: { ...build, incarnon, mods: [] },
     ...pick(enemyFrom(body), ['enemy', 'level', 'steelPath', 'eximus']),
-    objective: objectiveOf(body.objective),
+    objective: rivenObjectiveOf(body.objective),
     limit: body.limit !== undefined ? Math.max(1, Math.min(1000, Number(body.limit))) : 200,
     stats: isList(body.stats) ? body.stats.map(String).slice(0, 3) : undefined,
     malus: typeof body.malus === 'string' && body.malus ? body.malus : undefined,
+    bestMode: body.bestMode === true,
   };
 }
 
@@ -203,13 +244,16 @@ function targetOf(body: JsonBody, build: Build, resolved: Resolved) {
   if (!enemy) return { error: `enemy not found: ${text(body.enemy)}`, suggestions };
   const { level, eximus, overguard, steelPath, attenuation } = enemyFrom(body);
   const scaled = scaleEnemy(snapshot, enemy, level, { eximus, overguard, steelPath });
-  const hit = hitEnemy(snapshot, resolved, scaled, {
+  const mission = missionAsked(missionFieldsFrom(body));
+  // The room is priced over at least 10 kills, as the searches price it; the rest of the reply keeps the kills asked for.
+  const hit = hitWithRoom((priced) => hitEnemy(snapshot, resolved, scaled, {
     attenuation,
     targets: numberOr(body.targets, undefined),
     simulate: body.simulate !== false,
     input: build,
-    kills: numberOr(body.kills, DEFAULT_KILLS),
-  });
+    ...priced,
+  }), numberOr(body.kills, undefined), mission);
+  hit.warnings.push(...enemyWarnings(enemy));
   return { target: { name: enemy.name, faction: enemy.faction, pools: scaled.pools, ...hit }, warnings: hit.warnings };
 }
 
@@ -225,7 +269,7 @@ function contributionsOf(build: Build, resolved: Resolved) {
     const delta = resolved.burstDps - without.burstDps;
     // A mod whose only effects are conditional is worth 0 until its condition is active;
     // flagging it avoids it looking like a bug.
-    const conditional = lookup(snapshot.mods, name)?.effects.every((effect) => effect.condition) ?? false;
+    const conditional = lookup(snapshot.mods, name)?.effects.filter((effect) => !isMovementEffect(effect)).every((effect) => effect.condition) ?? false;
     return {
       name,
       deltaDps: delta,
@@ -275,7 +319,7 @@ function calculate(body: JsonBody) {
       disposition: weapon.disposition,
       modClasses: weapon.modClasses,
       mode: resolved.mode?.name ?? null,
-      modes: weapon.modes.map((m) => m.name),
+      modes: attackModes(weapon).map((m) => m.name),
       hasBonusElement: hasBonusElement(weapon),
     },
     elementBonus: resolved.elementBonus,
@@ -295,6 +339,7 @@ function calculate(body: JsonBody) {
     factionBonus: resolved.factionBonus,
     activeBuffs: resolved.activeBuffs,
     abilityStrength: resolved.abilityStrength,
+    ...(resolved.frameStats ? { frameStats: resolved.frameStats } : {}),
     riven: resolved.rivenLines,
     traits: resolved.traitLines,
     incarnon: resolved.incarnonLines,
@@ -334,6 +379,8 @@ const weaponSummary = (w: WeaponData) => ({
   modular: w.modular ?? null,
   // Exalted weapons: the ability and frame they come from, and the augments the UI offers.
   exalted: w.exalted ? exaltedInfo(w) : null,
+  // The other attacks a "best fire mode" search tries besides the arsenal profile.
+  fireModes: fireModeChoices(w).filter((mode) => mode !== undefined),
 });
 
 /** Everything of a /api/search body except the weapon; /api/part-search takes the same. */
@@ -341,6 +388,7 @@ function searchOptions(body: JsonBody, base: Build): Omit<SearchRequest, 'weapon
   const chooseIncarnon = Boolean(body.chooseIncarnon) || body.incarnon === 'auto';
   return {
     objective: objectiveOf(body.objective),
+    ...missionFieldsFrom(body),
     ...enemyFrom(body),
     capacity: numberOr(body.capacity, 60),
     maxForma: body.maxForma === null ? null : numberOr(body.maxForma, undefined),
@@ -351,6 +399,7 @@ function searchOptions(body: JsonBody, base: Build): Omit<SearchRequest, 'weapon
     budget: clamp(body.budget, 1, 1_000_000),
     chooseIncarnon,
     chooseArcane: Boolean(body.chooseArcane) || body.arcane === 'auto',
+    bestMode: body.bestMode === true,
     simulate: body.simulate !== false,
     kills: numberOr(body.kills, undefined),
     // Choosing perks keeps the player's form switch.
@@ -363,6 +412,15 @@ type Route = (request: ApiRequest) => ApiReply | null | Promise<ApiReply | null>
 
 /** A route that only answers POST; other methods fall through to "not an endpoint". */
 const post = (route: Route): Route => (request) => (request.method === 'POST' ? route(request) : null);
+/** A route whose caller may press Stop: the stopped request's error is dropped, nothing is sent (status 0). */
+const stoppable = (route: Route): Route => async (request) => {
+  try {
+    return await route(request);
+  } catch (error) {
+    if (request.io.signal?.aborted) return GONE;
+    throw error;
+  }
+};
 const sortedByName = <T extends { name: string }>(list: T[]): T[] => list.toSorted((a, b) => a.name.localeCompare(b.name));
 const weaponParam = (url: URL) => {
   const name = url.searchParams.get('weapon') ?? '';
@@ -443,14 +501,14 @@ const gpuRunOf = (body: JsonBody) => {
 };
 
 async function gpuFinishRoute(api: ApiRequest): Promise<ApiReply> {
-  const { body } = api;
+  const { body, io } = api;
   if (!isCombinationList(body.combinations)) {
     return reply(400, { error: 'combinations: a list of up to 100,000 lists of mod names', code: 'invalid_argument' });
   }
   const request = bruteForceRequestFrom(body);
   if ('error' in request) return reply(404, request);
   const { gpu, elapsedMs, adapter } = gpuRunOf(body);
-  return reply(200, await bruteForceFromCombinations(snapshot, request, body.combinations, {
+  return reply(200, await bruteForceFromCombinations(snapshot, { ...request, signal: io.signal }, body.combinations, {
     combinations: Number(gpu.combinations) || 0,
     elapsedMs,
     adapter,
@@ -466,7 +524,7 @@ const rivensFrom = (list: unknown[]) => list.map(asBody).map((riven) => ({
 
 /** Riven tab: which build mod each possible riven should replace. The GPU variant fetches a model,
  * scores every riven in the browser, and sends the best back for the exact pass. */
-async function rivenPickerRoute({ url, body }: ApiRequest): Promise<ApiReply> {
+async function rivenPickerRoute({ url, body, io }: ApiRequest): Promise<ApiReply> {
   const request = rivenRequestFrom(body);
   if ('error' in request) return reply(404, request);
   if (url.pathname === '/api/riven-picker/gpu-model') {
@@ -481,6 +539,8 @@ async function rivenPickerRoute({ url, body }: ApiRequest): Promise<ApiReply> {
     const { gpu, elapsedMs, adapter } = gpuRunOf(body);
     return reply(200, await rivenPicker(snapshot, {
       ...request,
+      signal: io.signal,
+      bestMode: false,
       rivens: rivensFrom(body.rivens),
       gpu: {
         rivens: Number(gpu.rivens) || 0,
@@ -491,22 +551,23 @@ async function rivenPickerRoute({ url, body }: ApiRequest): Promise<ApiReply> {
     }));
   }
   if (url.pathname !== '/api/riven-picker') return reply(404, { error: 'not found' });
-  return reply(200, await rivenPicker(snapshot, request));
+  return reply(200, await rivenPicker(snapshot, { ...request, signal: io.signal }));
 }
 
 /** Brute force progress for `stream: true`: at most every 200 ms, and the final count once. */
 function progressReporter(io: ApiIo) {
   let lastSent = 0;
-  return (done: number, total: number): void => {
+  return (done: number, total: number, phase?: 'planning'): void => {
     const now = Date.now();
-    const finished = done >= total;
+    const finished = done >= total && !phase;
     if (finished ? lastSent === Infinity : now - lastSent < 200) return;
     lastSent = finished ? Infinity : now;
-    io.progress?.({ progress: done, total });
+    io.progress?.(phase ? { progress: done, total, phase } : { progress: done, total });
   };
 }
 
-/** `stream: true`: {"progress","total"} lines through io.progress while the leaves are walked,
+/** `stream: true`: {"progress","total"} lines through io.progress while the leaves are walked (with
+ * "phase": "planning" while the shortlist is planned),
  * then {"result"} or {"error"} as the last line. */
 async function bruteForceRoute(request: BruteForceRequest, { body, io }: ApiRequest): Promise<ApiReply> {
   const stream = body.stream === true;
@@ -578,7 +639,7 @@ const ROUTES: Record<string, Route> = {
     return item ? reply(200, weaponSummary(item)) : reply(404, { error: `weapon not found: ${query}`, suggestions });
   },
   '/api/enemies': () => reply(200, sortedByName(Object.values(snapshot.enemies)
-    .map((e) => ({ name: e.name, faction: e.faction, health: e.health, shield: e.shield, armor: e.armor })))),
+    .map((e) => ({ name: e.name, faction: e.faction, healthClass: e.healthClass, health: e.health, shield: e.shield, armor: e.armor, ...(e.proxyOf ? { proxyOf: e.proxyOf } : {}) })))),
   '/api/mods': modsRoute,
   '/api/incarnons': ({ url }) => {
     const { name, weapon } = weaponParam(url);
@@ -591,10 +652,13 @@ const ROUTES: Record<string, Route> = {
   '/api/modular': () => reply(200, snapshot.modular ? modularParts(snapshot.modular) : {}),
   '/api/part-search': post(partSearchRoute),
   '/api/shards': () => reply(200, SHARD_BONUSES),
-  // The frame-mods field only counts Ability Strength, so only those mods are worth suggesting.
+  // The frame-mods field counts Ability Strength mods, and auras that buff the weapon (build.ts
+  // addAuraSources: Elemental Focus, Worthy Comradery). `strength`: the mod sets Ability Strength.
   '/api/frame-mods': () => reply(200, Object.values(snapshot.mods)
-    .filter((mod) => mod.effects.some((effect) => effect.target === 'abilityStrength'))
-    .map((mod) => mod.name).sort((a, b) => (a < b ? -1 : Number(a > b)))),
+    .map((mod) => ({ name: mod.name, strength: mod.effects.some((effect) => effect.target === 'abilityStrength'), aura: mod.classes.includes('Aura') && mod.effects.some((effect) => !isMovementEffect(effect)) }))
+    .filter((mod) => mod.strength || mod.aura)
+    .map(({ name, strength }) => ({ name, strength }))
+    .sort((a, b) => (a.name < b.name ? -1 : Number(a.name > b.name)))),
   '/api/riven-stats': () => reply(200, RIVEN_ATTRIBUTES.map(({ id, label }) => ({ id, label }))),
   '/api/snipers': () => reply(200, Object.fromEntries(Object.entries(snapshot.snipers ?? {}).map(([name, data]) => [name, {
     minimumCombo: data.minimumCombo,
@@ -608,7 +672,7 @@ const ROUTES: Record<string, Route> = {
     warmExactPool();
     return reply(200, gpuModel(snapshot, request, body.keep !== undefined ? Math.max(1, Math.min(100_000, Number(body.keep))) : undefined, { reloadTiming: body.reloadTiming === true }));
   }),
-  '/api/bruteforce/gpu-finish': post(gpuFinishRoute),
+  '/api/bruteforce/gpu-finish': post(stoppable(gpuFinishRoute)),
   // The default all-rounder set (#139), for the Find tab's enemy list and its GPU path.
   '/api/bruteforce/all-rounder': () => reply(200, { enemies: ALL_ROUNDER_ENEMIES }),
   '/api/bruteforce': withBruteForce(bruteForceRoute),
@@ -619,7 +683,7 @@ const ROUTES: Record<string, Route> = {
 
 /** The route for a path: an exact match, or the riven picker for anything under /api/riven-picker. */
 function routeFor(pathname: string): Route | null {
-  if (pathname.startsWith('/api/riven-picker')) return post(rivenPickerRoute);
+  if (pathname.startsWith('/api/riven-picker')) return post(stoppable(rivenPickerRoute));
   return Object.hasOwn(ROUTES, pathname) ? ROUTES[pathname] : null;
 }
 

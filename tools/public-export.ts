@@ -2,8 +2,8 @@
  * Weapon stats straight from DE's official Public Export.
  *
  * The snapshot's weapons come from WFCD/warframe-items, which is itself built from this export.
- * This tool goes to the source: it downloads the export index from origin.warframe.com
- * (LZMA-compressed), then ExportWeapons_en.json from content.warframe.com, and checks every
+ * This tool goes to the source: it reads ExportWeapons_en.json as `node tools/fetch.ts` saved it
+ * in data/raw (`--export` downloads a fresh copy), the same copy build-data read, and checks every
  * snapshot weapon's arsenal stat block against it.
  *
  *   node tools/public-export.ts           report differences and write them into the snapshot
@@ -26,24 +26,26 @@
  * has but the snapshot lacks are listed; they cannot be added here because the export carries
  * no polarities or mod classes.
  */
-import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { decompressLzma } from './lib/lzma.ts';
+import { PUBLIC_EXPORT_INDEX, indexEntry, readExportList, type ExportRow } from './lib/public-export.ts';
 import { parseModEffects } from '../src/mods/parse.ts';
-import { DAMAGE_TYPES, type DamageType, type Snapshot, type WeaponData } from '../src/types.ts';
+import { lookup } from '../src/lookup.ts';
+import { DAMAGE_TYPES, type DamageType, type Effect, type Snapshot, type WeaponData } from '../src/types.ts';
 
 const ROOT = new URL('..', import.meta.url).pathname;
 const SNAPSHOT = join(ROOT, 'data/snapshot.json');
 const OVERRIDES = join(ROOT, 'data/weapon-overrides.json');
 const RAW = join(ROOT, 'data/raw');
-const INDEX_URL = 'https://origin.warframe.com/PublicExport/index_en.txt.lzma';
-const MANIFEST_URL = 'http://content.warframe.com/PublicExport/Manifest';
 const check = process.argv.includes('--check');
 
-/** `damagePerShot` is a fixed-order array of 20 damage types; these are the ones the engine models. */
+/**
+ * `damagePerShot` is a fixed-order array of damage types; these are the ones the engine models.
+ * Update 45 grew it from 20 to 23 entries (three slots before True, for Bind, Marrow and Rend).
+ */
 const EXPORT_DAMAGE_ORDER: (DamageType | null)[] = [
   'impact', 'puncture', 'slash', 'heat', 'cold', 'electricity', 'toxin', 'blast', 'radiation', 'gas',
-  'magnetic', 'viral', 'corrosive', 'void', 'tau', null, null, null, null, 'true',
+  'magnetic', 'viral', 'corrosive', 'void', 'tau', null, null, null, null, null, null, null, 'true',
 ];
 
 /** productCategory → snapshot category, to tell apart weapons that share a name. */
@@ -70,38 +72,138 @@ interface ExportWeapon {
   magazineSize?: number;
   reloadTime?: number;
   masteryReq?: number;
+  trigger?: string;
+  description?: string;
+  heavyAttackDamage?: number;
+  windUp?: number;
 }
 
-async function download(url: string): Promise<Uint8Array> {
-  const res = await fetch(url, {
-    headers: { 'user-agent': 'wfcalc/0.1 (personal offline damage calculator)' },
-    signal: AbortSignal.timeout(60_000),
+/**
+ * Weapons WFCD and the wiki modules lack but the export has. The export carries no polarities,
+ * mod class or attack modes, so each one is listed here with what the export cannot say, and is
+ * only added while the snapshot lacks it: once WFCD or the wiki has the weapon, build-data's copy
+ * stands and this entry does nothing.
+ * - Arquebex: Voidrig Guard Mode artillery. Wiki: Archgun mods, Madurai, infinite ammo, no reload.
+ * - Update 45 (2026-12-09 patch notes): Vondar is a shotgun, Dabormu tonfas, Rain & Shine fists.
+ *   Their polarities are not published yet: none, so the search counts every slot as unpolarised.
+ */
+const EXPORT_ONLY: Record<string, Partial<WeaponData> & { type: string }> = {
+  Arquebex: {
+    category: 'archgun', type: 'Arch-Gun', polarities: ['madurai'], modClasses: ['Archgun'], trigger: 'Auto', image: 'ThanotechArchGun.png', hasRivenSlot: false,
+    description: 'Voidrig Guard Mode artillery: dual energy mortars. 6 m explosion, no falloff.',
+  },
+  Vondar: { type: 'Shotgun', modClasses: ['Shotgun'] },
+  Dabormu: { type: 'Melee', modClasses: ['Melee'] },
+  'Rain & Shine': { type: 'Melee', modClasses: ['Melee'] },
+};
+
+/** "SEMI" -> "Semi", as WFCD writes triggers. */
+const triggerName = (trigger: string | undefined): string => (trigger ? trigger.charAt(0) + trigger.slice(1).toLowerCase() : '');
+
+function exportStats(source: ExportWeapon, overrides: Record<string, Record<string, unknown>>): WeaponData['stats'] {
+  const stats = Object.fromEntries(DAMAGE_TYPES.map((type) => [type, 0])) as Record<string, number>;
+  EXPORT_DAMAGE_ORDER.forEach((type, i) => { if (type) stats[type] = source.damagePerShot?.[i] ?? 0; });
+  Object.assign(stats, {
+    critChance: source.criticalChance, critMultiplier: source.criticalMultiplier, statusChance: source.procChance,
+    fireRate: source.fireRate, multishot: source.multishot ?? 1,
+    magazineSize: source.magazineSize ?? 0, reloadTime: source.reloadTime ?? 0,
   });
-  if (!res.ok) throw new Error(`${String(res.status)} ${res.statusText} for ${url}`);
-  return new Uint8Array(await res.arrayBuffer());
+  // Arquebex has infinite ammo: shortcut as a huge magazine, switch if the engine grows an infinite-ammo flag.
+  if (source.name === 'Arquebex') Object.assign(stats, { magazineSize: 1e6, reloadTime: Number(lookup(overrides, 'Arquebex')?.reloadTime ?? 0) });
+  return stats as unknown as WeaponData['stats'];
 }
 
-/** DE's JSON occasionally carries raw control characters inside strings; JSON.parse rejects them. */
-function parseExport(text: string): { ExportWeapons: ExportWeapon[] } {
-  try {
-    return JSON.parse(text);
-  } catch {
-    return JSON.parse(text.replace(/[\u0000-\u001f]/g, (char) => (char === '\n' || char === '\r' || char === '\t' ? ' ' : '')));
+/** Adds the EXPORT_ONLY weapons the snapshot lacks; true when it added any. */
+function addMissingWeapons(snapshot: Snapshot, byName: Map<string, ExportWeapon[]>, overrides: Record<string, Record<string, unknown>>): boolean {
+  let added = false;
+  for (const [name, curated] of Object.entries(EXPORT_ONLY)) {
+    const options = byName.get(name.toLowerCase()) ?? [];
+    const source = options.find((weapon) => CATEGORY[weapon.productCategory ?? '']) ?? options.at(0);
+    const category = curated.category ?? CATEGORY[source?.productCategory ?? ''];
+    if (!source?.damagePerShot || !category || name in snapshot.weapons) continue;
+    const stats = exportStats(source, overrides);
+    const melee = category === 'melee';
+    snapshot.weapons[name] = {
+      id: name, name, category, masteryRank: source.masteryReq ?? 0, disposition: 4, dispositionMultiplier: 1.2,
+      polarities: [], exilusPolarity: null, trigger: melee ? '' : triggerName(source.trigger), image: null, stancePolarity: null,
+      hasRivenSlot: true, description: (source.description ?? '').replace(/<[^<>]*>/g, '').replace(/\s+/g, ' ').trim(),
+      ...curated,
+      stats, modes: [{ name: name === 'Arquebex' ? 'Mortar' : 'Normal Attack', stats, trigger: name === 'Arquebex' ? 'Projectile' : null }],
+      ...(melee && source.heavyAttackDamage ? { heavyAttack: source.heavyAttackDamage } : {}),
+      ...(melee && source.windUp ? { windUp: source.windUp } : {}),
+    } as WeaponData;
+    added = true;
+    console.log(`added ${name} from the export`);
   }
+  return added;
+}
+
+/** A saved file from data/raw, or a hint to fetch it. */
+function readExportText(file: string): string {
+  if (!existsSync(join(RAW, file))) throw new Error(`data/raw/${file} is missing: run node tools/fetch.ts --export`);
+  return readFileSync(join(RAW, file), 'utf8');
 }
 
 const close = (a: number, b: number): boolean => Math.abs(a - b) <= 1e-4 * Math.max(1, Math.abs(a), Math.abs(b));
 const total = (stats: Partial<Record<DamageType, number>>): number => DAMAGE_TYPES.reduce((sum, type) => sum + (stats[type] ?? 0), 0);
 
-async function main(): Promise<void> {
-  const index = new TextDecoder().decode(decompressLzma(await download(INDEX_URL)));
-  const entry = index.split(/\r?\n/).find((line) => line.startsWith('ExportWeapons_en.json'));
-  if (!entry) throw new Error('ExportWeapons_en.json is missing from the Public Export index');
-  const text = new TextDecoder().decode(await download(`${MANIFEST_URL}/${entry.trim()}`));
-  mkdirSync(RAW, { recursive: true });
-  writeFileSync(join(RAW, 'ExportWeapons_en.json'), text);
-  const exported = parseExport(text).ExportWeapons;
-  console.log(`Public Export: ${String(exported.length)} weapons (${entry.trim()})`);
+type UpgradeRow = ExportRow & { baseDrain?: number; fusionLimit?: number; rarity?: string; polarity?: string; levelStats?: { stats: string[] }[] };
+interface FieldChange { weapon: string; field: string; from: number; to: number }
+
+/**
+ * Several cards share a name (Flawed = /Beginner/, /Intermediate/, /Expert/, Tau variants): "Flawed X" is the
+ * /Beginner/ card named X, the rest never are.
+ */
+function rowsByCardName(upgrades: UpgradeRow[]): Map<string, UpgradeRow[]> {
+  const rows = new Map<string, UpgradeRow[]>();
+  for (const row of upgrades) {
+    const key = `${row.uniqueName.includes('/Beginner/') ? 'flawed ' : ''}${row.name.toLowerCase()}`;
+    rows.set(key, [...(rows.get(key) ?? []), row]);
+  }
+  return rows;
+}
+
+const cardFields = (row: UpgradeRow): Record<string, unknown> => ({ baseDrain: row.baseDrain, rarity: row.rarity && capitalised(row.rarity), polarity: row.polarity && POLARITY[row.polarity] });
+
+/** The one export card for a snapshot mod: same name and max rank, and every such card agrees; riven cards never (placeholder rarity). */
+function exportCard(rows: Map<string, UpgradeRow[]>, mod: Record<string, unknown>): UpgradeRow | undefined {
+  if (String(mod.name).endsWith(' Riven Mod')) return undefined;
+  const candidates = (rows.get(String(mod.name).toLowerCase()) ?? []).filter((row) => row.fusionLimit === mod.maxRank);
+  return new Set(candidates.map((row) => JSON.stringify(cardFields(row)))).size === 1 ? candidates[0] : undefined;
+}
+
+/** Mod card fields from ExportUpgrades: the wiki module's BaseDrain is the Flawed card's on ~40 mods, and it copied Sensate Rounds onto Sensate Barrel/Edge/Claws. */
+function modCardChanges(snapshot: Snapshot, upgrades: UpgradeRow[]): FieldChange[] {
+  const changes: FieldChange[] = [];
+  const rows = rowsByCardName(upgrades);
+  for (const mod of Object.values(snapshot.mods) as unknown as Record<string, unknown>[]) {
+    const de = exportCard(rows, mod);
+    if (!de) continue;
+    const want = cardFields(de);
+    // card text: DE's max-rank text wins when only it reads as the stored effects (Sensate Barrel/Edge "+90%")
+    const text = de.levelStats?.at(-1)?.stats.join('\n');
+    const stored = effectsKey(mod.effects as Effect[]);
+    if (text && effectsKey(parseModEffects([[String(mod.description)]]).effects) !== stored && effectsKey(parseModEffects([[text]]).effects) === stored) want.description = text;
+    for (const [field, value] of Object.entries(want)) {
+      if (value === undefined || mod[field] === undefined || mod[field] === value) continue;
+      changes.push({ weapon: String(mod.name), field, from: mod[field] as number, to: value as number });
+      mod[field] = value;
+    }
+  }
+  return changes;
+}
+
+const POLARITY: Record<string, string> = { AP_ATTACK: 'madurai', AP_DEFENSE: 'vazarin', AP_TACTIC: 'naramon', AP_POWER: 'zenurik', AP_WARD: 'unairu', AP_UMBRA: 'umbra', AP_PRECEPT: 'penjaga', AP_ANY: 'any' };
+/** Effects without their source text, to compare what two card texts mean. */
+const effectsKey = (effects: Effect[]): string => JSON.stringify(effects.map((effect) => ({ ...effect, raw: undefined })));
+const capitalised = (text: string): string => text.charAt(0) + text.slice(1).toLowerCase();
+
+function main(): void {
+  // The saved index names the version (`ExportWeapons_en.json!<hash>`) for the report and the snapshot.
+  const entry = indexEntry(readExportText(PUBLIC_EXPORT_INDEX), 'ExportWeapons');
+  if (!entry) throw new Error(`${PUBLIC_EXPORT_INDEX} names no ExportWeapons file: run node tools/fetch.ts --export`);
+  const exported = readExportList(join(RAW, 'ExportWeapons_en.json'), 'ExportWeapons') as unknown as ExportWeapon[];
+  console.log(`Public Export: ${String(exported.length)} weapons (${entry})`);
 
   const snapshot = JSON.parse(readFileSync(SNAPSHOT, 'utf8')) as Snapshot & { publicExport?: unknown };
   const overrides = JSON.parse(readFileSync(OVERRIDES, 'utf8')) as Record<string, Record<string, unknown>>;
@@ -116,26 +218,7 @@ async function main(): Promise<void> {
   const changes: { weapon: string; field: string; from: number; to: number }[] = [];
   const profileMismatch: string[] = [];
   const unmatched: string[] = [];
-  // WFCD lacks the Voidrig's Arquebex; the export has its stats. Wiki: Archgun mods, Madurai, infinite ammo, no reload.
-  let added = false;
-  const arquebex = byName.get('arquebex')?.[0];
-  if (arquebex?.damagePerShot && !snapshot.weapons.Arquebex) {
-    const stats = Object.fromEntries(DAMAGE_TYPES.map((type) => [type, 0])) as Record<string, number>;
-    EXPORT_DAMAGE_ORDER.forEach((type, i) => { if (type) stats[type] = arquebex.damagePerShot![i] ?? 0; });
-    Object.assign(stats, {
-      critChance: arquebex.criticalChance, critMultiplier: arquebex.criticalMultiplier, statusChance: arquebex.procChance,
-      fireRate: arquebex.fireRate, multishot: arquebex.multishot ?? 1,
-      magazineSize: 1e6, reloadTime: Number(overrides.Arquebex?.reloadTime ?? 0), // infinite ammo: shortcut as a huge magazine, switch if the engine grows an infinite-ammo flag
-    });
-    snapshot.weapons.Arquebex = {
-      id: 'Arquebex', name: 'Arquebex', category: 'archgun', type: 'Arch-Gun', masteryRank: 0, disposition: 4, dispositionMultiplier: 1.2,
-      polarities: ['madurai'], exilusPolarity: null, modClasses: ['Archgun'], trigger: 'Auto', image: 'ThanotechArchGun.png', stancePolarity: null,
-      hasRivenSlot: false, description: 'Voidrig Guard Mode artillery: dual energy mortars. 6 m explosion, no falloff.',
-      stats, modes: [{ name: 'Mortar', stats, trigger: 'Projectile' }],
-    } as unknown as WeaponData;
-    added = true;
-    console.log('added Arquebex from the export');
-  }
+  const added = addMissingWeapons(snapshot, byName, overrides);
   for (const weapon of Object.values(snapshot.weapons) as WeaponData[]) {
     // The export holds rank-0 ability values for exalted weapons; the wiki's max rank wins.
     if (weapon.exalted) continue;
@@ -184,15 +267,10 @@ async function main(): Promise<void> {
   // ---- stack caps from DE's mod and arcane text
   const stackChanges: { item: string; effect: string; from: number | null; to: number }[] = [];
   const stackUnconfirmed: string[] = [];
-  const exportFile = async (name: string, key: string): Promise<{ name: string; levelStats?: { stats: string[] }[] }[]> => {
-    const line = index.split(/\r?\n/).find((row) => row.startsWith(`${name}_en.json`));
-    if (!line) throw new Error(`${name}_en.json is missing from the Public Export index`);
-    const body = new TextDecoder().decode(await download(`${MANIFEST_URL}/${line.trim()}`));
-    writeFileSync(join(RAW, `${name}_en.json`), body);
-    return (parseExport(body) as unknown as Record<string, { name: string; levelStats?: { stats: string[] }[] }[]>)[key] ?? [];
-  };
-  const upgrades = await exportFile('ExportUpgrades', 'ExportUpgrades');
-  const relicArcane = await exportFile('ExportRelicArcane', 'ExportRelicArcane');
+  type ExportCard = ExportRow & { levelStats?: { stats: string[] }[] };
+  const exportFile = (name: string): ExportCard[] => readExportList(join(RAW, `${name}_en.json`), name);
+  const upgrades = exportFile('ExportUpgrades');
+  const relicArcane = exportFile('ExportRelicArcane');
   const effectKey = (effect: { target: string; condition?: string; element?: string }): string =>
     `${effect.target}|${effect.condition ?? ''}|${effect.element ?? ''}`;
   for (const [list, items] of [[upgrades, snapshot.mods], [relicArcane, snapshot.arcanes]] as const) {
@@ -213,6 +291,8 @@ async function main(): Promise<void> {
       }
     }
   }
+  changes.push(...modCardChanges(snapshot, upgrades));
+
   for (const change of stackChanges) console.log(`  ${change.item}: ${change.effect} stacks ${String(change.from ?? 'none')} -> ${String(change.to)}`);
   console.log(`stack caps: ${String(stackChanges.length)} set from DE text, ${String(stackUnconfirmed.length)} not stated by DE (kept)`);
   changes.push(...stackChanges.map((change) => ({ weapon: change.item, field: 'maxStacks', from: change.from ?? 0, to: change.to })));
@@ -224,7 +304,7 @@ async function main(): Promise<void> {
   if (missing.length) console.log(`in the export but not in the snapshot: ${String(missing.length)}`);
 
   writeFileSync(join(ROOT, 'data/public-export-report.json'), JSON.stringify({
-    source: entry.trim(), checkedAt: new Date().toISOString(), changes, profileMismatch, unmatched, missing, stackUnconfirmed,
+    source: entry, checkedAt: new Date().toISOString(), changes, profileMismatch, unmatched, missing, stackUnconfirmed,
   }, null, 2) + '\n');
   if (check) {
     process.exitCode = changes.length || added ? 1 : 0;
@@ -234,12 +314,14 @@ async function main(): Promise<void> {
     console.log('snapshot already matches the Public Export');
     return;
   }
-  snapshot.publicExport = { source: entry.trim(), appliedAt: new Date().toISOString(), changedFields: changes.length };
+  snapshot.publicExport = { source: entry, appliedAt: new Date().toISOString(), changedFields: changes.length };
   writeFileSync(SNAPSHOT, JSON.stringify(snapshot));
   console.log('snapshot updated');
 }
 
-main().catch((error) => {
+try {
+  main();
+} catch (error) {
   console.error(error instanceof Error ? error.message : error);
   process.exitCode = 1;
-});
+}

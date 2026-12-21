@@ -7,9 +7,14 @@
  */
 
 import { gpuAdapter, adapterName, gpuSearch, gpuRivenSearch } from './gpu-search.js';
-import { initDropsTab, showDropsTab, showRecipe } from './drops.js';
+import { initDropsTab, openItemDrops, showDropsTab, showRecipe } from './drops.js';
+import { modDropsButton, openModDrops, syncDropsButton } from './mod-drops.js';
 import { showPrimesTab } from './primes.js';
+import { showPortauTab } from './portau.js';
+import { RENAMED_MODS } from './renamed-mods.js';
+import { askInToast, initScreenshotImport, openChoices, readScreenshot, showImportToast } from './build-import.js';
 import { ARCANE_SET_TRIES, arcaneCandidates, bestSetResult } from './all-rounder.js';
+import { bruteRoute, enemyRoomText, missionChips, missionRequestFields, resultScore, withMissionAsked } from './mission.js';
 
 /** Artwork: the server caches it under img/ and card/; the GitHub Pages build ships the same folders (tools/build-pages.ts). */
 // Relative, so the same paths work from the Node server (/) and the Pages build (/wfcalc/).
@@ -27,6 +32,8 @@ const ELEMENT_COLORS = {
   cold: '#5bbcec', electricity: '#7f7fdc', toxin: '#9fc03a', blast: '#c6502a',
   corrosive: '#93c203', gas: '#7fb04a', magnetic: '#7f8fd0', radiation: '#c8b23c',
   viral: '#4aa88a', true: '#dcdcdc', void: '#b07fd0', tau: '#d0a05b',
+  // Update 45 Tau combinations: Tau's gold mixed toward Impact, Puncture and Slash.
+  bind: '#aea58a', marrow: '#c49a6a', rend: '#c87a55',
 };
 
 /** Warframe polarity colours, used to tint mod cards. */
@@ -189,6 +196,8 @@ let sniperCatalog = {};
 let rivenStatCatalog = [];
 /** Warframe mods that give Ability Strength, from /api/frame-mods. */
 let frameModNames = [];
+/** Lower-case names of the Warframe mods that set Ability Strength (the rest, auras, leave the slider alone). */
+let strengthModNames = new Set();
 /** Enemy names, for the all-rounder enemy list. */
 let enemyNames = [];
 const SHARD_COLORS = { crimson: '#d9474b', amber: '#e8a33c', azure: '#4fa3e0', violet: '#a565e0', topaz: '#e2b04a', emerald: '#4fc28a' };
@@ -277,6 +286,7 @@ async function runPartSearch() {
     $('find-out').innerHTML = '<p class="error">Tick at least one part in every group.</p>';
     return;
   }
+  const asked = { objective: $('find-objective').value, ...missionFields() };
   $('find-out').innerHTML = '<div class="working"><p class="hint">scoring every part combination… (a few seconds)</p></div>';
   const response = await fetch('/api/part-search', {
     method: 'POST',
@@ -284,8 +294,8 @@ async function runPartSearch() {
     body: JSON.stringify({
       kind: $('parts-kind').value,
       parts,
-      objective: $('find-objective').value,
-    kills: findKills(),
+      ...asked,
+      kills: findKills(),
       enemy: $('find-enemy').value.trim() || 'Bombard',
       level: findLevel(),
       steelPath: $('find-sp').checked,
@@ -298,7 +308,7 @@ async function runPartSearch() {
       base,
     }),
   });
-  const result = await response.json();
+  const result = withMissionAsked(await response.json(), asked);
   if (result.error) {
     $('find-out').innerHTML = `<p class="error">${escapeHtml(result.error)}</p>`;
     return;
@@ -534,12 +544,14 @@ function showTab(name) {
     if (tab.dataset.tab === name) tab.scrollIntoView({ block: 'nearest', inline: 'nearest' });
   }
   for (const panel of document.querySelectorAll('.tab-panel')) panel.classList.toggle('active', panel.id === `tab-${name}`);
+  document.querySelector('.tip-bubble')?.setAttribute('hidden', '');
   if (name === 'find') renderFindForm();
   renderContext();
   renderStageSums();
   if (name === 'riven') renderRivenTab();
   if (name === 'drops') showDropsTab();
   if (name === 'primes') showPrimesTab();
+  if (name === 'portau') showPortauTab();
 }
 
 /**
@@ -588,11 +600,19 @@ function initTheme() {
 }
 
 /** Context strip: what Build holds, shown on every tab. */
+/** The weapon field is an input and cannot wrap: on phones a wrapping copy of its text shows instead (style.css). */
+function syncWeaponTitle(name) {
+  $('weapon-title').textContent = name;
+}
+
 function renderContext() {
   const mods = state.mods.filter((mod) => mod?.name).length;
   $('ctx-weapon').textContent = state.weapon || 'No weapon';
   $('ctx-target').textContent = `${state.enemy || 'No enemy'} L${state.level}${state.steelPath ? ' · SP' : ''}`;
   $('ctx-mods').textContent = `${mods} mod${mods === 1 ? '' : 's'}`;
+  // One-line chips end in an ellipsis on a narrow screen: the full text stays in the title.
+  for (const id of ['ctx-weapon', 'ctx-target', 'ctx-mods']) $(id).title = $(id).textContent;
+  syncWeaponTitle(state.weapon);
 }
 
 /** A stage row shows its current value: data-sum="id[:prefix],…" lists the inputs it reads (0 and empty are skipped). */
@@ -600,6 +620,7 @@ function renderStageSums() {
   for (const el of document.querySelectorAll('[data-sum]')) {
     el.textContent = el.dataset.sum.split(',').filter(Boolean).map((entry) => {
       const [id, prefix = ''] = entry.split(':');
+      if (id.startsWith('find-mission-') && $('find-objective').value !== 'mission') return '';
       const input = $(id);
       if (!input) return '';
       if (input.type === 'checkbox') return input.checked ? prefix : '';
@@ -612,7 +633,7 @@ function renderStageSums() {
   const build = `${state.weapon || 'No weapon'} · ${mods} mod${mods === 1 ? '' : 's'} · ${state.enemy || 'No enemy'} L${state.level}`;
   $('cmp-a-sum').textContent = build;
   $('riven-build-sum').textContent = build;
-  const dock = (id, rows) => { $(id).innerHTML = rows.map(([k, v]) => `<div>${k}<b>${escapeHtml(v)}</b></div>`).join(''); };
+  const dock = (id, rows) => { $(id).innerHTML = rows.map(([k, v]) => `<div title="${escapeHtml(k + ': ' + v)}">${k}<b>${escapeHtml(v)}</b></div>`).join(''); };
   const method = { search: 'Quick search', bruteforce: 'Brute force', parts: 'Modular parts' }[findMethod()];
   dock('find-sum', [
     ['Target', `${findMethod() === 'parts' ? text('parts-kind') : $('find-weapon').value.trim() || state.weapon || '—'} · L${$('find-level').value}${$('find-sp').checked ? ' · SP' : ''}`],
@@ -723,9 +744,11 @@ const rivenHasForm = () => Boolean(weaponData.get(state.weapon)?.incarnonForm);
 /** The Riven tab's view of the Build tab: its mods, and the stat lists for the filters. */
 function renderRivenTab() {
   const mods = state.mods.filter((mod) => mod.name && mod.name !== RIVEN);
+  const rivenNote = state.mods.slice(0, EXILUS_SLOT).some((mod) => mod.name === RIVEN)
+    ? ' <span class="hint">The build has a riven: every pick replaces it, the other mods stay.</span>' : '';
   $('riven-build').innerHTML = state.weapon
     ? `<span class="chip fixed">${escapeHtml(state.weapon)}</span>${mods.map((mod) => `<span class="chip">${escapeHtml(mod.name)}</span>`).join('')
-      || '<span class="hint">no mods on the Build tab yet</span>'}`
+      || '<span class="hint">no mods on the Build tab yet</span>'}${rivenNote}`
     : '<span class="hint">Pick a weapon and mods on the Build tab first.</span>';
   $('riven-form-box').hidden = !rivenHasForm();
   const options = (none) => `<option value="">${none}</option>${rivenStatCatalog
@@ -739,7 +762,9 @@ function renderRivenTab() {
 
 async function runRivenPicker() {
   const mods = state.mods.filter((mod) => mod.name && mod.name !== RIVEN);
-  if (!state.weapon || !mods.length) {
+  // A weapon takes one riven: with one in the build, the new riven only takes its slot (#358).
+  const replaceRiven = state.mods.slice(0, EXILUS_SLOT).some((mod) => mod.name === RIVEN);
+  if (!state.weapon || (!mods.length && !replaceRiven)) {
     $('riven-out').innerHTML = '<p class="error">Put a weapon and its mods on the Build tab first.</p>';
     return;
   }
@@ -752,6 +777,7 @@ async function runRivenPicker() {
     ...buildPayload({ contributions: false }),
     // The riven only takes one of the eight standard slots; Exilus and stance stay.
     mods: state.mods.slice(0, EXILUS_SLOT).filter((mod) => mod.name && mod.name !== RIVEN),
+    replaceRiven,
     fixed: state.mods.slice(EXILUS_SLOT).filter((mod) => mod.name),
     riven: null,
     form,
@@ -767,18 +793,24 @@ async function runRivenPicker() {
   const post = async (path, data) => (await fetch(path, {
     method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(data),
   })).json();
-  try {
+  const runOne = async (request) => {
     let result = null;
     let gpuFailure = '';
     if (await gpuWanted()) {
       try {
-        result = await gpuRivenPicker(payload, post);
+        result = await gpuRivenPicker(request, post);
       } catch (error) {
         gpuFailure = String(error.message ?? error);
       }
     }
-    if (!result) result = await post('/api/riven-picker', payload);
+    if (!result) result = await post('/api/riven-picker', request);
     if (gpuFailure && !result.error) result.assumptions = [await gpuFailed(gpuFailure), ...(result.assumptions ?? [])];
+    return result;
+  };
+  const topPick = (result) => Math.max(result.picks?.[0]?.score ?? -Infinity, result.picks?.[0]?.swap?.score ?? -Infinity);
+  try {
+    const modes = form === 'incarnon' ? [payload.mode || undefined] : fireModesFor(state.weapon, payload.mode, $('riven-best-mode').checked);
+    const result = await bestFireMode(modes, (mode) => runOne({ ...payload, mode }), topPick);
     if (result.error) {
       $('riven-out').innerHTML = `<p class="error">${escapeHtml(result.error)}</p>`;
       return;
@@ -832,6 +864,8 @@ function applyRiven(pick) {
   state.mods[at] = { name: RIVEN, rank: 0 };
   // the picker scores rank 8 at the best roll, so the card gets the same numbers
   Object.assign(state, { riven: { stats: pick.stats, malus: pick.malus }, rivenRoll: 1.1, rivenRank: 8 });
+  // The attack a best-fire-mode pick was scored on ('' = arsenal).
+  if (shownMode !== undefined) state.mode = shownMode ?? '';
   rivenLines = [];
   $('riven-input').value = rivenText(state.riven);
   $('riven-roll').value = '1.1';
@@ -844,8 +878,11 @@ function applyRiven(pick) {
   return true;
 }
 
+let shownMode;
+
 function renderRivenResult(result) {
   shownPicks = result.picks;
+  shownMode = result.mode;
   const ttk = result.objective === 'ttk';
   const value = (score, kill) => (ttk ? (kill === null ? '—' : `${fmt(kill, 2)}s`) : result.objective === 'kpm' ? `${fmt(score, 1)} kills/min` : `${fmt(score, 0)} dps`);
   const total = Object.values(result.replacedCounts).reduce((sum, count) => sum + count, 0) || 1;
@@ -945,9 +982,10 @@ function dedupeMods() {
   const seen = new Set();
   state.mods = state.mods.map((mod) => {
     if (!mod?.name) return { name: '', rank: undefined };
-    if (seen.has(mod.name)) return { name: '', rank: undefined };
-    seen.add(mod.name);
-    return mod;
+    const name = RENAMED_MODS[mod.name] ?? mod.name;
+    if (seen.has(name)) return { name: '', rank: undefined };
+    seen.add(name);
+    return name === mod.name ? mod : { ...mod, name };
   });
 }
 
@@ -1127,6 +1165,15 @@ function bindPreview(root) {
 let previousMods = [];
 let lastContributionsVersion = 0;
 
+/** The arcanes the Build tab's weapon takes (names), for reading a screenshot. */
+let weaponArcanes = [];
+/**
+ * Readings from a screenshot to check (#321): slot index -> { name, alternatives } while the slot
+ * still holds the name read; the arcane's in `arcaneCheck`.
+ */
+const importChecks = new Map();
+let arcaneCheck = null;
+
 /** Index of the slot being dragged, shared by the slot grid and the library. */
 let dragFrom = null;
 let dragPayload = null;
@@ -1143,7 +1190,10 @@ function renderSlots() {
     const exilus = index === EXILUS_SLOT;
     const stance = isStance(index);
     const row = document.createElement('div');
-    row.className = `slot${mod.name ? ' filled' : ''}${exilus ? ' exilus' : ''}${stance ? ' stance' : ''}`;
+    // A reading from a screenshot counts as long as the slot still holds what was read.
+    if (importChecks.get(index)?.name !== mod.name) importChecks.delete(index);
+    const check = importChecks.get(index);
+    row.className = `slot${mod.name ? ' filled' : ''}${exilus ? ' exilus' : ''}${stance ? ' stance' : ''}${check ? ' unsure' : ''}`;
     if (mod.name) row.dataset.mod = mod.name;
     const description = (info?.description ?? '').split('\n')[0];
     if (info?.polarity) row.style.borderLeftColor = polarityColor(info.polarity);
@@ -1165,6 +1215,7 @@ function renderSlots() {
         <span class="rank-value">${mod.name && mod.name !== RIVEN ? `R${mod.rank ?? maxRank}` : ''}</span>
         <span class="drain${matches ? ' halved' : ''}">${mod.name && info ? realDrain : ''}</span>
         <span class="mod-share">${mod.name && share ? `+${(share * 100).toFixed(0)}%` : ''}</span>
+        ${check ? `<button class="check-chip" data-check="${index}" title="Read from the screenshot with doubt: pick the right mod" aria-haspopup="menu">check ▾</button>` : ''}
         <button class="remove" data-index="${index}" title="remove">×</button>
       </div>
       ${info
@@ -1172,7 +1223,8 @@ function renderSlots() {
         : `<div class="slot-glyph" style="color:${polarityColor(slotPolarityName)}">${glyph(slotPolarityName) || '·'}</div>`}
       <div class="mod-name${mod.name ? ' sr-only' : ''}" data-index="${index}" tabindex="0" role="button"
            aria-label="edit mod">${mod.name ? mod.name.replace(/</g, '&lt;') : `<span class="placeholder">${exilus ? 'exilus slot' : 'empty slot'}</span>`}</div>
-      ${mod.name && !info?.card && mod.name !== RIVEN ? `<div class="mod-desc">${description}</div>` : ''}`;
+      ${mod.name && !info?.card && mod.name !== RIVEN ? `<div class="mod-desc">${description}</div>` : ''}
+      ${modDropsButton(mod.name, mod.name === RIVEN, index)}`;
 
     // Drag a filled slot onto another to swap; drag it out of the grid to remove.
     if (mod.name) {
@@ -1195,6 +1247,8 @@ function renderSlots() {
     });
     row.addEventListener('dragleave', () => row.classList.remove('drop-target'));
     row.addEventListener('drop', (event) => {
+      // A dropped file (a screenshot) is for the board, not this slot.
+      if (!dragFrom && !dragPayload) return;
       event.preventDefault();
       row.classList.remove('drop-target');
       event.stopPropagation();
@@ -1243,6 +1297,29 @@ function renderSlots() {
     button.addEventListener('click', (event) => {
       event.stopPropagation();
       cycleForma(Number(button.dataset.forma));
+    });
+  });
+  // The drops button opens the mod's drop lines in the Drops tab. The card is draggable, and a press on
+  // the button must not start that drag: the row is not draggable while the pointer is down on it.
+  container.querySelectorAll('[data-drops]').forEach((button) => {
+    const row = button.closest('.slot');
+    button.addEventListener('pointerdown', () => { row.draggable = false; });
+    for (const type of ['pointerup', 'pointercancel', 'pointerleave']) button.addEventListener(type, () => { row.draggable = true; });
+    button.addEventListener('click', (event) => {
+      event.stopPropagation();
+      const mod = state.mods[Number(button.dataset.drops)];
+      openModDrops(mod?.name, mod?.name === RIVEN, { showTab, openItemDrops });
+    });
+  });
+  container.querySelectorAll('[data-check]').forEach((button) => {
+    const row = button.closest('.slot');
+    button.addEventListener('pointerdown', () => { row.draggable = false; });
+    for (const type of ['pointerup', 'pointercancel', 'pointerleave']) button.addEventListener(type, () => { row.draggable = true; });
+    button.addEventListener('click', (event) => {
+      event.stopPropagation();
+      const index = Number(button.dataset.check);
+      const check = importChecks.get(index);
+      if (check) openChoices(button, [check.name, ...check.alternatives], (name) => pickChecked(index, name));
     });
   });
   container.querySelectorAll('.mod-name').forEach((label) => {
@@ -1453,7 +1530,7 @@ function renderBuffList() {
   for (const [listId, countId] of [['buff-list', 'buff-count'], ['find-buff-list', 'find-buff-count']]) {
     $(listId).innerHTML = allBuffs
       .map(
-        (buff) => `<label>
+        (buff) => `<label title="${escapeHtml(buff.note ?? '')}">
           <input type="checkbox" value="${buff.id}" ${state.buffs.includes(buff.id) ? 'checked' : ''} />
           <span>${buff.ability}${buff.augments ? ' †' : buff.subsumable ? ' ‡' : ''} <span class="frame">${buff.frame}</span></span>
         </label>`,
@@ -1560,9 +1637,14 @@ function renderArcaneFields() {
   for (const [ids, name] of [[BUILD_ARCANE_IDS, state.weapon], [FIND_ARCANE_IDS, findName]]) {
     ids.forEach((id, index) => {
       $(id).value = arcaneInField(name, index);
+      if (ids === BUILD_ARCANE_IDS) syncDropsButton($(id).nextElementSibling, $(id).value);
       if (index > 0) $(id).closest('label').hidden = index >= arcaneFieldCount(name);
     });
   }
+  // The arcane read from a screenshot with doubt, while the field still holds it.
+  if (arcaneCheck && arcaneCheck.name !== $('arcane-input').value) arcaneCheck = null;
+  $('arcane-input').classList.toggle('unsure', Boolean(arcaneCheck));
+  $('arcane-check').hidden = !arcaneCheck;
   const buildSecond = secondArcaneLabel(state.weapon);
   if (buildSecond) $('arcane2-label').textContent = buildSecond;
   $('arcane-label').textContent = buildArch ? 'Primary arcane (Archgun Arcane Adapter)' : 'Weapon arcane';
@@ -1641,7 +1723,9 @@ function renderWeaponMeta(result) {
   }
   $('mode-field').hidden = modes.length === 0;
   if (modes.length) {
-    $('mode-select').innerHTML = ['<option value="">arsenal (default)</option>', ...modes.map((mode) => `<option value="${mode}">${mode}</option>`)].join('');
+    // A saved part name the list no longer shows ("Alt-Fire AoE") still resolves: keep it as an option.
+    const shown = state.mode && !modes.includes(state.mode) ? [...modes, state.mode] : modes;
+    $('mode-select').innerHTML = ['<option value="">arsenal (default)</option>', ...shown.map((mode) => `<option value="${escapeHtml(mode)}">${escapeHtml(mode)}</option>`)].join('');
     $('mode-select').value = state.mode;
   }
 }
@@ -1944,7 +2028,8 @@ function setCompareB(label, snapshot) {
   const copy = JSON.parse(JSON.stringify(snapshot));
   const seen = new Set();
   // one copy of each mod, like dedupeMods does for A
-  copy.mods = (copy.mods ?? []).map((mod) => (!mod?.name || seen.has(mod.name) ? { name: '' } : (seen.add(mod.name), mod)));
+  copy.mods = (copy.mods ?? []).map((mod) => (mod?.name ? { ...mod, name: RENAMED_MODS[mod.name] ?? mod.name } : mod))
+    .map((mod) => (!mod?.name || seen.has(mod.name) ? { name: '' } : (seen.add(mod.name), mod)));
   compareB = { label, state: { ...emptyState(), ...copy } };
   persistCompareB();
 }
@@ -2021,6 +2106,8 @@ function renderFindMethod() {
   const parts = findMethod() === 'parts';
   $('tab-find').classList.toggle('find-brute', brute);
   $('tab-find').classList.toggle('find-parts', parts);
+  $('tab-find').classList.toggle('find-mission', $('find-objective').value === 'mission');
+  $('find-mission-respawn').disabled = $('find-mission-norespawn').checked;
   if (parts && !$('parts-owned').children.length) renderPartsOwned();
   $('find-must-label').textContent = brute ? 'Fixed mods (always kept, :R3 for a rank)' : 'Must include';
   $('find-run').textContent = brute ? 'brute force' : parts ? 'find parts' : 'search';
@@ -2047,12 +2134,15 @@ async function runFind() {
   const base = buildPayload({ contributions: false });
   // The search chooses the mods (and, if asked, the evolutions): do not pin them here.
   delete base.mods;
+  // The Build tab's fire mode belongs to its weapon, not to another one searched here.
+  if (weapon !== state.weapon) delete base.mode;
   base.incarnon = (chooseIncarnon ? [] : await incarnonPicksFor(weapon)).filter((entry) => !sameName(entry, 'form'));
   if (findForm() === 'incarnon') base.incarnon.push('form');
   const names = (text) => text.split(',').map((name) => name.trim()).filter(Boolean);
   const payload = {
     weapon,
     objective: $('find-objective').value,
+    ...missionFields(),
     kills: findKills(),
     enemy: $('find-enemy').value.trim() || 'Bombard',
     level: findLevel(),
@@ -2063,6 +2153,7 @@ async function runFind() {
     exclude: names($('find-exclude').value),
     factionMods: $('find-faction-mods').checked,
     chooseIncarnon,
+    bestMode: $('find-best-mode').checked,
     simulate: state.simulate !== false,
     base,
   };
@@ -2072,7 +2163,7 @@ async function runFind() {
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify(payload),
   });
-  const result = await response.json();
+  const result = withMissionAsked(await response.json(), payload);
   if (result.error) {
     $('find-out').innerHTML = `<p class="error">${escapeHtml(result.error)}</p>`;
     return;
@@ -2101,6 +2192,15 @@ function formChosen() {
 
 /** Kills in the run the time to kill is averaged over (the Kills field; 1 = a single kill). */
 const findKills = () => Math.min(100, Math.max(1, Math.floor(Number($('find-kills')?.value) || 10)));
+/** The mission objective's request fields (mission.js): none for the other objectives. */
+const missionFields = () => missionRequestFields({
+  objective: $('find-objective').value,
+  count: $('find-mission-count').value,
+  respawn: $('find-mission-respawn').value,
+  noRespawn: $('find-mission-norespawn').checked,
+  seed: $('find-mission-seed').value,
+  move: $('find-mission-move').value,
+});
 const findLevel = () => effectiveLevel(Number($('find-level').value) || 150, $('find-sp').checked, $('find-sp-offset').checked);
 
 async function runBruteForce(weapon) {
@@ -2110,11 +2210,13 @@ async function runBruteForce(weapon) {
   delete base.mods;
   delete base.level;
   delete base.steelPath;
+  if (weapon !== state.weapon) delete base.mode; // the Build tab's mode is its own weapon's
   base.incarnon = await incarnonPicksFor(weapon);
   const payload = {
     form: findForm(),
     weapon,
     objective: $('find-objective').value,
+    ...missionFields(),
     kills: findKills(),
     enemy: $('find-enemy').value.trim() || 'Bombard',
     level: findLevel(),
@@ -2143,15 +2245,18 @@ async function runBruteForce(weapon) {
   // Stop: dropping the request makes the server terminate its worker threads.
   const stopper = new AbortController();
   $('find-stop').addEventListener('click', () => stopper.abort());
-  const showProgress = (done, total) => {
+  const showProgress = (done, total, phase) => {
+    // Planning leaves the bar alone: the staged runs scale done and total, and the combinations restart it.
+    if (phase === 'planning') { $('find-phase').textContent = 'Ranking the candidate mods…'; return; }
     const share = total > 0 ? Math.min(1, done / total) : 0;
     const percent = share * 100;
     $('find-fill').style.width = `${percent}%`;
     $('find-pct').textContent = `${percent < 10 && percent > 0 ? percent.toFixed(1) : Math.floor(percent)}%`;
     $('find-progress').setAttribute('aria-valuenow', String(Math.floor(percent)));
-    $('find-phase').textContent = share >= 1
-      ? 'Simulating the best builds over the fight…'
-      : `${fmt(done, 0)} of ${fmt(total, 0)} combinations`;
+    $('find-phase').textContent = label(done, total, share);
+  };
+  const label = (done, total, share) => {
+    return share >= 1 ? 'Simulating the best builds over the fight…' : `${fmt(done, 0)} of ${fmt(total, 0)} combinations`;
   };
   const clock = setInterval(() => {
     const el = $('find-clock');
@@ -2160,7 +2265,9 @@ async function runBruteForce(weapon) {
   const runOne = async (request, progress) => {
     let result = null;
     let gpuFailure = '';
-    if (await gpuWanted()) {
+    // The GPU path refuses the mission objective (until #267): it goes to the CPU, with a note.
+    const route = bruteRoute(request.objective, await gpuWanted());
+    if (route.gpu) {
       try {
         result = request.enemies
           ? await gpuAllRounder(request, stopper.signal, progress)
@@ -2174,23 +2281,28 @@ async function runBruteForce(weapon) {
     if (gpuFailure && result && !result.error) {
       result.notes = [await gpuFailed(gpuFailure), ...(result.notes ?? [])];
     }
-    return result;
+    if (route.note && result && !result.error) result.notes = [route.note, ...(result.notes ?? [])];
+    return result ? withMissionAsked(result, request) : result;
+  };
+  const runSearch = async (request) => {
+    const search = { runOne, signal: stopper.signal, started };
+    if ($('find-arcane-auto').checked && request.enemies) {
+      const stages = (request.enemies.length + 1) * ARCANE_SET_TRIES;
+      let stage = 0;
+      search.step = () => { const at = stage++; return (done, total, phase) => showProgress(at * total + done, stages * total, phase); };
+      return allRounderArcanes(request, search);
+    }
+    if ($('find-arcane-auto').checked) {
+      let stage = 0;
+      search.step = () => { const at = stage++; return (done, total, phase) => showProgress(at * total + done, ARCANE_SET_TRIES * total, phase); };
+      return arcaneBruteForce(request, search);
+    }
+    return runOne(request, showProgress);
   };
   try {
-    let result = null;
-    const search = { runOne, signal: stopper.signal, started };
-    if ($('find-arcane-auto').checked && payload.enemies) {
-      const stages = (payload.enemies.length + 1) * ARCANE_SET_TRIES;
-      let stage = 0;
-      search.step = () => { const at = stage++; return (done, total) => showProgress(at * total + done, stages * total); };
-      result = await allRounderArcanes(payload, search);
-    } else if ($('find-arcane-auto').checked) {
-      let stage = 0;
-      search.step = () => { const at = stage++; return (done, total) => showProgress(at * total + done, ARCANE_SET_TRIES * total); };
-      result = await arcaneBruteForce(payload, search);
-    } else {
-      result = await runOne(payload, showProgress);
-    }
+    // An all-rounder keeps one attack (bruteforce.ts bruteForceSet); a single enemy may try them all.
+    const modes = payload.enemies || payload.form === 'incarnon' ? [payload.base.mode] : fireModesFor(weapon, payload.base.mode, $('find-best-mode').checked);
+    const result = await bestFireMode(modes, (mode) => runSearch({ ...payload, base: { ...payload.base, mode } }));
     if (!result || result.error) {
       $('find-out').innerHTML = `<p class="error">${escapeHtml(result?.error ?? 'the search ended without a result')}</p>`;
       return;
@@ -2247,16 +2359,39 @@ async function allRounderArcanes(payload, search) {
   return bestSetResult(results, performance.now() - search.started);
 }
 
+/**
+ * The attacks a best-fire-mode search tries (build.ts fireModeChoices): the arsenal profile
+ * (undefined) and the weapon's attacks (the first only where it differs from the arsenal); just
+ * the picked one when Build names a mode or the switch is off. Callers keep one attack for the
+ * Incarnon form.
+ */
+function fireModesFor(weapon, picked, wanted) {
+  const others = weaponData.get(weapon)?.fireModes ?? [];
+  if (picked || !wanted || !others.length) return [picked || undefined];
+  return [undefined, ...others];
+}
+
+/**
+ * Runs `run(mode)` per fire mode and keeps the best (search.ts pickFireMode); `score` defaults to
+ * the best build's. The result names the mode (null: arsenal) and says what was tried.
+ */
+async function bestFireMode(modes, run, score = resultScore) {
+  const tries = [];
+  for (const mode of modes) {
+    const result = await run(mode);
+    if (!result || result.error || modes.length === 1) return result;
+    tries.push({ mode, result });
+  }
+  const best = tries.reduce((a, b) => (score(b.result) > score(a.result) + 1e-9 ? b : a), tries[0]);
+  const label = (mode) => mode ?? 'arsenal';
+  const note = `Best fire mode: ${label(best.mode)} (tried ${tries.map((entry) => label(entry.mode)).join(', ')}).`;
+  const { result } = best;
+  return { ...result, mode: best.mode ?? null, ...(result.notes ? { notes: [note, ...result.notes] } : { assumptions: [note, ...(result.assumptions ?? [])] }) };
+}
+
 /** Same pick as bruteforce.ts bestArcaneSet: the best of one brute force per arcane set. */
 function bestArcaneSet(results, elapsedMs) {
-  const score = (result) => {
-    const build = result.builds?.[0];
-    if (!build) return -Infinity;
-    if (result.objective === 'kpm') return build.killsPerMinute || -Infinity;
-    if (result.objective === 'group') return build.groupTimeToKill ? -build.groupTimeToKill : -Infinity;
-    return result.objective === 'dps' ? build.totalDps : (build.timeToKill === null ? -Infinity : -build.timeToKill);
-  };
-  const best = results.reduce((a, b) => (score(b) > score(a) + 1e-9 ? b : a));
+  const best = results.reduce((a, b) => (resultScore(b) > resultScore(a) + 1e-9 ? b : a));
   const label = (result) => result.builds?.[0]?.arcanes?.map((arcane) => arcane.name).join(' + ') || 'no arcane';
   return {
     ...best,
@@ -2288,7 +2423,7 @@ async function serverBruteForce(payload, signal, showProgress) {
     buffered = lines.pop();
     for (const line of lines.filter(Boolean)) {
       const message = JSON.parse(line);
-      if (message.progress !== undefined) showProgress(message.progress, message.total);
+      if (message.progress !== undefined) showProgress(message.progress, message.total, message.phase);
       else result = message.result ?? message;
     }
     if (done) break;
@@ -2385,7 +2520,7 @@ async function enemyBest(entry, finish, post) {
 function setChips(build) {
   if (!build.enemies) return '';
   const each = build.enemies.map((entry) => {
-    const ttk = entry.timeToKill === null ? 'no kill' : `${fmt(entry.timeToKill, 2)}s`;
+    const ttk = enemyRoomText(entry) ?? (entry.timeToKill === null ? 'no kill' : `${fmt(entry.timeToKill, 2)}s`);
     return `<span class="chip subtle" title="${escapeHtml(entry.enemy)}: ${pct(1 / entry.ratio)} of the best build's speed there">`
       + `${escapeHtml(entry.enemy)} ${ttk} · ${pct(1 / entry.ratio)}</span>`;
   });
@@ -2395,6 +2530,8 @@ function setChips(build) {
 /** A build card's headline: its time to kill, or for an all-rounder its share of the best. */
 function buildHeadline(build) {
   if (build.aggregateRatio !== undefined) return `${pct(1 / build.aggregateRatio)} of the best, over the set`;
+  // A mission row without a room result (`mission: null`: it never kills in the room) falls back to the time to kill.
+  if (build.mission) return `${fmt(build.mission.killsPerMinute, 1)} room kills/min`;
   return build.timeToKill === null ? 'cannot kill' : `${fmt(build.timeToKill, 2)}s`;
 }
 
@@ -2411,6 +2548,8 @@ function renderFind(result) {
     ${brute
       ? `<div class="stat-line">
           <span class="chip">${fmt(result.combinations, 0)} combinations</span>
+          ${result.budget && result.plannedCombinations > result.budget
+            ? `<span class="chip" title="More combinations than the budget: the seed builds' mods or the extension for builds that beat every plain seed; see the notes">planned ${fmt(result.plannedCombinations, 0)}, budget ${fmt(result.budget, 0)} (${fmt(result.plannedCombinations / result.budget, 1)}x)</span>` : ''}
           <span class="chip">${fmt(result.evaluated, 0)} builds scored</span>
           <span class="chip">${result.device ?? `${result.workers} threads`}</span>
           <span class="chip">${(result.elapsedMs / 1000).toFixed(1)}s</span>
@@ -2426,7 +2565,8 @@ function renderFind(result) {
           <div>
             <b>${index + 1}. ${build.weapon ? `${escapeHtml(build.weapon)} · ` : ''}${buildHeadline(build)}</b>
             <span class="meta">
-              ${build.timeToKill === null ? '' : `<span class="chip">${fmt(build.killsPerMinute, 1)} kills/min</span>`}
+              ${build.mission ? '' : build.timeToKill === null ? '' : `<span class="chip">${fmt(build.killsPerMinute, 1)} kills/min</span>`}
+              ${missionChips(build.mission, result.missionNoRespawn, build.timeToKill).map((chip) => `<span class="chip${chip.warn ? ' warn' : ''}" title="${escapeHtml(chip.title)}">${chip.text}</span>`).join('')}
               <span class="chip">${fmt(build.totalDps, 0)} dps</span>
               <span class="chip">${fmt(build.sustainedDps, 0)} direct</span>
               <span class="chip">crit ${pct(build.critChance)} ×${fmt(build.critMultiplier, 1)}</span>
@@ -2471,6 +2611,7 @@ function renderFind(result) {
       const innate = weaponData.get(weapon)?.polarities ?? [];
       const slotPolarities = build.mods.map((mod, index) =>
         mod.halvedByPolarity && innate[index] !== mod.polarity ? mod.polarity : null);
+      const keptMode = weapon === state.weapon ? state.mode : '';
       state = {
         ...state,
         weapon,
@@ -2491,6 +2632,8 @@ function renderFind(result) {
         incarnon: build.incarnon ? [...build.incarnon] : state.incarnon,
         // An arcane the search picked (modular parts) comes along.
         arcanes: build.arcanes?.length ? build.arcanes.map(({ name, rank }) => ({ name, rank })) : state.arcanes,
+        // The attack a best-fire-mode search chose ('' = arsenal); another weapon's mode is dropped.
+        mode: result.mode === undefined ? keptMode : (result.mode ?? ''),
       };
       renderModularBuilder();
       await loadModsForWeapon();
@@ -2643,6 +2786,7 @@ const TIPS = {
   'airborne': 'Airborne: turns on "while airborne" effects (Zazvat-Kar\'s Ammo Efficiency). Like aiming, "all" stacks never assume it.',
   'sprinting': 'Reloading while sprinting: Acceltra and Akarius reload faster (twice as much with Gauss). Like aiming, "all" stacks never assume it.',
   'throwing': 'Throwing: a glaive fires its throw (the charged throw on a heavy attack), and "Throw Damage" mods (Power Throw) count. Like aiming, "all" stacks never assume it.',
+  'mercy-open': 'The target is open to a Mercy Kill (low health, a faction that can be Mercy-killed): turns on Exploitation, Death Sender and Final Mercy (+300% weak point damage). It counts for the whole fight, although a target only opens near death, so the kill time comes out faster than in game. Like aiming, "all" stacks never assume it.',
   'aiming': 'Aiming / scoped: turns on "when aiming" effects (Bladed Rounds, Argon Scope, Primary Compression).',
   'onkill': 'On-kill stacks you keep up (Merciless, Galvanized mods). Each effect stops at its own cap: Merciless 12, Galvanized Chamber 5; effects that do not stack count once.',
   'status-types': 'Status types OTHER sources keep on the target (an ally\'s Toxin, an ability\'s Cold). Each build adds the types it procs itself. Feeds Galvanized Aptitude, Galvanized Savvy and Condition Overload.',
@@ -2669,14 +2813,20 @@ const TIPS = {
   'riven-rank': 'For stats without a value: the riven\'s rank, 8 = full value.',
   'incarnon-picker': 'Pick one evolution per tier (click again to drop it); they work untransformed too. The form switch transforms the weapon. The Find tab uses these as they are.',
   'combo-input': 'Melee combo counter hits.',
-  'heavy': 'Count a heavy attack (spends the combo for its multiplier).',
+  'heavy': 'Count a heavy attack: the weapon\'s heavy attack damage after its wind-up, times the combo multiplier it spends.',
   'aoe-input': 'Distance from the blast centre, for explosion falloff.',
   'element-select': 'Kuva/Tenet/Coda bonus element, switchable in game with an Elemental Vice. Not picked: 60% Heat.',
   'element-input': 'Bonus element share of base damage: 25-60% in game.',
   'save-build': 'Save this build in the browser (Saved tab).',
   share: 'Copy a link that opens exactly this build.',
   'find-weapon': 'Weapon to search; empty uses the Build tab\'s.',
-  'find-objective': 'Fastest kill of this target, highest damage per second against it, or most kills per minute when they come one after another (reloads between kills count).',
+  'find-objective': 'Fastest kill of this target, highest damage per second against it, most kills per minute when they come one after another (reloads between kills count), the fastest clear of a group of 5, or the Mission sim: the most kills in a 100 m room of enemies around you over 60 s, as in a mission. The Mission sim runs on the CPU, never the GPU.',
+  'find-mission-count': 'Mission sim: how many enemies stand in the 100 m room (1 to 500). Default 50.',
+  'find-mission-respawn': 'Mission sim: seconds until a killed enemy comes back (0 = at once). Default 3.',
+  'find-mission-norespawn': 'Mission sim: no enemy comes back. Builds are then ranked by how fast they empty the room.',
+  'find-mission-move': 'Mission sim: whether you walk the room. Auto: melee and weapons that reach 30 m or less move (at the warframe\'s sprint speed, with Slash Dash or Wrathful Advance), guns that reach farther stand. Move walks whenever getting closer helps; Stand never moves.',
+  'find-mission-seed': 'Mission sim: the seed of the enemy positions. The same seed gives the same room on every machine. Default 1.',
+  'find-kills': 'Kills in the run the time to kill is averaged over. The Mission sim raises anything below 10 to 10: its fights are priced over at least 10 kills in a row.',
   'find-enemy': 'Target to optimise against.',
   'find-all-rounder': 'One build for several enemies: each enemy\'s time to kill is compared with the best build on that enemy, and the build with the best average wins. Each enemy gets its own search first, so it takes longer.',
   'find-enemies': 'The enemies of the all-rounder, all at the level below. Filled with one common heavy per faction.',
@@ -2686,7 +2836,7 @@ const TIPS = {
   'find-forma': 'Most Forma you will spend; empty = as many as needed.',
   'find-must': 'Mods every build keeps (brute force: fixed). Add :R3 for a lower rank.',
   'find-exclude': 'Mods you do not own; they are never used.',
-  'find-max-evals': 'How many combinations the brute force may try. Bigger = more candidate mods, slower.',
+  'find-max-evals': 'How many combinations the brute force may try. Bigger = more candidate mods, slower. It sizes the shortlist; builds that beat every seed may add mods past it.',
   'find-status': 'Only builds that deal these damage types, e.g. Blast for its procs or Viral for the damage bonus. Combined elements come from their mods\' order.',
   'find-all': 'Try every combination of every candidate mod, with no shortlist. Can take a very long time.',
   'find-incarnon': 'Let the quick search also pick Incarnon evolutions.',
@@ -2727,9 +2877,13 @@ function applyTips() {
     bubble.hidden = true;
     document.body.append(bubble);
     let timer;
+    // A click that switched tabs (a jump button) must not show its control's title on the tab it landed on.
+    const activeTab = () => document.querySelector('.tab.active')?.dataset.tab;
+    let tabAtClick;
+    document.addEventListener('click', () => { tabAtClick = activeTab(); }, true);
     const show = (event) => {
       const owner = event.target.closest?.('[title]');
-      if (!owner) { bubble.hidden = true; return; }
+      if (!owner || (event.type === 'click' && activeTab() !== tabAtClick)) { bubble.hidden = true; return; }
       const box = owner.getBoundingClientRect();
       bubble.textContent = owner.title;
       bubble.hidden = false;
@@ -2748,7 +2902,7 @@ function applyTips() {
 
 /** Build-tab fields and their copies on the brute-force tab. */
 const MIRRORED_FIELDS = [
-  ['aiming', 'find-aiming'], ['sliding', 'find-sliding'], ['airborne', 'find-airborne'], ['sprinting', 'find-sprinting'], ['throwing', 'find-throwing'], ['onkill', 'find-onkill'], ['status-types', 'find-status-types'],
+  ['aiming', 'find-aiming'], ['sliding', 'find-sliding'], ['airborne', 'find-airborne'], ['sprinting', 'find-sprinting'], ['throwing', 'find-throwing'], ['mercy-open', 'find-mercy-open'], ['onkill', 'find-onkill'], ['status-types', 'find-status-types'],
   ['viral', 'find-viral'], ['corrosive', 'find-corrosive'], ['cp-input', 'find-cp-input'],
   ['strip-input', 'find-strip-input'], ['shattering-input', 'find-shattering-input'], ['strip-from', 'find-strip-from'],
   ['riven-input', 'find-riven-input'], ['riven-drain', 'find-riven-drain'], ['riven-polarity', 'find-riven-polarity'],
@@ -2760,9 +2914,9 @@ const MIRRORED_FIELDS = [
 function renderExalted() {
   const info = weaponData.get(state.weapon)?.exalted;
   $('exalted-box').hidden = !info;
-  $('mod-arcane').hidden = Boolean(info && !info.arcanes); // only Regulators take arcanes
+  $('mod-arcane').hidden = Boolean(info && !info.arcanes); // only Regulators and Corecracker take arcanes
   if (!info) return;
-  const fromMods = (state.frameMods ?? []).length > 0;
+  const fromMods = (state.frameMods ?? []).some((mod) => strengthModNames.has(mod.name.toLowerCase()));
   $('exalted-info').textContent = `${info.frame}'s ${info.ability}: damage scales with Ability Strength`
     + (fromMods ? ' (taken from the Warframe mods under Frame & buffs, the slider is ignored).' : '.');
   const picked = new Map((state.augments ?? []).map((augment) => [augment.name, augment.rank ?? 3]));
@@ -2802,6 +2956,7 @@ function syncInputs() {
   $('airborne').checked = Boolean(state.conditions.airborne);
   $('sprinting').checked = Boolean(state.conditions.sprinting);
   $('throwing').checked = Boolean(state.conditions.throwing);
+  $('mercy-open').checked = Boolean(state.conditions.mercyOpen);
   $('viral').value = String(state.debuffs?.viralStacks ?? 0);
   $('corrosive').value = String(state.debuffs?.corrosiveStacks ?? 0);
   $('covenant-damage').value = state.conditions.covenantDamage ? String(state.conditions.covenantDamage) : '';
@@ -2858,6 +3013,7 @@ function bindEvents() {
   eventsBound = true;
   for (const tab of document.querySelectorAll('.tab')) tab.onclick = () => showTab(tab.dataset.tab);
   initDropsTab();
+  bindScreenshotImport();
   void initSettings();
   initTheme();
   for (const tab of document.querySelectorAll('.tab-panel')) for (const type of ['input', 'change']) tab.addEventListener(type, renderStageSums);
@@ -2868,11 +3024,14 @@ function bindEvents() {
     if (event.target.list && (!(event instanceof InputEvent) || event.inputType === 'insertReplacementText')) event.target.blur();
   });
 
+  $('weapon-input').addEventListener('input', (event) => { syncWeaponTitle(event.target.value); });
   $('weapon-input').addEventListener('change', async (event) => {
     const name = event.target.value;
     if (name === state.weapon) return;
     await ensureWeaponMeta(name);
     state.weapon = name;
+    // The old weapon's fire mode means nothing here (a saved URL sets weapon and mode without this handler).
+    state.mode = '';
     renderModularBuilder();
     renderExalted();
     state.mods = [];
@@ -2932,6 +3091,8 @@ function bindEvents() {
   });
   for (const radio of document.querySelectorAll('input[name="find-method"]')) radio.addEventListener('change', renderFindMethod);
   $('find-sp').addEventListener('change', renderFindMethod);
+  $('find-objective').addEventListener('change', renderFindMethod);
+  $('find-mission-norespawn').addEventListener('change', renderFindMethod);
   for (const id of ['hit-head', 'find-hit-head']) {
     $(id).addEventListener('change', (event) => {
       state.hit = event.target.checked ? 'head' : 'body';
@@ -2973,6 +3134,7 @@ function bindEvents() {
   conditionInput('airborne', 'airborne', false);
   conditionInput('sprinting', 'sprinting', false);
   conditionInput('throwing', 'throwing', false);
+  conditionInput('mercy-open', 'mercyOpen', false);
   conditionInput('covenant-damage', 'covenantDamage', true);
   conditionInput('surge-shot', 'surgeShot', true);
   $('residual-element').addEventListener('change', (event) => {
@@ -3022,6 +3184,9 @@ function bindEvents() {
     recalc();
   });
   for (const id of BUILD_ARCANE_IDS) {
+    const drops = $(id).nextElementSibling;
+    $(id).addEventListener('input', () => syncDropsButton(drops, $(id).value));
+    drops.addEventListener('click', () => openModDrops($(id).value.trim(), false, { showTab, openItemDrops }));
     $(id).addEventListener('change', () => setArcanes(BUILD_ARCANE_IDS.map((field) => $(field).value), state.weapon));
   }
   for (const id of FIND_ARCANE_IDS) {
@@ -3228,7 +3393,8 @@ async function loadStaticLists() {
   ]);
   shardCatalog = shards;
   rivenStatCatalog = rivenStats;
-  frameModNames = frameMods;
+  frameModNames = frameMods.map((mod) => mod.name);
+  strengthModNames = new Set(frameMods.filter((mod) => mod.strength).map((mod) => mod.name.toLowerCase()));
   sniperCatalog = await getJson('/api/snipers').catch(() => ({}));
   modularCatalog = await getJson('/api/modular').catch(() => ({}));
   await ensureWeaponMeta(state.weapon);
@@ -3239,7 +3405,7 @@ async function loadStaticLists() {
   // Exalted weapons carry their Warframe in the hint, so typing the frame's name finds them.
   $('weapon-list').innerHTML = weapons.map((weapon) => listOption(weapon.name, weapon.exalted ? `exalted · ${weapon.exalted.frame}` : weapon.type)).join('');
   enemyNames = enemies.map((enemy) => enemy.name);
-  $('enemy-list').innerHTML = enemies.map((enemy) => listOption(enemy.name, `${enemy.faction ?? ''} hp${enemy.health}`.trim())).join('');
+  $('enemy-list').innerHTML = enemies.map((enemy) => listOption(enemy.name, `${enemy.healthClass ?? enemy.faction ?? ''} hp${enemy.health}`.trim())).join('');
   $('arcane-list').innerHTML = arcanes.map((arcane) => listOption(arcane.name, arcaneHint(arcane))).join('');
   for (const arcane of arcanes) arcaneSlot.set(arcane.name, arcane.slot);
   allBuffs = buffs;
@@ -3283,10 +3449,98 @@ async function loadModsForWeapon() {
   renderModList('');
   $('arcane-list').innerHTML = arcanes.map((arcane) => listOption(arcane.name, arcaneHint(arcane))).join('');
   for (const arcane of arcanes) arcaneSlot.set(arcane.name, arcane.slot);
+  weaponArcanes = arcanes.map((arcane) => arcane.name);
   renderSniperFields();
   // A non-arch-gun keeps only its first arcane.
   if (!secondArcaneLabel(state.weapon) && (state.arcanes?.length ?? 0) > 1) state.arcanes = state.arcanes.slice(0, 1);
   refreshFindArcanes();
+}
+
+/** ---------- build from a screenshot (#321) ---------- */
+
+/** The 8 slots and the Exilus as read; a slot the screenshot shows empty is emptied. */
+const readMods = (reading) => [...reading.slots, reading.exilus].map((card) => (card ? { name: card.name, rank: card.rank } : { name: '', rank: undefined }));
+
+/** Puts a reading on the board and returns how to undo it. Unsure cards and the arcane are marked to check. */
+function applyReading(reading) {
+  const before = { mods: state.mods.map((mod) => ({ ...mod })), arcanes: (state.arcanes ?? []).map((arcane) => ({ ...arcane })) };
+  // The stance slot of a melee weapon is not on the screenshot's grid: it stays.
+  state.mods = [...readMods(reading), ...state.mods.slice(EXILUS_SLOT + 1)];
+  importChecks.clear();
+  [...reading.slots, reading.exilus].forEach((card, index) => {
+    if (card && !card.sure) importChecks.set(index, { name: card.name, rank: card.rank, alternatives: card.alternatives });
+  });
+  arcaneCheck = null;
+  if (reading.arcane) {
+    state.arcanes = [{ name: reading.arcane.name }, ...(state.arcanes ?? []).slice(1)];
+    if (!reading.arcane.sure) arcaneCheck = { name: reading.arcane.name, alternatives: reading.arcane.alternatives };
+  }
+  renderSlots();
+  renderArcaneFields();
+  recalc();
+  return () => {
+    state.mods = before.mods;
+    state.arcanes = before.arcanes;
+    importChecks.clear();
+    arcaneCheck = null;
+    renderSlots();
+    renderArcaneFields();
+    recalc();
+  };
+}
+
+/** Reads a screenshot onto the Build tab's weapon. */
+async function importScreenshot(file) {
+  if (!state.weapon || !allMods.length) {
+    showImportToast('Choose the weapon first: the screenshot is read against the mods it takes.');
+    return;
+  }
+  showImportToast('Reading the screenshot…');
+  try {
+    const mods = allMods.map((mod) => ({ name: mod.name, maxRank: mod.maxRank, isExilus: Boolean(mod.isExilus) }));
+    const reading = await readScreenshot(file, mods, weaponArcanes);
+    if (!reading.found) {
+      showImportToast('No mod cards found: take the screenshot on the weapon\'s Upgrades screen, with the mods in view.');
+      return;
+    }
+    // Replacing mods already on the board is asked first; an empty board just fills.
+    const replaces = state.mods.slice(0, EXILUS_SLOT + 1).some((mod) => mod.name) || (reading.arcane && state.arcanes?.[0]?.name);
+    if (replaces && !(await askInToast('Replace the build on the board with the one on the screenshot?', 'Replace'))) return;
+    const undo = applyReading(reading);
+    const count = [...reading.slots, reading.exilus].filter(Boolean).length;
+    const doubts = importChecks.size + (arcaneCheck ? 1 : 0);
+    const parts = [`${count} mod${count === 1 ? '' : 's'}`, reading.arcane ? ' and the arcane' : '', doubts ? `, ${doubts} to check` : ''];
+    showImportToast(`Build read from the screenshot: ${parts.join('')}.`, undo);
+  } catch (error) {
+    showImportToast(`Could not read the screenshot: ${error.message}`);
+  }
+}
+
+/** A slot's mod picked from the alternatives of a doubtful reading; a mod already on another slot moves here. */
+function pickChecked(index, name) {
+  const check = importChecks.get(index);
+  importChecks.delete(index);
+  if (name !== state.mods[index].name) {
+    const other = equippedIndex(name, index);
+    if (other >= 0) state.mods[other] = { name: '', rank: undefined };
+    const maxRank = modInfo(name)?.maxRank;
+    state.mods[index] = { name, rank: maxRank === undefined ? undefined : Math.min(check?.rank ?? maxRank, maxRank) };
+  }
+  renderSlots();
+  recalc();
+}
+
+function bindScreenshotImport() {
+  initScreenshotImport({ panel: document.querySelector('.mods-panel'), buildTab: $('tab-build'), importFile: importScreenshot });
+  $('arcane-check').addEventListener('click', () => {
+    if (!arcaneCheck) return;
+    openChoices($('arcane-check'), [arcaneCheck.name, ...arcaneCheck.alternatives], (name) => {
+      arcaneCheck = null;
+      state.arcanes = [{ name }, ...(state.arcanes ?? []).slice(1)];
+      renderArcaneFields();
+      recalc();
+    });
+  });
 }
 
 /**

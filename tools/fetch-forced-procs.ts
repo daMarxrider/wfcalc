@@ -31,8 +31,10 @@ const damageType = (proc: string): DamageType | null => {
 export function forcedProcsFromModules(modules: Loose[]): Record<string, Record<string, DamageType[]>> {
   const out: Record<string, Record<string, DamageType[]>> = {};
   for (const module of modules) {
-    for (const weapon of list(module)) {
-      if (!weapon?.Name) continue;
+    // Keyed by the module's table key, the page title: an entry's Name can be wrong (Vitrica
+    // Prime's says "Vitrica", which overwrote the base weapon and left the Prime without procs).
+    for (const [title, weapon] of Object.entries<Loose>(module)) {
+      if (!weapon.Name) continue;
       const attacks = list(weapon.Attacks);
       const byAttack: Record<string, DamageType[]> = {};
       const procsOf = (attack: Loose): DamageType[] => list(attack.ForcedProcs).map(String).map(damageType).filter((type): type is DamageType => type !== null);
@@ -48,7 +50,7 @@ export function forcedProcsFromModules(modules: Loose[]): Record<string, Record<
         const procs = family.flatMap(procsOf);
         if (procs.length) byAttack[''] = procs;
       }
-      if (Object.keys(byAttack).length) out[String(weapon.Name)] = byAttack;
+      if (Object.keys(byAttack).length) out[title] = byAttack;
     }
   }
   return out;

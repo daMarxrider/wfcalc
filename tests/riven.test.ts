@@ -45,3 +45,13 @@ void test('Scaldra and Techrot riven stats roll like the other factions and hit 
     assert.equal(time('Lancer', [stat, 'damage']), time('Lancer', ['damage']), `${stat} does nothing to a Grineer`);
   }
 });
+
+void test('a -Impact riven below -100% floors Impact at 0 instead of subtracting damage', async () => {
+  const { resolveBuild } = await import('../src/engine/build.ts');
+  const riven = { stats: ['damage', 'multishot', 'crit-chance'], malus: 'impact', roll: 1.1 };
+  const impact = defined(rivenEffects(snapshot, snapshot.weapons['Soma Prime'], riven).effects.find((e) => e.element === 'impact'));
+  assert.ok(impact.value < -1, `impact malus ${String(impact.value)}`);
+  const { perProjectile, projectileTotal } = resolveBuild(snapshot, { weapon: 'Soma Prime', mods: [], riven }).damage;
+  assert.equal(perProjectile.impact, 0);
+  assert.equal(projectileTotal, (perProjectile.puncture ?? 0) + (perProjectile.slash ?? 0));
+});

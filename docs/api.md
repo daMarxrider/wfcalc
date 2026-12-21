@@ -8,14 +8,23 @@ no schema round-trip. Same inputs and engine either way.
 ## `GET /api/weapons`
 
 ```json
-[{ "name": "Kuva Bramma", "category": "primary", "type": "Bow", "masteryRank": 15 }]
+[{ "name": "Stahlta", "category": "primary", "type": "Rifle", "masteryRank": 10, "fireModes": ["Alt-Fire"] }]
 ```
+
+`fireModes`: the attacks besides the arsenal profile that `bestMode` tries (empty for melee and
+one-attack weapons).
 
 ## `GET /api/enemies`
 
 ```json
-[{ "name": "Bombard", "faction": "grineer", "health": 300, "shield": 0, "armor": 500 }]
+[{ "name": "Bombard", "faction": "grineer", "healthClass": "Grineer", "health": 300, "shield": 0, "armor": 500 }]
 ```
+
+`faction` picks the level curves, weak points and faction damage mods; `healthClass` picks the
+damage-type multipliers. Sub-factions share the parent's `faction` (Kuva Grineer: `grineer`;
+Update 45's Fornax Drowners: `sentient`, Sump Dazannah: `anarchs`). A stand-in for a faction
+with no unit data yet also has `proxyOf`, the real enemy whose stats it borrows; `/api/calc`
+against one carries a warning saying so.
 
 ## `GET /api/mods?weapon=Kuva%20Bramma`
 
@@ -120,10 +129,21 @@ Finds the best eight-slot build for a target. Same options as the CLI's `wfcalc 
 ```
 
 - `objective`: `ttk` (default) minimises time to kill; `dps` maximises damage on the target; `kpm` maximises kills per minute against a stream of these targets, the next one shot as soon as the last dies (reloads between kills count). `group` minimises the time to clear 5 enemies in range of each other, with Electricity, Gas and Blast spreading to the others.
+- `objective: "mission"` ("Mission sim (in-game)") ranks builds by the 100 m x 100 m room (docs/formulas.md, Room): the player starts in the centre (and stays there with `missionMove: off`, or walks, dashes or teleports to the targets, see `missionMove`), `missionCount` enemies stand on seeded spots, the nearest one is shot first, for 60 s. `group` and the other objectives keep ranking the weapon alone and are unchanged.
+  - `missionCount` (default 50, whole number 1 to 500); `missionRespawn` (seconds until a killed enemy is replaced, default 3; `null` = no respawns, then builds are ranked by the mean over the layouts of their clear rate, `count x 60 / clear time`); `missionSeed` (whole number 0 or more, default 1); `missionMove` (`auto` default, `on` or `off`: whether the player walks, dashes or teleports to the targets, with the build's warframe sprint speed and movement abilities; `auto` moves with melee and short-reach weapons and stands with guns; anything else is refused; `hit.mission` and the mission rows then carry `moving`, `moved`, `travelSeconds` and `casts`, see docs/formulas.md, Room movement). The defaults come from #271 (community spawn cap of about 30 to 50 live enemies, respawn delay still to be timed in the game). The score is the mean of 8 layouts (seeds `missionSeed` to `missionSeed + 7`). Values must be numbers: bad ones (a boolean, a list, a count of 0 or 501) are refused with 400 `invalid_argument` before any scoring, whatever the objective. Accepted by `/api/search`, `/api/bruteforce`, `/api/part-search` and `/api/calc`; the GPU routes (`/api/bruteforce/gpu-model`, `gpu-finish`) and the riven picker refuse `mission` (400 `invalid_argument`).
+  - The fights are priced over at least 10 kills in a row (`kills` below 10 is raised to 10 for the mission, in `/api/calc` and `calc` too, where only the room is priced over the 10 kills and every other number of the reply keeps the `kills` asked for: one kill would start every fight of the room from a fresh magazine).
+  - Rows of search, brute force and part search then carry `mission: { killsPerMinute, kills, clearTime, cleared, spreadKills, outOfReach }` (means over the layouts; `clearTime` is null unless every layout cleared the room) and `missionScore` (what the builds are ranked by: the rate with a 1e-4 idle nudge; null when the build never kills). Rows of the other objectives have neither field. `killsPerMinute` of the row stays the single-target rate against a stream of these targets.
+  - `/api/calc` with any of the three fields adds `target.mission`: the room's full result (`killsPerMinute`, `kills`, `clearTime`, `cleared`, `spreadKills`, `outOfReach`, `score`, `count`, `respawn`, `seed`, `layouts`, ...). Without them there is no `target.mission` and no room is run.
+  - Not on the GPU yet: the pre-filter's single-target proxy can miss the mission's winner (part F, #267). The CPU brute force is exact; its default budget is long for the mission (1 to 9 ms per evaluation), so size it with `maxEvaluations` or `pool`.
 - `kills` (default 10, at most 100): the time to kill is the mean over a run of this many identical targets shot one after the other. The magazine and the reload carry over from one kill to the next, statuses start fresh on each. One kill alone jumps by a whole reload whenever it lands at a magazine's end (the reload cliff); over a run that is a tenth of it. `1` gives the single kill. Applies to `/api/calc`, `/api/search`, `/api/bruteforce`, `/api/part-search` and `/api/riven-picker`; `timeToKill`, `shotsToKill` and `killsPerMinute` are then per kill over the run.
 - `mustInclude` / `exclude` are mod names; a comma-separated string is also accepted.
 - `maxForma: null` means "as many as needed" (that is the default when omitted).
 - `chooseIncarnon` lets the search pick evolution perks; it is off by default.
+- `bestMode` (default false): with no `base.mode`, search once per attack (`fireModes` of
+  `GET /api/weapons`) and keep the best; the result's `mode` names the winner (`null`: the arsenal
+  profile) and its first note lists what was tried. `/api/bruteforce` (single enemy; an all-rounder
+  keeps one attack) and `/api/riven-picker` take it too. Off by default: per-attack charge times and
+  burst delays are not modelled, so charged and burst modes can score too high.
 - `chooseArcane` (or `"arcane": "auto"`) tries every arcane whose slot fits and keeps the best
   build. An explicit arcane in `base.arcanes` wins over `auto`.
 - `eximus` adds the wiki's level-scaled Overguard to the target; `overguard` sets an explicit
@@ -191,8 +211,8 @@ arcanes, riven), plus:
 | `steelPath` | `true`: target health and shields x2.5 (`level` is the actual enemy level) |
 | `requireStatus` | damage types every build must carry, e.g. `["blast"]`; others are dropped |
 | `fixed` | Mods always equipped: `["Serration", {"name": "Hunter Munitions", "rank": 3}]` |
-| `maxEvaluations` | Combination budget that sizes the shortlist (default 2,000,000) |
-| `pool` | Force a shortlist of this many candidate mods |
+| `maxEvaluations` | Combination budget that sizes the shortlist (default 2,000,000); builds that beat every plain seed may add mods past it |
+| `pool` | A shortlist of this many candidate mods (never fewer than the seed builds' mods); nothing is added past it |
 | `limit` | Builds to return (default 5) |
 | `factionMods` | `true`: also search faction mods (Bane, Cleanse, Expel). Off by default; `/api/search` takes it too |
 | `enemies` | All-rounder: one build for several enemies, names or `{ "enemy", "level", "steelPath", "weight", "best" }` (level and Steel Path default to the body's). Each enemy's score is divided by the best any build reaches there, found first by a single-enemy brute force per enemy unless `best` (`{ "ranking", "final" }`, from a single-enemy answer's `best`) is given |
@@ -207,7 +227,8 @@ arcanes, riven), plus:
 
 The answer carries `builds` (best first, each mod flagged `fixed` or not), `exhaustive` (true when
 every candidate mod was enumerated, false when a shortlist was), `candidates`, `leftOut`,
-`combinations`, `evaluated`, `workers`, and the scaled target (`health`, `shield`, `armor`).
+`combinations`, `evaluated`, `plannedCombinations` (the tree's size; it can exceed `budget`), `budget`
+(`maxEvaluations`, null with `allCombinations` or `pool`), `workers`, and the scaled target (`health`, `shield`, `armor`).
 A single-enemy answer also carries `best` (`{ ranking, final }`): what an all-rounder measures that
 enemy by. An all-rounder answer carries `set` (`aggregate`, and per enemy its level, weight, pools
 and `best`), and each build `enemies` (time to kill and `ratio`, best over this build: 1 is as good
@@ -248,7 +269,7 @@ The finish request may be up to 24 MB (every other route: 1 MB).
   "mods": [{ "name": "Serration" }, { "name": "Vital Sense", "rank": 3 }],
   "enemy": "Bombard",
   "level": 150,
-  "mode": "Radial Attack",
+  "mode": "Alt-Fire",
   "headshot": false,
   "conditions": { "onKill": 5, "aiming": true, "statusTypes": 3 }
 }
@@ -256,7 +277,9 @@ The finish request may be up to 24 MB (every other route: 1 MB).
 
 - `mods`: order matters — it is the slot order the game uses for elemental combination.
 - `rank` is optional; omitted means max rank.
-- `mode` is optional; omitted means the arsenal stat block.
+- `mode` is optional; omitted means the arsenal stat block. An attack includes the explosions it
+  sets off (Stahlta's `Alt-Fire` is its projectile plus `Alt-Fire AoE`); a part name alone still
+  resolves to that part.
 - `arcanes`: weapon arcanes; the slot must match the weapon category.
 - `buffs`: registry ids from `GET /api/buffs`; `abilityStrength` is a percentage (100 = unmodded).
 - Exalted weapons (Exalted Blade, Regulators, Artemis Bow...; `exalted` in `GET /api/weapons` names
@@ -280,8 +303,14 @@ The finish request may be up to 24 MB (every other route: 1 MB).
   `mdpt`/`mdps`/`flatDr`/`statusDr` at the top level are shorthand for a custom profile
   (`flatDr`/`statusDr` in percent). Eidolons apply theirs automatically.
 - `aoeDistance` (metres) applies the weapon's own AoE falloff; omitted means blast centre.
-- `comboHits` drives the melee combo multiplier; `heavyAttack` applies it to damage.
-- `frame` is optional: it validates Helminth availability of the requested buffs.
+- `comboHits` drives the melee combo multiplier; `heavyAttack` fires a heavy attack: the weapon's heavy attack damage (wiki HeavyAttack) x the combo multiplier, at the wind-up rate (docs/formulas.md, section 7).
+- `frame` is optional: it validates Helminth availability of the requested buffs. When it names a
+  known Warframe the response also carries `frameStats` (see below); an unknown name adds a warning.
+  `frameStats`: sprint speed in m/s (7.5 x the frame's Sprint Speed stat x (1 + the Sprint Speed bonuses of
+  `frameMods`, the weapon's mods and `warframeArcanes`)), acceleration, Ability Range/Duration/Efficiency as
+  multipliers (1 with none; Efficiency is not capped) and `energyMax` (rank 30 energy x (1 + Energy Max
+  bonuses)). PvP-only (Conclave) mods and Archwing/Necramech mods are not counted. None of it changes the
+  weapon numbers.
 - `warframeArcanes` apply to the weapon and to Ability Strength (Molt Augmented).
 - `debuffs` are status stacks kept up on the target: Viral amplifies health damage, Corrosive strips armour.
 - `corrosiveProjections` (0-4, 18% each), `armorStripPercent` (0-100), `stripFrom` (an ability
@@ -292,12 +321,12 @@ The finish request may be up to 24 MB (every other route: 1 MB).
 - `conditions` toggles conditional mods: `onKill` (stacks), `onWeakPointHit`,
   `onWeakPointKill`, `onReload`, `aiming`, `sliding`, `holstered`, `statusTypes` (count).
 
-Response (abridged):
+Response (abridged; `frameStats` appears only when `frame` names a known Warframe):
 
 ```json
 {
   "weapon": { "name": "Kuva Bramma", "type": "Bow", "modClasses": ["Rifle", "Bow"],
-              "mode": null, "modes": ["Charged Shot", "Radial Attack", "..."] },
+              "mode": null, "modes": ["Charged Shot", "Cluster Bomb Contact"] },
   "damage": { "impact": 495.55, "blast": 7117.37 },
   "projectileTotal": 7612.92,
   "averageShotDamage": 32791.1,
@@ -306,6 +335,9 @@ Response (abridged):
   "multishot": 1.9, "fireRate": 0.667,
   "burstDps": 21860.8, "sustainedDps": 15614.8,
   "capacityUsed": 59, "capacity": 60, "formaNeeded": 3, "fits": true,
+  "frameStats": { "frame": "Rhino", "sprintSpeed": 0.95, "metersPerSecond": 7.125, "acceleration": 12,
+                  "abilityRange": 1, "abilityDuration": 1, "abilityEfficiency": 1,
+                  "energyMax": 150, "warnings": [] },
   "arcanes": [{ "name": "Primary Merciless", "rank": 5 }],
   "elements": [{ "type": "blast", "share": 0.935 }],
   "overguard": 0, "overguardDps": 0, "attenuation": null,
@@ -358,6 +390,13 @@ DE's official drop tables (`https://www.warframe.com/droptables`, fetched by `np
   number of lines), `{ "kind": "baro", "chance", "medianWait", "visitsAway", "ducats", "credits" }` for
   what only Baro Ki'Teer sells, or `null` for what neither lists (vendors, syndicates, quests, events).
 - At most 300 lines are sent; `total` is the full count. An unknown name is a 404 with `code: "unknown_drop"`.
+- Where enemies spawn (#302, `data/enemy-spawns.json`): a `source` lookup of an enemy adds `spawns`, either
+  `{ "picks": [place], "area": [place] }` or `null` (no source places this enemy: "spawn locations unknown").
+  A place is `{ "planet", "node", "missionType", "faction", "levelRange": [min, max], "source" }`; `source` is the
+  node's mission table in the drop tables (`Mercury/Elion (Capture)`, for the next `source` lookup) or `null`.
+  `picks` are the wiki editors' hand-picked nodes, `area` the nodes of the planets and faction the wiki gives the
+  enemy. Both are approximate: no source lists exact spawns. An `item` lookup adds `hints`, by enemy name, each
+  `{ "kind": "picks" | "area", "places": [at most 3 names], "total" }` or `null` for an enemy without locations.
 
 ## `GET /api/baro` and `GET /api/baro/backtest`
 

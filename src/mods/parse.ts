@@ -96,6 +96,9 @@ const TARGET_RULES: [RegExp, Mapped][] = [
   [/^ability duration$/, { target: 'abilityDuration', op: 'add' }],
   [/^ability range$/, { target: 'abilityRange', op: 'add' }],
   [/^ability efficiency$/, { target: 'abilityEfficiency', op: 'add' }],
+  // Movement stats (#268): read by engine/frame-stats.ts only, never by the weapon damage maths.
+  [/^sprint speed$/, { target: 'sprintSpeed', op: 'add' }],
+  [/^energy max$/, { target: 'energyMax', op: 'add' }],
   [/^status chance$/, { target: 'statusChance', op: 'add' }],
   [/^status duration$/, { target: 'statusDuration', op: 'add' }],
   [/^status damage$/, { target: 'statusDamage', op: 'add' }],
@@ -119,12 +122,13 @@ const TARGET_RULES: [RegExp, Mapped][] = [
   // Hit location (wiki: Enemy Body Parts) is three separate stats, not one: weak point damage
   // adds to the weak-point multiplier, headshot multiplier bonuses multiply it, and weak point
   // critical chance is a crit chance bonus that only counts on weak points.
-  [/^weak point damage$/, { target: 'weakPointDamage', op: 'add' }],
+  [/^weak ?point damage$/, { target: 'weakPointDamage', op: 'add' }],
   [/^(?:headshot damage|(?:to )?headshot multiplier)$/, { target: 'headshotMultiplier', op: 'add' }],
   [/^(?:weak point|headshot) critical chance$/, { target: 'weakPointCritChance', op: 'add' }],
   [/^bodyshot (?:damage|multiplier)$/, { target: 'bodyshotMultiplier', op: 'add' }],
   [/^finisher damage$/, { target: 'finisherDamage', op: 'add' }],
-  [/^(?:slam attack damage|heavy attack damage)$/, { target: 'heavyAttackDamage', op: 'add' }],
+  [/^heavy attack damage$/, { target: 'heavyAttackDamage', op: 'add' }],
+  [/^slam attack damage$/, { target: 'slamAttackDamage', op: 'add' }],
   [/^range$/, { target: 'range', op: 'add' }],
   [/^projectile speed$/, { target: 'projectileSpeed', op: 'add' }],
   [/^(?:weapon )?(?:spread|recoil)$/, { target: 'recoil', op: 'add' }],
@@ -133,6 +137,8 @@ const TARGET_RULES: [RegExp, Mapped][] = [
   [/^heavy attack wind ?up speed$/, { target: 'heavyAttackSpeed', op: 'add' }],
   [/^(?:blast radius|blast range)$/, { target: 'blastRadius', op: 'add' }],
   [/^chance to explode.*$/, { target: 'explodeChance', op: 'add' }],
+  // Update 45's reworked Puncture mods (Piercing Caliber): extra Puncture stacks, not a fraction.
+  [/^max puncture stacks$/, { target: 'punctureStacks', op: 'add' }],
   // Forced status procs: Hunter Munitions "+30% chance to apply on Critical".
   [/^chance to apply(?: (?:a |an )?(\w+?)(?: status(?: effect)?)?)?(?: on (?:critical|crit))?$/, { target: 'forcedProc', op: 'add' }],
 ];
@@ -257,6 +263,8 @@ function stripQualifiers(text: string): string {
     // Arcanes scope their buff: "+90% Fire Rate to Primary Weapons", "+180% Damage to Melee Weapons".
     .replace(/ ?(?:to|on|for|with) (?:your )?(?:primary|secondary|melee|shotgun|pistol|rifle|bow|sniper|arch-?gun)\b.*$/gi, '')
     .replace(/ ?when (?:aiming|sliding|holstered|airborne|blocking)\b/gi, '')
+    // Update 45's mercy mods (Exploitation): read as the mercyOpen condition (conditionOf).
+    .replace(/ ?to enemies open to mercy kills\b/gi, '')
     .replace(/ ?while (?:aiming|aim gliding|sliding|airborne|blocking|holstered)\b/gi, '')
     .replace(/ ?\([^()]*\) ?$/g, '')
     .replace(/\.$/, '')
@@ -360,6 +368,8 @@ const OUT_OF_SCOPE_KEYWORDS: RegExp[] = [
   // Stats on a different weapon or on the player, not on this weapon's damage.
   /secondary weapon/i,
   /damage taken|marked zone|pull all enemies/i,
+  // Point Attraction (Update 45): Void status pulls bullets to the target, no kill-speed effect.
+  /apply void status/i,
   // Syndicate augment stats: +1 'Truth' (Gilded Truth), +1 'Purity' (Soaring Truth).
   /tennokai|^\+[\d.]+ '[a-z]+'$|curse:/i,
   // Range and utility melee stats. Shattering Impact's armour reduction is modelled by the
@@ -414,6 +424,10 @@ export function splitStatLines(stats: string[]): string[] {
     .map((s) => s.replace(/^impact status effects have (\d+(?:[.,]\d+)?)% chance to apply an? (\w+) status effect.*$/i, '$1% Impact procs add a $2 proc'))
     // Arcanes phrase effects as "Gain +60% Corrosive Damage" or "21% chance for +45% Critical Chance".
     .map((s) => s.replace(/^gain\s+/i, ''))
+    // Auras: "Squad receives +12% Status Chance" (Elemental Focus) is the stat itself.
+    .map((s) => s.replace(/^squad receives\s+(?=[+-]?\d)/i, ''))
+    // "Increase max stacks of Puncture Status by +1" (Update 45's Piercing Caliber) -> "+1 Max Puncture Stacks".
+    .map((s) => s.replace(/^increase max stacks of (\w+) status by ([+-]?\d+)$/i, '$2 Max $1 Stacks'))
     .map((s) => s.replace(/^\d+(?:[.,]\d+)?%\s+chance\s+(?:for|to gain)\s+/i, ''))
     .map((s) => s.trim())
     .filter((s) => s.length > 0);
@@ -429,6 +443,7 @@ function conditionOf(num: NumberMatch, header: ConditionInfo | null): string | u
   let condition = header?.key;
   if (inlineKey) condition = condition ? `${condition}+${inlineKey}` : inlineKey;
   if (!condition && /^damage on first shot/i.test(num.rest)) condition = 'firstShot';
+  if (/\bopen to mercy kills\b/i.test(num.rest)) condition = condition ? `${condition}+mercyOpen` : 'mercyOpen';
   return condition;
 }
 
@@ -456,6 +471,8 @@ function lineEffect(line: string, header: ConditionInfo | null): Effect | null {
   // Conversion mods carry no number: "Convert all base Physical Damage to Slash Damage".
   if (!num) return mapped?.op === 'convert' && mapped.convertsTo ? { ...mapped, value: 1, raw: line } : null;
   if (!mapped) return null;
+  // A timed Sprint Speed line (Runtime "for 15s after Hacking", Hysterical Assault "for 5s") is no standing bonus; "after" alone never maps to the target.
+  if ((mapped.target === 'sprintSpeed' || mapped.target === 'energyMax') && /\bfor \d/i.test(line)) return null;
 
   const effect: Effect = { ...mapped, value: valueOf(num), raw: line };
   const condition = conditionOf(num, header);
@@ -482,6 +499,12 @@ function addFlags(effect: Effect, num: NumberMatch): void {
  * Effects are read from the highest rank; the engine scales them linearly
  * (`value * rank / maxRank`), which is how Warframe mods grow.
  */
+/**
+ * A card's leading condition header ("When Aiming:", "With Melee Equipped:"). WFCD drops it from the
+ * per-rank stats, so build-data and tools/reparse-movement-mods.ts read it from the card text with this one pattern.
+ */
+export const CARD_HEADER = /^((?:On|When|While|With)\b[^:\n]{0,40}:)\n/i;
+
 export function parseModEffects(ranks: string[][]): ParsedStats {
   const effects: Effect[] = [];
   const unmatched: string[] = [];
