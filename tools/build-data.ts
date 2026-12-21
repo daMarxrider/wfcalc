@@ -39,6 +39,7 @@ import {
   type ModData,
   type Snapshot,
   type WarframeData,
+  type WeaponChain,
   type WeaponData,
   type WeaponMode,
   type WeaponStats,
@@ -784,6 +785,7 @@ function buildWeapons(): Record<string, WeaponData> {
         ...(shotgunSidearms.has(name) ? { shotgunSidearm: true } : {}),
         ...(weaponTags.has(name.toLowerCase()) ? { tags: weaponTags.get(name.toLowerCase()) } : {}),
         ...(hound ? { tags: ['HOUND_WEAPON'] } : {}),
+        ...(lookup(BEAM_CHAIN, name) ? { chain: BEAM_CHAIN[name] } : {}),
         ...(category === 'melee' ? heavyAttacks.get(name.toLowerCase()) : {}),
         ...(lookup(incarnonForms, name)
           ? {
@@ -1158,8 +1160,26 @@ function formTrigger(form: RawIncarnonForm, weaponTrigger: string): string | und
 // Chaining Incarnon forms, from the weapon's own page: Torid's beam chains to up to five
 // nearby enemies within 7 m of each other, each link doing 75% of the previous one, from
 // every enemy in its 2.3 m damage radius at the impact point.
-const INCARNON_CHAIN: Record<string, { maxTargets: number; falloff: number; range: number; sphere: number }> = {
+// Boar's form (Boar Incarnon Genesis): each beam chains up to two enemies within 10 m, each at 80% of the one before.
+const INCARNON_CHAIN: Record<string, WeaponChain> = {
   Torid: { maxTargets: 5, falloff: 0.75, range: 7, sphere: 2.3 },
+  Boar: { maxTargets: 2, falloff: 0.8, range: 10 },
+  'Boar Prime': { maxTargets: 2, falloff: 0.8, range: 10 },
+};
+
+// Beams that chain in their normal attack (#380), from each weapon's wiki page (Category:Chaining Weapons, 2026-12-21).
+// Hop to hop at `falloff` of the previous link, or `star`: each from the main target at `falloff` of it. Range mods don't
+// lengthen the chains (Amprex, Atomos pages). Larkspur's 6 m is its atmospheric mode (30 m in Archwing). Basmu chains in its
+// Held alternate fire only. Galvarc and Vermisplicer are not in the snapshot; the Gaze chamber is a kitgun part.
+const BEAM_CHAIN: Record<string, WeaponChain> = {
+  Amprex: { maxTargets: 3, falloff: 0.5, range: 10 },
+  Atomos: { maxTargets: 3, falloff: 0.75, range: 7 },
+  Larkspur: { maxTargets: 3, falloff: 0.8, range: 6 },
+  'Larkspur Prime': { maxTargets: 3, falloff: 0.8, range: 6 },
+  'Tenet Glaxion': { maxTargets: 3, falloff: 0.5, range: 8 },
+  Basmu: { maxTargets: 5, falloff: 0.5, range: 7, mode: 'Held' },
+  'Kuva Nukor': { maxTargets: 2, falloff: 0.5, range: 9, star: true },
+  'Tenet Cycron': { maxTargets: 2, falloff: 0.6, range: 7, star: true },
 };
 
 const VARIANT_PREFIXES = [/^Mk1-/, /^Prisma /, /^Telos /, /^Rakta /, /^Synoid /, /^Dex /, /^Kuva /];

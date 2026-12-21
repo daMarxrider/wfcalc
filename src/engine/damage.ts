@@ -9,7 +9,7 @@
  * Armor type modifiers act on the armor value itself (a resistance makes armor
  * protect more, a vulnerability makes it protect less) — see docs/formulas.md.
  */
-import { DAMAGE_TYPES, type DamageType, type Snapshot } from '../types.ts';
+import { DAMAGE_TYPES, type DamageType, type Snapshot, type WeaponChain } from '../types.ts';
 import { radialOf, resolveBuild, statsForMode, type Build, type ResolvedBuild } from './build.ts';
 import { arcaneBuildUp, buildUpStacksAt, runKillSources, type BuildUpSource } from './arcanes.ts';
 import { armorDamageReduction, type ScaledEnemy } from './enemy.ts';
@@ -22,6 +22,7 @@ import { OVERSPHERE, spawnsOverspheres } from './exalted.ts';
 import { marrowNote } from './marrow.ts';
 import { KnotCurve, knotScales, LinearCurve, nextPhase, rangeOf, roomOf, TraceCurve, type CurveFight, type RoomInput, type TracePoint } from './room-fight.ts';
 import { blendRoom, ROOM_SECONDS, type FightCurve, type MissionOptions, type MissionResult, type RoomSetup } from './room.ts';
+import { activeChain } from './attacks.ts';
 import { lookup } from '../lookup.ts';
 import { exceeds, isPositive } from '../numbers.ts';
 
@@ -1469,16 +1470,17 @@ function simulatedKill(context: HitContext, steady: Kill): Kill {
 /** The multi-target result so far: the factor on the primary target's damage, and that damage. */
 interface Group { factor: number; dps: number | null }
 
-/** A chained Incarnon (Torid) hits nearby enemies at a fraction of the previous link. */
-function chainTargets(context: HitContext, chain: NonNullable<ResolvedBuild['weapon']['incarnonFormChain']>, targets: number, totalDps: number): Group {
+/** A chaining beam (Torid's Incarnon form, Amprex, #380) hits nearby enemies at a fraction of the previous link, or of the main beam (a star: Kuva Nukor). */
+function chainTargets(context: HitContext, chain: WeaponChain, targets: number, totalDps: number): Group {
   const links = Math.min(targets - 1, chain.maxTargets);
   let factor = 1;
   let share = 1;
   for (let link = 0; link < links; link++) {
-    share *= chain.falloff;
+    share = chain.star ? chain.falloff : share * chain.falloff;
     factor += share;
   }
-  context.warnings.push(`Chain: ${String(links)} extra target(s) at 75% per link, same profile assumed`);
+  const per = `${(chain.falloff * 100).toFixed(0)}% ${chain.star ? 'of the main beam each' : 'per link'}`;
+  context.warnings.push(`Chain: ${String(links)} extra target(s) at ${per}, same profile assumed`);
   return { factor, dps: totalDps * factor };
 }
 
@@ -1672,7 +1674,7 @@ function multiTarget(context: HitContext, kill: Kill, rates: FightRates): { grou
   if (targets <= 1) return { group: { factor: 1, dps: null }, groupTimeToKill: null };
   // The primary target is unchanged; the extra targets share the same profile here, which is an
   // approximation (health types, armour and distance differ in a real group).
-  const chain = build.incarnonFormActive ? build.weapon.incarnonFormChain : undefined;
+  const chain = activeChain(build);
   let group = chain ? chainTargets(context, chain, targets, totalDps) : areaTargets(context, targets, totalDps);
   if (build.irradiateShare > 0 && totalDps > 0) group = irradiate(context, group, rates);
   const { timeToKill } = kill;

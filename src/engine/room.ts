@@ -199,7 +199,7 @@ export interface RoomSetup {
   chain?: RoomChain;
 }
 
-export interface RoomChain { links: number; falloff: number; range: number; sphere: number; edge: number }
+export interface RoomChain { links: number; falloff: number; range: number; sphere: number; edge: number; star?: boolean }
 
 export interface MissionResult {
   count: number;
@@ -550,6 +550,16 @@ class Layout {
    * walks from its origin to the nearest live enemy it has not hit yet (ties: the lower spawn number); chains are
    * independent, so one enemy can be hit by several. The target's own share from the others' chains is not counted.
    */
+  /** The live enemy nearest `from` within `range`, not in `hit`; a tie goes to the lower spawn number. */
+  closest(from: Enemy, range: number, hit: Set<Enemy>): Enemy | null {
+    return this.around(from, range).filter((enemy) => !hit.has(enemy))
+      .reduce<Enemy | null>((best, enemy) => {
+        if (!best) return enemy;
+        const gap = distanceBetween(enemy.spot, from.spot) - distanceBetween(best.spot, from.spot);
+        return gap < 0 || (gap === 0 && enemy.index < best.index) ? enemy : best;
+      }, null);
+  }
+
   chain(target: Enemy, hurt: Set<Enemy>): void {
     const { chain } = this.setup;
     if (!chain || target.left <= 0) return;
@@ -562,24 +572,23 @@ class Layout {
         origins.push([enemy, chain.edge]);
       }
     }
-    for (const [origin, base] of origins) {
-      const hit = new Set<Enemy>([origin, target]);
-      let from = origin;
-      let share = base;
-      for (let link = 0; link < chain.links; link++) {
-        const next = this.around(from, chain.range).filter((enemy) => !hit.has(enemy))
-          .reduce<Enemy | null>((best, enemy) => {
-            if (!best) return enemy;
-            const gap = distanceBetween(enemy.spot, from.spot) - distanceBetween(best.spot, from.spot);
-            return gap < 0 || (gap === 0 && enemy.index < best.index) ? enemy : best;
-          }, null);
-        if (!next) break;
-        share *= chain.falloff;
-        next.left -= spent * share;
-        hurt.add(next);
-        hit.add(next);
-        from = next;
-      }
+    for (const [origin, base] of origins) this.links(chain, { origin, base, target, spent }, hurt);
+  }
+
+  /** One chain's links from `origin`, started at `base` of the hit: hop to hop, or a star (Kuva Nukor, #380) reaching out from the origin every time at `falloff` of it. */
+  links(chain: RoomChain, start: { origin: Enemy; base: number; target: Enemy; spent: number }, hurt: Set<Enemy>): void {
+    const { origin, base, target, spent } = start;
+    const hit = new Set<Enemy>([origin, target]);
+    let from = origin;
+    let share = base;
+    for (let link = 0; link < chain.links; link++) {
+      const next = this.closest(chain.star ? origin : from, chain.range, hit);
+      if (!next) return;
+      share = chain.star ? base * chain.falloff : share * chain.falloff;
+      next.left -= spent * share;
+      hurt.add(next);
+      hit.add(next);
+      from = next;
     }
   }
 
