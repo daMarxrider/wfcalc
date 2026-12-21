@@ -296,10 +296,12 @@ export function procRates(
   const total = build.damage.projectileTotal || 1;
   const pellets = pullsPerSecond * build.multishot;
   const crit = Math.min(1, Math.max(0, critChance));
-  return (type) => ({
-    natural: pellets * build.statusChance * ((build.damage.perProjectile[type] ?? 0) / total),
-    forced: build.forcedProcs.reduce((sum, proc) => sum + (proc.type === type ? pellets * proc.chance * forcedOdds(proc, crit) : 0), 0),
-  });
+  return (type) => {
+    // A loop, not reduce: no closure per call on the hot path (#374). Adding 0 for the other types changed nothing.
+    let forced = 0;
+    for (const proc of build.forcedProcs) if (proc.type === type) forced += pellets * proc.chance * forcedOdds(proc, crit);
+    return { natural: pellets * build.statusChance * ((build.damage.perProjectile[type] ?? 0) / total), forced };
+  };
 }
 
 /**
