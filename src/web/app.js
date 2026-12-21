@@ -26,6 +26,8 @@ const STORAGE_KEY = 'wfcalc.builds';
 const GPU_KEY = 'wfcalc.gpu';
 /** Reload buffs timed in the GPU pre-filter (#127): more accurate, up to 3x the GPU time. */
 const GPU_RELOAD_KEY = 'wfcalc.gpuReloads';
+/** localStorage key of the brute force's shortlist switch ('0' = every combination). */
+const SHORTLIST_KEY = 'wfcalc.shortlist';
 
 const ELEMENT_COLORS = {
   impact: '#8b93a8', puncture: '#a08a6a', slash: '#c0504d', heat: '#f0793a',
@@ -915,6 +917,7 @@ function renderRivenResult(result) {
 // A per-browser preference: storage can be missing (private windows), so every access is guarded.
 const gpuSetting = () => { try { return localStorage.getItem(GPU_KEY) === '1'; } catch { return false; } };
 const gpuReloadSetting = () => { try { return localStorage.getItem(GPU_RELOAD_KEY) === '1'; } catch { return false; } };
+const shortlistSetting = () => { try { return localStorage.getItem(SHORTLIST_KEY) !== '0'; } catch { return true; } };
 let adapterLookup = null;
 const findAdapter = () => (adapterLookup ??= gpuAdapter());
 
@@ -925,6 +928,13 @@ async function initSettings() {
   const reloads = $('setting-gpu-reloads');
   reloads.checked = gpuReloadSetting();
   reloads.onchange = () => { try { localStorage.setItem(GPU_RELOAD_KEY, reloads.checked ? '1' : '0'); } catch { /* not remembered */ } };
+  const shortlist = $('setting-shortlist');
+  shortlist.checked = shortlistSetting();
+  $('find-max-evals').disabled = !shortlist.checked;
+  shortlist.onchange = () => {
+    $('find-max-evals').disabled = !shortlist.checked;
+    try { localStorage.setItem(SHORTLIST_KEY, shortlist.checked ? '1' : '0'); } catch { /* not remembered */ }
+  };
   const adapter = await findAdapter();
   box.disabled = !adapter;
   reloads.disabled = !adapter;
@@ -2229,7 +2239,7 @@ async function runBruteForce(weapon) {
     ...(await findEnemySet()),
     requireStatus: [...document.querySelectorAll('#find-status input:checked')].map((box) => box.value),
     maxEvaluations: Number($('find-max-evals').value) || undefined,
-    allCombinations: $('find-all').checked,
+    allCombinations: !$('setting-shortlist').checked,
     simulate: state.simulate !== false,
     stream: true,
     base,
@@ -2838,7 +2848,7 @@ const TIPS = {
   'find-exclude': 'Mods you do not own; they are never used.',
   'find-max-evals': 'How many combinations the brute force may try. Bigger = more candidate mods, slower. It sizes the shortlist; builds that beat every seed may add mods past it.',
   'find-status': 'Only builds that deal these damage types, e.g. Blast for its procs or Viral for the damage bonus. Combined elements come from their mods\' order.',
-  'find-all': 'Try every combination of every candidate mod, with no shortlist. Can take a very long time.',
+  'setting-shortlist': 'On: the brute force picks the best candidate mods, as many as Max combinations allows. Off: every combination of every candidate mod, with no shortlist. Can take a very long time.',
   'find-incarnon': 'Let the quick search also pick Incarnon evolutions.',
   'find-arcane-auto': 'Also choose the arcanes: every empty arcane slot is filled (arch-guns get a primary and a secondary arcane), arcanes typed above stay. The best 3 arcane sets each get a full brute force, so it takes about 3x as long. With All-rounder, each enemy\'s own search chooses its arcanes, then the arcane sets that won on most enemies get one all-rounder search each.',
   'find-arcane': 'Weapon arcane, used as given (arch-guns: the Primary one).',
@@ -3048,7 +3058,6 @@ function bindEvents() {
   for (const select of document.querySelectorAll('.modular-row .modular-part')) select.addEventListener('change', () => void pickModularPart());
   $('parts-kind').addEventListener('change', renderPartsOwned);
   $('mod-filter').addEventListener('input', () => renderModList());
-  $('find-all').addEventListener('change', (event) => { $('find-max-evals').disabled = event.target.checked; });
   // A new weapon needs its form chosen again.
   $('find-weapon').addEventListener('change', () => {
     for (const radio of document.querySelectorAll('input[name="find-form"]')) radio.checked = false;
