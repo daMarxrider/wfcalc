@@ -41,4 +41,6 @@ export declare function legalActions(game: Game): Action[];
 export declare function applyAction(game: Game, action: Action): LogLine;
 export declare function toPosition(game: Game): Position;
 export declare function deckCounts(position: Position): number[];
+/** The search state of a position (bitmasks, dead ranks merged); opaque outside the solver. */
+export declare function internal(position: Position): unknown;
 export declare function describe(action: Action): string;
