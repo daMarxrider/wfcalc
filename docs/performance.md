@@ -56,6 +56,18 @@ A correctness change, not a speed-up: a stat that only helps in the game no long
 
 So each evaluation costs about 1.55x as much: the kill-time root (up to 16 extra tries per kill step) and the Cold timeline. These are CI numbers; local numbers on a faster machine are not comparable with them.
 
+## #364: a run's fights share their work (2026-12-21, quality gate on CI)
+
+A later kill that starts and ends inside one magazine fires every pull at the same time into its fight as the first kill did from a full magazine, so it reuses the first fight. The other fights of the run reuse the first fight's steps before their own first reload, Viral, Magnetic, Heat and Cold share one window per length, and a status with no procs skips the window. The room (mission objective) takes the same shortcut, so asking for the room still changes none of the hit's numbers. Same gate as #352 (20 requests, main then the branch on one 4-vCPU runner per request):
+
+| Measured | main | #364 |
+|---|---|---|
+| Winners vs main, judged by main's simulation | | 0 worse, 0 better, 40 the same |
+| Quick search, 20 requests | 83 s | 62 s (1.34x faster; 1.14x to 1.93x each) |
+| Brute force, 20 requests | 15,586 s | 12,428 s (1.25x faster; 1.14x to 1.86x each) |
+
+Numbers move only by float noise: 277 of 360 survey builds are bit-identical, the rest within 8e-8 (the kill root's tolerance). The two steady missionMove pins moved by 4e-11 and 2e-16.
+
 ## Attempts
 
 | Idea | Baseline → result | Verdict | Why |
@@ -66,7 +78,7 @@ So each evaluation costs about 1.55x as much: the kill-time root (up to 16 extra
 
 ## Open leads (measured, not yet done)
 
-- #352 made each simulated evaluation about 1.55x as expensive (above). The kill-time root is the first place to look: fewer tries, or skipping it when the kill falls clearly inside a step.
+- #352 made each simulated evaluation about 1.55x as expensive (above); #364 won back about 1.25x of it. The kill-time root is the next place to look: fewer tries, or skipping it when the kill falls clearly inside a step.
 - What remains of the slow scenario is the tree walk (about 22 s on 16 workers).
 - All-rounder sets (`rerankSet`) still re-rank in-thread.
 - PR #225 (#220) adds 18–58 s of single-threaded planning to simulated searches: one anchored quick search per left-out mod. Those searches are independent of each other, so they could go to the same pool.
