@@ -81,6 +81,19 @@ Numbers move only by float noise: 277 of 360 survey builds are bit-identical, th
 
 The riven picker's element-mod swap made the scoring 602,177 evaluations and 356 s; the brute force picks the mods around the riven anyway, so the search skips it (34 s). Each riven run pays its own planning and simulated re-rank whatever its budget, so the default is 8 runs, not 16.
 
+## #376: less garbage per step (2026-12-21)
+
+Threads that search at the same time slow each other down through the garbage the steady estimate makes: on this PC 8 single-threaded quick searches at once ran each about 3x slower than one alone, though one uses only about 1.2 cores. `hitProfile` now makes no intermediate objects and remembers its last two answers, `procRates` sums forced procs in a loop, and `withSteadyCrit` hands back its last copy when nothing changed. Same arithmetic, identical builds and scores.
+
+| Measured | main | #376 |
+|---|---|---|
+| Allocated, Hek 3 quick searches (inspector sampling, collected objects included) | 19.1 GB | 16.0 GB |
+| Same, one process (this PC) | 5.1-5.5 s | 4.6-5.0 s |
+| Same, 8 processes at once, each (this PC) | 14.2-15.4 s | 11.9-12.2 s |
+| Quality gate (CI, 4 vCPUs): winners | | 40 of 40 the same |
+| Quick search, 20 requests (CI) | 79 s | 73 s (1.08x) |
+| Brute force, 20 requests (CI) | 29,173 s | 26,974 s (1.08x; 1.06x to 1.14x each) |
+
 ## Attempts
 
 | Idea | Baseline → result | Verdict | Why |
@@ -88,6 +101,8 @@ The riven picker's element-mod swap made the scoring 602,177 evaluations and 356
 | Re-rank on the warm pool, contiguous slices (#224) | 85.4 → 37.7 s | kept | 62.7 s single-threaded tail gone |
 | 8 instead of 16 workers for the re-rank | 13.4 → 12.8 s | kept (cap) | inside noise on time, half the threads: the re-rank is capped at 8 workers |
 | Quick search restarts 2 → 3 (#352) | 1.15x evaluations | kept | Tigris Prime ttk 2.77 → 2.67 s; no request worse in the gate |
+| WeakMap memo for `hitProfile` per build (#376) | 5.2 → 5.5 s | dropped | the lookup costs more than the profile |
+| Per-type Map memo in `procRates` (#376) | no change, inside noise | dropped | each closure is asked for few types |
 
 ## Open leads (measured, not yet done)
 
