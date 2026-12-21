@@ -197,7 +197,8 @@ void test('the simulated room score is within a measured band of the steady one,
     for (const [enemyName, level] of targets) {
       const enemy = enemyAt(enemyName, level);
       for (const [count, respawn] of settings) {
-        const room = missionOptions({ count, respawn, move: 'off' });
+        // The even spread these bands were measured in; packs have their own test below.
+        const room = missionOptions({ count, respawn, move: 'off', pack: 1 });
         const fast = roomOf(build, enemy, steady(build, 10), room);
         const slow = roomOf(build, enemy, simulated(build, 10), room);
         assert.equal(fast.idle, 0, `${name} vs ${enemyName} ${String(level)}: respawns limit the kills, the ratio proves nothing`);
@@ -207,6 +208,34 @@ void test('the simulated room score is within a measured band of the steady one,
     }
   }
   assert.deepEqual(misses, []);
+});
+
+// The same builds, enemies and rooms in packs of 6 within 6 m (#378), measured 2026-12-21; each band is the measured minimum and maximum, 0.02 wider.
+// The packs kill faster, so a few cases are limited by respawns (idle > 0): those prove nothing and are left out, but most must remain.
+const packBands: Record<string, [number, number]> = {
+  'Hek plain': [0.97, 1.03], 'Hek Blast': [0.93, 1.02], 'Hek chain': [0.94, 1.1], 'Hek gas': [0.96, 1.05], 'Braton Prime Blast': [0.88, 1.02], Amprex: [0.97, 1.07],
+};
+
+void test('in packs the simulated room score stays within a measured band of the steady one (#378)', { timeout: 300000 }, () => {
+  // Mutation: packs in one path only (the steady room spread evenly, the simulated one in packs).
+  const misses: string[] = [];
+  let compared = 0;
+  for (const [name, build] of bands) {
+    const [low, high] = packBands[name];
+    for (const [enemyName, level] of targets) {
+      const enemy = enemyAt(enemyName, level);
+      for (const [count, respawn] of settings) {
+        const room = missionOptions({ count, respawn, move: 'off' });
+        const fast = roomOf(build, enemy, steady(build, 10), room);
+        if (fast.idle > 0) continue;
+        compared++;
+        const ratio = roomOf(build, enemy, simulated(build, 10), room).score / fast.score;
+        if (!(ratio >= low && ratio <= high)) misses.push(`${name} vs ${enemyName} ${String(level)} (${String(count)}, ${String(respawn)}): ${ratio.toFixed(3)} outside ${String(low)}-${String(high)}`);
+      }
+    }
+  }
+  assert.deepEqual(misses, []);
+  assert.ok(compared >= 90, `${String(compared)} of 96 cases compared`);
 });
 
 void test('the steady estimate orders Hek plain and Hek Blast as the simulation does, and neither always wins (#262)', () => {

@@ -49,7 +49,7 @@ void test('the mission fields reach the planning searches: the shortlist follows
 
 void test('the mission fields reach the arcane sets of a search with chosen arcanes', () => {
   const request: BruteForceRequest = { ...SOMA, objective: 'mission', pool: 10, simulate: false, chooseArcane: true };
-  const big = arcaneSetsFor(snapshot, { ...request, missionCount: 500, missionRespawn: null });
+  const big = arcaneSetsFor(snapshot, { ...request, missionCount: 500, missionRespawn: null, missionPack: 1 });
   const standard = arcaneSetsFor(snapshot, request);
   assert.notDeepEqual(big, standard, 'the premise: another room, other arcanes');
 });

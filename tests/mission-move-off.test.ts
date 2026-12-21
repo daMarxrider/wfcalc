@@ -22,7 +22,8 @@ const braton: Build = { weapon: 'Braton Prime', mods: ['Hellfire', 'Cryo Rounds'
 const charger = scaleEnemy(snapshot, defined(findEnemy(snapshot, 'Charger').item), 60, {});
 
 const room = (build: Build, move: 'auto' | 'on' | 'off', mode: object) =>
-  defined(hitEnemy(snapshot, resolveBuild(snapshot, build), charger, { ...mode, input: build, kills: 10, mission: missionOptions({ move, count: 50 }) }).mission);
+  defined(hitEnemy(snapshot, resolveBuild(snapshot, build), charger, { ...mode, input: build, kills: 10, mission: missionOptions({ move, count: 50, pack: 1 }) }).mission);
+// pack 1: the evenly spread room these numbers were pinned in (before #378's packs).
 
 const pinned: [string, Build, 'steady' | 'sim', number, number][] = [
   ['Hek steady', hek, 'steady', 71.7419151916283, 71.5],

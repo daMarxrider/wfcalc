@@ -22,6 +22,14 @@ export const ROOM_RESPAWN = 3;
 export const ROOM_SEED = 1;
 export const ROOM_LAYOUTS = 8;
 export const ROOM_MAX_COUNT = 500;
+/**
+ * Enemies stand in packs (owner decision, #378): spawn k belongs to pack floor(k / ROOM_PACK), within ROOM_PACK_RADIUS m of
+ * the pack's centre. The only developer source (Brewer 2021, above) spawns one enemy at a time at a hidden point near the
+ * players and gives no group size or spacing: 6 within 6 m (about 2 m between neighbours) is an assumption. 1: spread evenly.
+ */
+export const ROOM_PACK = 6;
+export const ROOM_PACK_RADIUS = 6;
+export const ROOM_MAX_PACK_RADIUS = ROOM_SIDE / 2;
 export const ROOM_MAX_LAYOUTS = 32;
 /** A run stops here whatever the clock says (instant respawns of a very fast build). */
 export const ROOM_MAX_KILLS = 20000;
@@ -39,6 +47,10 @@ export interface MissionOptions {
   seed: number;
   /** Layouts the result is the mean of: seeds `seed` ... `seed + layouts - 1`. */
   layouts: number;
+  /** Enemies per pack (1: every enemy on a spot of its own, spread evenly over the room). */
+  pack: number;
+  /** Metres from a pack's centre its members stand within. */
+  packRadius: number;
   /** Whether the player walks, dashes or teleports to the targets: `auto` moves with melee and short-reach weapons (room-fight.ts decides). */
   move: MissionMove;
 }
@@ -47,13 +59,14 @@ export type MissionMove = 'auto' | 'on' | 'off';
 export const MISSION_MOVES: readonly MissionMove[] = ['auto', 'on', 'off'];
 
 /** The room's options with their defaults; a value the room cannot use is an InputError. */
-export function missionOptions(input: { count?: number; respawn?: number | null; seed?: number; layouts?: number; move?: MissionMove } = {}): MissionOptions {
-  const { count = ROOM_COUNT, respawn = ROOM_RESPAWN, seed = ROOM_SEED, layouts = ROOM_LAYOUTS, move = 'auto' } = input;
+export function missionOptions(input: { count?: number; respawn?: number | null; seed?: number; layouts?: number; move?: MissionMove; pack?: number; packRadius?: number } = {}): MissionOptions {
+  const { count = ROOM_COUNT, respawn = ROOM_RESPAWN, seed = ROOM_SEED, layouts = ROOM_LAYOUTS, move = 'auto', pack = ROOM_PACK, packRadius = ROOM_PACK_RADIUS } = input;
   const whole = (value: number, low: number, high: number, name: string): number => {
     if (!Number.isInteger(value) || value < low || value > high) throw new InputError(`${name} must be a whole number from ${String(low)} to ${String(high)}`, 'invalid_mission');
     return value;
   };
   if (respawn !== null && !(Number.isFinite(respawn) && respawn >= 0)) throw new InputError('missionRespawn must be 0 or more seconds, or null for no respawns', 'invalid_mission');
+  if (!(Number.isFinite(packRadius) && packRadius >= 0 && packRadius <= ROOM_MAX_PACK_RADIUS)) throw new InputError(`missionPackRadius must be 0 to ${String(ROOM_MAX_PACK_RADIUS)} metres`, 'invalid_mission');
   if (!MISSION_MOVES.includes(move)) throw new InputError(`missionMove must be auto, on or off, got ${String(move)}`, 'invalid_mission');
   return {
     count: whole(count, 1, ROOM_MAX_COUNT, 'missionCount'),
@@ -61,6 +74,8 @@ export function missionOptions(input: { count?: number; respawn?: number | null;
     seed: whole(seed, 0, 2 ** 31, 'missionSeed'),
     layouts: whole(layouts, 1, ROOM_MAX_LAYOUTS, 'missionLayouts'),
     move,
+    pack: whole(pack, 1, ROOM_MAX_COUNT, 'missionPack'),
+    packRadius,
   };
 }
 
@@ -77,7 +92,7 @@ function mulberry32(seed: number): () => number {
 
 /** Seeds kept: a search uses a few layouts, a long-lived server must not grow with every seed asked for. */
 const SPOT_CACHE_SEEDS = 64;
-const spotCache = new Map<number, { next: () => number; spots: Spot[] }>();
+const spotCache = new Map<string, { next: () => number; spots: Spot[]; centres: Spot[] }>();
 
 /** Seeds in the spot cache (tests). */
 export const spotCacheSize = (): number => spotCache.size;
@@ -86,22 +101,44 @@ export const spotCacheSize = (): number => spotCache.size;
  * The first `count` spawn spots of a seed. Spawn number k is always at the same spot, so the first
  * n spots of a bigger room are those of a smaller one, and every build sees the same room.
  */
-export function roomSpots(seed: number, count: number): Spot[] {
-  return Array.from({ length: count }, (_, index) => spotAt(seed, index));
+export function roomSpots(seed: number, count: number, packs: RoomPacks = EVEN): Spot[] {
+  return Array.from({ length: count }, (_, index) => spotAt(seed, index, packs));
 }
 
-/** Spawn number `index` of a seed. */
-function spotAt(seed: number, index: number): Spot {
-  let entry = spotCache.get(seed);
+/** How the spots group (#378): `pack` enemies within `radius` m of a centre. */
+export interface RoomPacks { pack: number; radius: number }
+const EVEN: RoomPacks = { pack: 1, radius: 0 };
+/** The packs a room's options ask for. */
+export const packsOf = (options: Pick<MissionOptions, 'pack' | 'packRadius'>): RoomPacks => ({ pack: options.pack, radius: options.packRadius });
+
+/**
+ * Spawn number `index` of a seed. Packs of one are the even spread (two numbers per spot, as before #378). In a bigger
+ * pack its first member draws the centre, then each member a spot uniform over the disc around it (kept in the room).
+ */
+function spotAt(seed: number, index: number, packs: RoomPacks): Spot {
+  const key = packs.pack === 1 ? String(seed) : `${String(seed)}|${String(packs.pack)}|${String(packs.radius)}`;
+  let entry = spotCache.get(key);
   if (!entry) {
-    entry = { next: mulberry32(seed), spots: [] };
-    spotCache.set(seed, entry);
+    entry = { next: mulberry32(seed), spots: [], centres: [] };
+    spotCache.set(key, entry);
     // The oldest seed goes first (Map keeps insertion order); its spots are regenerated identically if asked for again.
     const oldest = spotCache.size > SPOT_CACHE_SEEDS ? [...spotCache.keys()].at(0) : undefined;
     if (oldest !== undefined) spotCache.delete(oldest);
   }
-  while (entry.spots.length <= index) entry.spots.push({ x: ROOM_SIDE * entry.next(), y: ROOM_SIDE * entry.next() });
-  return entry.spots[index];
+  const { next, spots, centres } = entry;
+  while (spots.length <= index) {
+    if (packs.pack === 1) {
+      spots.push({ x: ROOM_SIDE * next(), y: ROOM_SIDE * next() });
+      continue;
+    }
+    if (spots.length % packs.pack === 0) centres.push({ x: ROOM_SIDE * next(), y: ROOM_SIDE * next() });
+    const centre = centres[centres.length - 1];
+    const reach = packs.radius * Math.sqrt(next());
+    const angle = 2 * Math.PI * next();
+    const inRoom = (value: number): number => Math.min(ROOM_SIDE, Math.max(0, value));
+    spots.push({ x: inRoom(centre.x + reach * Math.cos(angle)), y: inRoom(centre.y + reach * Math.sin(angle)) });
+  }
+  return spots[index];
 }
 
 /** Where in the magazine cycle a fight starts and how big the pools of the target are (1 / falloff) when a curve is asked: curves of one fight scale ignore it. */
@@ -233,6 +270,8 @@ export function curveAt(curves: FightCurve[], phase: number, cycle: number): Fig
 class Layout {
   readonly setup: RoomSetup;
   readonly seed: number;
+  /** How the spots group (#378). */
+  readonly packs: RoomPacks;
   /** Every enemy spawned and not yet passed over as dead, by (distance to the player, spawn number); `head` skips the dead in front. */
   order: Enemy[] = [];
   head = 0;
@@ -265,6 +304,7 @@ class Layout {
   constructor(setup: RoomSetup, seed: number, log?: KillLog[]) {
     this.setup = setup;
     this.seed = seed;
+    this.packs = packsOf(setup.options);
     this.log = log;
     this.movement = setup.movement;
     this.nextSpawn = setup.options.count;
@@ -277,7 +317,7 @@ class Layout {
   }
 
   spawn(index: number): void {
-    const spot = this.setup.spots?.[index] ?? spotAt(this.seed, index);
+    const spot = this.setup.spots?.[index] ?? spotAt(this.seed, index, this.packs);
     const enemy: Enemy = { index, spot, distance: distanceBetween(spot, ROOM_PLAYER), left: 1, alive: true };
     if (this.movement) {
       this.live.push(enemy);
