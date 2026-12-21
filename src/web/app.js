@@ -2209,6 +2209,8 @@ const missionFields = () => missionRequestFields({
   respawn: $('find-mission-respawn').value,
   noRespawn: $('find-mission-norespawn').checked,
   seed: $('find-mission-seed').value,
+  pack: $('find-mission-pack').value,
+  packRadius: $('find-mission-pack-radius').value,
   move: $('find-mission-move').value,
 });
 const findLevel = () => effectiveLevel(Number($('find-level').value) || 150, $('find-sp').checked, $('find-sp-offset').checked);
@@ -2852,6 +2854,8 @@ const TIPS = {
   'find-mission-norespawn': 'Mission sim: no enemy comes back. Builds are then ranked by how fast they empty the room.',
   'find-mission-move': 'Mission sim: whether you walk the room. Auto: melee and weapons that reach 30 m or less move (at the warframe\'s sprint speed, with Slash Dash or Wrathful Advance), guns that reach farther stand. Move walks whenever getting closer helps; Stand never moves.',
   'find-mission-seed': 'Mission sim: the seed of the enemy positions. The same seed gives the same room on every machine. Default 1.',
+  'find-mission-pack': 'Mission sim: enemies stand in packs of this many. 1 spreads them evenly over the room. Default 6 (an assumption: no developer source gives a number).',
+  'find-mission-pack-radius': 'Mission sim: metres from a pack\'s centre its enemies stand within. Default 6, about 2 m between neighbours.',
   'find-kills': 'Kills in the run the time to kill is averaged over. The Mission sim raises anything below 10 to 10: its fights are priced over at least 10 kills in a row.',
   'find-enemy': 'Target to optimise against.',
   'find-all-rounder': 'One build for several enemies: each enemy\'s time to kill is compared with the best build on that enemy, and the build with the best average wins. Each enemy gets its own search first, so it takes longer.',

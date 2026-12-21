@@ -32,21 +32,22 @@ void test('the mission runs the fights over at least 10 kills, whatever the requ
 });
 
 void test('mission options: defaults, null for no respawns, and only the mission objective carries them', () => {
-  assert.deepEqual(missionFrom({}, 'mission'), { count: 50, respawn: 3, seed: 1, layouts: 8, move: 'auto' });
+  assert.deepEqual(missionFrom({}, 'mission'), { count: 50, respawn: 3, seed: 1, layouts: 8, move: 'auto', pack: 6, packRadius: 6 });
   assert.equal(missionFrom({ missionRespawn: null }, 'mission')?.respawn, null);
   assert.deepEqual(
     missionFrom({ missionCount: 20, missionRespawn: 2.5, missionSeed: 9 }, 'mission'),
-    { count: 20, respawn: 2.5, seed: 9, layouts: 8, move: 'auto' },
+    { count: 20, respawn: 2.5, seed: 9, layouts: 8, move: 'auto', pack: 6, packRadius: 6 },
   );
   assert.equal(missionFrom({}, 'ttk'), undefined);
   assert.equal(missionFrom({ missionCount: 20 }, 'kpm'), undefined);
   assert.equal(missionAsked({}), undefined);
   assert.equal(missionAsked({ missionSeed: 3 })?.seed, 3);
+  assert.deepEqual([missionAsked({ missionPack: 1 })?.pack, missionAsked({ missionPackRadius: 2.5 })?.packRadius], [1, 2.5]);
 });
 
-void test('the fields handed on to the searches a request starts are the three it was given, null respawn included', () => {
-  assert.deepEqual(missionFieldsOf({ missionCount: 3, missionRespawn: null, missionSeed: 2 }), { missionCount: 3, missionRespawn: null, missionSeed: 2, missionMove: undefined });
-  assert.deepEqual(missionFieldsOf({}), { missionCount: undefined, missionRespawn: undefined, missionSeed: undefined, missionMove: undefined });
+void test('the fields handed on to the searches a request starts are the ones it was given, null respawn included', () => {
+  assert.deepEqual(missionFieldsOf({ missionCount: 3, missionRespawn: null, missionSeed: 2, missionPack: 4 }), { missionCount: 3, missionRespawn: null, missionSeed: 2, missionMove: undefined, missionPack: 4, missionPackRadius: undefined });
+  assert.deepEqual(missionFieldsOf({}), { missionCount: undefined, missionRespawn: undefined, missionSeed: undefined, missionMove: undefined, missionPack: undefined, missionPackRadius: undefined });
 });
 
 void test('the riven picker engine refuses the mission objective', async () => {
@@ -58,6 +59,7 @@ const bad: [string, Parameters<typeof missionFrom>[0]][] = [
   ['count 0', { missionCount: 0 }], ['count 501', { missionCount: 501 }], ['count 2.5', { missionCount: 2.5 }], ['count NaN', { missionCount: NaN }],
   ['respawn -1', { missionRespawn: -1 }], ['respawn NaN', { missionRespawn: NaN }], ['respawn Infinity', { missionRespawn: Infinity }],
   ['seed -1', { missionSeed: -1 }], ['seed 1.5', { missionSeed: 1.5 }],
+  ['pack 0', { missionPack: 0 }], ['pack 2.5', { missionPack: 2.5 }], ['pack radius -1', { missionPackRadius: -1 }], ['pack radius 60', { missionPackRadius: 60 }],
 ];
 for (const [name, fields] of bad) {
   void test(`mission options refuse ${name}, with any objective`, () => {

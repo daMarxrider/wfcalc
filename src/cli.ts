@@ -328,7 +328,7 @@ function bruteForceTarget(result: BruteForceResult): string {
 }
 
 /** The brute force's first line: the target with its pools, or the all-rounder set. */
-/** `--mission-count N`, `--mission-respawn S|off`, `--mission-seed N`, `--mission-move auto|on|off`: the room of the mission objective. */
+/** `--mission-count N`, `--mission-respawn S|off`, `--mission-seed N`, `--mission-move auto|on|off`, `--mission-pack N`, `--mission-pack-radius M`: the room of the mission objective. */
 function missionFieldsFromArgs(args: Args): MissionFields {
   const number = (name: string): number | undefined => {
     const raw = flag(args, name);
@@ -348,6 +348,8 @@ function missionFieldsFromArgs(args: Args): MissionFields {
     missionRespawn: respawn === 'off' ? null : number('mission-respawn'),
     missionSeed: number('mission-seed'),
     missionMove: move === undefined ? undefined : moveOf(move),
+    missionPack: number('mission-pack'),
+    missionPackRadius: number('mission-pack-radius'),
   };
 }
 
@@ -1413,6 +1415,8 @@ Search options:
          --mission-respawn S|off  seconds until a killed enemy is replaced (default 3); off: no respawns, scored by the clear rate
          --mission-seed N      seed of the room layouts (default 1; the score is the mean of 8 layouts)
          --mission-move auto|on|off  the player walks, dashes or teleports to the targets (default auto: melee and short-reach weapons move, guns stand; the warframe's sprint and movement abilities are used)
+         --mission-pack N      enemies per pack (default 6; 1: spread evenly over the room)
+         --mission-pack-radius M  metres a pack's enemies stand within (default 6)
          --capacity 30|60      (default 60, i.e. with an Orokin Catalyst)
          --forma N             maximum Forma the search may spend
          --must "A,B"          mods that must be in the build

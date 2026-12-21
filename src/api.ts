@@ -63,7 +63,7 @@ const rivenObjectiveOf = (value: unknown): 'ttk' | 'dps' | 'kpm' | 'group' => {
 
 /**
  * The mission fields of a body: `missionCount`, `missionRespawn` (a number of seconds, or null for no respawns) and
- * `missionSeed` and `missionMove` (auto, on or off). Absent or an empty string is "not given"; anything else is checked later (InputError `invalid_argument`).
+ * `missionSeed`, `missionMove` (auto, on or off), `missionPack` and `missionPackRadius` (#378). Absent or an empty string is "not given"; anything else is checked later (InputError `invalid_argument`).
  */
 function missionFieldsFrom(body: JsonBody): MissionFields {
   const given = (value: unknown): boolean => value !== undefined && value !== '';
@@ -83,6 +83,8 @@ function missionFieldsFrom(body: JsonBody): MissionFields {
     missionRespawn: body.missionRespawn === null ? null : number(body.missionRespawn, 'missionRespawn'),
     missionSeed: number(body.missionSeed, 'missionSeed'),
     missionMove: given(body.missionMove) ? moveOf(body.missionMove) : undefined,
+    missionPack: number(body.missionPack, 'missionPack'),
+    missionPackRadius: number(body.missionPackRadius, 'missionPackRadius'),
   };
 }
 
