@@ -440,11 +440,12 @@ function fightLengthHit(snapshot: Snapshot, build: ResolvedBuild, scaled: Scaled
 /** The run of kills of fightLengthHit. */
 function fightRun(snapshot: Snapshot, build: ResolvedBuild, scaled: ScaledEnemy, options: HitOptions): EnemyHit {
   const kills = Math.min(MAX_KILLS, Math.max(1, Math.floor(options.kills ?? 1)));
-  // The run's shared steps; not with `collect`, where the room reads each fight's own record.
-  const hits = kills > 1 && options.collect === undefined ? new Map<string, EnemyHit>() : null;
+  // The run's shared steps; with `collect` too, so the room's run is the hit's own to the last bit.
+  const hits = kills > 1 ? new Map<string, EnemyHit>() : null;
   const fireTime = magazineFireTime(build);
   const stepsFrom = (phase: number): RunSteps | undefined => (hits ? { limit: fireTime - phase, hits } : undefined);
   const first = singleFight({ snapshot, build, scaled, options, steps: stepsFrom(0) });
+  const firstRecord = options.collect?.at(-1);
   const cycle = magazineCycle(build);
   if (kills === 1 || first.timeToKill === null || first.timeToKill <= 0 || !Number.isFinite(cycle)) return first;
   // The next target is shot the moment this one dies: wherever the magazine cycle is then.
@@ -453,11 +454,13 @@ function fightRun(snapshot: Snapshot, build: ResolvedBuild, scaled: ScaledEnemy,
   let groups = first.groupTimeToKill;
   let phase = seconds % cycle;
   // A kill that starts and ends inside one magazine, like the first did from a full one, fires every
-  // pull at the same time into its fight as the first: the same fight. (Not with `collect`: the
-  // room reads each fight's own record.)
+  // pull at the same time into its fight as the first: the same fight. The room gets the first's
+  // record again: it reads the trace and the Blast from the fight's start, and keeps the phase itself.
   const reuse = hits !== null && first.timeToKill <= fireTime;
   for (let kill = 1; kill < kills; kill++) {
-    const next = reuse && phase + first.timeToKill <= fireTime ? first : singleFight({ snapshot, build: { ...build, startPhase: phase }, scaled, options, steps: stepsFrom(phase) });
+    const same = reuse && phase + first.timeToKill <= fireTime;
+    if (same && firstRecord) options.collect?.push(firstRecord);
+    const next = same ? first : singleFight({ snapshot, build: { ...build, startPhase: phase }, scaled, options, steps: stepsFrom(phase) });
     if (next.timeToKill === null) return next;
     seconds += next.timeToKill;
     pulls += next.shotsToKill;
