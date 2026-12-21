@@ -191,7 +191,7 @@ function bruteForceRequestFrom(body: JsonBody): BruteForceRequest | NotFound {
     pool: clamp(body.pool, 1, 40),
     maxEvaluations: clamp(body.maxEvaluations, 1, 50_000_000),
     allCombinations: body.allCombinations === true,
-    ...(body.riven === 'search' ? { riven: 'search' as const, rivenRuns: clamp(body.rivenRuns, 1, 64) } : {}),
+    ...(body.riven === 'search' ? { riven: 'search' as const, rivenRuns: clamp(body.rivenRuns, 1, 64), ...rivenExclusionFrom(body) } : {}),
     simulate: body.simulate !== false,
     kills: numberOr(body.kills, undefined),
     limit: clamp(body.limit, 1, 1000) ?? 5,
@@ -200,6 +200,12 @@ function bruteForceRequestFrom(body: JsonBody): BruteForceRequest | NotFound {
     base,
   };
 }
+
+/** The riven stats a request leaves out (#351 point 5): `rivenExclude` as positives, `rivenExcludeMalus` as the negative. */
+const rivenExclusionFrom = (body: JsonBody): { rivenExclude?: string[]; rivenExcludeMalus?: string[] } => ({
+  ...(isList(body.rivenExclude) ? { rivenExclude: body.rivenExclude.map(String) } : {}),
+  ...(isList(body.rivenExcludeMalus) ? { rivenExcludeMalus: body.rivenExcludeMalus.map(String) } : {}),
+});
 
 /** The mods a riven may not replace, as sent by the Riven tab: entries with a name. */
 const fixedModsFrom = (value: unknown): BuildMod[] =>
@@ -225,6 +231,7 @@ function rivenRequestFrom(body: JsonBody): RivenPickerRequest | NotFound {
     limit: body.limit !== undefined ? Math.max(1, Math.min(1000, Number(body.limit))) : 200,
     stats: isList(body.stats) ? body.stats.map(String).slice(0, 3) : undefined,
     malus: typeof body.malus === 'string' && body.malus ? body.malus : undefined,
+    ...rivenExclusionFrom(body),
     bestMode: body.bestMode === true,
   };
 }

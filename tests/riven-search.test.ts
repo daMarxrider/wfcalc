@@ -9,6 +9,7 @@ import { rivenPicker } from '../src/engine/riven-picker.ts';
 import type { RivenSearchResult } from '../src/engine/riven-search.ts';
 import type { EnemyData } from '../src/types.ts';
 import { byCodeUnit } from '../src/sort.ts';
+import { InputError } from '../src/errors.ts';
 import { mod, snapshot, weapon } from './builders.ts';
 
 const dummy: EnemyData = {
@@ -73,4 +74,27 @@ void test('riven picker: swaps false skips the element-mod swap', async () => {
   const result = await rivenPicker(world(), { weapon: 'Test Weapon', enemy: 'Dummy', level: 1, mods: [{ name: 'Serration' }, { name: 'Cryo Rounds' }, { name: 'Infected Clip' }], stats: ['viral'], swaps: false });
   assert.ok(result.picks.length > 0);
   assert.ok(result.picks.every((pick) => pick.swap === undefined));
+});
+
+void test('riven exclude: no riven carries an excluded stat as a positive, nor an excluded negative, and the answer says so', async () => {
+  const result = await rivenPicker(world(), { weapon: 'Test Weapon', enemy: 'Dummy', level: 1, mods: [{ name: 'Serration' }], rivenExclude: ['damage'], rivenExcludeMalus: ['zoom'] });
+  assert.ok(result.picks.length > 0);
+  for (const pick of result.picks) {
+    assert.ok(!pick.stats.includes('damage'), pick.stats.join(','));
+    assert.notEqual(pick.malus, 'zoom');
+  }
+  assert.ok(result.assumptions.some((line) => line.includes('as positives: damage') && line.includes('as the negative: zoom')), result.assumptions.join(' | '));
+});
+
+void test('riven exclude: excluded stats hold in the riven search too', async () => {
+  const result = await bruteForce(world(), { ...request, riven: 'search', rivenRuns: 4, rivenExclude: ['damage', 'multishot'] }) as RivenSearchResult;
+  assert.ok(result.rivenSearch.runs.length > 0);
+  for (const run of result.rivenSearch.runs) assert.ok(!run.stats.some((id) => id === 'damage' || id === 'multishot'), run.stats.join(','));
+});
+
+void test('riven exclude: an unknown stat id is the caller\'s mistake, with a code', async () => {
+  await assert.rejects(
+    rivenPicker(world(), { weapon: 'Test Weapon', enemy: 'Dummy', level: 1, mods: [{ name: 'Serration' }], rivenExclude: ['dammage'] }),
+    (error: unknown) => error instanceof InputError && error.code === 'invalid_argument' && error.message.includes('dammage'),
+  );
 });

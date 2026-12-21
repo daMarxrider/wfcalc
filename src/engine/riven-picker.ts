@@ -54,6 +54,10 @@ export interface RivenPickerRequest {
   stats?: string[];
   /** Only rivens with this negative stat. */
   malus?: string;
+  /** Stats (ids) no riven may carry as a positive (#351 point 5), e.g. ones the player never rolls for. */
+  rivenExclude?: string[];
+  /** Stats (ids) no riven may carry as its negative. */
+  rivenExcludeMalus?: string[];
   /** GPU finish: score only these rivens exactly (the GPU's best), with its counts over all rivens. */
   rivens?: { stats: string[]; malus: string }[];
   gpu?: { rivens: number; replacedCounts: Record<string, number>; elapsedMs: number; adapter?: string };
@@ -301,6 +305,23 @@ function requestedRivens(every: RolledRiven[], request: RivenPickerRequest): Rol
   return request.rivens.map((riven) => known.get(rivenKey(riven))).filter((riven): riven is RolledRiven => Boolean(riven));
 }
 
+/** The rivens left once the excluded stats are gone; an unknown id is the caller's mistake. */
+export function withoutExcluded<T extends RivenSpec>(rivens: T[], { rivenExclude = [], rivenExcludeMalus = [] }: { rivenExclude?: string[]; rivenExcludeMalus?: string[] }): T[] {
+  const unknown = [...rivenExclude, ...rivenExcludeMalus].filter((id) => !RIVEN_ATTRIBUTES.some((attribute) => attribute.id === id));
+  if (unknown.length) throw new InputError(`unknown riven stat: ${unknown.join(', ')} (known: ${RIVEN_ATTRIBUTES.map((attribute) => attribute.id).join(', ')})`, 'invalid_argument');
+  if (!rivenExclude.length && !rivenExcludeMalus.length) return rivens;
+  return rivens.filter((riven) => !riven.stats.some((id) => rivenExclude.includes(id)) && !(riven.malus && rivenExcludeMalus.includes(riven.malus)));
+}
+
+/** The assumption naming the stats left out, or none. */
+export function exclusionNote({ rivenExclude = [], rivenExcludeMalus = [] }: { rivenExclude?: string[]; rivenExcludeMalus?: string[] }): string[] {
+  const parts = [
+    ...(rivenExclude.length ? [`as positives: ${rivenExclude.join(', ')}`] : []),
+    ...(rivenExcludeMalus.length ? [`as the negative: ${rivenExcludeMalus.join(', ')}`] : []),
+  ];
+  return parts.length ? [`Rivens with these stats left out, ${parts.join('; ')}`] : [];
+}
+
 /** Rivens grouped by what they do to damage against the enemy's faction. */
 function effectGroups(snapshot: Snapshot, weaponName: string, rivens: RolledRiven[], faction: string): Map<string, RolledRiven[]> {
   const groups = new Map<string, RolledRiven[]>();
@@ -396,7 +417,7 @@ export async function rivenPicker(snapshot: Snapshot, request: RivenPickerReques
   }
   const started = performance.now();
   const { weapon, enemy, enemyName, mods, fixed, objective, level, base, job, kills, limit, faction } = pickerSetup(snapshot, request);
-  const rivens = requestedRivens(enumerateRivens(snapshot, weapon.name), request);
+  const rivens = withoutExcluded(requestedRivens(enumerateRivens(snapshot, weapon.name), request), request);
   const groups = effectGroups(snapshot, weapon.name, rivens, faction);
   const representatives = [...groups.values()].map((members) => members[0]);
 
@@ -429,7 +450,7 @@ export async function rivenPicker(snapshot: Snapshot, request: RivenPickerReques
     elapsedMs: Math.round(performance.now() - started + (gpu?.elapsedMs ?? 0)),
     picks,
     replacedCounts: gpu?.replacedCounts ?? replacedCounts,
-    assumptions: assumptionsOf(request, enemyName, level, rivens.length),
+    assumptions: [...assumptionsOf(request, enemyName, level, rivens.length), ...exclusionNote(request)],
     ...(gpu ? { device: `GPU${adapterSuffix(gpu, ': ')}` } : {}),
   };
 }
