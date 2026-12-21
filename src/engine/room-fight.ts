@@ -6,7 +6,7 @@
  * falloff-weakened target, where "kill time x health left" is up to 2x off (docs/formulas.md, Room).
  */
 import { falloffFactor } from './build.ts';
-import { attackTrigger } from './attacks.ts';
+import { activeChain, attackTrigger } from './attacks.ts';
 import type { ResolvedBuild } from './build.ts';
 import { curveAt, ROOM_SIDE, runRoom } from './room.ts';
 import type { FightAt, FightCurve, MissionOptions, MissionResult, Movement, RoomChain, RoomSetup } from './room.ts';
@@ -326,11 +326,12 @@ export function roomSetupOf(input: RoomInput, movement?: Movement): RoomSetup {
  * multishot, so their share is 1 / multishot of the target's.
  */
 export function chainOf(build: ResolvedBuild): RoomChain | null {
-  const chain = build.incarnonFormActive ? build.weapon.incarnonFormChain : null;
+  const chain = activeChain(build);
   if (!chain?.range) return null;
   return {
     links: chain.maxTargets, falloff: chain.falloff, range: chain.range,
     sphere: (chain.sphere ?? 0) * build.blastRadiusMultiplier, edge: 1 / Math.max(1, build.multishot),
+    ...(chain.star ? { star: true } : {}),
   };
 }
 

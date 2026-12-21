@@ -5,8 +5,10 @@ import type { FightCurve, KillLog, RoomChain, RoomSetup, Spot } from '../src/eng
 import { chainOf } from '../src/engine/room-fight.ts';
 import { beamStart } from '../src/engine/simulate.ts';
 import { resolveBuild } from '../src/engine/build.ts';
-import { loadSnapshot } from '../src/data.ts';
-import { close } from './builders.ts';
+import { findEnemy, loadSnapshot } from '../src/data.ts';
+import { hitEnemy } from '../src/engine/damage.ts';
+import { scaleEnemy } from '../src/engine/enemy.ts';
+import { close, defined } from './builders.ts';
 
 // #334: Torid's Incarnon beam chains in the room. Fake linear curves (one enemy's worth of damage in 1 s) and hand-placed
 // enemies, as in mission-aoe-engine.test.ts: a target with `left` health dies `left` seconds after its fight began.
@@ -109,4 +111,49 @@ void test('Incarnon beams ramp like beams, and Incarnon projectiles of a beam we
   // Furis's form is a beam with no ramp (wfsim's in-game floor; the wiki gives none): it starts at full damage.
   assert.equal(ramp('Furis', true), 1);
   assert.equal(ramp('Mk1-Furis', true), 1);
+});
+
+// #380: beams that chain in their normal attack. A star (Kuva Nukor, Tenet Cycron) reaches every link from the main target at
+// `falloff` of it; the others hop to hop like Torid's form.
+
+void test('a star chain takes each link from the main target, each at its share of the main beam (#380)', () => {
+  // Kuva Nukor-like: 2 links within 9 m at 50%. Index 1 is 6 m east of the target, index 2 is 6 m past index 1 (12 m from the
+  // target): out of a star's reach, though a hop from index 1 would get it. Index 3 is 6 m north of the target. The target dies
+  // at 1 s; indexes 1 and 3 lose 0.5 each (not 0.5 then 0.25), index 2 nothing.
+  // Mutations: star links hopping (index 2 would lose 0.25 and index 3 nothing), the share compounding (index 3 would lose 0.25).
+  const star: RoomChain = { links: 2, falloff: 0.5, range: 9, sphere: 0, edge: 1, star: true };
+  const kills = run([at(5), at(11), at(17), at(5, 6)], star);
+  // Index 3 (7.8 m from the player) is shot next: 0.5 left, dead at 1.5 s; its star reaches index 1 (8.49 m) at 0.5 x 0.5.
+  // Index 1 then has 0.25 left (dead at 1.75 s), and its star gives index 2 (6 m) 0.25 x 0.5: 0.875 left, dead at 2.625 s.
+  assert.deepEqual(kills.map((kill) => kill.index), [0, 3, 1, 2]);
+  close(kills[1].at, 1.5);
+  close(kills[2].at, 1.75);
+  close(kills[3].at, 2.625);
+});
+
+void test('the normal attack of a chaining beam gets the wiki chain; a mode or an Incarnon form without one gets none (#380)', () => {
+  // Mutations: the weapon's chain kept for its Incarnon form (Atomos's grenades), Basmu's chain in its Auto mode, star dropped.
+  const snapshot = loadSnapshot();
+  const of = (weapon: string, extra: object = {}): RoomChain | null => chainOf(resolveBuild(snapshot, { weapon, mods: [], ...extra }));
+  assert.deepEqual(of('Amprex'), { links: 3, falloff: 0.5, range: 10, sphere: 0, edge: 1 });
+  assert.equal(of('Atomos')?.falloff, 0.75);
+  assert.equal(of('Atomos', { incarnon: ['form'] }), null);
+  assert.equal(of('Kuva Nukor')?.star, true);
+  assert.equal(of('Tenet Cycron')?.falloff, 0.6);
+  assert.equal(of('Basmu'), null);
+  assert.equal(of('Basmu', { mode: 'Held' })?.links, 5);
+  assert.equal(of('Boar Prime', { incarnon: ['form'] })?.links, 2);
+  assert.equal(of('Boar Prime'), null);
+  assert.equal(of('Synapse'), null);
+});
+
+void test('the group objective counts the chain: Kuva Nukor 1 + 0.5 + 0.5, Tenet Cycron 1 + 0.6 + 0.6, Amprex hops at 50% per link (#380)', () => {
+  // Five targets in the group, more than any chain reaches. Amprex's Electricity also spreads (its factor adds that on top), so
+  // its chain shows in the warning. Mutations: a star compounding (Nukor 1.75), the 75% Torid falloff printed for every chain.
+  const snapshot = loadSnapshot();
+  const enemy = scaleEnemy(snapshot, defined(findEnemy(snapshot, 'Crewman').item), 50, {});
+  const hit = (weapon: string) => hitEnemy(snapshot, resolveBuild(snapshot, { weapon, mods: [] }), enemy, { targets: 5 });
+  close(hit('Kuva Nukor').multiTargetFactor, 2);
+  close(hit('Tenet Cycron').multiTargetFactor, 2.2);
+  assert.ok(hit('Amprex').warnings.includes('Chain: 3 extra target(s) at 50% per link, same profile assumed'));
 });

@@ -2,7 +2,7 @@
  * A gun's attacks (#188, #196): which modes are attacks of their own and which explosions go off
  * with them, and the stats an attack fires with (its explosion, charge, bursts and shots per magazine).
  */
-import { DAMAGE_TYPES, type WeaponData, type WeaponMode, type WeaponStats } from '../types.ts';
+import { DAMAGE_TYPES, type WeaponChain, type WeaponData, type WeaponMode, type WeaponStats } from '../types.ts';
 import { normalizeName } from '../data.ts';
 import { GATED_MODES } from './traits.ts';
 import { lookup } from '../lookup.ts';
@@ -189,11 +189,20 @@ function arsenalAttack(weapon: WeaponData): WeaponMode | null {
   return shown;
 }
 
-/** The Incarnon form's rate with the Incarnon mode's charge or bursts (Ballistica, Paris, Sybaris, Vasto). */
 /** The trigger of the attack fired: the Incarnon form's own when it is active and has one (Torid's beam), else the weapon's. */
 export function attackTrigger(build: { weapon: Pick<WeaponData, 'trigger' | 'incarnonFormTrigger'>; incarnonFormActive?: boolean }): string | undefined {
   return (build.incarnonFormActive ? build.weapon.incarnonFormTrigger : undefined) ?? build.weapon.trigger;
 }
+
+/** The chain of the attack fired (#380): the Incarnon form's when it is active, else the weapon's in the mode it belongs to. */
+export function activeChain(build: { weapon: Pick<WeaponData, 'chain' | 'incarnonFormChain' | 'modes'>; incarnonFormActive?: boolean; mode?: { name: string } | null }): WeaponChain | null {
+  if (build.incarnonFormActive) return build.weapon.incarnonFormChain ?? null;
+  const { chain } = build.weapon;
+  if (!chain) return null;
+  return !chain.mode || (build.mode ?? build.weapon.modes.at(0))?.name === chain.mode ? chain : null;
+}
+
+/** The Incarnon form's rate with the Incarnon mode's charge or bursts (Ballistica, Paris, Sybaris, Vasto). */
 
 export function incarnonFormRate(weapon: WeaponData, form: WeaponStats): WeaponStats {
   return firedRate(weapon, form, weapon.modes.find((mode) => /^incarnon form/i.test(mode.name) && mode.trigger !== 'AoE') ?? {});

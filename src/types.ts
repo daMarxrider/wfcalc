@@ -172,6 +172,13 @@ export interface WeaponMode {
   burstDelay?: number;
 }
 
+/**
+ * A beam that chains (#334, #380): up to `maxTargets` more enemies within `range` m. Hop to hop, each link at `falloff`
+ * of the one before (Amprex: 0.5); `star`: each straight from the main target at `falloff` of it (Kuva Nukor). `sphere`:
+ * the impact's radius whose enemies start chains of their own (Torid's Incarnon form).
+ */
+export interface WeaponChain { maxTargets: number; falloff: number; range?: number; sphere?: number; star?: boolean; mode?: string }
+
 export interface WeaponData {
   id: string;
   name: string;
@@ -220,7 +227,9 @@ export interface WeaponData {
    * between two links; `sphere`: the damage radius at the impact point, each enemy in it starting
    * a chain of its own (wiki Torid Incarnon Genesis). The room uses both; without them it chains nothing.
    */
-  incarnonFormChain?: { maxTargets: number; falloff: number; range?: number; sphere?: number } | null;
+  incarnonFormChain?: WeaponChain | null;
+  /** The normal attack's beam chain (#380, Amprex); `mode`: only in that mode (Basmu's Held). */
+  chain?: WeaponChain | null;
   /**
    * The form's own trigger when it differs from the weapon's (wiki attack Trigger): Torid's and
    * Boar's forms are held beams, Atomos's and Gammacor's fire semi-auto projectiles.
