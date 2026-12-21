@@ -515,7 +515,10 @@ function runFight(
     const start = phase ?? 0;
     const key = stacks.join(',');
     let mine = shared?.get(key);
-    if (shared && !mine) shared.set(key, (mine = { hits: new Map() }));
+    if (shared && !mine) {
+      mine = { hits: new Map() };
+      shared.set(key, mine);
+    }
     // A fight that starts and ends inside one magazine fires every pull at the same time into it as
     // any other such fight at these stacks: the same fight.
     const whole = mine?.whole;
