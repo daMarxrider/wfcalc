@@ -23,7 +23,7 @@
  * the margin too small is repeated with the larger one.
  */
 import { bruteForce, bruteForceOnce, makeScorer, scaleTarget, type BruteForceBuild, type BruteForceRequest, type BruteForceResult } from './bruteforce.ts';
-import { exclusionNote, rivenLabel, rivenPicker, type RivenPick, type RivenPickerRequest, type RolledRiven } from './riven-picker.ts';
+import { exclusionNote, physicalNote, rivenLabel, rivenPicker, type RivenPick, type RivenPickerRequest, type RolledRiven } from './riven-picker.ts';
 import { marginFor } from './rerank.ts';
 import { LARGEST_ROLL, RIVEN_ATTRIBUTES, type RivenSpec } from './riven.ts';
 import { objectiveScore } from './search.ts';
@@ -210,7 +210,7 @@ export async function rivenSearch(snapshot: Snapshot, request: BruteForceRequest
     };
     results.push({ run, result: enemies ? await bruteForce(snapshot, runRequest) : await bar.run(snapshot, runRequest, results) });
   }
-  return merged(plain, results, { groups, preScoreMs, started, excluded: exclusionNote(request) });
+  return merged(plain, results, { groups, preScoreMs, started, excluded: [...physicalNote(snapshot, plain.weapon), ...exclusionNote(request)] });
 }
 
 /** One brute force of the search: the plain one (run null) or one with a fixed riven. */

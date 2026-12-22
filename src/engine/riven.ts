@@ -18,7 +18,8 @@
  * the disposition multiplier is the game's own value (`omegaAttenuation`).
  */
 import type { DamageType, Effect, Faction, ModData, Snapshot, WeaponData } from '../types.ts';
-import { LOWER_IS_BETTER } from '../types.ts';
+import { DAMAGE_TYPES, LOWER_IS_BETTER } from '../types.ts';
+import { variantFamily } from '../data.ts';
 import { lookup } from '../lookup.ts';
 
 /** Exalted weapons, Stena-Zix (45.0.2), Arquebex, Corecracker: no riven slot. */
@@ -78,6 +79,8 @@ export interface RivenAttribute {
 const ELEMENT_ATTRIBUTES = ['heat', 'cold', 'electricity', 'toxin'] as const;
 const PHYSICAL_ATTRIBUTES = ['impact', 'puncture', 'slash'] as const;
 const COMBINED_ATTRIBUTES = ['blast', 'corrosive', 'gas', 'magnetic', 'radiation', 'viral'] as const;
+/** Factions whose damage bonus only exists as a spliced stat (wiki: Riven Mods, Spliced Traits). */
+const SPLICED_FACTIONS = new Set<Faction>(['orokin', 'scaldra', 'techrot']);
 const FACTION_ATTRIBUTES: [string, Faction][] = [
   ['corpus', 'corpus'],
   ['grineer', 'grineer'],
@@ -136,6 +139,7 @@ export const RIVEN_ATTRIBUTES: RivenAttribute[] = [
     label: `Damage vs. ${id[0].toUpperCase()}${id.slice(1)}`,
     target: 'factionDamage',
     faction,
+    ...(SPLICED_FACTIONS.has(faction) ? { spliced: true } : {}),
   })),
 ];
 
@@ -160,6 +164,41 @@ export function rivenClass(weapon: WeaponData): string {
     default:
       return 'rifle';
   }
+}
+
+/** Least share of an attack's damage a physical type needs to roll on the weapon's rivens (wiki: "less than 25%"). */
+const PHYSICAL_SHARE = 0.25;
+/** The data's single-precision damage numbers put some exact quarters a hair below 0.25. */
+const SHARE_ROUNDING = 1e-4;
+
+/** Whether the damage type makes up a quarter of any attack of the weapon: arsenal stats, every fire mode, the Incarnon form. */
+function hasPhysicalShare(weapon: WeaponData, type: DamageType): boolean {
+  const attacks = [weapon.stats, ...weapon.modes.map((mode) => mode.stats), ...(weapon.incarnonForm ? [weapon.incarnonForm] : [])];
+  return attacks.some((stats) => {
+    const total = DAMAGE_TYPES.reduce((sum, each) => sum + (stats[each] ?? 0), 0);
+    return total > 0 && (stats[type] ?? 0) / total >= PHYSICAL_SHARE - SHARE_ROUNDING;
+  });
+}
+
+/** The physical damage stats the weapon's rivens cannot roll: under a quarter in every attack of the weapon and its variants. */
+export function unrollablePhysical(snapshot: Snapshot, weapon: WeaponData): string[] {
+  const family = variantFamily(weapon.name);
+  const variants = [weapon, ...Object.values(snapshot.weapons).filter((other) => other.category === weapon.category && variantFamily(other.name) === family)];
+  return PHYSICAL_ATTRIBUTES.filter((type) => !variants.some((variant) => hasPhysicalShare(variant, type)));
+}
+
+/**
+ * The stats a riven for this weapon can roll, as positives and as the negative (docs/formulas.md section 9).
+ * Only what the picker and the search enumerate: a riven the player types in is not checked against it.
+ */
+export function rollableStats(snapshot: Snapshot, weapon: WeaponData): { positives: RivenAttribute[]; negatives: RivenAttribute[] } {
+  const riven = rivenClass(weapon);
+  const table = lookup(snapshot.rivenStats, riven) ?? {};
+  const unrollable = unrollablePhysical(snapshot, weapon);
+  const positives = RIVEN_ATTRIBUTES.filter((attribute) => (table[attribute.label] ?? 0) > 0 && !unrollable.includes(attribute.id));
+  // Melee Damage is the one stat that can be negative on guns and not on melee weapons.
+  const alwaysPositive = (attribute: RivenAttribute): boolean => attribute.noMalus === true || attribute.spliced === true || (riven === 'melee' && attribute.id === 'damage');
+  return { positives, negatives: positives.filter((attribute) => !alwaysPositive(attribute)) };
 }
 
 /** Bonus/malus weights by riven layout (wiki: Attribute Value Formula). */
