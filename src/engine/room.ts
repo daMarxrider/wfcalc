@@ -209,6 +209,8 @@ export interface RoomSetup {
   radii: number[];
   /** Sources whose damage is shared by the neighbours in reach instead of dealt to each (overspheres). */
   shared?: boolean[];
+  /** Sources that go out from the player, not the target, and fade to nothing at their radius (Exodia Force, #389). */
+  fromPlayer?: boolean[];
   /** The target's health, the unit the spread is paid in. */
   health: number;
   /** Hand-placed spawn spots by spawn number (tests); later spawns come from the seed. */
@@ -426,8 +428,8 @@ class Layout {
     return best;
   }
 
-  /** The live enemies other than `target` within `radius` of it. */
-  around(target: Enemy, radius: number): Enemy[] {
+  /** The live enemies other than `target` within `radius` of it (or of a bare spot). */
+  around(target: Pick<Enemy, 'spot'>, radius: number): Enemy[] {
     const { x, y } = target.spot;
     const span = (value: number, low: boolean): number => Math.min(CELLS - 1, Math.max(0, Math.floor((low ? value - radius : value + radius) / CELL)));
     const found: Enemy[] = [];
@@ -633,11 +635,18 @@ class Layout {
   spread(target: Enemy, fight: Fought, already: Enemy[] = []): void {
     const { scale } = fight;
     const spread = fight.curve.spreadAt(fight.seconds, fight.at);
-    const { radii, shared, health, gas } = this.setup;
+    const { radii, shared, fromPlayer, health, gas } = this.setup;
     const hurt = new Set<Enemy>(already);
     radii.forEach((radius, source) => {
       const amount = spread[source] ?? 0;
       if (amount <= 0 || radius <= 0) return;
+      if (fromPlayer?.[source]) {
+        for (const enemy of this.around({ spot: this.player }, radius)) {
+          enemy.left -= (amount * (1 - distanceBetween(enemy.spot, this.player) / radius) * scale) / health;
+          hurt.add(enemy);
+        }
+        return;
+      }
       const near = this.around(target, radius);
       const each = shared?.[source] ? amount / Math.max(1, near.length) : amount;
       for (const enemy of near) {

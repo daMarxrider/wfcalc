@@ -137,3 +137,11 @@ void test('Melee Influence: Heat and Toxin burn each enemy hit, Electricity arcs
   const arcs = run([at(5), at(9), at(9, 2), at(-9)], { influence }, { pull: { arcs: 0.1 } });
   close(arcs[1].at, 2 + (1 - 2 * strikes * 0.1 * landed) / (1 / FIGHT + (2 * strikes * 0.1 * (1 - landed)) / rest), 1e-6);
 });
+
+void test('a source from the player fades with the distance to them, not to the target (Exodia Force, #389)', () => {
+  // Radius 6 m around the player: index 1 stands 3 m from them (and 8 m from the target) and takes half of 0.4, index 2 (7 m from them, 2 m from the target) nothing.
+  const kills = run([at(2), at(-3), at(7)], { radii: [0, 6], fromPlayer: [false, true] }, { gas: 0.2 });
+  close(kills[1].at, 2 + (1 - 0.4 * 0.5) * FIGHT);
+  // The second fight takes 1.6 s; nobody else is near the player.
+  close(kills[2].at, kills[1].at + FIGHT);
+});

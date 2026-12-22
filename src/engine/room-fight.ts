@@ -20,19 +20,19 @@ import { findWarframe } from '../data.ts';
 import type { Snapshot } from '../types.ts';
 
 /** One source whose damage a kill spreads to the enemies around the dying target. */
-export interface SpreadSource { source: string; radius: number; shared?: boolean }
+export interface SpreadSource { source: string; radius: number; shared?: boolean; fromPlayer?: boolean }
 
 /**
  * Where a kill's damage goes, in the order of FightCurve.spreadAt. Radii from the wiki: Electricity 3 m (Damage/Electricity
  * Damage), Blast 5 m with no falloff (Damage/Blast Damage), Gas 3 m growing 0.3 m per stack (gasRadius); Exodia Force 6 m
- * (arcanes.ts), the residual zone 9 m (docs/formulas.md, Residual zones), Corecracker's overspheres 30 m with 3 beams
+ * around the player, fading to nothing at its edge (wiki, Exodia Force), the residual zone 9 m (docs/formulas.md, Residual zones), Corecracker's overspheres 30 m with 3 beams
  * shared by the enemies in reach (exalted.ts); Secondary Irradiate 4.5 m + 0.5 m per rank (irradiateRadius).
  */
 export const SPREADS: SpreadSource[] = [
   { source: 'electricity', radius: 3 },
   { source: 'gas', radius: 3 },
   { source: 'blast', radius: 5 },
-  { source: 'exodia', radius: 6 },
+  { source: 'exodia', radius: 6, fromPlayer: true },
   { source: 'zone', radius: 9 },
   { source: 'overspheres', radius: 30, shared: true },
   { source: 'irradiate', radius: 7 },
@@ -373,7 +373,7 @@ export function roomSetupOf(input: RoomInput, movement?: Movement): RoomSetup {
     : { ...build.influence, lasts: GAS_SECONDS * (1 + Math.max(-0.9, build.statusDurationBonus)), miss: influenceMiss(build), pulls: pullsOfKill(build) };
   return {
     options, curves, cycle, reloadTime: Math.max(0, build.reloadTime), minSeconds: 1 / Math.max(0.01, build.fireRate),
-    falloff: range.falloff, reach: range.reach, radii, shared: SPREADS.map((spread) => spread.shared === true), health,
+    falloff: range.falloff, reach: range.reach, radii, shared: SPREADS.map((spread) => spread.shared === true), fromPlayer: SPREADS.map((spread) => spread.fromPlayer === true), health,
     ...(movement ? { movement } : {}),
     // Absent without a radial hit: the setup of a weapon with none is the setup it always was.
     ...(aoe ? { aoe } : {}),

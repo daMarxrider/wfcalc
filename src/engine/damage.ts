@@ -629,7 +629,8 @@ export function extraSpreadOf(snapshot: Snapshot, input: ResolvedBuild, scaled: 
   const { build, overguardBuild } = steadyBuilds(input, scaled, options);
   const context = hitContext(snapshot, build, scaled, options);
   const shot = shotDamage(context, overguardBuild);
-  const exodia = exodiaDpsOf(build, shot.health * sustainedPulls(build) * beamShare(build, Infinity)) * seconds;
+  // Wiki (Exodia Force): critical hits do not affect its damage. The room fades it with the distance to the player.
+  const exodia = exodiaDpsOf(build, (shot.health / context.hit.averageCrit) * sustainedPulls(build) * beamShare(build, Infinity)) * seconds;
   return [exodia, residualZoneDamage(context, seconds), oversphereDamage(context, 2), irradiatedDamage(context, seconds)];
 }
 
