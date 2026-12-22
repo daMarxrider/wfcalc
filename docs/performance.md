@@ -108,7 +108,7 @@ One walk over a 13 or 14 mod tree, keeping 20, pruned and full in the same proce
 | Nikana Prime | 95% | 50.2 s → 8.7 s (5.7x) | 47.6 s → 8.3 s (5.7x) |
 | Dread | 95% | 16.7 s → 12.3 s (1.35x) | 15.9 s → 10.3 s (1.55x) |
 
-A whole search is cut deeper, because it keeps 800 of many more builds: Hek vs Bombard 150, ttk, `maxEvaluations: 20_000` (the seed mods push it to 743,672 builds), 8 threads, gave up 99.1% of them and took 106 s, 31 s of it planning. The same search on main had not finished after 9 minutes and was stopped, so there is no exact ratio.
+A whole search is cut deeper, because it keeps 800 of many more builds: Hek vs Bombard 150, ttk, `maxEvaluations: 20_000` (the seed mods push it to 743,672 builds), 8 threads, gave up 99.1% of them and took 106 s, 31 s of it planning. The same search on main had not finished after 9 minutes and was stopped, so there is no exact ratio. With `pool: 17` (39,689 builds, 87.5% given up) both finished: main 19.0 s, this change 10.3 s, the same five builds with the same numbers. On a tree that small the simulated re-rank, which is unchanged, is a large part of the time.
 
 What does not gain: dps, group and mission objectives, all-rounder sets (their single-enemy searches do), one-kill runs, and builds whose arcane, reload, ammo or timed buffs are settled by a trial run. The planning and the simulated re-rank are unchanged.
 
