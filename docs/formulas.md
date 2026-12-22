@@ -721,6 +721,28 @@ What is proven is about time, not stats: a run of kills only gets longer. ttk sc
 1.0001 × kills / seconds and kpm at most 60 × kills / seconds, so once the kills so far take longer than the
 last build worth keeping allows, the rest of the run cannot matter (`src/engine/pruning.ts`).
 
+**A run that cannot be fast enough (#407).** Which stat helps does not matter here: this is about one
+build and the statuses it causes itself. Before the first fight of a run of kills is priced, the fewest
+trigger pulls the run can take are compared with the pulls the trigger fires in the seconds allowed
+(`src/engine/run-bound.ts`, `pullCeiling` in `damage.ts`).
+
+1. *The most a pull can deal.* The steady estimate prices every step from the same build at some number of
+   Viral, Magnetic, Corrosive, Puncture, Cold, Tau and Heat stacks. Each only adds damage and has a cap: its
+   own, and the procs of the most pulls that fit in its window. The hit with all of them at that cap is at
+   least any step's hit. On-kill stacks count at their cap, if they change nothing but crit, multishot,
+   status chance and the damage of all types alike.
+2. *Ticks.* A proc is counted with all its ticks, on whichever layer they do most. Heat stacks tick until
+   the kill, so a pull's Heat grows with the length of its fight.
+3. *Layers.* A pull's hits land on one layer and its ticks perhaps on another. For any weights w, a pull is
+   worth at most max(direct × w) + max(dot × w) and a kill costs sum(pool × w), so their quotient is a minimum.
+4. *The whole run.* The trigger never stops between kills, so the run fires pullsBy(seconds) pulls. The
+   minimum per kill is convex in the fight's length, so the run's mean is at least the minimum at the mean
+   length, seconds / kills (Jensen).
+
+A fight ends with up to 0.1% of the pools left, which the minimum allows for. Nothing is claimed for a build
+with a crit multiplier under 1 or a bonus for not critting (more crits could deal less), nor against an enemy
+with damage attenuation. `tests/run-bound.test.ts` checks the claim against real runs.
+
 ## 15. Hit location (`Enemy_Body_Parts`, `Critical_Hit → Critical Headshots`)
 
 ```
