@@ -142,6 +142,36 @@ Two other ceilings for one build were tried on random builds. One fight from a f
 
 Ruling mods out before the walk (points 1.1, 1.2, 1.4) gains nothing either. Mods that do nothing: none on Hek, Soma Prime's and Dread's Primed Firestorm, Dread's Split Flights, Nikana Prime's Killing Blow, all outside the shortlist already. Twins: one pair each on Tigris Prime, Hek, Dread and Nikana Prime, never both in the shortlist. Dominance needs proven stats, and there are none. Dropping even a useless mod can change the kept builds, because a full build holding it can beat the same build with a mod that costs status rolls.
 
+## #387: the quick searches of the planning give losing swaps up (2026-12-22, this PC)
+
+Planning a simulated brute force was 48 of 115 s for Hek vs Bombard 150 (ttk, `maxEvaluations: 20_000`, 8 threads). CPU time of its parts in one thread:
+
+| Part | Hek | Soma Prime | Nikana Prime |
+|---|---|---|---|
+| Plain seeds, Exilus and ranking | 2.3 s | 3.3 s | 3.3 s |
+| Seeds in the simulated model | 8.3 s | 7.4 s | 8.9 s |
+| One search per left-out mod (#220) | 165.5 s (32 searches, 46,825 of 50,186 evaluations) | none at this budget | none at this budget |
+
+Nearly every build a quick search prices is a swap that loses to the build it has. It now gives such a run up once #351's rule proves it cannot win. A promising swap is priced first in each round (the last round's best ones; after a restart the swap that leads back), so the limit is tight from the start. The best three swaps still get full scores, because the restarts begin there. A search for one build no longer prices alternatives.
+
+Both engines alternating in one process, a quarter of each weapon's left-out mods, `maxEvaluations` 20,000 for Hek and 200,000 for the others:
+
+| Searches | before | #387 |
+|---|---|---|
+| Hek, 8 | 20.2 s | 10.9 s (1.85x) |
+| Soma Prime, 7 | 22.7 s | 11.5 s (1.98x) |
+| Nikana Prime, 7 | 13.3 s | 8.1 s (1.64x) |
+
+Whole planning on 8 threads of a very busy PC gained less: 1.24x to 1.28x in CPU time (Hek 175.6 to 140.7 s, Soma Prime 164.7 to 128.8 s, Nikana Prime 151.8 to 122.5 s); wall time was too noisy to compare. The plans were identical, and so were the full results of 240 random searches (16 weapons, small budgets, low capacity, arcanes). dps, group and mission searches gain only from the skipped alternatives.
+
+What is left: 86% of a search's time goes to runs that are given up, after 0.5-0.8 ms each. Giving up sooner needs a proven lower bound on the kills still to come, and there is none.
+
+### Why the shortlists got longer after #357
+
+The gate's 20 requests planned before #371 and now (`maxEvaluations: 200_000`): the first shortlist is 20 mods in both, but the added mods went from 48 to 79 and the leaves from 8.3 M to 16.9 M. The steady ranking now credits Galvanized mods with the stacks a run earns, so 32 of them are in the first 20s instead of 11. Of the 79 added mods, 30 were added before too, 11 were in the old first 20 and got pushed out, and 38 are new.
+
+The added mods matter: 15 of the 20 winners use at least one (25 of the 79, 5 of them among the 11 pushed out). The other 54 are in no winner. In particular Frail Momentum, Overkill, Atomic Fallout and Sensate Rounds were added 6 or 7 times each and never won.
+
 ## Attempts
 
 | Idea | Baseline → result | Verdict | Why |
@@ -158,6 +188,8 @@ Ruling mods out before the walk (points 1.1, 1.2, 1.4) gains nothing either. Mod
 
 ## Open leads (measured, not yet done)
 
+- The planning's searches go to the threads in fixed slices. Handing them out one at a time would cut an estimated 14% of the wait on 8 threads (computed from 20 measured search times), 11% on 4.
+- In a run that is about to be given up, the kill-time root is still solved for each kill. The start of the step is already a proven lower limit, so it could be checked first.
 - #352 made each simulated evaluation about 1.55x as expensive (above); #364 won back about 1.25x of it. The kill-time root is the next place to look: fewer tries, or skipping it when the kill falls clearly inside a step.
 - What remains of the slow scenario is the tree walk (about 22 s on 16 workers).
 - All-rounder sets (`rerankSet`) still re-rank in-thread.
