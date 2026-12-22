@@ -14,7 +14,7 @@ import { showPortauTab } from './portau.js';
 import { RENAMED_MODS } from './renamed-mods.js';
 import { askInToast, initScreenshotImport, openChoices, readScreenshot, showImportToast } from './build-import.js';
 import { ARCANE_SET_TRIES, arcaneCandidates, bestSetResult } from './all-rounder.js';
-import { bruteRoute, enemyRoomText, missionChips, missionRequestFields, resultScore, withMissionAsked } from './mission.js';
+import { bruteRoute, enemyRoomText, missionChips, missionRequestFields, noKillLines, resultScore, withMissionAsked } from './mission.js';
 
 /** Artwork: the server caches it under img/ and card/; the GitHub Pages build ships the same folders (tools/build-pages.ts). */
 // Relative, so the same paths work from the Node server (/) and the Pages build (/wfcalc/).
@@ -2556,8 +2556,10 @@ function rivenChip(build) {
 }
 /** A build card's headline: its time to kill, or for an all-rounder its share of the best. */
 function buildHeadline(build) {
+  if (build.enemies?.some((entry) => entry.mission?.noKill)) return 'does not kill every enemy of the set';
   if (build.aggregateRatio !== undefined) return `${pct(1 / build.aggregateRatio)} of the best, over the set`;
   // A mission row without a room result (`mission: null`: it never kills in the room) falls back to the time to kill.
+  if (build.mission?.noKill) return 'no room kill';
   if (build.mission) return `${fmt(build.mission.killsPerMinute, 1)} room kills/min`;
   return build.timeToKill === null ? 'cannot kill' : `${fmt(build.timeToKill, 2)}s`;
 }
@@ -2619,13 +2621,14 @@ function renderFind(result) {
           build.damageBySource ? Object.entries(build.damageBySource).filter(([, v]) => v > 0).sort((a, b) => b[1] - a[1]).slice(0, 3)
             .map(([source, value]) => `<span class="chip subtle">${source} ${pct(value / Object.values(build.damageBySource).reduce((a, b) => a + b, 0))}</span>`).join('') : ''}</div>` : ''}
         ${setChips(build)}
+        ${noKillLines(build).map((line) => `<p class="hint">${escapeHtml(line)}</p>`).join('')}
         ${build.incarnonNames?.length ? `<div class="meta">${build.incarnonNames.map((name) => `<span class="chip subtle">${name}</span>`).join('')}</div>` : ''}
         ${build.partialMods?.length ? `<p class="hint">lower bound: ${escapeHtml(build.partialMods.join(', '))}</p>` : ''}
         ${build.warnings?.length ? `<p class="hint">${escapeHtml(build.warnings.join(' · '))}</p>` : ''}
       </div>`)
-      .join('') || '<p class="hint">No build fits those limits.</p>'}
+      .join('') || `<p class="hint">${escapeHtml(result.noScore ?? 'No build fits those limits.')}</p>`}
     ${(result.assumptions ?? []).map((line) => `<p class="hint">· ${escapeHtml(line)}</p>`).join('')}
-    ${(result.notes ?? []).map((line) => `<p class="hint">· ${escapeHtml(line)}</p>`).join('')}
+    ${(result.notes ?? []).filter((line) => line !== result.noScore).map((line) => `<p class="hint">· ${escapeHtml(line)}</p>`).join('')}
     ${brute && !result.exhaustive && result.leftOut?.length ? `<p class="hint">· Left out: ${result.leftOut.join(', ')}</p>` : ''}`;
 
   for (const button of $('find-out').querySelectorAll('[data-find-load]')) {

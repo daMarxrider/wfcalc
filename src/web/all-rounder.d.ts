@@ -5,6 +5,7 @@ import type { Aggregate } from '../engine/enemy-set.ts';
 type Arcanes = { name: string; rank?: number }[];
 
 export const ARCANE_SET_TRIES: number;
+export const NO_KILL_RATIO: number;
 export function aggregateRatio(ratios: number[], weights: number[], aggregate: Aggregate): number;
 export function arcaneLabel(arcanes: Arcanes): string;
 export function arcaneCandidates(winners: Arcanes[], keep?: number): Arcanes[];

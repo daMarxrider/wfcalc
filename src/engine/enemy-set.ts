@@ -15,7 +15,7 @@ import { InputError } from '../errors.ts';
 import { lookup } from '../lookup.ts';
 import type { Snapshot } from '../types.ts';
 import type { ScaledEnemy } from './enemy.ts';
-import { aggregateRatio as combineRatios } from '../web/all-rounder.js';
+import { aggregateRatio as combineRatios, NO_KILL_RATIO } from '../web/all-rounder.js';
 
 /** How the per-enemy ratios combine: weighted mean, or the worst one (weights then only pick the set). */
 export type Aggregate = 'mean' | 'max';
@@ -90,13 +90,22 @@ export function aggregateRatio(ratios: number[], targets: readonly { weight: num
 }
 
 /**
+ * A build's aggregate ratio on the set. A value below `noKillBelow` (mission: room.ts) is a room without a kill: the
+ * build still gets a finite ratio, behind every build that kills on each enemy.
+ */
+export function setRatio(values: number[], targets: readonly { best: number; weight: number }[], aggregate: Aggregate, noKillBelow = 0): number {
+  const ratio = aggregateRatio(setRatios(values, targets), targets, aggregate);
+  return values.some((value) => value < noKillBelow) ? ratio + NO_KILL_RATIO : ratio;
+}
+
+/**
  * A build's score on the set, higher is better: 1 / aggregate ratio, -Infinity when it fails on
  * any enemy. A set of one is the value over the best, so it ranks exactly like a single-enemy search.
  */
-export function setScore(values: number[], targets: readonly SetTarget[], aggregate: Aggregate): number {
+export function setScore(values: number[], targets: readonly SetTarget[], aggregate: Aggregate, noKillBelow = 0): number {
   const only = lookup(targets, 0);
   if (targets.length === 1 && only) return values[0] > 0 && Number.isFinite(values[0]) ? values[0] / only.best : -Infinity;
-  const ratio = aggregateRatio(setRatios(values, targets), targets, aggregate);
+  const ratio = setRatio(values, targets, aggregate, noKillBelow);
   return Number.isFinite(ratio) ? 1 / ratio : -Infinity;
 }
 
