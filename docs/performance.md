@@ -215,7 +215,9 @@ Giving up is already near its limit; what is left is the cost of starting each p
 
 With the mission objective, `builtUpHit` first priced every build without the mission to learn its kill time, and then again with it. The kill time is only needed for arcanes that build up during the fight and for on-reload buffs. A build with neither is now priced once. In that case the old code always returned the second pricing unchanged, so no result changes.
 
-Measured before #400 (melee swings) on one thread, Soma Prime with a riven, pool 14: planning 1,229 → 870 ms, one of six shards of the walk 4,160 → 2,417 ms, and the same hash over the 800 kept builds and their scores. Builds with such an arcane or buff gain nothing.
+Checked on the code after #400 (melee swings): random 7-mod builds on 22 gun and melee setups against three enemies, 1,320 estimates and 440 simulations with the room, old and new code in the same process, taking turns to go first. Every result is identical, in every field. Among them were 111 estimates with a reload buff, which still get the trial fight. CPU time of all estimates: 29.7 → 22.6 s (24% less; 17 to 28% per group of setups).
+
+Measured before #400 on one thread, Soma Prime with a riven, pool 14: planning 1,229 → 870 ms, one of six shards of the walk 4,160 → 2,417 ms, and the same hash over the 800 kept builds and their scores. Builds with such an arcane or buff gain nothing.
 
 ## #387: the quick searches of the planning give losing swaps up (2026-12-22, this PC)
 
