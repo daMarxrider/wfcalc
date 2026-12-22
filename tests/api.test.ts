@@ -379,7 +379,8 @@ void test('POST /api/bruteforce: a plain reply without "stream"; progress lines 
   const streamed = await post('/api/bruteforce', { ...QUICK, stream: true }, { progress: (line) => lines.push(line) });
   assert.equal(streamed.stream, true);
   assert.deepEqual(at(streamed.body, 'result', 'builds', 0, 'mods'), at(plain.body, 'builds', 0, 'mods'));
-  const finished = lines.filter((line) => at(line, 'progress') === at(line, 'total'));
+  // The planning's first line counts 0 of 0 searches (#300): only the walk's end is a finish.
+  const finished = lines.filter((line) => at(line, 'phase') === undefined && at(line, 'progress') === at(line, 'total'));
   assert.equal(finished.length, 1, 'the finished line is sent once');
   assert.equal(lines.at(-1), finished[0]);
 });

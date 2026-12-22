@@ -11,8 +11,9 @@ const request = { weapon: 'Boltor Prime', enemy: 'Corrupted Heavy Gunner', level
 void test('the async plan reports its greedy searches and plans what the sync one does', async () => {
   const steps: [number, number][] = [];
   const plan = await planBruteForceAsync(snapshot, { ...request, onProgress: (done, total, phase) => { if (phase === 'planning') steps.push([done, total]); } });
-  assert.ok(steps.length > 0, 'no planning progress');
-  assert.deepEqual(steps.at(-1), [steps[0][1], steps[0][1]]);
+  const [done, total] = steps[steps.length - 1];
+  assert.ok(total > 0, 'no planning progress');
+  assert.equal(done, total);
   assert.deepEqual(plan.candidates, planBruteForce(snapshot, request).candidates);
 });
 
