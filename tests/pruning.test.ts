@@ -223,7 +223,8 @@ void test('a set of one enemy keeps what the search on that enemy keeps', () => 
 // The two checks before a given-up run counts as below the floor, asked where the score is made: a floor far out of
 // reach gives an ordinary build up, and leaves the exact score to a build whose first run proves nothing.
 void test('a build whose first run proves nothing is priced in full under any floor', () => {
-  const scaled = scaleTarget(snapshot, {}, snapshot.enemies.Bombard, 100);
+  // Weak enough to die while Merciless still holds stacks, without which the riven's build deals nothing.
+  const scaled = scaleTarget(snapshot, {}, snapshot.enemies.Bombard, 20);
   const scoresOf = (objective: 'ttk' | 'dps', base: Partial<Build>): [number, number] => {
     const score = makeScorer(snapshot, 'Soma Prime', base, { scaled, objective, attenuation: undefined, mode: 'steady', kills: 10 });
     const mods = [{ name: 'Point Strike' }, { name: 'Infected Clip' }];
