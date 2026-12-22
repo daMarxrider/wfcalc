@@ -9,6 +9,8 @@ import { cooldownsAfter, travelPlan } from './movement.ts';
 import type { MovementAbility, TravelStats } from './movement.ts';
 import { aoeShare } from './room-aoe.ts';
 import type { Aoe } from './room-aoe.ts';
+import { Burns, cloudLeft, cloudRadius, cloudReaches } from './room-burn.ts';
+import type { GasCloud } from './room-burn.ts';
 
 export const ROOM_SIDE = 100;
 export const ROOM_SECONDS = 60;
@@ -154,6 +156,14 @@ export interface FightCurve {
   dealtBy: (seconds: number, at?: FightAt) => number;
   /** Health damage a neighbour in reach has taken from each spread source when the target dies at `seconds`, at full damage. */
   spreadAt: (seconds: number, at?: FightAt) => number[];
+  /** What single procs deal a neighbour at the state of a fight of `seconds`; absent: nothing outlives the target. */
+  pullAt?: (seconds: number, at?: FightAt) => PullDamage;
+}
+
+/** Health damage to one neighbour, by source. */
+export interface PullDamage {
+  /** One tick of one Gas stack. */
+  gasTick: number;
 }
 
 /**
@@ -197,6 +207,8 @@ export interface RoomSetup {
    * hops to the nearest unchained live enemy within `range` m, hop k at `falloff^k` of its origin. Absent: no chain.
    */
   chain?: RoomChain;
+  /** The Gas on the target (#389): its cloud grows through the fight and keeps ticking after the target's death. Absent: `radii` holds from the start and nothing lingers. */
+  gas?: GasCloud;
 }
 
 export interface RoomChain { links: number; falloff: number; range: number; sphere: number; edge: number; star?: boolean }
@@ -236,6 +248,15 @@ export interface MissionResult {
 
 /** One kill of a run. */
 export interface KillLog { index: number; at: number; bySpread: boolean }
+
+/** One target as the player shoots it: the enemies' worth of damage it needs, the curve that answers for it, and the seconds alone (null: never). */
+interface Shot { x: number; curve: FightCurve; at: FightAt; need: number | null }
+
+/** A fight that killed its target in `seconds`; `scale`: the range falloff it was fought at. */
+interface Fought { curve: FightCurve; at: FightAt; seconds: number; scale: number }
+
+/** The Gas entry of the curves' `spreadAt` (room-fight.ts SPREADS). */
+const GAS = 1;
 
 interface Enemy { index: number; spot: Spot; distance: number; left: number; alive: boolean }
 
@@ -300,6 +321,8 @@ class Layout {
   moved = 0;
   travelSeconds = 0;
   casts: Record<string, number> = {};
+  /** Damage over time on the live enemies (#389). */
+  readonly burns = new Burns<Enemy>();
 
   constructor(setup: RoomSetup, seed: number, log?: KillLog[]) {
     this.setup = setup;
@@ -344,6 +367,7 @@ class Layout {
     const cell = this.cells[this.cellOf(enemy.spot)];
     cell.splice(cell.indexOf(enemy), 1);
     if (this.movement) this.live.splice(this.live.indexOf(enemy), 1);
+    this.burns.drop(enemy);
     this.kills++;
     this.log?.push({ index: enemy.index, at: this.t, bySpread });
     if (this.setup.options.respawn !== null) this.due.push(this.t + this.setup.options.respawn);
@@ -398,21 +422,39 @@ class Layout {
 
   /** No target: wait for the next respawn, or end the run when none is coming before the cap. */
   wait(): void {
-    const next = this.dueHead < this.due.length ? this.due[this.dueHead] : Infinity;
+    const from = this.t;
+    const nextDue = (): number => (this.dueHead < this.due.length ? this.due[this.dueHead] : Infinity);
+    // Enemies out of reach may still burn to death, and their respawn may be the next one due.
+    for (let burnt = this.burns.next(this.t); burnt && burnt.at < Math.min(nextDue(), ROOM_SECONDS); burnt = this.burns.next(this.t)) this.passTo(burnt.at);
+    const next = nextDue();
     const standing = this.alive > 0;
     if (next < ROOM_SECONDS) {
-      this.idle += next - this.t;
-      if (next - this.t >= this.setup.reloadTime) this.phase = 0;
-      this.cooldowns = cooldownsAfter(this.cooldowns, next - this.t);
-      this.t = next;
+      this.idle += next - from;
+      if (next - from >= this.setup.reloadTime) this.phase = 0;
+      this.cooldowns = cooldownsAfter(this.cooldowns, next - from);
+      this.passTo(next);
       return;
     }
     this.ended = true;
     // Cleared: nothing left and nothing coming. Otherwise the rest of the 60 s is spent waiting.
     if (standing || next < Infinity) {
-      this.idle += ROOM_SECONDS - this.t;
+      this.idle += ROOM_SECONDS - from;
       this.t = ROOM_SECONDS;
     }
+  }
+
+  /** The clock moves on to `to` and the burns with it: who burns out dies at that moment, `target` excepted (its fight decides). */
+  passTo(to: number, target?: Enemy): void {
+    while (this.burns.any) {
+      const burnt = this.burns.next(this.t, target);
+      const stop = burnt && burnt.at <= to ? burnt.at : to;
+      this.burns.pass(this.t, stop);
+      this.t = stop;
+      if (!burnt || burnt.at > to) return;
+      this.kill(burnt.enemy, true);
+      this.spreadKills++;
+    }
+    this.t = to;
   }
 
   /** Shoots the target to its death, or to the end of the run. */
@@ -423,7 +465,16 @@ class Layout {
     const curve = curveAt(setup.curves, this.phase, setup.cycle);
     const at = { scale: 1 / Math.max(1e-9, scale), phase: this.phase };
     const seconds = curve.timeFor(x, at);
-    const need = seconds === null ? null : Math.max(seconds, setup.minSeconds);
+    this.shoot(target, { x, curve, at, need: seconds === null ? null : Math.max(seconds, setup.minSeconds) }, scale);
+  }
+
+  /** Fires at the target from where the player stands, to its death or the end of the run. `scale`: the range falloff there. */
+  shoot(target: Enemy, shot: Shot, scale: number): void {
+    if (this.burns.any) {
+      this.shootBurning(target, shot, scale);
+      return;
+    }
+    const { x, curve, at, need } = shot;
     if (need === null || this.t + need > ROOM_SECONDS + 1e-9) {
       this.progress = Math.min(1 - 1e-9, Math.max(0, curve.dealtBy(ROOM_SECONDS - this.t, at) / x));
       this.t = ROOM_SECONDS;
@@ -431,13 +482,65 @@ class Layout {
       return;
     }
     this.t += need;
-    this.phase = Number.isFinite(setup.cycle) ? (this.phase + need) % setup.cycle : 0;
+    this.killed(target, { curve, at, seconds: need, scale });
+  }
+
+  /** The target is dead: the clocks that ran with the fight, and what the fight spread. */
+  killed(target: Enemy, fight: Fought): void {
+    const { seconds } = fight;
+    const { cycle } = this.setup;
+    this.phase = Number.isFinite(cycle) ? (this.phase + seconds) % cycle : 0;
+    this.cooldowns = cooldownsAfter(this.cooldowns, seconds);
     this.kill(target);
-    this.spread(target, curve.spreadAt(need, at), scale);
+    this.spread(target, fight);
+    this.linger(target, fight);
     if (this.kills >= ROOM_MAX_KILLS) {
       this.capped = true;
       this.ended = true;
     }
+  }
+
+  /** `shoot` while enemies burn: the target's burns help the weapon, and others may burn out (and end arcs they host) before it dies. */
+  shootBurning(target: Enemy, shot: Shot, scale: number): void {
+    const start = this.t;
+    const whole = target.left;
+    for (;;) {
+      const dies = this.diesAt(target, shot, scale, start);
+      const other = this.burns.next(this.t, target);
+      if (other && other.at < Math.min(dies, ROOM_SECONDS)) {
+        this.passTo(other.at, target);
+        continue;
+      }
+      if (dies > ROOM_SECONDS + 1e-9) break;
+      this.passTo(dies, target);
+      this.killed(target, { curve: shot.curve, at: shot.at, seconds: dies - start, scale });
+      return;
+    }
+    this.passTo(ROOM_SECONDS, target);
+    const left = target.left - shot.curve.dealtBy(ROOM_SECONDS - start, shot.at) * scale;
+    this.progress = Math.min(1 - 1e-9, Math.max(0, 1 - left / whole));
+    this.ended = true;
+  }
+
+  /** When a target shot at since `start` dies, its burns from now on included; Infinity past the end of the run. */
+  diesAt(target: Enemy, { curve, at }: Shot, scale: number, start: number): number {
+    const now = this.t;
+    const dead = (t: number): boolean => {
+      const left = target.left - this.burns.burned(target, now, t);
+      const seconds = curve.timeFor(Math.max(0, left) / Math.max(1e-9, scale), at);
+      return seconds !== null && start + Math.max(seconds, this.setup.minSeconds) <= t;
+    };
+    const alone = curve.timeFor(target.left / Math.max(1e-9, scale), at);
+    let high = Math.min(alone === null ? Infinity : start + Math.max(alone, this.setup.minSeconds), this.burns.runsOut(target, now));
+    if (high > ROOM_SECONDS && !dead(ROOM_SECONDS)) return high > ROOM_SECONDS + 1e-9 ? Infinity : high;
+    high = Math.min(high, ROOM_SECONDS);
+    let low = now;
+    for (let i = 0; i < 40 && high - low > 1e-9; i++) {
+      const mid = (low + high) / 2;
+      if (dead(mid)) high = mid;
+      else low = mid;
+    }
+    return high;
   }
 
   /**
@@ -449,7 +552,7 @@ class Layout {
     const { setup } = this;
     const distance = distanceBetween(this.player, target.spot);
     const engage = Math.min(movement.engage, setup.reach);
-    const asked = (left: number, scale: number, phase: number): { x: number; curve: FightCurve; at: FightAt; need: number | null } => {
+    const asked = (left: number, scale: number, phase: number): Shot => {
       const x = left / Math.max(1e-9, scale);
       const curve = curveAt(setup.curves, phase, setup.cycle);
       const at = { scale: 1 / Math.max(1e-9, scale), phase };
@@ -471,6 +574,7 @@ class Layout {
     const chosen = walking ? walk : stand;
     // Unreachable: a target in reach can be shot, one out of reach has a walk. Returning here would loop for ever.
     if (chosen === null) throw new Error('room: a target that can neither be shot nor walked to');
+    const falloff = setup.falloff(walking ? engage : distance);
     if (walking && plan) {
       if (this.t + plan.seconds >= ROOM_SECONDS) {
         this.travelSeconds += ROOM_SECONDS - this.t;
@@ -478,7 +582,8 @@ class Layout {
         this.ended = true;
         return;
       }
-      this.t += plan.seconds;
+      const { left } = target;
+      this.passTo(this.t + plan.seconds);
       this.travelSeconds += plan.seconds;
       this.moved += distance - engage;
       for (const [name, count] of Object.entries(plan.casts)) this.casts[name] = (this.casts[name] ?? 0) + count;
@@ -486,28 +591,21 @@ class Layout {
       this.phase = plan.seconds >= setup.reloadTime ? 0 : this.phase;
       const keep = engage / distance;
       this.player = { x: target.spot.x + (this.player.x - target.spot.x) * keep, y: target.spot.y + (this.player.y - target.spot.y) * keep };
+      // It may have burnt on the way.
+      if (!target.alive) return;
+      if (target.left !== left) {
+        this.shoot(target, asked(target.left, falloff, this.phase), falloff);
+        return;
+      }
     }
-    const { x, curve, at, need } = chosen;
-    if (need === null || this.t + need > ROOM_SECONDS + 1e-9) {
-      this.progress = Math.min(1 - 1e-9, Math.max(0, curve.dealtBy(ROOM_SECONDS - this.t, at) / x));
-      this.t = ROOM_SECONDS;
-      this.ended = true;
-      return;
-    }
-    this.t += need;
-    this.phase = Number.isFinite(setup.cycle) ? (this.phase + need) % setup.cycle : 0;
-    this.cooldowns = cooldownsAfter(this.cooldowns, need);
-    this.kill(target);
-    this.spread(target, curve.spreadAt(need, at), setup.falloff(walking ? engage : distance));
-    if (this.kills >= ROOM_MAX_KILLS) {
-      this.capped = true;
-      this.ended = true;
-    }
+    this.shoot(target, chosen, falloff);
   }
 
   /** What the dead target's fight dealt the neighbours in each source's radius; whoever runs out of health dies, spreading nothing. */
-  spread(target: Enemy, spread: number[], scale: number): void {
-    const { radii, shared, health } = this.setup;
+  spread(target: Enemy, fight: Fought): void {
+    const { scale } = fight;
+    const spread = fight.curve.spreadAt(fight.seconds, fight.at);
+    const { radii, shared, health, gas } = this.setup;
     const hurt = new Set<Enemy>();
     radii.forEach((radius, source) => {
       const amount = spread[source] ?? 0;
@@ -515,7 +613,8 @@ class Layout {
       const near = this.around(target, radius);
       const each = shared?.[source] ? amount / Math.max(1, near.length) : amount;
       for (const enemy of near) {
-        enemy.left -= (each * scale) / health;
+        const dealt = gas && source === GAS ? this.gasIn(fight, each, distanceBetween(enemy.spot, target.spot)) : each;
+        enemy.left -= (dealt * scale) / health;
         hurt.add(enemy);
       }
     });
@@ -527,6 +626,24 @@ class Layout {
       this.kill(enemy, true);
       this.spreadKills++;
     }
+  }
+
+  /** What a neighbour at `distance` took of the `whole` Gas of a fight: from the moment the growing cloud reached it. */
+  gasIn({ curve, at, seconds }: Fought, whole: number, distance: number): number {
+    const since = this.setup.gas ? cloudReaches(this.setup.gas, distance) : 0;
+    if (since <= 0) return whole;
+    return since >= seconds ? 0 : whole - curve.spreadAt(since, at)[GAS];
+  }
+
+  /** What outlives the target: its Gas cloud keeps ticking where it died. */
+  linger(target: Enemy, { curve, at, seconds, scale }: Fought): void {
+    const { gas, health } = this.setup;
+    const pull = curve.pullAt?.(seconds, at);
+    if (!pull || !gas) return;
+    const cloud = cloudLeft(gas, seconds);
+    if (cloud.stacks <= 0) return;
+    const burn = { rate: (cloud.stacks * pull.gasTick * scale) / health, until: this.t + cloud.seconds };
+    for (const enemy of this.around(target, cloudRadius(cloud.stacks))) this.burns.add(enemy, burn);
   }
 
   /**

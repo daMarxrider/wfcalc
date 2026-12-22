@@ -9,7 +9,10 @@ import { falloffFactor } from './build.ts';
 import { activeChain, attackTrigger } from './attacks.ts';
 import type { ResolvedBuild } from './build.ts';
 import { curveAt, ROOM_SIDE, runRoom } from './room.ts';
-import type { FightAt, FightCurve, MissionOptions, MissionResult, Movement, RoomChain, RoomSetup } from './room.ts';
+import type { FightAt, FightCurve, MissionOptions, MissionResult, Movement, PullDamage, RoomChain, RoomSetup } from './room.ts';
+import { pullsBy, dotTicks, sustainedPulls } from './dot.ts';
+import { cloudRadius } from './room-burn.ts';
+import type { GasCloud } from './room-burn.ts';
 import { movementAbilitiesOf } from './movement.ts';
 import { aoeOf } from './room-aoe.ts';
 import { findWarframe } from '../data.ts';
@@ -40,9 +43,17 @@ const GAS_SECONDS = 6;
  * Gas cloud radius: 3 m, 0.3 m more per stack after the first, 10 stacks (wiki, Damage/Gas Damage says "up to 6 meters in
  * total after 10 stacks"; the steps give 5.7 m, and the steps are followed).
  */
-export function gasRadius(procsPerSecond: number): number {
-  const stacks = Math.min(10, Math.max(1, Math.round(procsPerSecond * GAS_SECONDS)));
-  return 3 + 0.3 * (stacks - 1);
+export function gasRadius(procsPerSecond: number, seconds = GAS_SECONDS): number {
+  return cloudRadius(procsPerSecond * seconds);
+}
+
+/** The Gas this build puts on a target (#389), for the cloud's growth and what it leaves behind; undefined without Gas procs. */
+function gasCloudOf(build: ResolvedBuild, procs: number): GasCloud | undefined {
+  if (procs <= 0) return undefined;
+  const duration = 1 + Math.max(-0.9, build.statusDurationBonus);
+  // A kill is at least one whole pull.
+  const pulls = (seconds: number): number => (seconds > 0 ? Math.max(1, pullsBy(build, seconds)) : 0);
+  return { procs, perPull: procs / sustainedPulls(build), pulls, seconds: GAS_SECONDS * duration, ticks: dotTicks(duration) };
 }
 
 /** The target's state at a moment of a fight: pools left (all three summed) and the spread dealt so far. */
@@ -57,7 +68,14 @@ export interface CurveFight {
   blastAt?: (seconds: number) => number;
   /** Exodia Force, residual zone and overspheres damage of a fight that ends at `seconds`; absent: none. */
   extrasAt?: (seconds: number) => number[];
+  /** What single procs deal at the state of a fight that ends at `seconds`; absent: nothing outlives the target. */
+  pullAt?: (seconds: number) => PullDamage;
 }
+
+/** `a` and `b` blended, `share` of the way to `b`. */
+const blendPull = (a: PullDamage, b: PullDamage, share: number): PullDamage => ({
+  gasTick: a.gasTick + (b.gasTick - a.gasTick) * share,
+});
 
 /** The value of `field` between the trace's points at `seconds` (clamped to the trace). */
 function along(points: TracePoint[], seconds: number, field: 'left' | 'electricity' | 'gas' | 'blast'): number {
@@ -77,6 +95,8 @@ function along(points: TracePoint[], seconds: number, field: 'left' | 'electrici
   return b.t > a.t ? read(a) + ((read(b) - read(a)) * (seconds - a.t)) / (b.t - a.t) : read(b);
 }
 
+const NO_PULL: PullDamage = { gasTick: 0 };
+
 /** Extras (Exodia Force, zone, overspheres) at a few knots of the fight, then interpolated: one hit evaluation each, not one per kill. */
 const EXTRA_KNOTS = 4;
 
@@ -86,6 +106,7 @@ export class TraceCurve implements FightCurve {
   readonly fight: CurveFight;
   readonly unscaled: number;
   private extras: number[][] | null = null;
+  private pulls: (PullDamage | undefined)[] = [];
 
   constructor(fight: CurveFight, phase: number, unscaled: number) {
     this.fight = fight;
@@ -132,10 +153,26 @@ export class TraceCurve implements FightCurve {
     const end = points[points.length - 1].t;
     const knots = this.extras ?? Array.from({ length: EXTRA_KNOTS + 1 }, (_, k) => (k === 0 ? extrasAt(0).map(() => 0) : extrasAt((end * k) / EXTRA_KNOTS)));
     this.extras = knots;
+    const { low, share } = this.knotAt(seconds);
+    return knots[low].map((value, i) => value + (knots[low + 1][i] - value) * share);
+  }
+
+  /** The knot at or before `seconds`, and how far it is to the next. */
+  private knotAt(seconds: number): { low: number; share: number } {
+    const { points } = this.fight;
+    const end = points[points.length - 1].t;
     const position = end > 0 ? Math.min(EXTRA_KNOTS, Math.max(0, (seconds / end) * EXTRA_KNOTS)) : 0;
     const low = Math.min(EXTRA_KNOTS - 1, Math.floor(position));
-    const share = position - low;
-    return knots[low].map((value, i) => value + (knots[low + 1][i] - value) * share);
+    return { low, share: position - low };
+  }
+
+  pullAt(seconds: number): PullDamage {
+    const { points, pullAt } = this.fight;
+    if (!pullAt) return NO_PULL;
+    const end = points[points.length - 1].t;
+    const knot = (k: number): PullDamage => (this.pulls[k] ??= pullAt((end * k) / EXTRA_KNOTS));
+    const { low, share } = this.knotAt(seconds);
+    return blendPull(knot(low), knot(low + 1), share);
   }
 }
 
@@ -145,13 +182,15 @@ export class LinearCurve implements FightCurve {
   readonly seconds: number | null;
   readonly rate: number;
   readonly spread: (seconds: number) => number[];
+  readonly pullAt: (seconds: number) => PullDamage;
 
   /** `rate`: enemies' worth of damage per second (what a build that never kills still deals). */
-  constructor(seconds: number | null, rate: number, spread: (seconds: number) => number[], phase = 0) {
+  constructor(seconds: number | null, rate: number, spread: (seconds: number) => number[], { phase = 0, pullAt = () => NO_PULL }: { phase?: number; pullAt?: (seconds: number) => PullDamage } = {}) {
     this.phase = phase;
     this.seconds = seconds;
     this.rate = rate;
     this.spread = spread;
+    this.pullAt = pullAt;
   }
 
   timeFor(x: number): number | null {
@@ -226,6 +265,12 @@ export class KnotCurve implements FightCurve {
     if (lower === null) return high;
     const low = lower.spreadAt(seconds, at);
     return high.map((value, i) => (low[i] ?? 0) + (value - (low[i] ?? 0)) * weight);
+  }
+
+  pullAt(seconds: number, at?: FightAt): PullDamage {
+    const { lower, upper, weight } = this.around(at, 1);
+    const high = upper.pullAt?.(seconds, at) ?? NO_PULL;
+    return lower === null ? high : blendPull(lower.pullAt?.(seconds, at) ?? NO_PULL, high, weight);
   }
 }
 
@@ -307,9 +352,10 @@ export function movementOf(input: Pick<RoomInput, 'options' | 'build' | 'snapsho
 export function roomSetupOf(input: RoomInput, movement?: Movement): RoomSetup {
   const { options, curves, build, health, cycle } = input;
   const range = rangeOf(build);
-  const radii = input.radii ?? SPREADS.map((spread) => (spread.source === 'gas' ? gasRadius(input.gasProcs) : spread.radius));
+  const radii = input.radii ?? SPREADS.map((spread) => (spread.source === 'gas' ? gasRadius(input.gasProcs, GAS_SECONDS * (1 + Math.max(-0.9, build.statusDurationBonus))) : spread.radius));
   const aoe = input.noAoe ? null : aoeOf(build);
   const chain = input.noAoe ? null : chainOf(build);
+  const gas = input.radii ? undefined : gasCloudOf(build, input.gasProcs);
   return {
     options, curves, cycle, reloadTime: Math.max(0, build.reloadTime), minSeconds: 1 / Math.max(0.01, build.fireRate),
     falloff: range.falloff, reach: range.reach, radii, shared: SPREADS.map((spread) => spread.shared === true), health,
@@ -317,6 +363,7 @@ export function roomSetupOf(input: RoomInput, movement?: Movement): RoomSetup {
     // Absent without a radial hit: the setup of a weapon with none is the setup it always was.
     ...(aoe ? { aoe } : {}),
     ...(chain ? { chain } : {}),
+    ...(gas ? { gas } : {}),
   };
 }
 

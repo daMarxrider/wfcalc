@@ -13,7 +13,7 @@ import { DAMAGE_TYPES, type DamageType, type Snapshot, type WeaponChain } from '
 import { radialOf, resolveBuild, statsForMode, type Build, type ResolvedBuild } from './build.ts';
 import { arcaneBuildUp, buildUpStacksAt, runKillSources, type BuildUpSource } from './arcanes.ts';
 import { armorDamageReduction, type ScaledEnemy } from './enemy.ts';
-import { arcaneProcRates, atLeastTen, computeDot, firingStretches, procRates, pullsBy, pullsIntegral, shieldTakes, sustainedPulls, effectiveArmor, TICK_DAMAGE_TYPE, viralMultiplier, type DotContext, type DotEntry } from './dot.ts';
+import { arcaneProcRates, atLeastTen, computeDot, firingStretches, GAS_CAP, procRates, pullsBy, pullsIntegral, shieldTakes, sustainedPulls, effectiveArmor, TICK_DAMAGE_TYPE, viralMultiplier, type DotContext, type DotEntry } from './dot.ts';
 import { automaticAttenuation, resolveAttenuation, type AttenuationProfile, type ResolvedAttenuation } from './attenuation.ts';
 import { hitProfile, type HitProfile } from './hit.ts';
 import { AMMO_EFFICIENCY_CAP, ammoBuffUptime, expectedAmmoCost } from './ammo.ts';
@@ -21,7 +21,7 @@ import { BEAM_DECAY_DELAY, BEAM_DECAY_TIME, BEAM_RAMP_TIME, beamStart, simulateK
 import { OVERSPHERE, spawnsOverspheres } from './exalted.ts';
 import { marrowNote } from './marrow.ts';
 import { KnotCurve, knotScales, LinearCurve, nextPhase, rangeOf, roomOf, TraceCurve, type CurveFight, type RoomInput, type TracePoint } from './room-fight.ts';
-import { blendRoom, ROOM_SECONDS, type FightCurve, type MissionOptions, type MissionResult, type RoomSetup } from './room.ts';
+import { blendRoom, ROOM_SECONDS, type FightCurve, type MissionOptions, type MissionResult, type PullDamage, type RoomSetup } from './room.ts';
 import { activeChain } from './attacks.ts';
 import { lookup } from '../lookup.ts';
 import { exceeds, isPositive } from '../numbers.ts';
@@ -638,6 +638,25 @@ function extrasOf(snapshot: Snapshot, build: ResolvedBuild, scaled: ScaledEnemy)
   return wanted ? (seconds: number) => extraSpreadOf(snapshot, build, scaled, seconds) : undefined;
 }
 
+/** What single procs deal a neighbour in the state halfway through a fight of `seconds` (#389). */
+function pullDamageOf(snapshot: Snapshot, input: ResolvedBuild, scaled: ScaledEnemy, seconds: number): PullDamage {
+  const options: HitOptions = { steadyStatus: true, at: seconds / 2 };
+  const { build } = steadyBuilds(input, scaled, options);
+  const { debuffs, factionMultiplier } = hitContext(snapshot, build, scaled, options);
+  const gas = computeDot(snapshot, build, { scaled, context: debuffs, factionMultiplier }).find((entry) => entry.type === 'gas');
+  if (!gas) return { gasTick: 0 };
+  // A sustained rate past ten stacks keeps only ten ticking (dot.ts): one stack's tick is the whole of what the kept ones deal.
+  const stacks = gas.procsPerSecond * gas.ticks;
+  return { gasTick: (gas.dps / stacks) * Math.max(1, stacks / GAS_CAP) };
+}
+
+/** pullDamageOf for a build whose statuses outlive the target (Gas), else none. */
+function pullsOf(snapshot: Snapshot, build: ResolvedBuild, scaled: ScaledEnemy): CurveFight['pullAt'] {
+  const gas = procRates(build, 1, 1)('gas');
+  const wanted = gas.natural + gas.forced > 0 || build.encumberChance > 0 || build.scourgeProcs > 0;
+  return wanted ? (seconds: number) => pullDamageOf(snapshot, build, scaled, seconds) : undefined;
+}
+
 /** The room of these curves, with the test hooks of the hit options. */
 function priceRoom(options: HitOptions, input: Omit<RoomInput, 'options' | 'radii' | 'noAoe'>): { room: MissionResult; warnings: string[] } {
   if (!options.mission) throw new Error('priceRoom without room options');
@@ -652,14 +671,15 @@ interface SteadyRoomInput { snapshot: Snapshot; build: ResolvedBuild; scaled: Sc
 function steadyCurves(input: SteadyRoomInput, fights: CollectedFight[], cycle: number): FightCurve[] {
   const { snapshot, build, scaled } = input;
   const extrasAt = extrasOf(snapshot, build, scaled);
+  const pullAt = pullsOf(snapshot, build, scaled);
   let phase = 0;
   return fights.map(({ fight, hit: fought }) => {
     const seconds = fought.timeToKill;
     const trace = fight?.trace;
     const at = phase;
     phase = nextPhase(phase, seconds, cycle);
-    if (!fight || !trace) return new LinearCurve(seconds, fought.totalDps / poolsOf(scaled), () => [0, 0, 0, 0, 0, 0], at);
-    return new TraceCurve({ points: trace, seconds, blastAt: (at2) => fight.blastBy(at2), extrasAt }, at, poolsOf(scaled));
+    if (!fight || !trace) return new LinearCurve(seconds, fought.totalDps / poolsOf(scaled), () => [0, 0, 0, 0, 0, 0], { phase: at });
+    return new TraceCurve({ points: trace, seconds, blastAt: (at2) => fight.blastBy(at2), extrasAt, pullAt }, at, poolsOf(scaled));
   });
 }
 
@@ -690,6 +710,7 @@ function simulatedCurves(context: HitContext, shot: { first: SimulationResult; f
   const { snapshot, build, scaled } = context;
   const { first, fights } = shot;
   const extrasAt = extrasOf(snapshot, build, scaled);
+  const pullAt = pullsOf(snapshot, build, scaled);
   const found: { points: TracePoint[]; seconds: number | null }[] = first.timeToKill === null
     ? [{ points: first.trace ?? [], seconds: null }]
     : fights.map((fight) => ({ points: fight.trace ?? [], seconds: fight.seconds }));
@@ -697,7 +718,7 @@ function simulatedCurves(context: HitContext, shot: { first: SimulationResult; f
   return found.map(({ points, seconds }) => {
     const at = phase;
     phase = nextPhase(phase, seconds, cycle);
-    return new TraceCurve({ points, seconds, extrasAt }, at, poolsOf(scaled));
+    return new TraceCurve({ points, seconds, extrasAt, pullAt }, at, poolsOf(scaled));
   });
 }
 
@@ -730,8 +751,9 @@ function plainRoom(context: HitContext, hit: { kill: Kill; dot: DotEntry[]; tota
   const seconds = hit.kill.timeToKill;
   const rate = (type: string): number => dot.filter((entry) => entry.type === type).reduce((sum, entry) => sum + entry.dps, 0);
   const extrasAt = extrasOf(snapshot, build, scaled);
+  const pullAt = pullsOf(snapshot, build, scaled);
   const spread = (at: number): number[] => [rate('electricity') * at, rate('gas') * at, blastPendingOf(build, dot, at), ...(extrasAt ? extrasAt(at) : [0, 0, 0])];
-  const curve = new LinearCurve(seconds, hit.totalDps / poolsOf(scaled), spread);
+  const curve = new LinearCurve(seconds, hit.totalDps / poolsOf(scaled), spread, { pullAt });
   return priceRoom(options, { curves: [curve], build, snapshot, health: scaled.health, gasProcs: gasProcsOf(dot), cycle: magazineCycle(build) });
 }
 
