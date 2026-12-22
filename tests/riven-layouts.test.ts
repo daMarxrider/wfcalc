@@ -10,7 +10,7 @@ import { enumerateRivens, rivenGpuModel, rivenPicker, type RivenPick, type Riven
 import type { RivenSearchResult } from '../src/engine/riven-search.ts';
 import { perfectRiven, RIVEN_ATTRIBUTES, rivenEffects, rivenLayout } from '../src/engine/riven.ts';
 import type { EnemyData } from '../src/types.ts';
-import { CH, rivenAt } from '../src/web/gpu-search.js';
+import { CH, proxyScore, rivenAt, rivenDrift } from '../src/web/gpu-search.js';
 import { mod, snapshot, weapon } from './builders.ts';
 
 const real = loadSnapshot();
@@ -250,4 +250,22 @@ void test('riven GPU model: the browser reads every riven back, and a vector has
   const multishot = (layout: string): number => model.vectors[model.candidates.indexOf(`+multishot ${layout}`) * (model.vectors.length / model.candidates.length) + CH.multishot];
   assert.ok(multishot('+3 -1') > 0);
   assert.ok(Math.abs(multishot('+2 -1') / multishot('+3 -1') - 1.2375 / 0.9375) < 1e-6);
+});
+
+void test('riven GPU model: the shader check passes single precision and catches one wrong stat', () => {
+  const mods = ['Serration', 'Split Chamber', 'Point Strike'].map((name) => ({ name }));
+  const full = rivenGpuModel(real, { weapon: 'Soma Prime', enemy: 'Bombard', level: 150, mods });
+  // Every 500th riven is enough here.
+  const model = { ...full, rivenIndex: full.rivenIndex.filter((_, at) => Math.floor(at / 4) % 500 === 0) };
+  const rivens = model.rivenIndex.length / 4;
+  // Stands in for the shader: every riven in place of the first mod.
+  const driftOf = (shader: typeof model): number => rivenDrift(model, {
+    bestScore: Float32Array.from({ length: rivens }, (_, riven) => proxyScore(shader, [1, 2, ...model.rivenIndex.slice(riven * 4, riven * 4 + 4)])),
+    bestSlot: new Uint8Array(rivens),
+  });
+  const single = { ...model, vectors: model.vectors.map(Math.fround), params: model.params.map(Math.fround) };
+  assert.ok(driftOf(single) < 1e-4);
+  const size = model.vectors.length / model.candidates.length;
+  const isMultishot = (at: number): boolean => at % size < size - 2 && model.candidates[Math.floor(at / size)].startsWith('+multishot');
+  assert.ok(driftOf({ ...model, vectors: model.vectors.map((value, at) => (isMultishot(at) ? value * 1.05 : value)) }) > 1e-3);
 });
