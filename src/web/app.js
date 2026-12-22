@@ -2261,6 +2261,7 @@ async function runBruteForce(weapon) {
   const showProgress = (done, total, phase) => {
     // Planning leaves the bar alone: the staged runs scale done and total, and the combinations restart it.
     if (phase === 'planning') { $('find-phase').textContent = 'Ranking the candidate mods…'; return; }
+    if (phase === 'simulating') { $('find-phase').textContent = `Simulating the best builds over the fight: ${fmt(done, 0)} of ${fmt(total, 0)}`; return; }
     const share = total > 0 ? Math.min(1, done / total) : 0;
     const percent = share * 100;
     $('find-fill').style.width = `${percent}%`;

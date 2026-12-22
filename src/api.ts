@@ -14,7 +14,7 @@ import { search, type SearchRequest } from './engine/search.ts';
 import { modularParts } from './engine/modular.ts';
 import { partSearch } from './engine/part-search.ts';
 import type { ModularKind, WeaponData } from './types.ts';
-import { arcaneSetsFor, bruteForce, bruteForceFromCombinations, warmExactPool, type BruteForceRequest } from './engine/bruteforce.ts';
+import { arcaneSetsFor, bruteForce, bruteForceFromCombinations, warmExactPool, type BruteForcePhase, type BruteForceRequest } from './engine/bruteforce.ts';
 import { gpuModel } from './engine/gpu-model.ts';
 import { ALL_ROUNDER_ENEMIES, type Aggregate, type EnemyEntry } from './engine/enemy-set.ts';
 import { rivenGpuModel, rivenPicker, type RivenPickerRequest } from './engine/riven-picker.ts';
@@ -564,20 +564,24 @@ async function rivenPickerRoute({ url, body, io }: ApiRequest): Promise<ApiReply
   return reply(200, await rivenPicker(snapshot, { ...request, signal: io.signal }));
 }
 
-/** Brute force progress for `stream: true`: at most every 200 ms, and the final count once. */
+/** Brute force progress for `stream: true`: at most every 200 ms, a new phase at once, and the walk's final count once. */
 function progressReporter(io: ApiIo) {
   let lastSent = 0;
-  return (done: number, total: number, phase?: 'planning'): void => {
+  let lastPhase: BruteForcePhase | undefined;
+  let finalSent = false;
+  return (done: number, total: number, phase?: BruteForcePhase): void => {
     const now = Date.now();
     const finished = done >= total && !phase;
-    if (finished ? lastSent === Infinity : now - lastSent < 200) return;
-    lastSent = finished ? Infinity : now;
+    if (finished ? finalSent : phase === lastPhase && now - lastSent < 200) return;
+    finalSent ||= finished;
+    lastSent = now;
+    lastPhase = phase;
     io.progress?.(phase ? { progress: done, total, phase } : { progress: done, total });
   };
 }
 
 /** `stream: true`: {"progress","total"} lines through io.progress while the leaves are walked (with
- * "phase": "planning" while the shortlist is planned),
+ * "phase": "planning" while the shortlist is planned, "simulating" while the best builds are),
  * then {"result"} or {"error"} as the last line. */
 async function bruteForceRoute(request: BruteForceRequest, { body, io }: ApiRequest): Promise<ApiReply> {
   const stream = body.stream === true;
