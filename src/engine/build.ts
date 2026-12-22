@@ -303,6 +303,8 @@ export interface ResolvedBuild {
   irradiateShare: number;
   /** Exodia Force's share of the weapon's damage a status event deals to enemies within 6m (50% chance), 0 when none. */
   exodiaForceShare: number;
+  /** The share of the hit's damage left without Condition Overload's bonus (1: none), for Exodia Force in the mission room (#389). */
+  withoutOverload: number;
   /** The modded blast radius over the weapon's (Firestorm, Volatile Quick Return; Primary Compression while aiming): scales the explosion's radius and falloff in the mission room. */
   blastRadiusMultiplier: number;
   /** Residual Malodor/Viremia: the zone a kitgun kill leaves (20% chance), its damage type, damage per second and seconds; null when none. */
@@ -1515,7 +1517,7 @@ function routeOverload(r: Resolving, effect: Effect, value: number): boolean {
   if (effect.target !== 'directDamage' && effect.target !== 'baseDamage') return false;
   const target = overloadMultiplies(r.weapon.name, r.mode?.name ?? null, r.incarnonFormActive) ? 'directDamage' : 'baseDamage';
   addTo(r.collected.byTarget, target, value);
-  if (target === 'baseDamage') addTo(r.collected.byTarget, 'overloadAdd', value);
+  addTo(r.collected.byTarget, target === 'baseDamage' ? 'overloadAdd' : 'overloadDirect', value);
   return true;
 }
 
@@ -1945,6 +1947,13 @@ function finalFactorOf(r: Resolving, bonus: Bonus, bucket: number): number {
   return (1 - overloadShare) * (r.collected.byTarget.get('damageMultiplier') ?? 1) + overloadShare;
 }
 
+/** The share of the hit left without the per-status damage (Condition Overload), added to the base-damage bucket or multiplied (routeOverload). */
+function withoutOverloadOf(r: Resolving, bonus: Bonus, bucket: number, finalFactor: number): number {
+  const added = bucket > 0 && finalFactor > 0 ? bonus('overloadAdd') / bucket / finalFactor : 0;
+  const direct = 1 + (r.collected.byTarget.get('directDamage') ?? 0);
+  return (1 - added) * (direct > 0 ? 1 - bonus('overloadDirect') / direct : 1);
+}
+
 /** Flat base damage is added on top, spread over the weapon's damage distribution. */
 function spreadFlatBase(damage: Damage, distributed: number): void {
   const weights = Object.entries(damage).filter(([, amount]) => amount > 0);
@@ -1967,6 +1976,7 @@ interface Modded extends Firing, DamageScale {
   projectileTotal: number;
   flatBase: number;
   finalFactor: number;
+  withoutOverload: number;
   sniperComboMultiplier: number;
   /** The modded blast radius over the weapon's (Firestorm, Volatile Quick Return; Primary Compression shrinks it to 20% while aiming). */
   blastRadiusMultiplier: number;
@@ -2003,7 +2013,7 @@ function moddedDamage(r: Resolving, bonus: Bonus, { compressionRank, shards, sni
   applyElementMultipliers(damage, r.collected.elementMultipliers);
   const projectileTotal = Object.values(damage).reduce((sum, value) => sum + value, 0);
   const blastRadiusMultiplier = (1 + bonus('blastRadius')) * compression.radius;
-  return { ...firing, baseTotal, damageBonus, damage, projectileTotal, flatBase, finalFactor, sniperComboMultiplier, blastRadiusMultiplier, tauLine };
+  return { ...firing, baseTotal, damageBonus, damage, projectileTotal, flatBase, finalFactor, withoutOverload: withoutOverloadOf(r, bonus, bucket, finalFactor), sniperComboMultiplier, blastRadiusMultiplier, tauLine };
 }
 
 /**
@@ -2344,6 +2354,7 @@ function resolveOnce(snapshot: Snapshot, build: Build): ResolvedBuild {
     impactProcs: impactProcsOf(r, bonus, fireRate, shot.critChance),
     irradiateShare: bonus('irradiate'),
     exodiaForceShare: bonus('exodiaForce'),
+    withoutOverload: modded.withoutOverload,
     blastRadiusMultiplier: modded.blastRadiusMultiplier,
     residualZone: residualZoneOf(build, bonus),
     influence: influenceOf(r, bonus),

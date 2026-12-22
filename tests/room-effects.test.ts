@@ -129,6 +129,15 @@ void test('a slam with a forced Electricity proc starts Melee Influence (#389, w
   assert.ok(kpm(slam, 50) > kpm({ ...slam, arcanes: [] }, 50));
 });
 
+void test('Exodia Force does not count Condition Overload (#389, wiki)', () => {
+  // Pressure Point +120%, Condition Overload +80% x 3 status types: 2.2 of the 4.6 times base damage are left.
+  const zaw: Build = { weapon: 'Balla / Kroostra / Vargeet Jai II', mods: ['Pressure Point', 'Condition Overload'], arcanes: [{ name: 'Exodia Force', rank: 3 }], conditions: { statusTypes: 3 } };
+  const charger = enemyAt('Charger', 30);
+  const exodia = (build: Build): number => extraSpreadOf(snapshot, resolveBuild(snapshot, build), charger, 5)[0];
+  assert.ok(exodia(zaw) > 0);
+  close(exodia(zaw), exodia({ ...zaw, mods: ['Pressure Point'] }), 1e-6);
+});
+
 void test('Melee Influence needs a strike or a slam, not a glaive, and an elemental status (#389)', () => {
   const mods = ['Voltaic Strike'];
   assert.equal(resolveBuild(snapshot, influencer('Glaive Prime', mods)).influence, null);
