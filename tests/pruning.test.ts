@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { loadSnapshot } from '../src/data.ts';
-import { bruteForce, bruteForceFromCombinations, mergeTop, planBruteForce, runShard, scaleTarget, scoreCombinations, type BruteForcePlan, type BruteForceRequest } from '../src/engine/bruteforce.ts';
+import { bruteForce, bruteForceFromCombinations, makeScorer, mergeTop, planBruteForce, runShard, scaleTarget, scoreCombinations, type BruteForcePlan, type BruteForceRequest } from '../src/engine/bruteforce.ts';
 import { resolveBuild, type Build } from '../src/engine/build.ts';
 import { hitEnemy } from '../src/engine/damage.ts';
 import { EnemyOrder, planSet, RatioBudget, setScore, type EnemyEntry } from '../src/engine/enemy-set.ts';
@@ -218,6 +218,25 @@ void test('a set of one enemy keeps what the search on that enemy keeps', () => 
   const set = runShard(snapshot, setPlanOf('Hek', SHOTGUN, {}, [{ enemy: 'Bombard', level: 150 }]), { limit: KEEP });
   assert.deepEqual(set.top.map((build) => build.mods), single.top.map((build) => build.mods));
   assert.ok(set.givenUp > 0);
+});
+
+// The two checks before a given-up run counts as below the floor, asked where the score is made: a floor far out of
+// reach gives an ordinary build up, and leaves the exact score to a build whose first run proves nothing.
+void test('a build whose first run proves nothing is priced in full under any floor', () => {
+  const scaled = scaleTarget(snapshot, {}, snapshot.enemies.Bombard, 100);
+  const scoresOf = (objective: 'ttk' | 'dps', base: Partial<Build>): [number, number] => {
+    const score = makeScorer(snapshot, 'Soma Prime', base, { scaled, objective, attenuation: undefined, mode: 'steady', kills: 10 });
+    const mods = [{ name: 'Point Strike' }, { name: 'Infected Clip' }];
+    const free = score(mods, null);
+    assert.ok(free > 0);
+    return [free, score(mods, null, { score: free * 1000, givenUp: 0 })];
+  };
+  const riven = { stats: ['crit-chance', 'zoom'], malus: 'damage', values: { 'crit-chance': 10, zoom: 10, damage: -150 }, rank: 8 };
+  for (const objective of ['ttk', 'dps'] as const) assert.equal(scoresOf(objective, {})[1], -Infinity);
+  const [stacks, stacksFloored] = scoresOf('dps', { arcanes: ['Primary Merciless'], conditions: { onKill: 12 }, riven });
+  assert.equal(stacksFloored, stacks);
+  const [builtUp, builtUpFloored] = scoresOf('ttk', { arcanes: ['Primary Blight'], stackMode: 'max' });
+  assert.equal(builtUpFloored, builtUp);
 });
 
 /** Repeatable numbers in [0, 1). */
