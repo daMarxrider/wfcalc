@@ -229,7 +229,8 @@ arcanes, riven), plus:
 
 The answer carries `builds` (best first, each mod flagged `fixed` or not), `exhaustive` (true when
 every candidate mod was enumerated, false when a shortlist was), `candidates`, `leftOut`,
-`combinations`, `evaluated`, `plannedCombinations` (the tree's size; it can exceed `budget`), `budget`
+`combinations`, `evaluated`, `givenUp` (of `evaluated`: builds dropped part-way through their run of kills, proven too slow
+to be kept; varies a little with thread timing), `plannedCombinations` (the tree's size; it can exceed `budget`), `budget`
 (`maxEvaluations`, null with `allCombinations` or `pool`), `workers`, and the scaled target (`health`, `shield`, `armor`).
 A single-enemy answer also carries `best` (`{ ranking, final }`): what an all-rounder measures that
 enemy by. An all-rounder answer carries `set` (`aggregate`, and per enemy its level, weight, pools
