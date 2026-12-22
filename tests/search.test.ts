@@ -249,12 +249,18 @@ void test('the search also starts from the elements its best build does without 
   // Orthos Prime took Shocking Touch before Molten Impact and ended at 50.20, three swaps from the Blast build with 52.63.
   const blast = search(snapshot, { weapon: 'Orthos Prime', objective: 'mission', enemy: 'Lancer', level: 100, simulate: true, limit: 3 });
   assert.ok(defined(blast.builds[0].missionScore) > 52.6, String(blast.builds[0].missionScore));
-  // What it found before stays in the list of a caller that wants every build (the brute force's seeds), best first.
-  const all = search(snapshot, { weapon: 'Gram Prime', objective: 'ttk', enemy: 'Corrupted Bombard', level: 150, simulate: true, limit: 2, keepAll: true }).builds.map((build) => defined(build.timeToKill));
-  assert.ok(all.length > 2, String(all));
-  assert.deepEqual(all, all.toSorted((a, b) => a - b));
+});
+
+void test('the builds of the other starts come apart when asked, and the rest is what the search finds without them (#401)', () => {
+  const request = { weapon: 'Gram Prime', objective: 'ttk', enemy: 'Corrupted Bombard', level: 150, simulate: true, limit: 2 } as const;
+  const without = search(snapshot, { ...request, otherStarts: false });
+  const apart = search(snapshot, { ...request, otherStarts: 'apart' });
+  assert.equal(without.otherStarts, undefined);
+  assert.deepEqual(apart.builds, without.builds);
   // Heat alone: 2.44 s. With Cold and Toxin: 1.39 s.
-  assert.ok(all[0] < 1.45 && all.some((seconds) => Math.abs(seconds - 2.441) < 0.01), String(all));
+  assert.ok(Math.abs(defined(without.builds[0].timeToKill) - 2.441) < 0.01, String(without.builds[0].timeToKill));
+  assert.ok(defined(defined(apart.otherStarts)[0].timeToKill) < 1.45);
+  assert.deepEqual(search(snapshot, request).builds[0], defined(apart.otherStarts)[0]);
 });
 
 void test('a build without any element pair is searched on from a start that comes near it (#401)', () => {

@@ -133,8 +133,12 @@ export interface SearchRequest extends MissionFields {
   budget?: number;
   /** Give a build up once it is proven too slow to be taken (evaluateOrder); default true. The builds found are the same either way (tests). */
   prune?: boolean;
-  /** Return every build found, past `limit` too: the brute force's shortlist seeds, where a better build must not push another out (#401). */
-  keepAll?: boolean;
+  /**
+   * The starts from other elements (otherElements, #401). Omitted: their builds compete with the rest.
+   * 'apart': they come back in the result's `otherStarts`, and `builds` is what the search finds
+   * without them. false: they are not run.
+   */
+  otherStarts?: 'apart' | false;
   /** With no mode in `base`: search every attack of the weapon (fireModeChoices) and keep the best. */
   bestMode?: boolean;
 }
@@ -190,6 +194,8 @@ export interface SearchResult {
   /** Damage attenuation applied to the target, if any. */
   attenuation: ResolvedAttenuation | null;
   builds: SearchBuild[];
+  /** With `otherStarts: 'apart'`: the builds only the starts from other elements found, best first; empty when they found nothing better. */
+  otherStarts?: SearchBuild[];
   /** The attack the builds fire (null: the arsenal profile); set when the search chose it (bestMode). */
   mode?: string | null;
   assumptions: string[];
@@ -1104,14 +1110,12 @@ function searchNotes(search: ModSearch, tiers: number, builds: SearchBuild[]): s
   return notes;
 }
 
-/** The builds of the search and, when another first element leads to a better one (otherElements), its builds too: best first. */
-function withOtherElements(search: ModSearch, current: string[]): SearchBuild[] {
-  const builds = search.alternatives(current);
+/** The builds past `builds` that a better first element leads to (otherElements), best first; none when no other element is better. */
+function otherStartBuilds(search: ModSearch, current: string[], builds: SearchBuild[]): SearchBuild[] {
   const other = search.otherElements(current);
-  if (!other) return builds;
+  if (!other) return [];
   const known = new Set(builds.map((build) => modNamesKey(build.mods.map((mod) => mod.name))));
-  const more = search.alternatives(other).filter((build) => !known.has(modNamesKey(build.mods.map((mod) => mod.name))));
-  return [...builds, ...more].sort(compareBuilds(search.setup.objective));
+  return search.alternatives(other).filter((build) => !known.has(modNamesKey(build.mods.map((mod) => mod.name))));
 }
 
 function searchOnce(snapshot: Snapshot, request: SearchRequest): SearchResult {
@@ -1122,7 +1126,11 @@ function searchOnce(snapshot: Snapshot, request: SearchRequest): SearchResult {
   // best crit perk and the best base-damage perk swap places depending on the rest of the build.
   const tiers = incarnonTiersOf(snapshot, setup.weapon.name);
   const current = search.bestMods(tiers);
-  const builds = withOtherElements(search, current);
+  const own = search.alternatives(current);
+  // Last, so nothing before them can depend on them.
+  const others = request.otherStarts === false ? [] : otherStartBuilds(search, current, own);
+  const apart = request.otherStarts === 'apart';
+  const builds = apart ? own : [...own, ...others].sort(compareBuilds(setup.objective));
   // Looked up by the bare mod list, which is not how the cache is keyed (see keyOf).
   const strength = search.scoreCache.get(current.join('|'))?.resolved;
   return {
@@ -1135,7 +1143,8 @@ function searchOnce(snapshot: Snapshot, request: SearchRequest): SearchResult {
     elapsedMs: Math.round(performance.now() - started),
     overguard: setup.scaled.overguard,
     attenuation: setup.attenuation,
-    builds: request.keepAll ? builds : builds.slice(0, setup.limit),
+    builds: builds.slice(0, setup.limit),
+    ...(apart ? { otherStarts: others } : {}),
     assumptions: searchAssumptions(snapshot, setup, request, strength),
     notes: searchNotes(search, tiers.length, builds),
   };

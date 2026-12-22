@@ -11,7 +11,7 @@ import { hitEnemy } from '../src/engine/damage.ts';
 import { scaleEnemy } from '../src/engine/enemy.ts';
 import { missionOptions } from '../src/engine/room.ts';
 import { search } from '../src/engine/search.ts';
-import { arcaneSetsFor, bruteForce, greedyBuilds, planBruteForce, planContext, planningScorer, type BruteForceRequest } from '../src/engine/bruteforce.ts';
+import { arcaneSetsFor, bruteForce, greedySearch, planBruteForce, planContext, planningScorer, type BruteForceRequest } from '../src/engine/bruteforce.ts';
 import { modularParts } from '../src/engine/modular.ts';
 import { partScorer, partSearch, type PartSearchRequest } from '../src/engine/part-search.ts';
 import { byCodeUnit } from '../src/sort.ts';
@@ -137,7 +137,7 @@ for (const [field, value] of notNumbers) {
 void test('the greedy searches of the plan run in the room asked for', () => {
   const request: BruteForceRequest = { weapon: 'Hek', enemy: 'Crewman', level: 40, objective: 'mission', pool: 10, simulate: false };
   const target = { enemy: 'Crewman', level: 40 };
-  const best = (extra: object): number => defined(greedyBuilds(planContext(snapshot, { ...request, ...extra }), new Set(), target, [], 1, false)[0].missionScore);
+  const best = (extra: object): number => defined(greedySearch(planContext(snapshot, { ...request, ...extra }), new Set(), target, { mustInclude: [], limit: 1, model: false, starts: false }).builds[0].missionScore);
   const standard = best({});
   const big = best({ missionCount: 500, missionRespawn: null });
   assert.notEqual(big, standard, 'the premise: the room changes the best build or its score');
