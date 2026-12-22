@@ -273,6 +273,21 @@ The gate's 20 requests planned before #371 and now (`maxEvaluations: 200_000`): 
 
 The added mods matter: 15 of the 20 winners use at least one (25 of the 79, 5 of them among the 11 pushed out). The other 54 are in no winner. In particular Frail Momentum, Overkill, Atomic Fallout and Sensate Rounds were added 6 or 7 times each and never won.
 
+## #408: early stop for all-rounder sets and for the exact pass (2026-12-23, this PC)
+
+An all-rounder set prices a build on one enemy after the other and stops once the ratios so far use up what the last build worth keeping allows; each enemy's own run of kills gets the seconds that are left (docs/formulas.md section 14). The enemy whose ratio grows fastest per millisecond comes first. The exact pass after a GPU search now uses the shared floor too, and deals its list out in turns, so every thread meets good builds early.
+
+Steady estimate with 10 kills, ttk, weighted mean, level 150, 4 enemies for the sets. One run each, alone on the PC. The parent commit is fdf6c9e. Builds, scores and counts were identical wherever both runs finished:
+
+| Measured | before | #408 |
+|---|---|---|
+| Hek, set, 28 threads, whole search (enemies' bests given) | 129.3 s | 52.9 s (2.4x) |
+| Hek, set, the walk alone (109,440 builds, 96.4% given up) | 113.6 s | 38.6 s (2.9x) |
+| Soma Prime, set, 28 threads, whole search | stopped at 150 s, not finished | 62.0 s |
+| Hek, exact pass over 20,000 combinations, 14 threads, with the re-rank | 11.4 s | 7.4 s (1.5x) |
+
+Not measured yet: other weapons in the exact pass, the exact pass over a set, and group and mission sets, where only whole enemies are skipped.
+
 ## Attempts
 
 | Idea | Baseline → result | Verdict | Why |
