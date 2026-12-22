@@ -730,6 +730,14 @@ takes no damage at all, which could start in the middle of a run when on-kill st
 below the floor only if the build also kills with none of those stacks (`killsWithoutStacks`); all on-kill values in
 the data are positive, so what kills at none kills at any number. Otherwise the build is priced in full.
 
+An all-rounder set scores 1 / the combined ratio, each enemy's ratio being its best score / the build's. No ratio
+is negative, so the enemies priced so far already limit the score, for the weighted mean and for the worst enemy
+(`RatioBudget` in `src/engine/enemy-set.ts`). A build is given up once they alone use up what the last build worth
+keeping allows, and each enemy's own run of kills gets the seconds that are left. On group and mission objectives, and
+on one kill, only whole enemies are skipped. No assumption is made about an enemy not priced yet: a build can beat an
+enemy's best, so its ratio there can be below 1. That also makes the order of the enemies free. The search starts with
+the one whose ratio grows fastest per millisecond.
+
 ## 15. Hit location (`Enemy_Body_Parts`, `Critical_Hit → Critical Headshots`)
 
 ```

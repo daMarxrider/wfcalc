@@ -102,11 +102,81 @@ export function setRatio(values: number[], targets: readonly { best: number; wei
  * A build's score on the set, higher is better: 1 / aggregate ratio, -Infinity when it fails on
  * any enemy. A set of one is the value over the best, so it ranks exactly like a single-enemy search.
  */
-export function setScore(values: number[], targets: readonly SetTarget[], aggregate: Aggregate, noKillBelow = 0): number {
+export function setScore(values: number[], targets: readonly { best: number; weight: number }[], aggregate: Aggregate, noKillBelow = 0): number {
   const only = lookup(targets, 0);
   if (targets.length === 1 && only) return values[0] > 0 && Number.isFinite(values[0]) ? values[0] / only.best : -Infinity;
   const ratio = setRatio(values, targets, aggregate, noKillBelow);
   return Number.isFinite(ratio) ? 1 / ratio : -Infinity;
+}
+
+/** Headroom on the budget, far above the rounding of the sum of ratios (as in pruning.ts). */
+const ROUNDING = 1 + 1e-9;
+
+/**
+ * What a build may still lose on the enemies left while its score on the set can reach `floor`. The score is
+ * 1 / aggregate ratio (setRatio) and no ratio is negative, so the ratios known so far already bound the aggregate from
+ * below, the weighted mean as well as the worst. Nothing is assumed about an enemy not priced yet, so the enemies
+ * can come in any order. A floor of 0 or less allows everything.
+ */
+export class RatioBudget {
+  readonly #targets: readonly { best: number; weight: number }[];
+  readonly #worst: boolean;
+  /** The most the weighted ratios may add up to (`max`: the most one may be). */
+  readonly #allowed: number;
+  /** The weighted ratios so far, added up (`max`: the worst one). */
+  #spent = 0;
+
+  constructor(targets: readonly { best: number; weight: number }[], aggregate: Aggregate, floor: number) {
+    this.#targets = targets;
+    this.#worst = aggregate === 'max';
+    const total = this.#worst ? 1 : targets.reduce((sum, target) => sum + target.weight, 0);
+    this.#allowed = floor > 0 ? (total / floor) * ROUNDING : Infinity;
+  }
+
+  /** The value the build needs on enemy `i` (0: any); null when no value is enough. */
+  least(i: number): number | null {
+    if (this.#spent > this.#allowed) return null;
+    const { best, weight } = this.#targets[i];
+    return this.#worst ? best / this.#allowed : (best * weight) / (this.#allowed - this.#spent);
+  }
+
+  /** Counts the build's value on enemy `i`; its weighted ratio, at most the whole budget. */
+  spend(i: number, value: number): number {
+    const { best, weight } = this.#targets[i];
+    const ratio = this.#worst ? best / value : (weight * best) / value;
+    this.#spent = this.#worst ? Math.max(this.#spent, ratio) : this.#spent + ratio;
+    return Math.min(ratio, this.#allowed);
+  }
+}
+
+/** How much older builds count in EnemyOrder: about the last 50 do. */
+const MEMORY = 0.98;
+
+/**
+ * The order to price a set's enemies in: first the one whose ratio has grown the most per millisecond of work, so a
+ * losing build runs out of budget soonest. It only moves work around: a build's score never depends on it.
+ */
+export class EnemyOrder {
+  readonly #order: number[];
+  readonly #shown: number[];
+  readonly #spent: number[];
+
+  constructor(enemies: number) {
+    this.#order = Array.from({ length: enemies }, (_, i) => i);
+    this.#shown = new Array<number>(enemies).fill(0);
+    this.#spent = new Array<number>(enemies).fill(1);
+  }
+
+  /** Pricing enemy `i` showed this much ratio in that many milliseconds. */
+  learn(i: number, ratio: number, ms: number): void {
+    this.#shown[i] = this.#shown[i] * MEMORY + ratio;
+    this.#spent[i] = this.#spent[i] * MEMORY + ms;
+  }
+
+  next(): readonly number[] {
+    const rate = (i: number): number => this.#shown[i] / this.#spent[i];
+    return this.#order.sort((a, b) => rate(b) - rate(a));
+  }
 }
 
 /** What the request says about the set: an explicit list, the all-rounder preset, or none. */

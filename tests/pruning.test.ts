@@ -1,9 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { loadSnapshot } from '../src/data.ts';
-import { bruteForce, mergeTop, planBruteForce, runShard, scaleTarget, type BruteForcePlan, type BruteForceRequest } from '../src/engine/bruteforce.ts';
+import { bruteForce, bruteForceFromCombinations, mergeTop, planBruteForce, runShard, scaleTarget, scoreCombinations, type BruteForcePlan, type BruteForceRequest } from '../src/engine/bruteforce.ts';
 import { resolveBuild, type Build } from '../src/engine/build.ts';
 import { hitEnemy } from '../src/engine/damage.ts';
+import { EnemyOrder, planSet, RatioBudget, setScore, type EnemyEntry } from '../src/engine/enemy-set.ts';
 import { killsWithoutStacks, pricedOnce, secondsAllowed, SharedFloor } from '../src/engine/pruning.ts';
 
 const snapshot = loadSnapshot();
@@ -68,12 +69,10 @@ void test('builds that tie at the cut are kept or dropped as in the full walk', 
   }
 });
 
-void test('a score that is not one run of kills is never pruned: group, one kill, an all-rounder set', () => {
+void test('a score that is not one run of kills is never pruned: group, one kill', () => {
   const givenUp = (request: Partial<BruteForceRequest>, weapon = 'Soma Prime'): number => runShard(snapshot, planOf(weapon, RIFLE.slice(0, 9), request), { limit: 1 }).givenUp;
   assert.equal(givenUp({ objective: 'group' }), 0);
   assert.equal(givenUp({ kills: 1 }), 0);
-  const best = { ranking: 1, final: 1 };
-  assert.equal(givenUp({ enemies: [{ enemy: 'Bombard', level: 150, best }, { enemy: 'Heavy Gunner', level: 100, best }] }), 0);
 });
 
 void test('a build whose arcane builds up in the fight prices its run twice, so its first run proves nothing', () => {
@@ -154,4 +153,151 @@ void test('verifyPruning passes on a simulated search across threads, and the re
   const result = await bruteForce(snapshot, { weapon: 'Hek', enemy: 'Bombard', level: 100, pool: 14, limit: 2, rerank: 5, workers: 2, verifyPruning: true });
   assert.ok(result.builds.length === 2);
   assert.ok((result.givenUp ?? 0) > 0 && (result.givenUp ?? 0) < result.evaluated);
+});
+
+/** The enemies of the set tests, each with its share in the mean. */
+const SET: readonly EnemyEntry[] = [{ enemy: 'Bombard', level: 150, weight: 1 }, { enemy: 'Corpus Tech', level: 120, weight: 3 }, { enemy: 'Ancient Healer', level: 150, weight: 0.5 }];
+
+/** A plan over exactly these mods on the set, each enemy measured by the best build of the same tree. */
+function setPlanOf(weapon: string, mods: string[], request: Partial<BruteForceRequest> = {}, entries = SET): BruteForcePlan {
+  // One plan, made without the status build-up, serves every enemy: planning takes seconds, these trees do not need it.
+  const plan = { ...planOf(weapon, mods, { ...request, simulate: false }), simulate: request.simulate !== false };
+  const enemies = entries.map((entry): EnemyEntry => {
+    const [best] = runShard(snapshot, { ...plan, enemy: entry.enemy, level: entry.level ?? plan.level }, { limit: 1 }).top;
+    return { ...entry, best: { ranking: best.score, final: best.score } };
+  });
+  return { ...plan, set: planSet(snapshot, { ...request, enemies }) };
+}
+
+const SET_CASES: { label: string; weapon: string; mods: string[]; request: Partial<BruteForceRequest>; keep?: number }[] = [
+  ...(['mean', 'max'] as const).flatMap((aggregate) => [
+    ...(['ttk', 'kpm', 'dps', 'group'] as const).map((objective) => ({ label: objective, weapon: 'Soma Prime', mods: RIFLE, request: { objective, aggregate } })),
+    { label: 'mission', weapon: 'Soma Prime', mods: RIFLE.slice(0, 10), request: { objective: 'mission' as const, aggregate, missionCount: 20 } },
+    { label: 'a shotgun', weapon: 'Hek', mods: SHOTGUN, request: { aggregate } },
+    { label: 'a melee weapon', weapon: 'Nikana Prime', mods: MELEE, request: { aggregate } },
+  ]),
+  { label: 'every build must carry a status', weapon: 'Hek', mods: SHOTGUN, request: { requireStatus: ['viral'] }, keep: 3 },
+  { label: 'few Forma', weapon: 'Soma Prime', mods: RIFLE, request: { maxForma: 5 } },
+  { label: 'an on-kill arcane, dps', weapon: 'Braton Prime', mods: RIFLE, request: { objective: 'dps', base: { arcanes: ['Primary Merciless'] } } },
+  { label: 'an arcane that builds up on procs', weapon: 'Soma Prime', mods: RIFLE, request: { base: { arcanes: ['Primary Blight'], stackMode: 'max' } } },
+  { label: 'one kill, where only whole enemies are skipped', weapon: 'Soma Prime', mods: RIFLE, request: { kills: 1 } },
+  { label: 'no status build-up', weapon: 'Soma Prime', mods: RIFLE, request: { simulate: false } },
+];
+
+for (const { label, weapon, mods, request, keep = KEEP } of SET_CASES) {
+  void test(`a set is pruned to the same builds with the same scores: ${label} (${weapon}), ${request.aggregate ?? 'mean'}`, () => {
+    const plan = setPlanOf(weapon, mods, request);
+    const pruned = runShard(snapshot, plan, { limit: keep });
+    const full = runShard(snapshot, plan, { limit: keep, prune: false });
+    assert.equal(full.top.length, keep);
+    assert.deepEqual(pruned.top, full.top);
+    assert.equal(pruned.evaluated, full.evaluated);
+    assert.ok(pruned.givenUp > 0, 'nothing was given up: the test proves nothing');
+    assert.equal(full.givenUp, 0);
+    const floor = SharedFloor.buffer(4);
+    const parts = Array.from({ length: 4 }, (_, shard) => runShard(snapshot, plan, { shard, shards: 4, limit: keep, floor }));
+    assert.deepEqual(mergeTop(parts, keep), full.top);
+    assert.ok(parts.reduce((sum, part) => sum + part.top.length, 0) >= keep);
+  });
+}
+
+void test('a set whose builds tie at the cut is kept or dropped as in the full walk', () => {
+  const twin = { ...snapshot.mods.Serration, name: 'Serration Twin' };
+  const other = { ...snapshot.mods.Serration, name: 'Serration Third' };
+  const tied = { ...snapshot, mods: { ...snapshot.mods, [twin.name]: twin, [other.name]: other } };
+  for (const aggregate of ['mean', 'max'] as const) {
+    const plan = { ...setPlanOf('Soma Prime', RIFLE.slice(0, 8), { aggregate }), candidates: [...RIFLE.slice(0, 8), twin.name, other.name] };
+    for (const limit of [1, 2, 3, 4, 5, 6]) {
+      assert.deepEqual(runShard(tied, plan, { limit }).top, runShard(tied, plan, { limit, prune: false }).top);
+    }
+  }
+});
+
+void test('a set of one enemy keeps what the search on that enemy keeps', () => {
+  const single = runShard(snapshot, planOf('Hek', SHOTGUN), { limit: KEEP });
+  const set = runShard(snapshot, setPlanOf('Hek', SHOTGUN, {}, [{ enemy: 'Bombard', level: 150 }]), { limit: KEEP });
+  assert.deepEqual(set.top.map((build) => build.mods), single.top.map((build) => build.mods));
+  assert.ok(set.givenUp > 0);
+});
+
+/** Repeatable numbers in [0, 1). */
+function randoms(seed: number): () => number {
+  let state = seed;
+  return () => { state = (state * 48_271) % 2_147_483_647; return state / 2_147_483_647; };
+}
+
+// The claim behind the skipped enemies: whatever the order, the budget never refuses a build that reaches the
+// floor, and it does run out for one clearly below it.
+void test('the budget of a set refuses exactly the builds below the floor', () => {
+  const random = randoms(7);
+  let below = 0;
+  for (let round = 0; round < 4000; round++) {
+    const aggregate = round % 2 ? 'mean' : 'max';
+    const targets = Array.from({ length: 1 + Math.floor(random() * 5) }, () => ({ best: 10 ** (4 * random() - 2), weight: 0.1 + 3 * random() }));
+    const values = targets.map(({ best }) => best * (0.05 + 1.1 * random()));
+    const score = setScore(values, targets, aggregate);
+    for (const share of [0.5, 0.999, 1, 1.001, 2]) {
+      const budget = new RatioBudget(targets, aggregate, score * share);
+      const order = targets.map((_, i) => i).sort(() => random() - 0.5);
+      const enough = order.every((i) => {
+        const least = budget.least(i);
+        if (least === null || least > values[i]) return false;
+        budget.spend(i, values[i]);
+        return true;
+      });
+      assert.equal(enough, share <= 1, `${aggregate} of ${String(targets.length)}, floor at ${String(share)} of the score`);
+      if (!enough) below++;
+    }
+  }
+  assert.ok(below > 0);
+  assert.equal(new RatioBudget([{ best: 1, weight: 1 }], 'mean', 0).least(0), 0);
+});
+
+void test('the enemy whose ratio grows fastest per millisecond is priced first', () => {
+  const order = new EnemyOrder(3);
+  assert.deepEqual([...order.next()], [0, 1, 2]);
+  order.learn(0, 2, 10);
+  order.learn(1, 1, 1);
+  order.learn(2, 9, 20);
+  assert.deepEqual([...order.next()], [1, 2, 0]);
+  for (let i = 0; i < 300; i++) order.learn(1, 0.1, 10);
+  assert.deepEqual([...order.next()], [2, 0, 1]);
+});
+
+/** Every set of `size` of the mods, in list order. */
+function setsOf(mods: string[], size: number): string[][] {
+  if (size === 0) return [[]];
+  return mods.flatMap((name, i) => setsOf(mods.slice(i + 1), size - 1).map((rest) => [name, ...rest]));
+}
+
+for (const [label, plan] of [['one enemy', () => planOf('Hek', SHOTGUN)], ['a set', () => setPlanOf('Hek', SHOTGUN)]] as const) {
+  void test(`the exact pass over a list keeps the same builds with and without pruning: ${label}`, () => {
+    const on = plan();
+    const list = setsOf(on.candidates, on.freeSlots);
+    const full = scoreCombinations(snapshot, on, list, KEEP, { prune: false });
+    const pruned = scoreCombinations(snapshot, on, list, KEEP);
+    assert.deepEqual(pruned.top, full.top);
+    assert.equal(pruned.evaluated, full.evaluated);
+    assert.ok(pruned.givenUp > 0);
+    assert.equal(full.givenUp, 0);
+    const floor = SharedFloor.buffer(3);
+    const parts = [0, 1, 2].map((shard) => scoreCombinations(snapshot, on, list.filter((_, i) => i % 3 === shard), KEEP, { shard, floor }));
+    assert.deepEqual(mergeTop(parts, KEEP), full.top);
+    assert.ok(parts.reduce((sum, part) => sum + part.top.length, 0) >= KEEP);
+  });
+}
+
+// Without the status build-up a build prices in microseconds, and a set still skips enemies.
+void test('verifyPruning passes on an all-rounder search and on its exact pass across threads', async () => {
+  const enemies = [{ enemy: 'Bombard', best: { ranking: 1, final: 1 } }, { enemy: 'Corpus Tech', best: { ranking: 2, final: 2 } }];
+  const request = { weapon: 'Hek', level: 100, pool: 14, limit: 2, simulate: false, workers: 2, verifyPruning: true, enemies };
+  const walked = await bruteForce(snapshot, request);
+  assert.equal(walked.workers, 2);
+  assert.ok((walked.givenUp ?? 0) > 0);
+  const { candidates, freeSlots } = planBruteForce(snapshot, request);
+  // Over 1,500 builds go to two threads.
+  const list = setsOf(candidates, freeSlots).slice(0, 2500);
+  const exact = await bruteForceFromCombinations(snapshot, request, list, { combinations: list.length, elapsedMs: 0 });
+  assert.equal(exact.workers, 2);
+  assert.ok((exact.givenUp ?? 0) > 0);
 });

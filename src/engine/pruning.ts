@@ -12,6 +12,8 @@
  *
  * dps has one more case: a run that stops because a later target never dies reports the rate it
  * hits at, not the pools over the time. See killsWithoutStacks.
+ *
+ * An all-rounder set is one such run per enemy: enemy-set.ts RatioBudget turns the set's floor into one for each.
  */
 import { arcaneBuildUp, runKillSources } from './arcanes.ts';
 import { resolveBuild, type Build, type ResolvedBuild } from './build.ts';
