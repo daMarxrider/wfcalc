@@ -921,6 +921,12 @@ const gpuReloadSetting = () => { try { return localStorage.getItem(GPU_RELOAD_KE
 const statusLineSetting = () => statusLineEnabled(safeStorage());
 /** localStorage, or null where it is blocked (private windows, some embedded browsers). */
 function safeStorage() { try { return localStorage; } catch { return null; } }
+/** A search's status line (find-progress.js), painting into #find-progress-text. With the setting off it does nothing: no element, no timer. */
+function searchStatus() {
+  if (!statusLineSetting()) return { html: '', update: () => {}, stop: () => {} };
+  const line = createStatusLine({ paint: (text) => { const element = $('find-progress-text'); if (element) element.textContent = text; } });
+  return { ...line, html: '<p class="find-status" id="find-progress-text" aria-live="off"></p>' };
+}
 const shortlistSetting = () => { try { return localStorage.getItem(SHORTLIST_KEY) !== '0'; } catch { return true; } };
 let adapterLookup = null;
 const findAdapter = () => (adapterLookup ??= gpuAdapter());
@@ -2257,24 +2263,21 @@ async function runBruteForce(weapon) {
   const started = performance.now();
   const button = $('find-run');
   button.disabled = true;
+  const status = searchStatus();
   $('find-out').innerHTML = `<div class="working"><span id="find-phase">Ranking the candidate mods…</span> <span id="find-clock">0s</span>
     <div class="progress" role="progressbar" aria-label="Brute-force progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" id="find-progress">
       <div class="progress-track"><div class="progress-fill" id="find-fill"></div></div><span class="progress-pct" id="find-pct">0%</span>
       <button id="find-stop" class="stop-button" type="button" title="Stop the brute force; the server stops working on it at once.">stop</button>
-    </div>${statusLineSetting() ? '<p class="find-status" id="find-progress-text" aria-live="off"></p>' : ''}</div>`;
+    </div>${status.html}</div>`;
   // Stop: dropping the request makes the server terminate its worker threads.
   const stopper = new AbortController();
   $('find-stop').addEventListener('click', () => stopper.abort());
-  // The opt-in status line (find-progress.js): with the setting off there is none, and no timer.
-  const status = statusLineSetting()
-    ? createStatusLine({ paint: (text) => { const line = $('find-progress-text'); if (line) line.textContent = text; } })
-    : null;
   // `info` (optional) names what the numbers count: { label, done, total, unit } of one step, apart from the bar's scaled numbers.
   const showProgress = (done, total, phase, info) => {
     if (phase === 'planning' || phase === 'simulating') {
       // These leave the bar alone: the staged runs scale done and total, and the combinations restart it.
       $('find-phase').textContent = phase === 'planning' ? 'Ranking the candidate mods…' : `Simulating the best builds over the fight: ${fmt(done, 0)} of ${fmt(total, 0)}`;
-      status?.update(phase === 'planning'
+      status.update(phase === 'planning'
         ? { label: 'Ranking the candidate mods', done, total, unit: 'steps' }
         : { label: 'Simulating the best builds over the fight', done, total, unit: 'builds' });
       return;
@@ -2285,7 +2288,7 @@ async function runBruteForce(weapon) {
     $('find-pct').textContent = `${percent < 10 && percent > 0 ? percent.toFixed(1) : Math.floor(percent)}%`;
     $('find-progress').setAttribute('aria-valuenow', String(Math.floor(percent)));
     $('find-phase').textContent = label(done, total, share, info);
-    status?.update(info ?? (share >= 1
+    status.update(info ?? (share >= 1
       ? { label: 'Simulating the best builds over the fight' }
       : { label: 'Walking the combinations', done, total, unit: 'combinations' }));
   };
@@ -2350,7 +2353,7 @@ async function runBruteForce(weapon) {
       : `<p class="error">${escapeHtml(error.message ?? error)}</p>`;
   } finally {
     clearInterval(clock);
-    status?.stop();
+    status.stop();
     button.disabled = false;
   }
 }

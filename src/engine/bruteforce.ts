@@ -1771,7 +1771,7 @@ export async function bruteForceFromCombinations(
     // Only the first walk reports: a re-rank walk that goes on repeats the same builds.
     const progress = first || !onProgress ? undefined : (done: number) => { onProgress(Math.min(done, usable.length), usable.length); };
     const parts = workers === 1
-      ? [scoreCombinations(snapshot, plan, usable, keep, progress)]
+      ? [scoreCombinations(snapshot, plan, progress ? counted(usable, progress) : usable, keep)]
       : await scoreInWorkers(plan, { snapshotPath: request.snapshotPath, workers, limit: keep, signal: request.signal }, usable, progress);
     progress?.(usable.length);
     first ??= parts;
@@ -1812,18 +1812,24 @@ function candidateIndex(index: Map<string, number>, name: string): number {
   return found;
 }
 
-/** Builds between two progress calls of scoreCombinations (about 20 ms of work). */
+/** Builds between two progress calls of a counted list (about 20 ms of scoring). */
 const PROGRESS_EVERY = 512;
 
+/** `combinations` as they are; `onProgress` gets the number taken from the list so far, now and then. */
+export function* counted(combinations: string[][], onProgress: (done: number) => void): Generator<string[]> {
+  for (const [done, names] of combinations.entries()) {
+    if (done % PROGRESS_EVERY === 0) onProgress(done);
+    yield names;
+  }
+}
+
 /** Scores a list of combinations (candidate names) exactly; infeasible ones are skipped. */
-export function scoreCombinations(snapshot: Snapshot, plan: BruteForcePlan, combinations: string[][], limit: number, onProgress?: (done: number) => void): { top: ScoredCombination[]; evaluated: number } {
+export function scoreCombinations(snapshot: Snapshot, plan: BruteForcePlan, combinations: Iterable<string[]>, limit: number): { top: ScoredCombination[]; evaluated: number } {
   const index = new Map(plan.candidates.map((name, i) => [name, i]));
   const { clashes, fits, scoreSet, twinsOk } = leafScorer(snapshot, plan);
   const top: ScoredCombination[] = [];
   let evaluated = 0;
-  let seen = 0;
   for (const names of combinations) {
-    if (onProgress && seen++ % PROGRESS_EVERY === 0) onProgress(seen - 1);
     const picked = names.map((name) => candidateIndex(index, name)).sort((a, b) => a - b);
     if (picked.some((i) => picked.some((j) => clashes[i].has(j))) || !twinsOk(picked) || !fits(picked)) continue;
     const { best, orders } = scoreSet(picked);

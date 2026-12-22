@@ -2,7 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { handleApi, snapshot, type ApiIo, type ApiReply } from '../src/api.ts';
-import { bruteForce, bruteForceFromCombinations, scoreCombinations, planBruteForce, runShard } from '../src/engine/bruteforce.ts';
+import { bruteForce, bruteForceFromCombinations, counted, scoreCombinations, planBruteForce, runShard } from '../src/engine/bruteforce.ts';
 
 const QUICK = { weapon: 'Braton', enemy: 'Butcher', level: 30, pool: 6, simulate: false, limit: 2, form: 'normal' };
 const gpu = { combinations: 1234, elapsedMs: 5 };
@@ -61,7 +61,7 @@ void test('a progress callback changes nothing about the exact pass result', asy
   assert.deepEqual(strip(loud), strip(quiet));
   const plan = planBruteForce(snapshot, QUICK);
   const names = repeated(1100);
-  assert.deepEqual(scoreCombinations(snapshot, plan, names, 2, () => undefined), scoreCombinations(snapshot, plan, names, 2));
+  assert.deepEqual(scoreCombinations(snapshot, plan, counted(names, () => undefined), 2), scoreCombinations(snapshot, plan, names, 2));
 });
 
 /** A simulated search whose winner is far down the estimate order, so the re-rank walks again and again (bruteforce-rerank-margin.test.ts). */
@@ -96,7 +96,7 @@ void test('a CPU brute force that re-walks for the simulation reports the first 
 void test('the build count never passes the total, even when a thread reports more than it was given', () => {
   const plan = planBruteForce(snapshot, QUICK);
   const seen: number[] = [];
-  scoreCombinations(snapshot, plan, repeated(1100), 2, (done) => seen.push(done));
+  scoreCombinations(snapshot, plan, counted(repeated(1100), (done) => seen.push(done)), 2);
   assert.deepEqual(seen, [0, 512, 1024]);
 });
 
