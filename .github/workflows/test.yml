@@ -14,14 +14,25 @@ permissions:
   contents: read
   actions: read
 
+# A new push to a pull request cancels that PR's older run (#312). Every other run, above all each
+# push to main, gets its own group (its commit), so none is cancelled or held back: Pages and the
+# tree skip (#297) need every push run on main.
+concurrency:
+  group: tests-${{ github.event.pull_request.number && format('pr-{0}', github.event.pull_request.number) || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   # A push to main whose exact files (git tree) a green pull_request run of this repo already
-  # tested skips the suite; the run still ends green, so Pages deploys (#297). If main moved
-  # between that run and the merge, the tree differs and everything runs.
+  # tested skips the suite; the run still ends green, so Pages deploys (#297). That run tested
+  # everything its changes affect, so nothing is left out.
+  # Otherwise this job picks the tests the change affects (#322, tools/affected-tests.ts): a pull
+  # request against the commit it is merged onto, a push to main against the commit before it.
+  # A file no test is known to cover, and workflow_dispatch, run everything.
   tested:
     runs-on: ubuntu-latest
     outputs:
       skip: ${{ steps.find.outputs.skip }}
+      tests: ${{ steps.select.outputs.tests }}
     steps:
       - id: find
         env:
@@ -37,9 +48,37 @@ jobs:
             if [ "$found" != 0 ]; then skip=true; echo "::notice::tree $tree already passed in a pull_request run, skipping the suite"; fi
           fi
           echo "skip=$skip" >> "$GITHUB_OUTPUT"
+      - if: steps.find.outputs.skip != 'true'
+        uses: actions/checkout@v4
+        with:
+          # The merge commit of a pull request and its first parent, the base it is merged onto.
+          fetch-depth: 2
+      - if: steps.find.outputs.skip != 'true'
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - id: select
+        if: steps.find.outputs.skip != 'true'
+        env:
+          BEFORE: ${{ github.event.before }}
+        run: |
+          base=""
+          case "$GITHUB_EVENT_NAME" in
+            pull_request) base=HEAD^1 ;;
+            # A new branch has no commit before it (all zeros); a commit that cannot be fetched runs everything.
+            push) if [ -n "$BEFORE" ] && [ -n "${BEFORE//0/}" ] && git fetch -q --depth=1 origin "$BEFORE"; then base=$BEFORE; fi ;;
+          esac
+          if [ -n "$base" ]; then
+            tests=$(node tools/affected-tests.ts select "$base")
+          else
+            tests='{"all":true,"reason":"'"$GITHUB_EVENT_NAME"' runs everything"}'
+            echo "everything: $GITHUB_EVENT_NAME runs everything"
+          fi
+          echo "tests=$tests" >> "$GITHUB_OUTPUT"
 
   # The suite is split into parallel jobs so the wall time is the slowest part, not the sum (#148).
-  # `npm test` still runs everything locally.
+  # Each job runs its part of the tests `tested` picked (tools/affected-tests.ts run <job>); a job
+  # with none of them passes without installing anything. `npm test` still runs everything locally.
   test:
     name: test (${{ matrix.name }})
     needs: tested
@@ -48,33 +87,72 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          # Every test file without its own job below, so a new file is never left out.
-          - name: unit
-            run: node --test 'tests/!(bruteforce|gpu|gpu-browser|pages-browser|phone-layout-browser).test.ts'
-          - name: bruteforce
-            run: node --test tests/bruteforce.test.ts
-          - name: gpu
-            run: node --test tests/gpu.test.ts
-          # One browser test per job: they ran one at a time before because they flaked side by side (#17, #71).
-          - name: gpu-browser
-            run: node --test tests/gpu-browser.test.ts
-          - name: phone-layout-browser
-            run: node --test tests/phone-layout-browser.test.ts
-          - name: pages-browser
-            run: node --test tests/pages-browser.test.ts
-          # Calibration is local: the pinned battery is not shipped (see README).
-          - name: checks
-            run: npm run eval && npm run validate && npm run check
+        name:
+          # Every test file without its own job below, so a new file is never left out. Two halves
+          # (node splits the files): one job took 6 to 8 minutes (#312).
+          - unit 1/2
+          - unit 2/2
+          # The slow files run in parts on separate runners: the brute force already uses every core,
+          # so parts side by side in one job would not be faster. The parts are in tools/test-shard.ts;
+          # its last part runs every test the others do not take (#312).
+          - bruteforce 1/3
+          - bruteforce 2/3
+          - bruteforce 3/3
+          - gpu 1/3
+          - gpu 2/3
+          - gpu 3/3
+          # One browser per job: browser tests flaked side by side (#17, #71).
+          - gpu-browser 1/3
+          - gpu-browser 2/3
+          - gpu-browser 3/3
+          - phone-layout-browser
+          - pages-browser
+          # Type check, eval and validate run on every change. Calibration is local: the pinned
+          # battery is not shipped (see README).
+          - checks
+    env:
+      JOB: ${{ matrix.name }}
+      AFFECTED: ${{ needs.tested.outputs.tests }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: 24
-      - run: npm ci
-      - run: ${{ matrix.run }}
+      - id: pick
+        run: |
+          if [ "$JOB" = checks ]; then run=true; else run=$(node tools/affected-tests.ts wants "$JOB"); fi
+          [ "$run" = true ] || echo "::notice::$JOB: nothing in this job is affected by the change"
+          echo "run=$run" >> "$GITHUB_OUTPUT"
+      - if: steps.pick.outputs.run == 'true'
+        run: npm ci
+      - if: steps.pick.outputs.run == 'true' && matrix.name == 'checks'
+        run: npm run eval && npm run validate && npm run check
+      - if: steps.pick.outputs.run == 'true' && matrix.name != 'checks'
+        run: node tools/affected-tests.ts run "$JOB"
 
-  # Records the tree a pull_request run tested, only once every test job passed (#297).
+  # The ruleset on main requires the checks test (unit), test (bruteforce), test (gpu) and
+  # test (gpu-browser) by name. Those files now run in parts (test (unit 1/2), ...), so a gate under
+  # each old name stands for them: green when every test job passed, or when the suite was skipped
+  # for a tree a pull_request run already tested (#297); red otherwise, also when `tested` failed
+  # and the suite never ran (#312). A part's own job shows which one failed.
+  gate:
+    name: test (${{ matrix.name }})
+    needs: [tested, test]
+    if: always()
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        name: [unit, bruteforce, gpu, gpu-browser]
+    steps:
+      - env:
+          TESTED: ${{ needs.tested.result }}
+          TESTS: ${{ needs.test.result }}
+        run: |
+          echo "tested: $TESTED, test jobs: $TESTS"
+          [ "$TESTED" = success ] && { [ "$TESTS" = success ] || [ "$TESTS" = skipped ]; }
+
+  # Records the tree a pull_request run tested, only once every test job passed (#297); a job with
+  # nothing affected passes too, as the change cannot have broken its tests.
   record:
     needs: test
     if: success() && github.event_name == 'pull_request'

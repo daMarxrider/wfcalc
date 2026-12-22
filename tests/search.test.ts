@@ -165,16 +165,16 @@ void test('the Incarnon form replaces the weapon profile, not just its perks', (
   assert.ok(withForm > 60, `only ${String(withForm)} weapons carry an Incarnon profile`);
 });
 
-void test('search names the mods whose value is conditional', () => {
-  const result = search(snapshot, {
-    weapon: 'Soma Prime', enemy: 'Bombard', level: 150, limit: 1,
-    mustInclude: ['Galvanized Chamber'],
-    base: { conditions: { onKill: 12, statusTypes: 2 } },
-  });
-  const build = result.builds[0];
-  assert.ok(build.conditionalMods.includes('Galvanized Chamber'),
-    `expected Galvanized Chamber in ${build.conditionalMods.join(', ')}`);
-  assert.ok(build.conditionalMods.every((name) => snapshot.mods[name].effects.some((effect) => effect.condition)));
+void test('search names only the conditional mods that are off (#357)', () => {
+  const request = { weapon: 'Soma Prime', enemy: 'Bombard', level: 150, limit: 1, mustInclude: ['Galvanized Chamber'] };
+  const conditional = (extra: object): string[] => search(snapshot, { ...request, ...extra }).builds[0].conditionalMods;
+  // One kill and no On-kill stacks: its on-kill bonus counts for nothing, so it is named.
+  const off = conditional({ kills: 1 });
+  assert.ok(off.includes('Galvanized Chamber'), `expected Galvanized Chamber in ${off.join(', ')}`);
+  assert.ok(off.every((name) => snapshot.mods[name].effects.some((effect) => effect.condition)));
+  // Stacks set, or a run of kills that earns them: it counts, so it is not.
+  assert.ok(!conditional({ kills: 1, base: { conditions: { onKill: 5 } } }).includes('Galvanized Chamber'));
+  assert.ok(!conditional({}).includes('Galvanized Chamber'));
 });
 
 void test('equal-damage ties prefer the mod without an unmodelled accuracy penalty', () => {

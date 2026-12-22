@@ -63,7 +63,7 @@ const rivenObjectiveOf = (value: unknown): 'ttk' | 'dps' | 'kpm' | 'group' => {
 
 /**
  * The mission fields of a body: `missionCount`, `missionRespawn` (a number of seconds, or null for no respawns) and
- * `missionSeed` and `missionMove` (auto, on or off). Absent or an empty string is "not given"; anything else is checked later (InputError `invalid_argument`).
+ * `missionSeed`, `missionMove` (auto, on or off), `missionPack` and `missionPackRadius` (#378). Absent or an empty string is "not given"; anything else is checked later (InputError `invalid_argument`).
  */
 function missionFieldsFrom(body: JsonBody): MissionFields {
   const given = (value: unknown): boolean => value !== undefined && value !== '';
@@ -83,6 +83,8 @@ function missionFieldsFrom(body: JsonBody): MissionFields {
     missionRespawn: body.missionRespawn === null ? null : number(body.missionRespawn, 'missionRespawn'),
     missionSeed: number(body.missionSeed, 'missionSeed'),
     missionMove: given(body.missionMove) ? moveOf(body.missionMove) : undefined,
+    missionPack: number(body.missionPack, 'missionPack'),
+    missionPackRadius: number(body.missionPackRadius, 'missionPackRadius'),
   };
 }
 
@@ -191,6 +193,7 @@ function bruteForceRequestFrom(body: JsonBody): BruteForceRequest | NotFound {
     pool: clamp(body.pool, 1, 40),
     maxEvaluations: clamp(body.maxEvaluations, 1, 50_000_000),
     allCombinations: body.allCombinations === true,
+    ...(body.riven === 'search' ? { riven: 'search' as const, rivenRuns: clamp(body.rivenRuns, 1, 64), ...rivenExclusionFrom(body) } : {}),
     simulate: body.simulate !== false,
     kills: numberOr(body.kills, undefined),
     limit: clamp(body.limit, 1, 1000) ?? 5,
@@ -199,6 +202,12 @@ function bruteForceRequestFrom(body: JsonBody): BruteForceRequest | NotFound {
     base,
   };
 }
+
+/** The riven stats a request leaves out (#351 point 5): `rivenExclude` as positives, `rivenExcludeMalus` as the negative. */
+const rivenExclusionFrom = (body: JsonBody): { rivenExclude?: string[]; rivenExcludeMalus?: string[] } => ({
+  ...(isList(body.rivenExclude) ? { rivenExclude: body.rivenExclude.map(String) } : {}),
+  ...(isList(body.rivenExcludeMalus) ? { rivenExcludeMalus: body.rivenExcludeMalus.map(String) } : {}),
+});
 
 /** The mods a riven may not replace, as sent by the Riven tab: entries with a name. */
 const fixedModsFrom = (value: unknown): BuildMod[] =>
@@ -211,9 +220,12 @@ function rivenRequestFrom(body: JsonBody): RivenPickerRequest | NotFound {
   if (!weapon) return { error: `weapon not found: ${text(body.weapon)}`, suggestions };
   const build = buildFromJson(snapshot, body, weapon.name);
   const incarnon = incarnonWithForm(weapon, body, build.incarnon ?? []);
+  const mods = build.mods.map((mod) => (typeof mod === 'string' ? { name: mod } : mod));
   return {
     weapon: weapon.name,
-    mods: build.mods.map((mod) => (typeof mod === 'string' ? { name: mod } : mod)).filter((mod) => mod.name && mod.name !== 'Riven'),
+    mods: mods.filter((mod) => mod.name && mod.name !== 'Riven'),
+    // A weapon takes one riven: with one in the build, the new riven can only take its slot (#358).
+    replaceRiven: body.replaceRiven === true || mods.some((mod) => mod.name === 'Riven'),
     fixed: fixedModsFrom(body.fixed),
     base: { ...build, incarnon, mods: [] },
     ...pick(enemyFrom(body), ['enemy', 'level', 'steelPath', 'eximus']),
@@ -221,6 +233,7 @@ function rivenRequestFrom(body: JsonBody): RivenPickerRequest | NotFound {
     limit: body.limit !== undefined ? Math.max(1, Math.min(1000, Number(body.limit))) : 200,
     stats: isList(body.stats) ? body.stats.map(String).slice(0, 3) : undefined,
     malus: typeof body.malus === 'string' && body.malus ? body.malus : undefined,
+    ...rivenExclusionFrom(body),
     bestMode: body.bestMode === true,
   };
 }

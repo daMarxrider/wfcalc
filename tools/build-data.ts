@@ -39,6 +39,7 @@ import {
   type ModData,
   type Snapshot,
   type WarframeData,
+  type WeaponChain,
   type WeaponData,
   type WeaponMode,
   type WeaponStats,
@@ -512,6 +513,9 @@ interface RawIncarnonForm {
   charges: number;
   extra: { name: string; damage: Partial<Record<DamageType, number>>; falloff?: { start: number; end: number; reduction: number } }[];
   directShare: number;
+  /** The form's own trigger (wiki attack Trigger), when the wiki gives one. */
+  trigger?: string;
+  projectile: boolean;
   /** True when the attack is one of the melee "Spectral" projectiles, not a gun form. */
   spectral: boolean;
 }
@@ -631,6 +635,8 @@ function readIncarnonForms(): Record<string, RawIncarnonForm> {
         extra,
         directShare: directTotal + extraTotal > 0 ? directTotal / (directTotal + extraTotal) : 1,
         spectral: /spectral/i.test(nameOf(form)),
+        ...(typeof form.Trigger === 'string' ? { trigger: form.Trigger } : {}),
+        projectile: form.ShotType === 'Projectile',
       };
     }
   }
@@ -779,6 +785,7 @@ function buildWeapons(): Record<string, WeaponData> {
         ...(shotgunSidearms.has(name) ? { shotgunSidearm: true } : {}),
         ...(weaponTags.has(name.toLowerCase()) ? { tags: weaponTags.get(name.toLowerCase()) } : {}),
         ...(hound ? { tags: ['HOUND_WEAPON'] } : {}),
+        ...(lookup(BEAM_CHAIN, name) ? { chain: BEAM_CHAIN[name] } : {}),
         ...(category === 'melee' ? heavyAttacks.get(name.toLowerCase()) : {}),
         ...(lookup(incarnonForms, name)
           ? {
@@ -792,6 +799,7 @@ function buildWeapons(): Record<string, WeaponData> {
               ...(incarnonForms[name].extra.length ? { incarnonFormDirectShare: incarnonForms[name].directShare } : {}),
               ...(incarnonForms[name].spectral ? { incarnonFormSpectral: true } : {}),
               ...(lookup(INCARNON_CHAIN, name) ? { incarnonFormChain: INCARNON_CHAIN[name] } : {}),
+              ...(formTrigger(incarnonForms[name], String(weapon.trigger ?? '')) ? { incarnonFormTrigger: formTrigger(incarnonForms[name], String(weapon.trigger ?? '')) } : {}),
             }
           : {}),
       };
@@ -1137,10 +1145,41 @@ function buildRivenStats(): Record<string, Record<string, number>> {
  * Vandal/Prisma weapon inherits the tree of its base version. This is why 44 of the 69
  * Incarnon-capable weapons have no page of their own.
  */
+/**
+ * The Incarnon form's trigger when it changes whether the shot is a held beam (Torid's form is a
+ * beam, Atomos's fires projectiles). Onos's "Held Damage" form fires projectiles, not a beam: it
+ * keeps the weapon's trigger, so it gets no beam ramp.
+ */
+function formTrigger(form: RawIncarnonForm, weaponTrigger: string): string | undefined {
+  const { trigger } = form;
+  if (!trigger || (trigger === 'Held') === (weaponTrigger === 'Held')) return undefined;
+  if (trigger === 'Held' && form.projectile) return undefined;
+  return trigger;
+}
+
 // Chaining Incarnon forms, from the weapon's own page: Torid's beam chains to up to five
-// nearby enemies within 7 m of each other, each link doing 75% of the previous one.
-const INCARNON_CHAIN: Record<string, { maxTargets: number; falloff: number }> = {
-  Torid: { maxTargets: 5, falloff: 0.75 },
+// nearby enemies within 7 m of each other, each link doing 75% of the previous one, from
+// every enemy in its 2.3 m damage radius at the impact point.
+// Boar's form (Boar Incarnon Genesis): each beam chains up to two enemies within 10 m, each at 80% of the one before.
+const INCARNON_CHAIN: Record<string, WeaponChain> = {
+  Torid: { maxTargets: 5, falloff: 0.75, range: 7, sphere: 2.3 },
+  Boar: { maxTargets: 2, falloff: 0.8, range: 10 },
+  'Boar Prime': { maxTargets: 2, falloff: 0.8, range: 10 },
+};
+
+// Beams that chain in their normal attack (#380), from each weapon's wiki page (Category:Chaining Weapons, 2026-12-21).
+// Hop to hop at `falloff` of the previous link, or `star`: each from the main target at `falloff` of it. Range mods don't
+// lengthen the chains (Amprex, Atomos pages). Larkspur's 6 m is its atmospheric mode (30 m in Archwing). Basmu chains in its
+// Held alternate fire only. Galvarc and Vermisplicer are not in the snapshot; the Gaze chamber is a kitgun part.
+const BEAM_CHAIN: Record<string, WeaponChain> = {
+  Amprex: { maxTargets: 3, falloff: 0.5, range: 10 },
+  Atomos: { maxTargets: 3, falloff: 0.75, range: 7 },
+  Larkspur: { maxTargets: 3, falloff: 0.8, range: 6 },
+  'Larkspur Prime': { maxTargets: 3, falloff: 0.8, range: 6 },
+  'Tenet Glaxion': { maxTargets: 3, falloff: 0.5, range: 8 },
+  Basmu: { maxTargets: 5, falloff: 0.5, range: 7, mode: 'Held' },
+  'Kuva Nukor': { maxTargets: 2, falloff: 0.5, range: 9, star: true },
+  'Tenet Cycron': { maxTargets: 2, falloff: 0.6, range: 7, star: true },
 };
 
 const VARIANT_PREFIXES = [/^Mk1-/, /^Prisma /, /^Telos /, /^Rakta /, /^Synoid /, /^Dex /, /^Kuva /];

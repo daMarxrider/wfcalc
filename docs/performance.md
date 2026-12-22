@@ -42,15 +42,155 @@ It levels off at the 8 physical cores, about 5x. A warm pool is only about 10% f
 
 In the app, this is the minute a simulated brute force sat at 100% before showing results. The GPU path's exact pass (`bruteForceFromCombinations`) gets the same speedup.
 
+## #352: monotone steady estimate (2026-12-21, quality gate on CI)
+
+A correctness change, not a speed-up: a stat that only helps in the game no longer makes the steady estimate worse (fixed time grid, whole DoT ticks, Cold timeline, the kill time solved inside a step), and the quick search restarts its local search 3 times instead of 2 (Tigris Prime's ttk miss). Measured with the quality gate (`tools/quality-gate.ts`, workflow `quality-gate`): 20 requests, quick search and brute force (`maxEvaluations: 200_000`, simulated, kills 10), main and the branch one after the other on the same GitHub runner (4 vCPUs), one runner per request.
+
+| Measured | main | #352 |
+|---|---|---|
+| Winners vs main, judged by main's simulation | | 0 worse, 1 better (Hek vs Heavy Gunner ttk, quick search, +0.13%), 39 the same |
+| Quick search, 20 requests | 48 s | 85 s (1.77x; 1.52x to 2.10x each) |
+| Quick search evaluations | 35,645 | 41,113 (1.15x: the third restart) |
+| Brute force, 20 requests | 10,419 s | 15,751 s (1.51x; 1.16x to 2.11x each) |
+| Brute force evaluations | 12.28 M | 11.37 M |
+
+So each evaluation costs about 1.55x as much: the kill-time root (up to 16 extra tries per kill step) and the Cold timeline. These are CI numbers; local numbers on a faster machine are not comparable with them.
+
+## #364: a run's fights share their work (2026-12-21, quality gate on CI)
+
+A later kill that starts and ends inside one magazine fires every pull at the same time into its fight as the first kill did from a full magazine, so it reuses the first fight. The other fights of the run reuse the first fight's steps before their own first reload, Viral, Magnetic, Heat and Cold share one window per length, and a status with no procs skips the window. The room (mission objective) takes the same shortcut, so asking for the room still changes none of the hit's numbers. Same gate as #352 (20 requests, main then the branch on one 4-vCPU runner per request):
+
+| Measured | main | #364 |
+|---|---|---|
+| Winners vs main, judged by main's simulation | | 0 worse, 0 better, 40 the same |
+| Quick search, 20 requests | 83 s | 62 s (1.34x faster; 1.14x to 1.93x each) |
+| Brute force, 20 requests | 15,586 s | 12,428 s (1.25x faster; 1.14x to 1.86x each) |
+
+Numbers move only by float noise: 277 of 360 survey builds are bit-identical, the rest within 8e-8 (the kill root's tolerance). The two steady missionMove pins moved by 4e-11 and 2e-16.
+
+## #367: Shortlist + riven search (2026-12-21, this PC, 28 threads)
+
+`riven: "search"` runs the plain brute force, scores every riven effect group in its winner (the riven picker with `swaps: false`: 29,245 groups, about 43,000 evaluations), then one brute force per chosen riven. Simulated, kills 10, Bombard 150 ttk, `maxEvaluations: 200_000`:
+
+| Measured | Soma Prime (4 runs) | Hek (2 runs) |
+|---|---|---|
+| Plain brute force | (not recorded) | 234 s |
+| Riven scoring | 58 s | 39 s |
+| Riven runs | about 15 min in total | 103 s and 360 s |
+| Whole search | 1,165 s | 736 s |
+
+The riven picker's element-mod swap made the scoring 602,177 evaluations and 356 s; the brute force picks the mods around the riven anyway, so the search skips it (34 s). Each riven run pays its own planning and simulated re-rank whatever its budget, so the default is 8 runs, not 16.
+
+## #376: less garbage per step (2026-12-21)
+
+Threads that search at the same time slow each other down through the garbage the steady estimate makes: on this PC 8 single-threaded quick searches at once ran each about 3x slower than one alone, though one uses only about 1.2 cores. `hitProfile` now makes no intermediate objects and remembers its last two answers, `procRates` sums forced procs in a loop, and `withSteadyCrit` hands back its last copy when nothing changed. Same arithmetic, identical builds and scores.
+
+| Measured | main | #376 |
+|---|---|---|
+| Allocated, Hek 3 quick searches (inspector sampling, collected objects included) | 19.1 GB | 16.0 GB |
+| Same, one process (this PC) | 5.1-5.5 s | 4.6-5.0 s |
+| Same, 8 processes at once, each (this PC) | 14.2-15.4 s | 11.9-12.2 s |
+| Quality gate (CI, 4 vCPUs): winners | | 40 of 40 the same |
+| Quick search, 20 requests (CI) | 79 s | 73 s (1.08x) |
+| Brute force, 20 requests (CI) | 29,173 s | 26,974 s (1.08x; 1.06x to 1.14x each) |
+
+## #374: small nursery for many threads (2026-12-22)
+
+Brute-force threads slow each other down through V8's young generation (16 MB or more per thread, streamed through memory). With 8 or more threads the workers now get `maxYoungGenerationSizeMb: 2`; with fewer they keep V8's default, as before. Only the garbage collector's sizing changes, so builds and scores stay the same (both gate runs: 0 worse, 0 better, 40 the same). A browser's Web Worker ignores the option.
+
+| Measured | default | 2 MB | 8 MB |
+|---|---|---|---|
+| Hek, 20,000 evaluations, 8 threads (i7-14700KF) | 354-358 s | 225-230 s | 309-312 s |
+| Same, 4 threads (i7-14700KF) | 370 s | 338-352 s | 313-316 s |
+| Quality gate, 20 brute forces (CI, 4 vCPUs) | 1x | 0.78x (slower) | 0.91x (slower: 36,998 s to 40,647 s) |
+
+CI cannot measure the setting that ships: its runners have 4 vCPUs, where nothing changes.
+
+## #351, first stage: give a run of kills up once it is too slow (2026-12-22, this PC)
+
+The walk ranks a build by a run of 10 kills. For ttk and kpm the score is at most kills / seconds, and the seconds only grow, so the run stops as soon as the kills so far take longer than the last build worth keeping allows (`src/engine/pruning.ts`). That needs no claim about any stat, and the kept builds and their scores stay the same (`tests/pruning.test.ts`; `verifyPruning: true` checks a whole search). The shards share the floor: each publishes its ceil(keep / shards)-th best score, and the lowest of those is a floor for all. GitHub Pages cannot share memory between threads, so there each shard prunes by its own builds, which cuts less.
+
+One walk over a 13 or 14 mod tree, keeping 20, pruned and full in the same process (one run each, 10 processes at once on a busy PC):
+
+| Weapon | Given up | ttk | kpm |
+|---|---|---|---|
+| Hek | 97% | 51.4 s → 7.7 s (6.6x) | 47.2 s → 7.7 s (6.1x) |
+| Soma Prime | 97% | 39.0 s → 7.9 s (4.9x) | 37.0 s → 6.5 s (5.7x) |
+| Tigris Prime | 95% | 21.7 s → 5.3 s (4.1x) | 20.7 s → 4.6 s (4.5x) |
+| Nikana Prime | 95% | 50.2 s → 8.7 s (5.7x) | 47.6 s → 8.3 s (5.7x) |
+| Dread | 95% | 16.7 s → 12.3 s (1.35x) | 15.9 s → 10.3 s (1.55x) |
+
+A whole search is cut deeper, because it keeps 800 of many more builds: Hek vs Bombard 150, ttk, `maxEvaluations: 20_000` (the seed mods push it to 743,672 builds), 8 threads, gave up 99.1% of them and took 106 s, 31 s of it planning. The same search on main (before #374's small nursery) had not finished after 9 minutes and was stopped, so there is no exact ratio. With `pool: 17` (39,689 builds, 87.5% given up) both finished: main 19.0 s, this change 10.3 s, the same five builds with the same numbers. On a tree that small the simulated re-rank, which is unchanged, is a large part of the time.
+
+What does not gain: dps, group and mission objectives, all-rounder sets (their single-enemy searches do), one-kill runs, and builds whose arcane, reload, ammo or timed buffs are settled by a trial run. The planning and the simulated re-rank are unchanged.
+
+### Bounds on whole subtrees: measured, not built
+
+#351 also proposed skipping a subtree when a build with every bucket at the best its free slots allow still scores too low. That is only a bound if more of a stat never hurts, and that fails for every stat tried (docs/formulas.md section 14). Measured all the same, on every leaf of a 17-mod tree (Bombard 150, ttk, on-kill stacks at their cap, 60 sampled subtrees per depth; L at the share of builds a real search keeps):
+
+| Mods chosen | Hek: bound / best leaf, median | Hek: bound below the best leaf | Soma Prime: bound / best leaf, median | Soma Prime: leaves skipped (a perfect bound) |
+|---|---|---|---|---|
+| 1 | 0.88 | 55% | 3.18 | 12% (48%) |
+| 2 | 1.18 | 37% | 2.13 | 17% (83%) |
+| 3 | 1.23 | 40% | 2.13 | 37% (92%) |
+| 4 | 1.01 | 47% | 1.97 | 55% (95%) |
+| 5 | 1.51 | 25% | 2.16 | 67% (95%) |
+
+On Hek it is no bound: it fills one element at a time and misses builds with several. On Soma Prime it was never below, which is a sample and not a proof. What it could still save is only the short leaves the cut above leaves behind.
+
+Two other ceilings for one build were tried on random builds. One fight from a full magazine is no bound: another start in the magazine cycle can kill up to 10.3% faster (Kuva Bramma). A gun that never reloads held on 40,670 random builds, but only with reload buffs forced on and Gas priced without its stack cap. It has no proof, does not cover melee, Incarnon forms, group or mission, and is loose (median 1.45x on Soma Prime, 2.31x on Hek) before any free slot is filled.
+
+Ruling mods out before the walk (points 1.1, 1.2, 1.4) gains nothing either. Mods that do nothing: none on Hek, Soma Prime's and Dread's Primed Firestorm, Dread's Split Flights, Nikana Prime's Killing Blow, all outside the shortlist already. Twins: one pair each on Tigris Prime, Hek, Dread and Nikana Prime, never both in the shortlist. Dominance needs proven stats, and there are none. Dropping even a useless mod can change the kept builds, because a full build holding it can beat the same build with a mod that costs status rolls.
+
+## #387: the quick searches of the planning give losing swaps up (2026-12-22, this PC)
+
+Planning a simulated brute force was 48 of 115 s for Hek vs Bombard 150 (ttk, `maxEvaluations: 20_000`, 8 threads). CPU time of its parts in one thread:
+
+| Part | Hek | Soma Prime | Nikana Prime |
+|---|---|---|---|
+| Plain seeds, Exilus and ranking | 2.3 s | 3.3 s | 3.3 s |
+| Seeds in the simulated model | 8.3 s | 7.4 s | 8.9 s |
+| One search per left-out mod (#220) | 165.5 s (32 searches, 46,825 of 50,186 evaluations) | none at this budget | none at this budget |
+
+Nearly every build a quick search prices is a swap that loses to the build it has. It now gives such a run up once #351's rule proves it cannot win. A promising swap is priced first in each round (the last round's best ones; after a restart the swap that leads back), so the limit is tight from the start. The best three swaps still get full scores, because the restarts begin there. A search for one build no longer prices alternatives.
+
+Both engines alternating in one process, a quarter of each weapon's left-out mods, `maxEvaluations` 20,000 for Hek and 200,000 for the others:
+
+| Searches | before | #387 |
+|---|---|---|
+| Hek, 8 | 20.2 s | 10.9 s (1.85x) |
+| Soma Prime, 7 | 22.7 s | 11.5 s (1.98x) |
+| Nikana Prime, 7 | 13.3 s | 8.1 s (1.64x) |
+
+Whole planning on 8 threads of a very busy PC gained less: 1.24x to 1.28x in CPU time (Hek 175.6 to 140.7 s, Soma Prime 164.7 to 128.8 s, Nikana Prime 151.8 to 122.5 s); wall time was too noisy to compare. The plans were identical, and so were the full results of 240 random searches (16 weapons, small budgets, low capacity, arcanes). dps, group and mission searches gain only from the skipped alternatives.
+
+What is left: 86% of a search's time goes to runs that are given up, after 0.5-0.8 ms each. Giving up sooner needs a proven lower bound on the kills still to come, and there is none.
+
+### Why the shortlists got longer after #357
+
+The gate's 20 requests planned before #371 and now (`maxEvaluations: 200_000`): the first shortlist is 20 mods in both, but the added mods went from 48 to 79 and the leaves from 8.3 M to 16.9 M. The steady ranking now credits Galvanized mods with the stacks a run earns, so 32 of them are in the first 20s instead of 11. Of the 79 added mods, 30 were added before too, 11 were in the old first 20 and got pushed out, and 38 are new.
+
+The added mods matter: 15 of the 20 winners use at least one (25 of the 79, 5 of them among the 11 pushed out). The other 54 are in no winner. In particular Frail Momentum, Overkill, Atomic Fallout and Sensate Rounds were added 6 or 7 times each and never won.
+
 ## Attempts
 
 | Idea | Baseline → result | Verdict | Why |
 |---|---|---|---|
 | Re-rank on the warm pool, contiguous slices (#224) | 85.4 → 37.7 s | kept | 62.7 s single-threaded tail gone |
 | 8 instead of 16 workers for the re-rank | 13.4 → 12.8 s | kept (cap) | inside noise on time, half the threads: the re-rank is capped at 8 workers |
+| Quick search restarts 2 → 3 (#352) | 1.15x evaluations | kept | Tigris Prime ttk 2.77 → 2.67 s; no request worse in the gate |
+| WeakMap memo for `hitProfile` per build (#376) | 5.2 → 5.5 s | dropped | the lookup costs more than the profile |
+| Per-type Map memo in `procRates` (#376) | no change, inside noise | dropped | each closure is asked for few types |
+| Small nursery on 4 threads or fewer (#374) | CI 0.78x (2 MB), 0.91x (8 MB) | dropped | slower on CI; faster only on this PC |
+| Give a run of kills up once too slow (#351) | walks 1.35-6.6x faster | kept | same builds and scores; needs no claim about stats |
+| Subtree bound from the best value per stat (#351) | below the real best on Hek in 25-55% of subtrees | not built | no stat is proven to only help |
+| Rule mods out before the walk (#351) | 0-2 mods a weapon, none in a shortlist | not built | nothing to gain |
 
 ## Open leads (measured, not yet done)
 
+- The planning's searches go to the threads in fixed slices. Handing them out one at a time would cut an estimated 14% of the wait on 8 threads (computed from 20 measured search times), 11% on 4.
+- In a run that is about to be given up, the kill-time root is still solved for each kill. The start of the step is already a proven lower limit, so it could be checked first.
+- #352 made each simulated evaluation about 1.55x as expensive (above); #364 won back about 1.25x of it. The kill-time root is the next place to look: fewer tries, or skipping it when the kill falls clearly inside a step.
 - What remains of the slow scenario is the tree walk (about 22 s on 16 workers).
 - All-rounder sets (`rerankSet`) still re-rank in-thread.
 - PR #225 (#220) adds 18–58 s of single-threaded planning to simulated searches: one anchored quick search per left-out mod. Those searches are independent of each other, so they could go to the same pool.

@@ -211,11 +211,14 @@ export function sustainedPulls(build: Pick<ResolvedBuild, 'magazineSize' | 'fire
   return shots / (shots / fireRate + Math.max(0, build.reloadTime) + Math.max(0, build.spoolSeconds ?? 0));
 }
 
+/** What pullsBy and pullsIntegral read: the magazine, the fire rate, the reload, the spool-up and where the trigger starts. */
+type FiringBuild = Pick<ResolvedBuild, 'magazineSize' | 'fireRate' | 'reloadTime' | 'ammo'> & { spoolSeconds?: number; startPhase?: number };
+
 /**
  * Trigger pulls fired in the first `seconds` of a fight, as the simulation fires them: a
  * magazine at the fire rate, then the spool-up and the reload (simulate.ts).
  */
-export function pullsBy(build: Pick<ResolvedBuild, 'magazineSize' | 'fireRate' | 'reloadTime' | 'ammo'> & { spoolSeconds?: number; startPhase?: number }, seconds: number): number {
+export function pullsBy(build: FiringBuild, seconds: number): number {
   if (!isPositive(seconds)) return 0;
   const cost = build.ammo.cost;
   if (!exceeds(cost, 1e-9) || seconds === Infinity) return seconds * build.fireRate;
@@ -228,6 +231,54 @@ export function pullsBy(build: Pick<ResolvedBuild, 'magazineSize' | 'fireRate' |
   // A later kill of a run starts wherever the trigger was: the pulls between that point and now.
   const phase = build.startPhase ?? 0;
   return phase > 0 ? since(phase + seconds) - since(phase) : since(seconds);
+}
+
+/**
+ * The integral of pullsBy from the fight's start to `seconds` (pull-seconds). pullsBy rises at the
+ * fire rate through a magazine and stays flat through the spool-up and the reload, so each cycle
+ * integrates in closed form: the steady estimate averages its windows over a step with it, exactly.
+ */
+export function pullsIntegral(build: FiringBuild, seconds: number): number {
+  if (!isPositive(seconds)) return 0;
+  const cost = build.ammo.cost;
+  if (!exceeds(cost, 1e-9)) return (build.fireRate * seconds * seconds) / 2;
+  const fireTime = Math.max(1, build.magazineSize) / cost / Math.max(0.01, build.fireRate);
+  const cycle = fireTime + Math.max(0, build.spoolSeconds ?? 0) + Math.max(0, build.reloadTime);
+  const since = (t: number): number => {
+    const cycles = Math.floor(t / cycle);
+    return (cycles * fireTime + Math.min(fireTime, t - cycles * cycle)) * build.fireRate;
+  };
+  // Pull-seconds from 0 to t: the whole cycles (each starts at k magazines fired), then the part one.
+  const area = (t: number): number => {
+    const n = Math.floor(t / cycle);
+    const left = t - n * cycle;
+    const whole = fireTime * cycle * ((n * (n - 1)) / 2) + n * ((fireTime * fireTime) / 2 + fireTime * (cycle - fireTime));
+    const part = n * fireTime * left + (left <= fireTime ? (left * left) / 2 : (fireTime * fireTime) / 2 + fireTime * (left - fireTime));
+    return (whole + part) * build.fireRate;
+  };
+  const phase = build.startPhase ?? 0;
+  return phase > 0 ? area(phase + seconds) - area(phase) - seconds * since(phase) : area(seconds);
+}
+
+/**
+ * The firing stretches inside [from, to] (fight seconds): where the trigger delivers pulls, at the
+ * fire rate. Pulls only land there, so a mean over the pulls weighs only these (pulledWithin).
+ */
+export function firingStretches(build: FiringBuild, from: number, to: number): [number, number][] {
+  const start = Math.max(0, from);
+  if (!(to > start)) return [];
+  const cost = build.ammo.cost;
+  if (!exceeds(cost, 1e-9)) return [[start, to]];
+  const fireTime = Math.max(1, build.magazineSize) / cost / Math.max(0.01, build.fireRate);
+  const cycle = fireTime + Math.max(0, build.spoolSeconds ?? 0) + Math.max(0, build.reloadTime);
+  const phase = build.startPhase ?? 0;
+  const stretches: [number, number][] = [];
+  for (let k = Math.floor((start + phase) / cycle); k * cycle - phase < to; k++) {
+    const a = Math.max(start, k * cycle - phase);
+    const b = Math.min(to, k * cycle - phase + fireTime);
+    if (b > a) stretches.push([a, b]);
+  }
+  return stretches;
 }
 /**
  * Status procs per second of a damage type, at `pullsPerSecond` trigger pulls: natural ones
@@ -245,10 +296,12 @@ export function procRates(
   const total = build.damage.projectileTotal || 1;
   const pellets = pullsPerSecond * build.multishot;
   const crit = Math.min(1, Math.max(0, critChance));
-  return (type) => ({
-    natural: pellets * build.statusChance * ((build.damage.perProjectile[type] ?? 0) / total),
-    forced: build.forcedProcs.reduce((sum, proc) => sum + (proc.type === type ? pellets * proc.chance * forcedOdds(proc, crit) : 0), 0),
-  });
+  return (type) => {
+    // A loop, not reduce: no closure per call on the hot path (#374). Adding 0 for the other types changed nothing.
+    let forced = 0;
+    for (const proc of build.forcedProcs) if (proc.type === type) forced += pellets * proc.chance * forcedOdds(proc, crit);
+    return { natural: pellets * build.statusChance * ((build.damage.perProjectile[type] ?? 0) / total), forced };
+  };
 }
 
 /**

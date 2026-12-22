@@ -23,7 +23,8 @@ function fake(seconds: number, spread: number[] = [], options: { phase?: number;
 const setupOf = (over: Partial<RoomSetup> & { count?: number; respawn?: number | null }): RoomSetup => {
   const { count, respawn, ...rest } = over;
   return {
-    options: missionOptions({ count: count ?? 10, respawn: respawn === undefined ? null : respawn, layouts: 1 }),
+    // The even spread (pack 1): the tests below are written around seed 1's spots. Packs (#378) have tests of their own.
+    options: missionOptions({ count: count ?? 10, respawn: respawn === undefined ? null : respawn, layouts: 1, pack: 1 }),
     curves: [fake(1)], cycle: Infinity, reloadTime: 0, minSeconds: 0.01, falloff: () => 1, reach: Infinity, radii: [], health: 100,
     ...rest,
   };
@@ -53,11 +54,35 @@ void test('seeded spots are pinned, deterministic, a prefix of a bigger room, an
   for (const { x, y } of roomSpots(7, 200)) assert.ok(x >= 0 && x < 100 && y >= 0 && y < 100, `(${String(x)}, ${String(y)}) is outside the room`);
 });
 
-void test('room defaults are 50 enemies, respawn after 3 s (#271), seed 1, 8 layouts; values the room cannot use are refused', () => {
-  assert.deepEqual(missionOptions({}), { count: 50, respawn: 3, seed: 1, layouts: 8, move: 'auto' });
+void test('packs (#378): each pack of 6 stands within 6 m of its centre, so within 12 m of each other; deterministic, a prefix, in the room', () => {
+  // Mutation: every member drawing its own centre (an even spread again), or a pack's members spread over the whole room.
+  const packs = { pack: 6, radius: 6 };
+  const spots = roomSpots(3, 120, packs);
+  assert.deepEqual(roomSpots(3, 120, packs), spots);
+  assert.deepEqual(roomSpots(3, 200, packs).slice(0, 120), spots);
+  assert.deepEqual(roomSpots(3, 10, { pack: 1, radius: 6 }), roomSpots(3, 10), 'a pack of one is the even spread');
+  const apart = (a: Spot, b: Spot): number => Math.hypot(a.x - b.x, a.y - b.y);
+  for (let start = 0; start < spots.length; start += 6) {
+    const pack = spots.slice(start, start + 6);
+    for (const a of pack) for (const b of pack) assert.ok(apart(a, b) <= 12 + 1e-9, `spawns ${String(start)}..${String(start + 5)}: ${apart(a, b).toFixed(2)} m apart`);
+  }
+  for (const { x, y } of spots) assert.ok(x >= 0 && x <= 100 && y >= 0 && y <= 100);
+});
+
+void test('packs put neighbours close: the mean distance to the nearest other enemy among 50 is about 2 m, against about 7 m spread evenly', () => {
+  // The reason for packs (#378): a 7 m chain or a 3 m explosion reaches a second enemy. Mutation: radius ignored (members on the centre: 0 m).
+  const nearest = (spots: Spot[]): number => spots.reduce((sum, a, i) => sum + Math.min(...spots.filter((_, j) => j !== i).map((b) => Math.hypot(a.x - b.x, a.y - b.y))), 0) / spots.length;
+  const packed = nearest(roomSpots(1, 50, { pack: 6, radius: 6 }));
+  const even = nearest(roomSpots(1, 50));
+  assert.ok(packed > 1 && packed < 3.5, `packed ${packed.toFixed(2)} m`);
+  assert.ok(even > 5, `even ${even.toFixed(2)} m`);
+});
+
+void test('room defaults are 50 enemies, respawn after 3 s (#271), seed 1, 8 layouts, packs of 6 within 6 m (#378); values the room cannot use are refused', () => {
+  assert.deepEqual(missionOptions({}), { count: 50, respawn: 3, seed: 1, layouts: 8, move: 'auto', pack: 6, packRadius: 6 });
   assert.equal(missionOptions({ respawn: null }).respawn, null);
   assert.equal(missionOptions({ count: 500, layouts: 32 }).count, 500);
-  for (const bad of [{ count: 0 }, { count: 501 }, { count: 2.5 }, { count: NaN }, { respawn: -1 }, { respawn: NaN }, { layouts: 0 }, { layouts: 33 }, { seed: -1 }]) {
+  for (const bad of [{ count: 0 }, { count: 501 }, { count: 2.5 }, { count: NaN }, { respawn: -1 }, { respawn: NaN }, { layouts: 0 }, { layouts: 33 }, { seed: -1 }, { pack: 0 }, { pack: 1.5 }, { packRadius: -1 }, { packRadius: 51 }, { packRadius: NaN }]) {
     assert.throws(() => missionOptions(bad), InputError, JSON.stringify(bad));
   }
 });
@@ -65,7 +90,7 @@ void test('room defaults are 50 enemies, respawn after 3 s (#271), seed 1, 8 lay
 void test('the room is the mean of its layouts, field by field, and clears only when every layout does', () => {
   // Kills spread to neighbours, so the layouts differ.
   const spreading = setupOf({ count: 100, respawn: 0, curves: [fake(1, [40, 0, 40])], radii: [6, 3, 6] });
-  const room = runRoom({ ...spreading, options: missionOptions({ count: 100, respawn: 0, layouts: 8 }) });
+  const room = runRoom({ ...spreading, options: missionOptions({ count: 100, respawn: 0, layouts: 8, pack: 1 }) });
   const runs = Array.from({ length: 8 }, (_, i) => runLayout(spreading, 1 + i));
   const mean = (pick: (run: MissionResult) => number): number => runs.reduce((sum, run) => sum + pick(run), 0) / 8;
   close(room.kills, mean((run) => run.kills));
@@ -79,10 +104,10 @@ void test('the room is the mean of its layouts, field by field, and clears only 
   const far = setupOf({ count: 10, respawn: null, curves: [fake(4.3)], falloff: (d) => 1 / (1 + d / 100) });
   const clears = Array.from({ length: 8 }, (_, i) => runLayout(far, 1 + i).cleared);
   assert.deepEqual(clears, [true, true, true, true, true, false, true, true]);
-  const all = runRoom({ ...far, options: missionOptions({ count: 10, respawn: null, layouts: 8 }) });
+  const all = runRoom({ ...far, options: missionOptions({ count: 10, respawn: null, layouts: 8, pack: 1 }) });
   assert.equal(all.cleared, false);
   assert.equal(all.clearTime, null);
-  const five = runRoom({ ...far, options: missionOptions({ count: 10, respawn: null, layouts: 5 }) });
+  const five = runRoom({ ...far, options: missionOptions({ count: 10, respawn: null, layouts: 5, pack: 1 }) });
   assert.equal(five.cleared, true);
   close(defined(five.clearTime), Array.from({ length: 5 }, (_, i) => defined(runLayout(far, 1 + i).clearTime)).reduce((a, b) => a + b, 0) / 5);
 });
@@ -122,7 +147,7 @@ void test('the run ends at 60 s: no kill after it, the fight in work counts as p
   // Nothing dealt, nothing killed: the build scores -Infinity, as every objective does for "never kills".
   const none: FightCurve = { phase: 0, timeFor: () => null, dealtBy: () => 0, spreadAt: () => [] };
   assert.equal(runLayout(setupOf({ count: 10, curves: [none] }), 1).score, -Infinity);
-  assert.equal(runRoom({ ...setupOf({ count: 10, curves: [none] }), options: missionOptions({ count: 10, layouts: 3 }) }).score, -Infinity);
+  assert.equal(runRoom({ ...setupOf({ count: 10, curves: [none] }), options: missionOptions({ count: 10, layouts: 3, pack: 1 }) }).score, -Infinity);
 });
 
 void test('respawn timers: 0 s, 5 s, 30 s and none give 120, 110, 20 and 10 kills of a 0.5 s fight in a room of 10', () => {
@@ -364,6 +389,8 @@ void test('refused options name the mission option', () => {
   assert.throws(() => missionOptions({ respawn: -1 }), /missionRespawn/);
   assert.throws(() => missionOptions({ layouts: 0 }), /missionLayouts/);
   assert.throws(() => missionOptions({ seed: -1 }), /missionSeed/);
+  assert.throws(() => missionOptions({ pack: 0 }), /missionPack/);
+  assert.throws(() => missionOptions({ packRadius: -1 }), /missionPackRadius/);
 });
 
 void test('range falloff: a target is priced from the knots around its falloff at the magazine phase the room stands at', () => {

@@ -5,7 +5,8 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
 <meta name="theme-color" content="#0b0b0d" />
 <meta name="google-site-verification" content="rvKH7GsJbZ83k_KqiSpsrhedKUp5a2x0p0TJtnV0_8s" />
-<title>wfcalc</title>
+<meta name="description" content="Warframe damage calculator: build a weapon with mods and rivens, see its real damage against a chosen enemy and level, and search for the best build. Uses the game's own formulas and data; runs in your browser." />
+<title>wfcalc – Warframe damage calculator and build optimizer</title>
 <link rel="icon" href="data:," />
 <script>try{document.documentElement.dataset.theme=new URLSearchParams(location.search).get("theme")||localStorage.getItem("wfcalc-theme")||"dark"}catch{}if(/Firefox\//.test(navigator.userAgent))document.documentElement.dataset.engine="firefox"</script>
 <link rel="stylesheet" href="style.css" />
@@ -34,6 +35,7 @@
     <symbol id="i-flask" viewBox="0 0 24 24"><path d="M9 3h6M10 3v6l-5.500 9.500A2 2 0 0 0 6.200 21h11.600a2 2 0 0 0 1.700-2.500L14 9V3"/><path d="M7.500 15h9"/></symbol>
     <symbol id="i-cube" viewBox="0 0 24 24"><path d="m12 2 9 5v10l-9 5-9-5V7z"/><path d="m3 7 9 5 9-5M12 12v10"/></symbol>
     <symbol id="i-chart" viewBox="0 0 24 24"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></symbol>
+    <symbol id="i-cards" viewBox="0 0 24 24"><rect x="3" y="5" width="11" height="15" rx="2"/><path d="M14 7l5 1.3a2 2 0 0 1 1.4 2.4l-2.6 9.7a2 2 0 0 1-2.4 1.4L12 21"/></symbol>
   </defs>
 </svg>
 <div class="app">
@@ -47,6 +49,7 @@
     <button class="tab" data-tab="riven" role="tab"><svg class="i"><use href="#i-gem"/></svg>Riven</button>
     <button class="tab" data-tab="drops" role="tab"><svg class="i"><use href="#i-cube"/></svg>Drops</button>
     <button class="tab" data-tab="primes" role="tab"><svg class="i"><use href="#i-chart"/></svg>Primes</button>
+    <button class="tab" data-tab="portau" role="tab"><svg class="i"><use href="#i-cards"/></svg>Portau</button>
     <span class="sp"></span>
     <button class="tab" data-tab="settings" role="tab"><svg class="i"><use href="#i-gear"/></svg>Settings</button>
 </nav>
@@ -172,13 +175,13 @@
       </div>
       <div class="board-tools">
         <label class="toggles"><label><input type="checkbox" id="catalyst" /> Orokin Catalyst</label></label>
-        <span class="hint">drag to reorder · drop outside to remove</span>
+        <span class="hint">drag to reorder · drop outside to remove · paste or drop a screenshot</span>
       </div>
       <div id="slots" class="slots"></div>
       <div id="mod-arcane" class="arcane-slot">
         <label class="field">
           <span id="arcane-label">Weapon arcane</span>
-          <span class="arcane-row"><input id="arcane-input" list="arcane-list" placeholder="Primary Merciless" autocomplete="off" /><button type="button" class="drops-btn" hidden title="" aria-label=""><svg class="i"><use href="#i-cube"/></svg></button></span>
+          <span class="arcane-row"><input id="arcane-input" list="arcane-list" placeholder="Primary Merciless" autocomplete="off" /><button type="button" class="drops-btn" hidden title="" aria-label=""><svg class="i"><use href="#i-cube"/></svg></button><button type="button" id="arcane-check" class="check-chip" hidden title="Read from the screenshot with doubt: pick the right arcane" aria-haspopup="menu">check ▾</button></span>
         </label>
         <label class="field" id="arcane2-field" hidden>
           <span id="arcane2-label">Secondary arcane (Archgun Arcane Adapter)</span>
@@ -194,6 +197,11 @@
         </label>
       </div>
       <datalist id="arcane-list"></datalist>
+      <div class="import-row">
+        <button type="button" id="import-paste" title="Read the build on the screenshot in your clipboard">Paste screenshot</button>
+        <button type="button" id="import-shot" class="import-drop">or press Ctrl+V, drop an Upgrades screenshot anywhere on the board, or <u>choose a file</u></button>
+      </div>
+      <input type="file" id="import-file" accept="image/*" hidden />
     </section>
 
     <!-- right rail: the library, always in sight -->
@@ -354,6 +362,7 @@
   </section>
 
   <section class="panel wide"><div id="notes" class="notes"></div></section>
+  <div id="import-toast" class="import-toast" role="status" hidden><span id="import-message"></span><button type="button" id="import-action" hidden></button><button type="button" id="import-close" class="link" aria-label="close">×</button></div>
 </main>
 
 <!-- ───────────────────────────── FIND ────────────────────────────── -->
@@ -440,6 +449,10 @@
             <select id="find-mission-move"><option value="auto">Auto</option><option value="on">Move</option><option value="off">Stand</option></select></label>
           <label class="field mission-only"><span>Seed</span>
             <input id="find-mission-seed" type="number" min="0" step="1" value="1" inputmode="numeric" /></label>
+          <label class="field mission-only"><span>Enemies per pack</span>
+            <input id="find-mission-pack" type="number" min="1" max="500" step="1" value="6" inputmode="numeric" /></label>
+          <label class="field mission-only"><span>Pack radius (m)</span>
+            <input id="find-mission-pack-radius" type="number" min="0" max="50" step="0.5" value="6" inputmode="decimal" /></label>
           <div class="field brute-only full"><span>Required status (every build carries it)</span>
                   <div id="find-status" class="status-picks">
                       <label class="switch"><input type="checkbox" value="impact" /> Impact</label>
@@ -479,11 +492,9 @@
           <div class="full"><label class="switch"><input type="checkbox" id="find-faction-mods" /> Faction mods <small>Bane, Cleanse, Expel</small></label></div>
           <div class="full"><label class="switch"><input type="checkbox" id="find-best-mode" checked /> Best fire mode <small>tries every attack (alt-fire, grenade…) unless Build picks one</small></label></div>
           <div class="brute-only full"><label class="switch"><input type="checkbox" id="find-arcane-auto" /> Brute force arcanes too <small>fills every empty arcane slot</small></label></div>
+          <div class="brute-only full"><label class="switch"><input type="checkbox" id="find-riven-search" /> Shortlist + riven <small>chooses the riven with the mods; takes much longer</small></label></div>
           <div class="field brute-only full"><label for="find-max-evals"><span>Max combinations</span></label>
-            <div class="inline-pair">
-              <input id="find-max-evals" type="number" min="1000" step="100000" value="2000000" />
-              <label class="switch"><input type="checkbox" id="find-all" /> all combinations</label>
-            </div></div>
+            <input id="find-max-evals" type="number" min="1000" step="100000" value="2000000" /></div>
           <div class="toggles greedy-only full">
                 <label><input type="checkbox" id="find-incarnon" /> let the search pick Incarnon evolutions</label>
               </div>
@@ -877,6 +888,97 @@
   </section>
 </main>
 
+<main id="tab-portau" class="tab-panel">
+  <section class="panel wide find-panel portau-panel">
+    <div class="panel-head">
+      <h2>Portau</h2>
+      <div class="segmented" role="radiogroup" aria-label="Play or get advice">
+        <label><input type="radio" name="portau-mode" value="play" checked /><span>Play the solver</span></label>
+        <label><input type="radio" name="portau-mode" value="advise" /><span>Advise my game</span></label>
+      </div>
+    </div>
+
+    <!-- play: the in-game table against the solver at full strength; its analyses go to the debug log only -->
+    <div id="portau-play" class="portau-view card pad pt-table">
+      <div class="pt-side"><span class="pt-who">Solver</span><b id="pt-score-1">0</b><span class="hint" id="pt-trades-1"></span></div>
+      <div class="pt-hand pt-opponent" id="pt-hand-1"></div>
+      <div class="pt-board" id="pt-board"></div>
+      <div class="pt-hand pt-mine" id="pt-hand-0"></div>
+      <div class="pt-side"><span class="pt-who">You</span><b id="pt-score-0">0</b><span class="hint" id="pt-trades-0"></span></div>
+      <div class="pt-actions">
+        <button type="button" id="pt-trade" disabled>Trade selected card · 1 point</button>
+        <button type="button" id="pt-trade-all" hidden>Trade All &amp; end turn</button>
+        <button type="button" class="primary" id="pt-new">New match</button>
+      </div>
+      <p class="hint pt-status" id="pt-status" aria-live="polite"></p>
+      <ol class="pt-log" id="pt-log" reversed aria-label="Moves, newest first"></ol>
+    </div>
+
+    <!-- advise: enter (or photograph) an in-game position, get every move ranked -->
+    <div id="portau-advise" class="portau-view pt-advise" hidden>
+      <div class="pt-photo">
+        <div class="pt-actions">
+          <label class="button-like" for="pa-photo">Read a photo</label>
+          <input type="file" accept="image/*" capture="environment" id="pa-photo" class="sr-only" />
+          <button type="button" id="pa-paste" hidden>Paste screenshot</button>
+          <button type="button" class="ghost" id="pa-reset">New match</button>
+        </div>
+        <p class="hint" id="pa-photo-status" aria-live="polite">Photograph the game on your screen with the whole table in view, or enter the cards below.</p>
+      </div>
+      <div class="pt-inputs">
+        <div class="card pad">
+          <div class="panel-head"><h3>Board</h3><span class="hint">tap a slot: empty, card, Joker</span></div>
+          <div class="pt-board pt-edit" id="pa-board"></div>
+        </div>
+        <div class="card pad">
+          <div class="panel-head"><h3>Your hand</h3><button type="button" class="ghost" data-clear="0">Clear</button></div>
+          <div class="pt-hand" id="pa-hand-0"></div>
+          <div class="pt-picker" data-hand="0"></div>
+        </div>
+        <div class="card pad">
+          <div class="panel-head"><h3>Opponent's hand</h3><button type="button" class="ghost" data-clear="1">Clear</button></div>
+          <div class="pt-hand" id="pa-hand-1"></div>
+          <div class="pt-picker" data-hand="1"></div>
+        </div>
+        <div class="card pad pt-numbers">
+          <label>Your points <input type="number" min="0" id="pa-score-0" value="0" /></label>
+          <label>Their points <input type="number" min="0" id="pa-score-1" value="0" /></label>
+          <label>Your trades left <input type="number" min="0" max="4" id="pa-trades-0" value="4" /></label>
+          <label>Their trades left <input type="number" min="0" max="4" id="pa-trades-1" value="4" /></label>
+        </div>
+        <div class="card pad">
+          <div class="panel-head">
+            <h3>Card counting</h3>
+            <div class="segmented small" role="radiogroup" aria-label="Fresh or ongoing match">
+              <label><input type="radio" name="pa-count" value="fresh" checked /><span>Fresh game</span></label>
+              <label><input type="radio" name="pa-count" value="ongoing" /><span>Ongoing game</span></label>
+            </div>
+          </div>
+          <p class="hint" id="pa-count-hint"></p>
+          <div class="pt-out" id="pa-out"></div>
+        </div>
+      </div>
+      <div class="pt-answer">
+        <div class="card pad">
+          <h3>Best move</h3>
+          <div class="pt-best" id="pa-best">Enter your hand to start.</div>
+          <p class="hint" id="pa-best-meta"></p>
+        </div>
+        <div class="card pad">
+          <h3>Every move</h3>
+          <div class="table-scroll">
+            <table class="breakdown ref-table">
+              <thead><tr><th>Move</th><th class="num">Now</th><th class="num" title="Chance to win from here, a tie counting half">Win</th><th></th></tr></thead>
+              <tbody id="pa-moves"></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </div>
+    <p class="hint">In-game rules (Update 45). The solver knows every card that is out, counts the deck and searches to the end of the match when few slots are left.</p>
+  </section>
+</main>
+
 <main id="tab-settings" class="tab-panel">
   <section class="panel wide find-panel settings-panel">
     <div class="panel-head"><h2>Settings</h2></div>
@@ -895,6 +997,9 @@
     <label class="switch"><input type="checkbox" id="setting-gpu" /> Brute force on the GPU (WebGPU)</label>
     <p class="hint" id="setting-gpu-status">Looking for a GPU…</p>
     <label class="switch"><input type="checkbox" id="setting-gpu-reloads" /> GPU: time reload buffs (up to 3x slower with a reload mod in the pool)</label>
+    <label class="switch"><input type="checkbox" id="setting-shortlist" checked /> Shortlist search</label>
+    <p class="hint">On: the brute force tries the best candidate mods, up to the Find tab's Max combinations.
+      Off: every combination of every candidate mod, with no shortlist. Can take a very long time.</p>
     <p class="hint">The GPU scores every combination of up to 64 candidate mods with a reduced damage model and
       scores the best 20,000 with the full engine. Much faster on big searches;
       a build the reduced model badly underrates can be missed. Works on AMD, Nvidia, Intel and Apple GPUs.

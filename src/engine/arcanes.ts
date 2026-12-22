@@ -372,8 +372,12 @@ export interface BuildUpSource {
   chance: number;
   /** Buff duration in seconds. */
   seconds: number;
-  /** Most stacks in the fight: what the build counted for the source. */
+  /** Most stacks in the fight: what the build counted for the source (with `gains`, what the fight starts with). */
   stacks: number;
+  /** With `gains`: the source's own cap, which the run's kills build toward. */
+  cap?: number;
+  /** A run of kills earns its stacks (runKillSources): each kill adds one up to `cap`. */
+  gains?: boolean;
 }
 
 /**
@@ -410,6 +414,55 @@ export function arcaneBuildUp(snapshot: Snapshot, build: Build, resolved: Resolv
   return resolved.conditionalSources
     .filter((source) => /arcane/i.test(source.kind) && source.stacks > 0 && build.sourceStacks?.[source.name] === undefined && source.conditions.length === 1)
     .flatMap((source) => buildUpOf(snapshot, source, equipped) ?? []);
+}
+
+/**
+ * Sources whose stacks a run of kills earns (#357): the weapon's own mods and arcanes with a plain
+ * on-kill effect and a duration ("for 20s"). Each kill adds a stack up to the cap and resets the
+ * timer; when the timer runs out one stack is lost and the timer starts again (wiki: Galvanized
+ * Chamber). `stacks` is what the first kill starts with: the On-kill condition, as counted. A count
+ * the player pinned for the source stays fixed, and stack mode "none" earns nothing. Headshot,
+ * melee and ability kills, and the Warframe's sources, keep their counted stacks.
+ */
+export function runKillSources(snapshot: Snapshot, build: Build, resolved: ResolvedBuild): BuildUpSource[] {
+  if (build.stackMode === 'none') return [];
+  const arcanes = (build.arcanes ?? []).map((entry) => (typeof entry === 'string' ? { name: entry } : entry));
+  return resolved.conditionalSources
+    .filter((source) => (source.kind === 'mod' || source.kind === 'weaponArcane') && source.conditions.length === 1 && source.conditions[0] === 'onKill'
+      && build.sourceStacks?.[source.name] === undefined)
+    .flatMap((source): BuildUpSource[] => {
+      const seconds = onKillEffects(snapshot, source, arcanes).map((effect) => Number(DURATION.exec(effect.raw)?.[1])).find(isPositive);
+      return seconds === undefined ? [] : [{ name: source.name, trigger: 'kill', chance: 1, seconds, stacks: source.stacks, cap: source.cap, gains: true }];
+    });
+}
+
+/**
+ * A run source's mean stacks over `kills` kills that each fit inside its timer: the first starts
+ * with `stacks`, each next one with one more, up to the cap (the GPU pre-filter's stand-in for the
+ * run's kill-by-kill stacks, gpu-model.ts).
+ */
+export function meanRunStacks(source: BuildUpSource, kills: number): number {
+  let stacks = source.stacks;
+  let sum = 0;
+  for (let kill = 0; kill < kills; kill++) {
+    sum += stacks;
+    stacks = Math.min(source.cap ?? source.stacks, stacks + 1);
+  }
+  return sum / kills;
+}
+
+const DURATION = /\bfor (\d+(?:\.\d+)?)\s*s\b/i;
+
+/** A mod's or weapon arcane's on-kill effects, the arcane's at its equipped rank. */
+function onKillEffects(snapshot: Snapshot, source: ResolvedBuild['conditionalSources'][number], equipped: { name: string; rank?: number }[]): Effect[] {
+  let effects: Effect[] = [];
+  if (source.kind === 'mod') effects = lookup(snapshot.mods, source.name)?.effects ?? [];
+  else {
+    const arcane = lookup(snapshot.arcanes, source.name);
+    const rank = equipped.find((entry) => normalizeName(entry.name) === normalizeName(source.name))?.rank;
+    if (arcane) effects = arcaneEffectsAt(arcane, Math.max(0, Math.min(arcane.maxRank, rank ?? arcane.maxRank)));
+  }
+  return effects.filter((effect) => effect.condition === 'onKill');
 }
 
 /** One conditional arcane as a build-up source, or null when its trigger or duration is unknown. */

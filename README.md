@@ -247,6 +247,8 @@ current state, the working method and what is left to do.
 | `--fixed "A,B:R3"` | (bruteforce) Mods always equipped; an Exilus mod goes in the Exilus slot |
 | `--max-evals N` / `--pool N` | (bruteforce) Combination budget that sizes the shortlist (default 2,000,000; builds that beat every plain seed may add mods past it) / a shortlist of N candidate mods (never fewer than the seed builds' mods; nothing is added past it) |
 | `--all-combinations` | (bruteforce) No shortlist: every candidate mod, however long it takes. A mod whose Primed version is a candidate is never searched |
+| `--riven-search` / `--riven-runs N` | (bruteforce) Choose the riven with the mods (#367): the plain brute force runs first, every riven effect group (+3 -1, best roll) is scored in its winner, and the best N (default 8) each get a brute force with that riven fixed, sharing an extra budget of the plain one's size. The plain builds stay in the race, so it is never worse; each run costs its own planning and simulated re-rank (Hek and Soma Prime at 200k: 2-6 min per run on 28 threads) |
+| `--riven-exclude a,b` / `--riven-exclude-malus a,b` | (bruteforce with `--riven-search`) Riven stats left out as positives / as the negative, by id (`status-duration`, `zoom`, ...) |
 | `--workers N` | (bruteforce) Threads, default every core |
 | `--enemies "A,B,C"` / `--all-rounder` | (bruteforce) One build for several enemies at once: each enemy's time to kill is divided by the best any build reaches there (a single-enemy brute force per enemy runs first), and the mean of those ratios is minimised. `--all-rounder` uses one common heavy per faction: Heavy Gunner, Corpus Tech, Ancient Healer, Corrupted Bombard, Rogue Culverin, Techrot Obsolyte, Scaldra Eradicator, and stand-ins for Update 45's Fornax Drowners and Sump Dazannah (a Battalyst and an Anarch Libritor with the new factions' assumed weaknesses, until the wiki has their units) |
 | `--weights 1,2,1` / `--aggregate mean\|max` | (bruteforce) Weight per enemy of the set; `max` minimises the worst ratio instead of the mean |
@@ -308,6 +310,37 @@ announcement, and it shows how the rules behind it have done over the last 30 Pr
 All of it is computed from the wiki's release data (`tools/fetch-primes.ts`, `src/drops/primes.ts`,
 `data/primes.json`, refreshed by `npm run drops`). For another reading of the same history see
 [jWFlab's Prime release order](https://jwflab.com/en/warframe-prime-order/).
+
+## A build from a screenshot
+
+On the Build tab, copy a screenshot of the in-game Upgrades screen and click **Paste
+screenshot** under the Mods board (the browser asks once to let the page read the clipboard), or
+press Ctrl+V, drop the image onto the board, or choose a file. The slots fill at once: every mod
+with its rank, the Exilus and the weapon arcane. When the board already holds a build, a small
+prompt asks before replacing it. A card the reader is unsure of gets an amber outline and a
+"check ▾" menu with the closest names; the toast offers Undo for a few seconds.
+
+- Choose the weapon first: the names are matched against the mods that weapon takes (Exilus
+  mods only for the Exilus slot), and the screenshot's weapon title is not read.
+- It runs in the browser (a Web Worker), with no OCR library and nothing uploaded: the cyan bars
+  under the cards locate them, their dots give the rank, and each name is compared with every
+  candidate drawn in the game's font (`src/web/build-vision.js`, `build-glyphs.js`,
+  `build-read.js`).
+- English UI only. Riven cards, the arcane's rank (taken as the maximum) and the stat panel are
+  not read.
+
+The letter shapes in `src/web/build-import/glyphs.json` come from `tools/build-glyphs.ts`, which
+learns them from labelled screenshots and the frames of the creator-builds comparison:
+
+```sh
+node tools/build-glyphs.ts --labels labels.json [--creator creator-builds]
+```
+
+`labels.json` maps each screenshot's path to ten names: the eight slots (top row, then bottom
+row; `null` for an empty slot), the Exilus and the arcane. The screenshots used so far are not in
+the repo; `tests/build-read-local.test.ts` reads them when they are present in
+`tests/fixtures/build-import-local/` and skips otherwise. `tests/build-read.test.ts` checks the
+reader on screens drawn from the committed glyphs.
 
 ## Where things come from, and what a weapon costs
 
@@ -545,11 +578,44 @@ npm run shot -- --build haalvu      # with a realistic build loaded
 npm run shot -- --width 1280 --height 900 --out /tmp/desktop.png
 ```
 
+## Architecture
+
+```mermaid
+flowchart LR
+  subgraph Offline[Data pipeline, tools/]
+    W[Wiki Lua modules] & X[WFCD export] & E[DE Public Export] --> BD[build-data.ts]
+  end
+  BD --> S[(data/snapshot.json)]
+  S --> EN[src/engine/<br>build, damage, simulate, search]
+  EN --> API[src/api.ts<br>JSON API as a function]
+  API --> CLI[src/cli.ts]
+  API --> SRV[src/server.ts<br>local server + web UI]
+  API --> PG[src/pages/<br>Web Worker on GitHub Pages]
+  GPU[src/web/gpu-search.js<br>WebGPU pre-filter] -. best few thousand .-> EN
+```
+
+**Data is built, not fetched.** `tools/` downloads the upstream sources, parses the wiki's Lua data modules and normalises
+everything into one `data/snapshot.json`. The engine reads only the snapshot, so a calculation never touches the network
+and every result can be reproduced from a committed file.
+
+**One engine, three front ends.** `src/api.ts` is the whole JSON API as a plain `(method, url, body) -> reply` function.
+The CLI, the local Node server and the GitHub Pages build (where it runs in a Web Worker) all answer through it, so they
+cannot drift apart.
+
+**Two-stage search.** `search.ts` is a fast greedy fill with local search. `bruteforce.ts` enumerates every feasible mod
+combination instead, in parallel across CPU cores, pruned by capacity, Forma and incompatible mods. With a GPU, a reduced
+model written in WGSL (`src/web/gpu-search.js`, mirrored in JavaScript for tests and as the CPU fallback) scores every
+combination first and keeps the best few thousand, which the exact engine then scores.
+
+**No runtime dependencies.** Node.js runs the TypeScript sources directly through type stripping, and the web UI is
+vanilla JavaScript without a build step; only the Pages site is assembled by `tools/build-pages.ts`.
+
 ## Development
 
 ```sh
 npm run update     # refresh data
 npm test           # engine and CLI contract tests
+npm run test:affected  # only the tests your branch and uncommitted changes affect (against origin/main)
 npm run eval       # pinned answers for the questions an agent gets
 npm run check      # tsc --noEmit
 npm run coverage   # how much of the mod dataset is understood
@@ -571,6 +637,7 @@ src/cli.ts          CLI
 src/api.ts          the JSON API as a function, shared by the server and the Pages build
 src/server.ts       local server: HTTP, static web UI, artwork cache
 src/web/            the UI (vanilla JS, no build step)
+tools/build-glyphs.ts  learns the letter shapes for reading Upgrades screenshots
 src/pages/          GitHub Pages: API worker, fetch reroute, browser stand-ins for node: modules
 tools/build-pages.ts  builds the static site into dist/
 docs/formulas.md    every formula and where it comes from
@@ -578,6 +645,13 @@ docs/api.md         the JSON API, for scripts and the web UI
 skills/wfcalc/      agent skill: the CLI operating manual
 docs/agent.md       agent contract: fields, assumptions, failure modes
 ```
+
+CI runs only the tests a change affects (`tools/affected-tests.ts`, #322): a test is affected by
+every file it reaches through imports and the paths it names (a spawned CLI, a file it reads, the
+folder the server serves). Engine changes always run the brute force and GPU tests, UI changes every
+browser test. A file no test is known to cover, or a change to the packages, the workflow or the
+test fixtures, runs everything, and so does a run started by hand (`gh workflow run tests`). A push
+to main skips the tests when a green pull request run already tested the same files.
 
 Formulas and their sources: [docs/formulas.md](docs/formulas.md).
 JSON API: [docs/api.md](docs/api.md).

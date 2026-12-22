@@ -59,8 +59,10 @@ async function launchOnce(): Promise<Browser> {
   if (!browserName) throw new Error('no Chromium-family browser installed');
   const profile = mkdtempSync(join(tmpdir(), 'wfcalc-browser-'));
   // Port 0: the browser takes a free port and names it on stderr, so it cannot clash with another process.
+  // --enable-unsafe-swiftshader: from Chrome 159 a headless browser without a GPU (CI) offers its software
+  // WebGPU adapter only with it (#353); a real GPU is still used where there is one.
   const child = spawn(browserName, ['--headless=new', '--remote-debugging-port=0', `--user-data-dir=${profile}`,
-    '--enable-unsafe-webgpu', '--no-first-run', 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe'] });
+    '--enable-unsafe-webgpu', '--enable-unsafe-swiftshader', '--no-first-run', 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe'] });
   const running: Running = { child, profile, output: '', exit: null };
   child.stderr.on('data', (chunk) => { running.output = (running.output + String(chunk)).slice(-OUTPUT_KEPT); });
   child.on('exit', (code, signal) => { running.exit = code === null ? `signal ${String(signal)}` : `code ${String(code)}`; });

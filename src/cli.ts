@@ -328,7 +328,7 @@ function bruteForceTarget(result: BruteForceResult): string {
 }
 
 /** The brute force's first line: the target with its pools, or the all-rounder set. */
-/** `--mission-count N`, `--mission-respawn S|off`, `--mission-seed N`, `--mission-move auto|on|off`: the room of the mission objective. */
+/** `--mission-count N`, `--mission-respawn S|off`, `--mission-seed N`, `--mission-move auto|on|off`, `--mission-pack N`, `--mission-pack-radius M`: the room of the mission objective. */
 function missionFieldsFromArgs(args: Args): MissionFields {
   const number = (name: string): number | undefined => {
     const raw = flag(args, name);
@@ -348,6 +348,8 @@ function missionFieldsFromArgs(args: Args): MissionFields {
     missionRespawn: respawn === 'off' ? null : number('mission-respawn'),
     missionSeed: number('mission-seed'),
     missionMove: move === undefined ? undefined : moveOf(move),
+    missionPack: number('mission-pack'),
+    missionPackRadius: number('mission-pack-radius'),
   };
 }
 
@@ -1037,6 +1039,7 @@ async function main(): Promise<void> {
         pool: numeric('pool'),
         maxEvaluations: numeric('max-evals'),
         allCombinations: Boolean(flag(args, 'all-combinations')),
+        ...(args.flags.has('riven-search') ? { riven: 'search' as const, rivenRuns: numeric('riven-runs'), rivenExclude: commaList('riven-exclude'), rivenExcludeMalus: commaList('riven-exclude-malus') } : {}),
         chooseArcane: commaList('arcane').some((name) => name.toLowerCase() === 'auto'),
         bestMode: args.flags.has('best-mode'),
         limit: numeric('top') ?? 5,
@@ -1412,6 +1415,8 @@ Search options:
          --mission-respawn S|off  seconds until a killed enemy is replaced (default 3); off: no respawns, scored by the clear rate
          --mission-seed N      seed of the room layouts (default 1; the score is the mean of 8 layouts)
          --mission-move auto|on|off  the player walks, dashes or teleports to the targets (default auto: melee and short-reach weapons move, guns stand; the warframe's sprint and movement abilities are used)
+         --mission-pack N      enemies per pack (default 6; 1: spread evenly over the room)
+         --mission-pack-radius M  metres a pack's enemies stand within (default 6)
          --capacity 30|60      (default 60, i.e. with an Orokin Catalyst)
          --forma N             maximum Forma the search may spend
          --must "A,B"          mods that must be in the build
@@ -1430,6 +1435,11 @@ buffs, --strength, --incarnon and --arcane are fixed inputs, not searched):
          --max-evals N         combination budget; sizes the shortlist (default 2000000); builds that
                                beat every plain seed may add mods past it (the result says by how much)
          --all-combinations    no shortlist: every candidate mod, however long it takes
+         --riven-search        choose the riven with the mods: the plain brute force, then one per best
+                               riven group (+3 -1 at the best roll) with that riven fixed; never worse
+         --riven-runs N        riven brute force runs (default 8; a riven with a base element counts twice)
+         --riven-exclude a,b   riven stats left out as positives (ids, e.g. status-duration,zoom)
+         --riven-exclude-malus a,b   riven stats left out as the negative
          --pool N              a shortlist of N candidate mods (never fewer than the seed builds' mods); nothing is added past it
          --workers N           threads (default: every core)
          --enemies "A,B,C"     all-rounder: one build for several enemies (shared --level, --steel-path);

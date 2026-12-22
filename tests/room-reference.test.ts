@@ -5,7 +5,7 @@
  */
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { curveAt, missionOptions, ROOM_PLAYER, ROOM_SECONDS, roomSpots, runLayout } from '../src/engine/room.ts';
+import { curveAt, missionOptions, packsOf, ROOM_MAX_KILLS, ROOM_PLAYER, ROOM_SECONDS, roomSpots, runLayout } from '../src/engine/room.ts';
 import type { FightCurve, KillLog, RoomSetup, Spot } from '../src/engine/room.ts';
 
 interface Enemy { index: number; spot: Spot; distance: number; left: number; alive: boolean }
@@ -28,7 +28,7 @@ class Scan {
 
   constructor(setup: RoomSetup, seed: number) {
     this.setup = setup;
-    this.spots = roomSpots(seed, setup.options.count + 4000);
+    this.spots = roomSpots(seed, setup.options.count + ROOM_MAX_KILLS, packsOf(setup.options));
     this.next = setup.options.count;
     for (let i = 0; i < setup.options.count; i++) this.spawn(i);
   }

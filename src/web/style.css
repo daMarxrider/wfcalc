@@ -200,6 +200,30 @@ input[type="number"] { padding: 6px 10px; }
 .arcane-slot { margin-top: 10px; }
 .arcane-slot .field { margin: 0; }
 
+/* A build from a screenshot (#321): drop strip, unsure readings to check, the toast with Undo. */
+.import-row { display: flex; align-items: stretch; gap: 8px; margin-top: 12px; }
+.import-row #import-paste { flex: none; }
+.import-drop { display: block; flex: 1; min-width: 0; padding: 10px 12px; border: 1px dashed var(--border-strong); border-radius: 12px;
+  background: none; color: var(--muted); font: inherit; font-size: 13px; text-align: center; cursor: pointer; }
+.import-drop:hover, .import-drop:focus-visible { color: var(--text); border-color: var(--accent-dim); }
+.mods-panel.import-over { outline: 2px dashed var(--accent); outline-offset: -6px; }
+.mods-panel.import-over .import-drop { color: var(--accent); border-color: var(--accent); }
+.slot.unsure { border-color: var(--warn); box-shadow: 0 0 0 3px color-mix(in srgb, var(--warn) 18%, transparent); }
+.arcane-row input.unsure { border-color: var(--warn); box-shadow: 0 0 0 3px color-mix(in srgb, var(--warn) 18%, transparent); }
+.check-chip { flex: none; padding: 1px 7px; border: 0; border-radius: 999px; background: color-mix(in srgb, var(--warn) 20%, transparent);
+  color: var(--warn); font: inherit; font-size: 11px; line-height: 1.5; cursor: pointer; }
+.check-chip:hover, .check-chip:focus-visible { background: color-mix(in srgb, var(--warn) 32%, transparent); }
+.slot-top .check-chip { margin-right: 4px; }
+.import-choices { min-width: 200px; }
+.import-choices li:focus { outline: none; background: var(--panel-3); color: var(--accent); }
+.import-toast { position: fixed; left: 50%; bottom: 24px; z-index: 70; transform: translateX(-50%); width: max-content; max-width: min(560px, calc(100vw - 24px));
+  display: flex; align-items: center; gap: 12px; padding: 10px 12px 10px 16px; border: 1px solid var(--border-strong); border-radius: 12px;
+  background: var(--solid-2); box-shadow: var(--shadow); font-size: 13px; }
+.import-toast[hidden] { display: none; }
+.import-toast span { flex: 1; }
+.import-toast #import-action { flex: none; }
+.import-toast .link { flex: none; font-size: 16px; line-height: 1; }
+
 /* ── stats as a label/value list */
 /* Fixed proportions: one long value (the crit spread row) must not squeeze every label. */
 .stat-list { display: grid; grid-template-columns: minmax(0, 50%) minmax(0, 50%); column-gap: 10px; row-gap: 0; font-size: 12.5px; align-items: baseline; }
@@ -328,7 +352,7 @@ details > *:not(summary) { margin-top: 8px; }
 
 /* the board: a dark stage so the slots read as cards on a table */
 .board {
-  position: relative; overflow: hidden;
+  position: relative; overflow: hidden; overflow: clip; /* clip cannot be scrolled: focusing a slot must not shift the board sideways */
   background:
     radial-gradient(100% 70% at 50% -10%, rgb(var(--acc) / .07), transparent 65%),
     linear-gradient(180deg, rgb(var(--ov) / .04), rgba(0,0,0,.25) 55%);
@@ -1048,6 +1072,8 @@ table.baro-table .baro-record td { padding: 10px 12px 14px; background: var(--pa
   .stage > summary { padding: 14px 16px; gap: 12px; }
   .stage .fields { padding: 2px 16px 20px; grid-template-columns: 1fr 1fr; }
   .dock { position: fixed; left: 10px; right: 10px; bottom: calc(var(--nav-h) + 10px + env(safe-area-inset-bottom)); padding: 10px 10px 10px 16px; gap: 12px; border-radius: 18px; z-index: 35; }
+  /* Above the bottom navigation and the dock. */
+  .import-toast { bottom: calc(var(--nav-h) + 96px + env(safe-area-inset-bottom)); }
   .dock .sum { flex-direction: column; gap: 0; flex-wrap: nowrap; overflow: hidden; }
   .dock .sum div { overflow: hidden; text-overflow: ellipsis; }
   .dock .sum div:nth-child(n+3) { display: none; }
@@ -1381,4 +1407,77 @@ table.baro-table .baro-record td { padding: 10px 12px 14px; background: var(--pa
   .weapon-title:empty::before { content: attr(data-placeholder); color: var(--muted); font-weight: 400; }
   .build-header #weapon-input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; }
   .build-header #weapon-input:focus { opacity: 1; z-index: 1; background: var(--solid, var(--panel-2)); }
+}
+
+/* ── Portau tab (portau*.js): the table against the solver, and the advisor. Cards are 5:7. */
+.portau-panel .panel-head { flex-wrap: wrap; }
+.pt-card { display: block; width: 100%; aspect-ratio: 5 / 7; border-radius: 6px; box-shadow: var(--shadow-lite); }
+.pt-table { display: grid; gap: 14px; justify-items: center; }
+.pt-side { display: flex; align-items: baseline; gap: 10px; }
+.pt-side b { font-size: 22px; color: var(--accent); font-variant-numeric: tabular-nums; }
+.pt-who { color: var(--muted); font-size: 13px; }
+.pt-hand { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; min-height: 40px; }
+.pt-hand > .pt-card, .pt-hold { width: clamp(56px, 9vw, 88px); }
+.pt-hold {
+  padding: 0; border: 2px solid transparent; border-radius: 9px; background: none;
+  transition: transform .2s var(--ease), border-color .2s ease;
+}
+.pt-hold:disabled { cursor: default; }
+.pt-hold:not(:disabled):hover { transform: translateY(-4px); border-color: transparent; }
+/* A card drawn by a trade this turn cannot be traded again: a dashed edge marks it. */
+.pt-hold.fresh { border-style: dashed; border-color: var(--border-strong); }
+.pt-hold.selected { border-style: solid; border-color: var(--accent); transform: translateY(-8px); }
+
+.pt-board { display: grid; grid-template-columns: repeat(13, minmax(0, 1fr)); gap: 6px; width: 100%; }
+.pt-slot {
+  position: relative; display: grid; place-items: center; aspect-ratio: 5 / 7; padding: 0; border-radius: 8px;
+  background: rgb(var(--ov) / .03); border: 1px dashed var(--border-strong); color: var(--muted); font-weight: 650; font-size: 13px;
+}
+.pt-slot:disabled { cursor: default; }
+.pt-slot.filled { border: 0; background: none; }
+/* What a card on an empty slot would score now. */
+.pt-slot:not(.filled)::after { content: attr(data-points); position: absolute; bottom: 4px; font-size: 10px; font-weight: 400; }
+.pt-slot.target { border-style: solid; border-color: var(--accent-dim); }
+.pt-slot.target.p4 { background: rgb(var(--acc) / .12); }
+.pt-slot.target.p7 { background: rgb(var(--acc) / .3); border-color: var(--accent); color: var(--text); }
+.pt-slot.target.filled { outline: 2px solid var(--accent); outline-offset: 2px; }
+.pt-board.pt-edit .pt-slot { cursor: pointer; }
+
+.pt-actions { display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 8px; }
+.pt-status { min-height: 1.5em; text-align: center; }
+.pt-log { width: 100%; max-height: 180px; margin: 0; padding-left: 22px; overflow-y: auto; color: var(--muted); font-size: 13px; }
+
+.pt-advise { display: grid; gap: 16px; }
+.pt-inputs, .pt-answer { display: grid; gap: 16px; min-width: 0; align-content: start; }
+.pt-inputs h3, .pt-answer h3 { margin-top: 0; }
+.pt-inputs .panel-head h3 { margin: 0; }
+.pt-photo .pt-actions { justify-content: flex-start; }
+.pt-photo .hint { margin-bottom: 0; }
+.pt-picker, .pt-out { display: flex; flex-wrap: wrap; gap: 6px; }
+.pt-picker { margin-top: 10px; }
+.pt-picker button, .pt-count { min-width: 44px; min-height: 40px; padding: 6px 10px; font-size: 13px; }
+.pt-numbers { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 14px; }
+.pt-numbers label { display: flex; flex-direction: column; gap: 4px; color: var(--muted); font-size: 13px; }
+.pt-numbers input { min-height: 44px; }
+.pt-answer table.ref-table th, .pt-answer td.num, .pt-answer td button { white-space: nowrap; }
+.pt-best { font-size: 20px; font-weight: 650; color: var(--accent); }
+/* The photo button is a label for a file input kept reachable by keyboard (sr-only, not hidden). */
+.button-like {
+  display: inline-flex; align-items: center; min-height: 44px; padding: 9px 14px; border-radius: 10px; cursor: pointer;
+  background: linear-gradient(180deg, color-mix(in srgb, var(--accent) 80%, #fff), var(--accent));
+  color: var(--accent-ink); font-weight: 650; letter-spacing: .02em;
+}
+.pt-actions:has(#pa-photo:focus-visible) .button-like { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+@media (min-width: 980px) {
+  .pt-advise { grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); align-items: start; }
+  .pt-photo { grid-column: 1 / -1; }
+  .pt-answer { position: sticky; top: 80px; }
+}
+/* One column: the best move right under the photo button, the inputs to correct below it. */
+@media (max-width: 979px) { .pt-answer { order: -1; } .pt-photo { order: -2; } }
+/* Phones: 13 slots in one row are too small to tap; two rows of 7 and 6. */
+@media (max-width: 620px) {
+  .pt-board { grid-template-columns: repeat(7, minmax(0, 1fr)); }
+  .pt-numbers { grid-template-columns: minmax(0, 1fr); }
 }

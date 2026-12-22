@@ -45,7 +45,7 @@ import { InputError } from '../errors.ts';
 import { overloadMultiplies } from './overload.ts';
 import { EXALTED, exaltedDefaultMode, exaltedSetup, hasAbilityCombo, hasFixedRate, type ChromaticElement } from './exalted.ts';
 import { lookup } from '../lookup.ts';
-import { attackModes, baseSum, incarnonFormRate, isFireMode, radialChildren, radialOf, statsForMode } from './attacks.ts';
+import { attackModes, attackTrigger, baseSum, incarnonFormRate, isFireMode, radialChildren, radialOf, statsForMode } from './attacks.ts';
 
 export { attackModes, pairedRadial, radialOf, statsForMode } from './attacks.ts';
 import { isPositive } from '../numbers.ts';
@@ -67,6 +67,12 @@ export const hitZoneOf = (build: Pick<Build, 'hit' | 'headshot'>): HitZone =>
 const MIN_FIRE_RATE = 0.05;
 /** Conditions that only a weak-point or headshot hit can trigger. */
 const WEAK_POINT_CONDITION = /weakpoint|weak_point|headshot/i;
+/**
+ * Weak-point conditions that head hits trigger by themselves: every shot at the head is one
+ * (Dual Toxocyst's Frenzy, Arcane Rage, Primary Crux, Headcracker, Sequential Skullbuster).
+ * Not the kill ones (a head hit is not a kill) nor Shotgun Chipflip's weak-point/body split.
+ */
+const isHeadHitTrigger = (part: string): boolean => WEAK_POINT_CONDITION.test(part) && !/kill|split/i.test(part);
 /**
  * Conditions that describe how the player plays: "max" stacks never assume them, the switch decides.
  * mercyOpen (Update 45's Exploitation, Death Sender, Final Mercy): the target is open to a Mercy
@@ -388,7 +394,7 @@ function conditionStacks(effect: Effect, conditions: Conditions, context: StackC
     if (context.override !== undefined) stacks = context.override;
     else if (context.mode === 'none') stacks = 0;
     else if (context.mode === 'max') stacks = maxedStacks(effect.condition, conditions, context.hit, cap);
-    else stacks = countedStacks(effect.condition, conditions, cap);
+    else stacks = countedStacks(effect.condition, conditions, context.hit, cap);
     if (stacks <= 0) return 0;
   }
   stacks = Math.min(stacks, cap);
@@ -409,12 +415,17 @@ function maxedStacks(condition: string, conditions: Conditions, hit: HitZone, ca
   return parts.includes('surgeShot') && typeof surgeShot === 'number' ? Math.min(stacks, surgeShot) : stacks;
 }
 
-/** Stack mode "custom": every part has to be on; the stackable one carries the count. 0: inactive. */
-function countedStacks(condition: string, conditions: Conditions, cap: number): number {
+/**
+ * Stack mode "custom": every part has to be on; the stackable one carries the count. 0: inactive.
+ * With head hits, a head-hit trigger the player left unset is on at its cap, as in "max": the
+ * shots trigger it, so it should not need a switch too. A value they set (0 included) wins.
+ */
+function countedStacks(condition: string, conditions: Conditions, hit: HitZone, cap: number): number {
   let stacks = 1;
   for (const part of condition.split('+')) {
     // A ramping buff the player picked counts as fully built (all its stacks) unless they say otherwise.
-    const raw = part === 'buffRamp' ? (lookup(conditions, part) ?? cap) : lookup(conditions, part);
+    const assumed = part === 'buffRamp' || (hit === 'head' && isHeadHitTrigger(part)) ? cap : undefined;
+    const raw = lookup(conditions, part) ?? assumed;
     if (!raw) return 0; // undefined, false or 0 -> effect inactive
     if (typeof raw === 'number' && raw > stacks) stacks = raw;
     // Secondary Surge counts Energy: a plain "on" means a fully charged shot.
@@ -2004,7 +2015,7 @@ function chancesOf(r: Resolving, bonus: Bonus, fireRate: number): { critChanceRa
   // Wiki (Multishot): "When affected by a Multishot curse, Multishot can no longer go below 1". The
   // same sentence lists beam weapons among those a curse still affects, read here as: a held beam
   // has no floor of 1 (its multishot scales the beam), only the floor of 0. Unconfirmed: #129.
-  const multishotFloor = weapon.trigger === 'Held' ? 0 : Math.min(1, stats.multishot);
+  const multishotFloor = attackTrigger(r) === 'Held' ? 0 : Math.min(1, stats.multishot);
   const baseMultishot = Math.max(multishotFloor, (stats.multishot) * (1 + bonus('multishot')));
   const enervateResets = bonus('enervateResets');
   const critChanceRaw = enervateResets > 0

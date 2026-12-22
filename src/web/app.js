@@ -10,7 +10,9 @@ import { gpuAdapter, adapterName, gpuSearch, gpuRivenSearch } from './gpu-search
 import { initDropsTab, openItemDrops, showDropsTab, showRecipe } from './drops.js';
 import { modDropsButton, openModDrops, syncDropsButton } from './mod-drops.js';
 import { showPrimesTab } from './primes.js';
+import { showPortauTab } from './portau.js';
 import { RENAMED_MODS } from './renamed-mods.js';
+import { askInToast, initScreenshotImport, openChoices, readScreenshot, showImportToast } from './build-import.js';
 import { ARCANE_SET_TRIES, arcaneCandidates, bestSetResult } from './all-rounder.js';
 import { createStatusLine, statusLineEnabled, STATUS_KEY } from './find-progress.js';
 import { bruteRoute, enemyRoomText, missionChips, missionRequestFields, resultScore, withMissionAsked } from './mission.js';
@@ -25,6 +27,8 @@ const STORAGE_KEY = 'wfcalc.builds';
 const GPU_KEY = 'wfcalc.gpu';
 /** Reload buffs timed in the GPU pre-filter (#127): more accurate, up to 3x the GPU time. */
 const GPU_RELOAD_KEY = 'wfcalc.gpuReloads';
+/** localStorage key of the brute force's shortlist switch ('0' = every combination). */
+const SHORTLIST_KEY = 'wfcalc.shortlist';
 
 const ELEMENT_COLORS = {
   impact: '#8b93a8', puncture: '#a08a6a', slash: '#c0504d', heat: '#f0793a',
@@ -550,6 +554,7 @@ function showTab(name) {
   if (name === 'riven') renderRivenTab();
   if (name === 'drops') showDropsTab();
   if (name === 'primes') showPrimesTab();
+  if (name === 'portau') showPortauTab();
 }
 
 /**
@@ -742,9 +747,11 @@ const rivenHasForm = () => Boolean(weaponData.get(state.weapon)?.incarnonForm);
 /** The Riven tab's view of the Build tab: its mods, and the stat lists for the filters. */
 function renderRivenTab() {
   const mods = state.mods.filter((mod) => mod.name && mod.name !== RIVEN);
+  const rivenNote = state.mods.slice(0, EXILUS_SLOT).some((mod) => mod.name === RIVEN)
+    ? ' <span class="hint">The build has a riven: every pick replaces it, the other mods stay.</span>' : '';
   $('riven-build').innerHTML = state.weapon
     ? `<span class="chip fixed">${escapeHtml(state.weapon)}</span>${mods.map((mod) => `<span class="chip">${escapeHtml(mod.name)}</span>`).join('')
-      || '<span class="hint">no mods on the Build tab yet</span>'}`
+      || '<span class="hint">no mods on the Build tab yet</span>'}${rivenNote}`
     : '<span class="hint">Pick a weapon and mods on the Build tab first.</span>';
   $('riven-form-box').hidden = !rivenHasForm();
   const options = (none) => `<option value="">${none}</option>${rivenStatCatalog
@@ -758,7 +765,9 @@ function renderRivenTab() {
 
 async function runRivenPicker() {
   const mods = state.mods.filter((mod) => mod.name && mod.name !== RIVEN);
-  if (!state.weapon || !mods.length) {
+  // A weapon takes one riven: with one in the build, the new riven only takes its slot (#358).
+  const replaceRiven = state.mods.slice(0, EXILUS_SLOT).some((mod) => mod.name === RIVEN);
+  if (!state.weapon || (!mods.length && !replaceRiven)) {
     $('riven-out').innerHTML = '<p class="error">Put a weapon and its mods on the Build tab first.</p>';
     return;
   }
@@ -771,6 +780,7 @@ async function runRivenPicker() {
     ...buildPayload({ contributions: false }),
     // The riven only takes one of the eight standard slots; Exilus and stance stay.
     mods: state.mods.slice(0, EXILUS_SLOT).filter((mod) => mod.name && mod.name !== RIVEN),
+    replaceRiven,
     fixed: state.mods.slice(EXILUS_SLOT).filter((mod) => mod.name),
     riven: null,
     form,
@@ -911,6 +921,7 @@ const gpuReloadSetting = () => { try { return localStorage.getItem(GPU_RELOAD_KE
 const statusLineSetting = () => statusLineEnabled(safeStorage());
 /** localStorage, or null where it is blocked (private windows, some embedded browsers). */
 function safeStorage() { try { return localStorage; } catch { return null; } }
+const shortlistSetting = () => { try { return localStorage.getItem(SHORTLIST_KEY) !== '0'; } catch { return true; } };
 let adapterLookup = null;
 const findAdapter = () => (adapterLookup ??= gpuAdapter());
 
@@ -924,6 +935,13 @@ async function initSettings() {
   const progressText = $('setting-progress-text');
   progressText.checked = statusLineSetting();
   progressText.onchange = () => { try { localStorage.setItem(STATUS_KEY, progressText.checked ? '1' : '0'); } catch { /* not remembered */ } };
+  const shortlist = $('setting-shortlist');
+  shortlist.checked = shortlistSetting();
+  $('find-max-evals').disabled = !shortlist.checked;
+  shortlist.onchange = () => {
+    $('find-max-evals').disabled = !shortlist.checked;
+    try { localStorage.setItem(SHORTLIST_KEY, shortlist.checked ? '1' : '0'); } catch { /* not remembered */ }
+  };
   const adapter = await findAdapter();
   box.disabled = !adapter;
   reloads.disabled = !adapter;
@@ -1164,6 +1182,15 @@ function bindPreview(root) {
 let previousMods = [];
 let lastContributionsVersion = 0;
 
+/** The arcanes the Build tab's weapon takes (names), for reading a screenshot. */
+let weaponArcanes = [];
+/**
+ * Readings from a screenshot to check (#321): slot index -> { name, alternatives } while the slot
+ * still holds the name read; the arcane's in `arcaneCheck`.
+ */
+const importChecks = new Map();
+let arcaneCheck = null;
+
 /** Index of the slot being dragged, shared by the slot grid and the library. */
 let dragFrom = null;
 let dragPayload = null;
@@ -1180,7 +1207,10 @@ function renderSlots() {
     const exilus = index === EXILUS_SLOT;
     const stance = isStance(index);
     const row = document.createElement('div');
-    row.className = `slot${mod.name ? ' filled' : ''}${exilus ? ' exilus' : ''}${stance ? ' stance' : ''}`;
+    // A reading from a screenshot counts as long as the slot still holds what was read.
+    if (importChecks.get(index)?.name !== mod.name) importChecks.delete(index);
+    const check = importChecks.get(index);
+    row.className = `slot${mod.name ? ' filled' : ''}${exilus ? ' exilus' : ''}${stance ? ' stance' : ''}${check ? ' unsure' : ''}`;
     if (mod.name) row.dataset.mod = mod.name;
     const description = (info?.description ?? '').split('\n')[0];
     if (info?.polarity) row.style.borderLeftColor = polarityColor(info.polarity);
@@ -1202,6 +1232,7 @@ function renderSlots() {
         <span class="rank-value">${mod.name && mod.name !== RIVEN ? `R${mod.rank ?? maxRank}` : ''}</span>
         <span class="drain${matches ? ' halved' : ''}">${mod.name && info ? realDrain : ''}</span>
         <span class="mod-share">${mod.name && share ? `+${(share * 100).toFixed(0)}%` : ''}</span>
+        ${check ? `<button class="check-chip" data-check="${index}" title="Read from the screenshot with doubt: pick the right mod" aria-haspopup="menu">check ▾</button>` : ''}
         <button class="remove" data-index="${index}" title="remove">×</button>
       </div>
       ${info
@@ -1233,6 +1264,8 @@ function renderSlots() {
     });
     row.addEventListener('dragleave', () => row.classList.remove('drop-target'));
     row.addEventListener('drop', (event) => {
+      // A dropped file (a screenshot) is for the board, not this slot.
+      if (!dragFrom && !dragPayload) return;
       event.preventDefault();
       row.classList.remove('drop-target');
       event.stopPropagation();
@@ -1293,6 +1326,17 @@ function renderSlots() {
       event.stopPropagation();
       const mod = state.mods[Number(button.dataset.drops)];
       openModDrops(mod?.name, mod?.name === RIVEN, { showTab, openItemDrops });
+    });
+  });
+  container.querySelectorAll('[data-check]').forEach((button) => {
+    const row = button.closest('.slot');
+    button.addEventListener('pointerdown', () => { row.draggable = false; });
+    for (const type of ['pointerup', 'pointercancel', 'pointerleave']) button.addEventListener(type, () => { row.draggable = true; });
+    button.addEventListener('click', (event) => {
+      event.stopPropagation();
+      const index = Number(button.dataset.check);
+      const check = importChecks.get(index);
+      if (check) openChoices(button, [check.name, ...check.alternatives], (name) => pickChecked(index, name));
     });
   });
   container.querySelectorAll('.mod-name').forEach((label) => {
@@ -1614,6 +1658,10 @@ function renderArcaneFields() {
       if (index > 0) $(id).closest('label').hidden = index >= arcaneFieldCount(name);
     });
   }
+  // The arcane read from a screenshot with doubt, while the field still holds it.
+  if (arcaneCheck && arcaneCheck.name !== $('arcane-input').value) arcaneCheck = null;
+  $('arcane-input').classList.toggle('unsure', Boolean(arcaneCheck));
+  $('arcane-check').hidden = !arcaneCheck;
   const buildSecond = secondArcaneLabel(state.weapon);
   if (buildSecond) $('arcane2-label').textContent = buildSecond;
   $('arcane-label').textContent = buildArch ? 'Primary arcane (Archgun Arcane Adapter)' : 'Weapon arcane';
@@ -2168,6 +2216,8 @@ const missionFields = () => missionRequestFields({
   respawn: $('find-mission-respawn').value,
   noRespawn: $('find-mission-norespawn').checked,
   seed: $('find-mission-seed').value,
+  pack: $('find-mission-pack').value,
+  packRadius: $('find-mission-pack-radius').value,
   move: $('find-mission-move').value,
 });
 const findLevel = () => effectiveLevel(Number($('find-level').value) || 150, $('find-sp').checked, $('find-sp-offset').checked);
@@ -2198,7 +2248,8 @@ async function runBruteForce(weapon) {
     ...(await findEnemySet()),
     requireStatus: [...document.querySelectorAll('#find-status input:checked')].map((box) => box.value),
     maxEvaluations: Number($('find-max-evals').value) || undefined,
-    allCombinations: $('find-all').checked,
+    allCombinations: !$('setting-shortlist').checked,
+    ...($('find-riven-search').checked ? { riven: 'search' } : {}),
     simulate: state.simulate !== false,
     stream: true,
     base,
@@ -2250,7 +2301,8 @@ async function runBruteForce(weapon) {
     let result = null;
     let gpuFailure = '';
     // The GPU path refuses the mission objective (until #267): it goes to the CPU, with a note.
-    const route = bruteRoute(request.objective, await gpuWanted());
+    // The riven search runs on the CPU: the GPU path has no riven runs.
+    const route = bruteRoute(request.objective, !request.riven && await gpuWanted());
     if (route.gpu) {
       try {
         result = request.enemies
@@ -2526,6 +2578,18 @@ function setChips(build) {
   return `<div class="meta">${each.join('')}</div>`;
 }
 
+/** A result build's riven chip: a searched riven (#367) names the rivens that score the same here. */
+function rivenChip(build) {
+  const lines = escapeHtml((build.riven ?? []).join(', '));
+  const pick = build.rivenPick;
+  if (!pick) return `<span class="chip fixed" title="riven, kept in its slot">Riven: ${lines}</span>`;
+  const many = pick.equivalent > 1;
+  const same = many ? ` · ${pick.equivalent} rivens score the same here` : '';
+  const examples = pick.examples.length ? ` (e.g. ${pick.examples.join('; ')})` : '';
+  const title = `riven chosen by the search: +${pick.stats.join(' +')} -${pick.malus}${same}${examples}`;
+  const count = many ? ` <small>×${pick.equivalent}</small>` : '';
+  return `<span class="chip" title="${escapeHtml(title)}">Riven: ${lines}${count}</span>`;
+}
 /** A build card's headline: its time to kill, or for an all-rounder its share of the best. */
 function buildHeadline(build) {
   if (build.aggregateRatio !== undefined) return `${pct(1 / build.aggregateRatio)} of the best, over the set`;
@@ -2579,7 +2643,7 @@ function renderFind(result) {
         </div>
         <div class="build-mods">${build.mods
           .map((mod) => (mod.name === 'Riven'
-            ? `<span class="chip fixed" title="riven, kept in its slot">Riven: ${escapeHtml((build.riven ?? []).join(', '))}</span>`
+            ? rivenChip(build)
             : `<span class="chip${mod.fixed ? ' fixed' : ''}" ${mod.fixed ? 'title="fixed mod"' : ''}>${mod.name}${mod.rank < 99 ? ` R${mod.rank}` : ''}</span>`))
           .join('')}${build.exilus ? `<span class="chip fixed">${build.exilus.name} R${build.exilus.rank} · exilus</span>` : ''}${
           (build.arcanes ?? []).map((arcane) => `<span class="chip fixed">${escapeHtml(arcane.name)} · arcane</span>`).join('')}</div>
@@ -2633,6 +2697,8 @@ function renderFind(result) {
         arcanes: build.arcanes?.length ? build.arcanes.map(({ name, rank }) => ({ name, rank })) : state.arcanes,
         // The attack a best-fire-mode search chose ('' = arsenal); another weapon's mode is dropped.
         mode: result.mode === undefined ? keptMode : (result.mode ?? ''),
+        // A riven the riven search chose comes along at the roll it was scored with.
+        riven: build.rivenPick ? { stats: [...build.rivenPick.stats], malus: build.rivenPick.malus, roll: 1.1, rank: 8 } : state.riven,
       };
       renderModularBuilder();
       await loadModsForWeapon();
@@ -2825,6 +2891,8 @@ const TIPS = {
   'find-mission-norespawn': 'Mission sim: no enemy comes back. Builds are then ranked by how fast they empty the room.',
   'find-mission-move': 'Mission sim: whether you walk the room. Auto: melee and weapons that reach 30 m or less move (at the warframe\'s sprint speed, with Slash Dash or Wrathful Advance), guns that reach farther stand. Move walks whenever getting closer helps; Stand never moves.',
   'find-mission-seed': 'Mission sim: the seed of the enemy positions. The same seed gives the same room on every machine. Default 1.',
+  'find-mission-pack': 'Mission sim: enemies stand in packs of this many. 1 spreads them evenly over the room. Default 6 (an assumption: no developer source gives a number).',
+  'find-mission-pack-radius': 'Mission sim: metres from a pack\'s centre its enemies stand within. Default 6, about 2 m between neighbours.',
   'find-kills': 'Kills in the run the time to kill is averaged over. The Mission sim raises anything below 10 to 10: its fights are priced over at least 10 kills in a row.',
   'find-enemy': 'Target to optimise against.',
   'find-all-rounder': 'One build for several enemies: each enemy\'s time to kill is compared with the best build on that enemy, and the build with the best average wins. Each enemy gets its own search first, so it takes longer.',
@@ -2837,7 +2905,8 @@ const TIPS = {
   'find-exclude': 'Mods you do not own; they are never used.',
   'find-max-evals': 'How many combinations the brute force may try. Bigger = more candidate mods, slower. It sizes the shortlist; builds that beat every seed may add mods past it.',
   'find-status': 'Only builds that deal these damage types, e.g. Blast for its procs or Viral for the damage bonus. Combined elements come from their mods\' order.',
-  'find-all': 'Try every combination of every candidate mod, with no shortlist. Can take a very long time.',
+  'setting-shortlist': 'On: the brute force picks the best candidate mods, as many as Max combinations allows. Off: every combination of every candidate mod, with no shortlist. Can take a very long time.',
+  'find-riven-search': 'Choose the riven with the mods. The plain brute force runs first and its builds stay in the race, so the result is never worse. Then every riven the weapon can roll (+3 -1, best roll) is scored in its winner, and the best 8 each get a brute force with that riven fixed. Runs on the CPU and takes many times longer than the plain brute force.',
   'find-incarnon': 'Let the quick search also pick Incarnon evolutions.',
   'find-arcane-auto': 'Also choose the arcanes: every empty arcane slot is filled (arch-guns get a primary and a secondary arcane), arcanes typed above stay. The best 3 arcane sets each get a full brute force, so it takes about 3x as long. With All-rounder, each enemy\'s own search chooses its arcanes, then the arcane sets that won on most enemies get one all-rounder search each.',
   'find-arcane': 'Weapon arcane, used as given (arch-guns: the Primary one).',
@@ -3012,6 +3081,7 @@ function bindEvents() {
   eventsBound = true;
   for (const tab of document.querySelectorAll('.tab')) tab.onclick = () => showTab(tab.dataset.tab);
   initDropsTab();
+  bindScreenshotImport();
   void initSettings();
   initTheme();
   for (const tab of document.querySelectorAll('.tab-panel')) for (const type of ['input', 'change']) tab.addEventListener(type, renderStageSums);
@@ -3046,7 +3116,6 @@ function bindEvents() {
   for (const select of document.querySelectorAll('.modular-row .modular-part')) select.addEventListener('change', () => void pickModularPart());
   $('parts-kind').addEventListener('change', renderPartsOwned);
   $('mod-filter').addEventListener('input', () => renderModList());
-  $('find-all').addEventListener('change', (event) => { $('find-max-evals').disabled = event.target.checked; });
   // A new weapon needs its form chosen again.
   $('find-weapon').addEventListener('change', () => {
     for (const radio of document.querySelectorAll('input[name="find-form"]')) radio.checked = false;
@@ -3447,10 +3516,98 @@ async function loadModsForWeapon() {
   renderModList('');
   $('arcane-list').innerHTML = arcanes.map((arcane) => listOption(arcane.name, arcaneHint(arcane))).join('');
   for (const arcane of arcanes) arcaneSlot.set(arcane.name, arcane.slot);
+  weaponArcanes = arcanes.map((arcane) => arcane.name);
   renderSniperFields();
   // A non-arch-gun keeps only its first arcane.
   if (!secondArcaneLabel(state.weapon) && (state.arcanes?.length ?? 0) > 1) state.arcanes = state.arcanes.slice(0, 1);
   refreshFindArcanes();
+}
+
+/** ---------- build from a screenshot (#321) ---------- */
+
+/** The 8 slots and the Exilus as read; a slot the screenshot shows empty is emptied. */
+const readMods = (reading) => [...reading.slots, reading.exilus].map((card) => (card ? { name: card.name, rank: card.rank } : { name: '', rank: undefined }));
+
+/** Puts a reading on the board and returns how to undo it. Unsure cards and the arcane are marked to check. */
+function applyReading(reading) {
+  const before = { mods: state.mods.map((mod) => ({ ...mod })), arcanes: (state.arcanes ?? []).map((arcane) => ({ ...arcane })) };
+  // The stance slot of a melee weapon is not on the screenshot's grid: it stays.
+  state.mods = [...readMods(reading), ...state.mods.slice(EXILUS_SLOT + 1)];
+  importChecks.clear();
+  [...reading.slots, reading.exilus].forEach((card, index) => {
+    if (card && !card.sure) importChecks.set(index, { name: card.name, rank: card.rank, alternatives: card.alternatives });
+  });
+  arcaneCheck = null;
+  if (reading.arcane) {
+    state.arcanes = [{ name: reading.arcane.name }, ...(state.arcanes ?? []).slice(1)];
+    if (!reading.arcane.sure) arcaneCheck = { name: reading.arcane.name, alternatives: reading.arcane.alternatives };
+  }
+  renderSlots();
+  renderArcaneFields();
+  recalc();
+  return () => {
+    state.mods = before.mods;
+    state.arcanes = before.arcanes;
+    importChecks.clear();
+    arcaneCheck = null;
+    renderSlots();
+    renderArcaneFields();
+    recalc();
+  };
+}
+
+/** Reads a screenshot onto the Build tab's weapon. */
+async function importScreenshot(file) {
+  if (!state.weapon || !allMods.length) {
+    showImportToast('Choose the weapon first: the screenshot is read against the mods it takes.');
+    return;
+  }
+  showImportToast('Reading the screenshot…');
+  try {
+    const mods = allMods.map((mod) => ({ name: mod.name, maxRank: mod.maxRank, isExilus: Boolean(mod.isExilus) }));
+    const reading = await readScreenshot(file, mods, weaponArcanes);
+    if (!reading.found) {
+      showImportToast('No mod cards found: take the screenshot on the weapon\'s Upgrades screen, with the mods in view.');
+      return;
+    }
+    // Replacing mods already on the board is asked first; an empty board just fills.
+    const replaces = state.mods.slice(0, EXILUS_SLOT + 1).some((mod) => mod.name) || (reading.arcane && state.arcanes?.[0]?.name);
+    if (replaces && !(await askInToast('Replace the build on the board with the one on the screenshot?', 'Replace'))) return;
+    const undo = applyReading(reading);
+    const count = [...reading.slots, reading.exilus].filter(Boolean).length;
+    const doubts = importChecks.size + (arcaneCheck ? 1 : 0);
+    const parts = [`${count} mod${count === 1 ? '' : 's'}`, reading.arcane ? ' and the arcane' : '', doubts ? `, ${doubts} to check` : ''];
+    showImportToast(`Build read from the screenshot: ${parts.join('')}.`, undo);
+  } catch (error) {
+    showImportToast(`Could not read the screenshot: ${error.message}`);
+  }
+}
+
+/** A slot's mod picked from the alternatives of a doubtful reading; a mod already on another slot moves here. */
+function pickChecked(index, name) {
+  const check = importChecks.get(index);
+  importChecks.delete(index);
+  if (name !== state.mods[index].name) {
+    const other = equippedIndex(name, index);
+    if (other >= 0) state.mods[other] = { name: '', rank: undefined };
+    const maxRank = modInfo(name)?.maxRank;
+    state.mods[index] = { name, rank: maxRank === undefined ? undefined : Math.min(check?.rank ?? maxRank, maxRank) };
+  }
+  renderSlots();
+  recalc();
+}
+
+function bindScreenshotImport() {
+  initScreenshotImport({ panel: document.querySelector('.mods-panel'), buildTab: $('tab-build'), importFile: importScreenshot });
+  $('arcane-check').addEventListener('click', () => {
+    if (!arcaneCheck) return;
+    openChoices($('arcane-check'), [arcaneCheck.name, ...arcaneCheck.alternatives], (name) => {
+      arcaneCheck = null;
+      state.arcanes = [{ name }, ...(state.arcanes ?? []).slice(1)];
+      renderArcaneFields();
+      recalc();
+    });
+  });
 }
 
 /**

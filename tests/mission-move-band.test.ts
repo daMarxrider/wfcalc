@@ -10,7 +10,7 @@ import { defined } from './builders.ts';
 
 // #270, spec test 51: the simulated mission score over the steady one with the player moving. Movement lives in the shared loop and travelPlan
 // reads no fight, so only the stand-or-move choice (and the fight curves themselves) can differ between the paths. Ratios measured on 2026-12-13 (50 enemies, 3 s respawn, 8 layouts,
-// move on); each band is the measured ratio 0.02 either side. Cases that score 0 kills prove nothing and are left out.
+// move on), again on 2026-12-21 in packs of 6 within 6 m (#378): every case but Ignis Wraith within 0.01 of before; each band is the measured ratio 0.02 either side. Cases that score 0 kills prove nothing and are left out.
 const snapshot = loadSnapshot();
 const exilus = { name: 'Vigilante Supplies', rank: 5 };
 const skanaMods = ['Pressure Point', 'Shocking Touch', 'North Wind'];
@@ -29,7 +29,8 @@ const cases: [string, Build, string, number, number, [number, number]][] = [
   ['Amprex Excalibur', { weapon: 'Amprex', mods: amprexMods, frame: 'Excalibur' }, 'Charger', 60, 1.01, [0.99, 1.03]],
   // Ignis Wraith (27 m reach, no falloff: engage = reach, so there is never a stand-or-move choice) leaves the 1.0 band for another reason: the steady fight curve
   // kills in 3.787 s where the simulation takes 3.423 s (1.106). The standing room hides it: respawns limit its kills (7-12 s idle), ratio 1.041. Reported, not widened.
-  ['Ignis Wraith Volt', { weapon: 'Ignis Wraith', mods: ignisMods, frame: 'Volt' }, 'Charger', 60, 1.119, [1.1, 1.14]],
+  // In packs (#378) the moving player reaches the next enemy sooner, so more of the fight gap shows: 1.119 -> 1.188.
+  ['Ignis Wraith Volt', { weapon: 'Ignis Wraith', mods: ignisMods, frame: 'Volt' }, 'Charger', 60, 1.188, [1.17, 1.21]],
 ];
 
 void test('the simulated mission score with movement is within a measured band of the steady one (#270)', { timeout: 300000 }, () => {

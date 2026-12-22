@@ -5,7 +5,7 @@
  */
 
 /** Mission fields of a request: only for the `mission` objective; an empty field is left out (the server's default). */
-export function missionRequestFields({ objective, count, respawn, noRespawn, seed, move }) {
+export function missionRequestFields({ objective, count, respawn, noRespawn, seed, move, pack, packRadius }) {
   if (objective !== 'mission') return {};
   const given = (value) => (String(value ?? '').trim() === '' ? undefined : Number(value));
   const fields = {};
@@ -14,6 +14,8 @@ export function missionRequestFields({ objective, count, respawn, noRespawn, see
   if (noRespawn) fields.missionRespawn = null;
   else if (given(respawn) !== undefined) fields.missionRespawn = given(respawn);
   if (given(seed) !== undefined) fields.missionSeed = given(seed);
+  if (given(pack) !== undefined) fields.missionPack = given(pack);
+  if (given(packRadius) !== undefined) fields.missionPackRadius = given(packRadius);
   // 'auto' is the server's default: left out like an empty field.
   if (move === 'on' || move === 'off') fields.missionMove = move;
   return fields;

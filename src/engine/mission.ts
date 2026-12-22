@@ -18,6 +18,9 @@ export interface MissionFields {
   missionSeed?: number;
   /** `auto` (default): move with melee and short-reach weapons, stand with guns; `on`, `off`. */
   missionMove?: MissionMove;
+  /** Enemies per pack (default 6; 1: spread evenly) and the metres they stand within (default 6), #378. */
+  missionPack?: number;
+  missionPackRadius?: number;
 }
 
 /**
@@ -48,16 +51,23 @@ export function hitWithRoom(price: (options: { kills?: number; mission?: Mission
 }
 
 const isGiven = (request: MissionFields): boolean =>
-  request.missionCount !== undefined || request.missionRespawn !== undefined || request.missionSeed !== undefined || request.missionMove !== undefined;
+  request.missionCount !== undefined || request.missionRespawn !== undefined || request.missionSeed !== undefined || request.missionMove !== undefined
+  || request.missionPack !== undefined || request.missionPackRadius !== undefined;
 
 /** The fields of a request, to hand on to the searches it starts. */
 export const missionFieldsOf = (request: MissionFields): MissionFields =>
-  ({ missionCount: request.missionCount, missionRespawn: request.missionRespawn, missionSeed: request.missionSeed, missionMove: request.missionMove });
+  ({
+    missionCount: request.missionCount, missionRespawn: request.missionRespawn, missionSeed: request.missionSeed, missionMove: request.missionMove,
+    missionPack: request.missionPack, missionPackRadius: request.missionPackRadius,
+  });
 
 /** The room's options with their defaults; a value it cannot use is an InputError `invalid_argument`. */
 function checkedOptions(request: MissionFields): MissionOptions {
   try {
-    return missionOptions({ count: request.missionCount, respawn: request.missionRespawn, seed: request.missionSeed, move: request.missionMove });
+    return missionOptions({
+      count: request.missionCount, respawn: request.missionRespawn, seed: request.missionSeed, move: request.missionMove,
+      pack: request.missionPack, packRadius: request.missionPackRadius,
+    });
   } catch (error) {
     if (error instanceof InputError) throw new InputError(error.message, 'invalid_argument');
     throw error;
