@@ -93,6 +93,16 @@ export function queued<T>(work: () => Promise<T>): Promise<T> {
 /** Called with a job's index and its count so far, for jobs that post `{ type: 'progress', done }` messages. */
 export type JobProgress = (job: number, done: number) => void;
 
+/** The counts of `jobs` jobs added up for one progress callback (none without a callback). */
+export function summedProgress(jobs: number, onProgress?: (done: number) => void): JobProgress | undefined {
+  if (!onProgress) return undefined;
+  const counts = new Array<number>(jobs).fill(0);
+  return (job, done) => {
+    counts[job] = done;
+    onProgress(counts.reduce((sum, count) => sum + count, 0));
+  };
+}
+
 /**
  * Runs one job per warm worker and collects the results. A stopped search (signal) does not start
  * when its turn comes, and one already running has its workers terminated and replaced.

@@ -1,4 +1,4 @@
-/** The GPU exact pass reports its progress (#300): builds scored of the total, then the simulation step. */
+/** The GPU exact pass reports its progress (#300): builds scored of the total. The simulated re-rank's counts are in bruteforce-rerank-progress.test.ts. */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { handleApi, snapshot, type ApiIo, type ApiReply } from '../src/api.ts';
@@ -27,7 +27,7 @@ void test('gpu-finish with stream: true sends progress lines, then {result}, and
   const streamed = await api(finishUrl, { ...body, stream: true }, { progress: (line) => lines.push(line) });
   assert.equal(streamed.stream, true);
   assert.ok(lines.length >= 1, 'at least one progress line');
-  assert.deepEqual(lines.at(-1), { progress: 2, total: 2, phase: 'simulating' });
+  assert.deepEqual(lines.at(-1), { progress: 2, total: 2 });
   assert.equal(plain.stream, undefined);
   assert.deepEqual(strip((streamed.body as { result: unknown }).result), strip(plain.body));
 });
@@ -38,25 +38,21 @@ void test('gpu-finish with stream: a bad combination ends with an {error} line, 
   assert.match((reply.body as { error: string }).error, /not a candidate/);
 });
 
-void test('the exact pass in this thread counts the builds scored, then announces the simulation once', async () => {
+void test('the exact pass in this thread counts the builds scored, up to all of them', async () => {
   const { calls, onProgress } = recorder();
   await bruteForceFromCombinations(snapshot, { ...QUICK, workers: 1, onProgress }, repeated(1300), gpu);
-  const counts = calls.filter(([, , phase]) => phase === undefined);
-  assert.deepEqual(counts.map(([done]) => done), [0, 512, 1024], 'every 512 builds, from the first');
-  assert.ok(counts.every(([, total]) => total === 1300));
-  assert.deepEqual(calls.at(-1), [1300, 1300, 'simulating']);
-  assert.equal(calls.filter(([, , phase]) => phase === 'simulating').length, 1);
+  assert.deepEqual(calls, [0, 512, 1024, 1300].map((done) => [done, 1300, undefined]), 'every 512 builds, then the end');
 });
 
 void test('the exact pass on worker threads sums their counts and never passes the total', async () => {
   const { calls, onProgress } = recorder();
   await bruteForceFromCombinations(snapshot, { ...QUICK, workers: 2, onProgress }, repeated(4000), gpu);
-  const counts = calls.filter(([, , phase]) => phase === undefined);
+  const counts = calls.slice(0, -1);
   assert.ok(counts.length >= 2, 'progress came from the threads');
   assert.ok(counts.every(([done, total]) => done <= total && total === 4000));
   // Each thread has 2000 builds: only the sum of both can pass that, and neither thread alone reaches the total.
   assert.ok(Math.max(...counts.map(([done]) => done)) > 2000, 'the two threads add up');
-  assert.deepEqual(calls.at(-1), [4000, 4000, 'simulating']);
+  assert.deepEqual(calls.at(-1), [4000, 4000, undefined]);
 });
 
 void test('a progress callback changes nothing about the exact pass result', async () => {
@@ -68,32 +64,16 @@ void test('a progress callback changes nothing about the exact pass result', asy
   assert.deepEqual(scoreCombinations(snapshot, plan, names, 2, () => undefined), scoreCombinations(snapshot, plan, names, 2));
 });
 
-void test('the CPU brute force announces the simulation once after its walk', async () => {
-  const { calls, onProgress } = recorder();
-  await bruteForce(snapshot, { ...QUICK, workers: 1, onProgress });
-  assert.equal(calls.filter(([, , phase]) => phase === 'simulating').length, 1);
-  assert.equal(calls.at(-1)?.[2], 'simulating');
-  assert.ok(calls.some(([done, total, phase]) => phase === undefined && done === total), 'the walk reached its total first');
-});
-
-void test('the stream sends a phase change even right after the finished count', async () => {
-  const lines: { progress: number; total: number; phase?: string }[] = [];
-  await api(new URL('https://x/api/bruteforce'), { ...QUICK, stream: true }, { progress: (line) => lines.push(line as { progress: number; total: number }) });
-  const last = lines[lines.length - 1];
-  assert.equal(last.phase, 'simulating');
-  assert.equal(last.progress, last.total);
-});
-
 /** A simulated search whose winner is far down the estimate order, so the re-rank walks again and again (bruteforce-rerank-margin.test.ts). */
 const far = { weapon: 'Amprex', enemy: 'Bombard', level: 200, pool: 11, objective: 'group' as const, simulate: true, limit: 1, rerank: 5, workers: 1 };
 
 const assertQuietRewalks = (calls: Call[]): void => {
-  const phases = calls.filter(([, , phase]) => phase !== undefined);
-  assert.deepEqual(phases.map(([, , phase]) => phase), ['simulating'], 'the simulation is announced once, not per re-walk');
-  const counts = calls.filter(([, , phase]) => phase === undefined).map(([done]) => done);
-  assert.ok(counts.length >= 1);
-  assert.deepEqual(counts, counts.toSorted((a, b) => a - b), 'progress never goes backwards');
-  assert.equal(calls.at(-1)?.[2], 'simulating');
+  const walk = calls.filter(([, , phase]) => phase === undefined);
+  assert.ok(walk.length >= 1);
+  assert.equal(walk.filter(([done, total]) => done >= total).length, 1, 'the walk ends once');
+  assert.deepEqual(walk.map(([done]) => done), walk.map(([done]) => done).toSorted((a, b) => a - b), 'the walk never goes backwards');
+  const phases = calls.map(([, , phase]) => phase);
+  assert.ok(!phases.slice(phases.indexOf('simulating')).includes(undefined), 'no walk count after the simulation began');
 };
 
 void test('a GPU exact pass that re-walks for the simulation reports the first walk only, once', async () => {
@@ -130,4 +110,21 @@ void test('a stopped streamed exact pass sends nothing more and no {error}', asy
 void test('a streamed error keeps its code', async () => {
   const reply = await api(finishUrl, { ...QUICK, stream: true, combinations: [['Not A Mod']], gpu });
   assert.equal((reply.body as { code: string }).code, 'invalid_argument');
+});
+
+void test('a stream that goes quiet repeats its last line until the result is in, and never after it', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const lines: unknown[] = [];
+  const answer = handleApi('POST', new URL('https://x/api/bruteforce'), { ...QUICK, stream: true }, { progress: (line) => lines.push(line) });
+  await new Promise((resolve) => { setImmediate(resolve); });
+  assert.deepEqual(lines, [{ progress: 0, total: 0, phase: 'planning' }]);
+  t.mock.timers.tick(4999);
+  assert.equal(lines.length, 1, 'quiet for less than 5 s');
+  t.mock.timers.tick(1);
+  t.mock.timers.tick(5000);
+  assert.deepEqual(lines, Array.from({ length: 3 }, () => ({ progress: 0, total: 0, phase: 'planning' })), 'one line per 5 s of silence');
+  assert.ok((await answer)?.stream);
+  const { length } = lines;
+  t.mock.timers.tick(60_000);
+  assert.equal(lines.length, length, 'the heartbeat ends with the search');
 });

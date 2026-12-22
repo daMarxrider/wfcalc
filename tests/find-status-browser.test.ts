@@ -20,7 +20,7 @@ const run = (turnOn: boolean) => `(async () => {
   const real = window.fetch;
   window.fetch = (url, options) => {
     if (!String(url).includes('/api/bruteforce')) return real(url, options);
-    const lines = [{ progress: 3, total: 9, phase: 'planning' }, { progress: 500, total: 1000 }, { progress: 1000, total: 1000, phase: 'simulating' }];
+    const lines = [{ progress: 3, total: 9, phase: 'planning' }, { progress: 500, total: 1000 }, { progress: 40, total: 200, phase: 'simulating' }];
     const encoder = new TextEncoder();
     return Promise.resolve(new Response(new ReadableStream({ start(controller) {
       for (const line of lines) controller.enqueue(encoder.encode(JSON.stringify(line) + '\\n'));
@@ -80,7 +80,7 @@ void test('the status line is off by default: a setting that is unchecked, no li
 void test('with the setting on the line names the phase of a running search and repaints on a timer', { skip, timeout: 120_000 }, async () => {
   const seen = await inPage(run(true));
   assert.deepEqual(seen.setting, { exists: true, checked: false, saved: '1' }, 'ticking the box saves it');
-  assert.match(seen.statusLine ?? '', /^Simulating the best builds over the fight · last update \ds ago$/);
+  assert.match(seen.statusLine ?? '', /^Simulating the best builds over the fight · 40 of 200 builds · last update \ds ago$/);
   assert.equal(seen.ariaLive, 'off', 'the line is not announced');
   assert.equal(seen.statusTimers, 1);
 });

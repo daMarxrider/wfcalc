@@ -518,20 +518,13 @@ async function gpuFinishRoute(api: ApiRequest): Promise<ApiReply> {
   const request = bruteForceRequestFrom(body);
   if ('error' in request) return reply(404, request);
   const { gpu, elapsedMs, adapter } = gpuRunOf(body);
-  // `stream: true`: progress lines (builds scored of the total, then the simulation), then the result.
-  const stream = body.stream === true;
-  try {
-    const result = await bruteForceFromCombinations(snapshot, { ...request, signal: io.signal, onProgress: stream ? progressReporter(io) : undefined }, body.combinations, {
-      combinations: Number(gpu.combinations) || 0,
-      elapsedMs,
-      adapter,
-      drift: numberOr(gpu.drift, undefined),
-    });
-    return stream ? { status: 200, body: { result }, stream } : reply(200, result);
-  } catch (error) {
-    if (!stream || io.signal?.aborted) throw error;
-    return { status: 200, body: { error: messageOf(error), ...(error instanceof InputError ? { code: error.code } : {}) }, stream };
-  }
+  const { combinations } = body;
+  return streamable(api, (onProgress) => bruteForceFromCombinations(snapshot, { ...request, signal: io.signal, onProgress }, combinations, {
+    combinations: Number(gpu.combinations) || 0,
+    elapsedMs,
+    adapter,
+    drift: numberOr(gpu.drift, undefined),
+  }));
 }
 
 /** The rivens the GPU found best, as { stats, malus }. */
@@ -572,41 +565,58 @@ async function rivenPickerRoute({ url, body, io }: ApiRequest): Promise<ApiReply
   return reply(200, await rivenPicker(snapshot, { ...request, signal: io.signal }));
 }
 
-/** Brute force progress for `stream: true`: at most every 200 ms, a new phase at once, and the walk's final count once. */
+/** A stream quiet for this long (ms) repeats its last line, so a step that cannot count still shows that the server is there (#300). */
+const HEARTBEAT_MS = 5000;
+
+/**
+ * Brute force progress for `stream: true`: at most every 200 ms, a new phase at once, and the walk's
+ * final count once. `stop` ends the heartbeat: nothing may follow the result.
+ */
 function progressReporter(io: ApiIo) {
   let lastSent = 0;
   let lastPhase: BruteForcePhase | undefined;
   let finalSent = false;
-  return (done: number, total: number, phase?: BruteForcePhase): void => {
+  let heartbeat: NodeJS.Timeout | undefined;
+  const send = (line: object): void => {
+    io.progress?.(line);
+    clearTimeout(heartbeat);
+    heartbeat = setTimeout(() => { send(line); }, HEARTBEAT_MS);
+  };
+  const report = (done: number, total: number, phase?: BruteForcePhase): void => {
     const now = Date.now();
     const finished = done >= total && !phase;
     if (finished ? finalSent : phase === lastPhase && now - lastSent < 200) return;
     finalSent ||= finished;
     lastSent = now;
     lastPhase = phase;
-    io.progress?.(phase ? { progress: done, total, phase } : { progress: done, total });
+    send(phase ? { progress: done, total, phase } : { progress: done, total });
   };
+  return { report, stop: (): void => { clearTimeout(heartbeat); } };
 }
 
-/** `stream: true`: {"progress","total"} lines through io.progress while the leaves are walked (with
- * "phase": "planning" while the shortlist is planned, "simulating" while the best builds are),
- * then {"result"} or {"error"} as the last line. */
-async function bruteForceRoute(request: BruteForceRequest, { body, io }: ApiRequest): Promise<ApiReply> {
+/**
+ * A search's answer, streamed when the body asks for it. `stream: true`: {"progress","total"} lines
+ * through io.progress while the builds are scored (with "phase": "planning" while the shortlist is
+ * planned, "simulating" while the best builds are), then {"result"} or {"error"} as the last line.
+ */
+async function streamable({ body, io }: ApiRequest, search: (onProgress: BruteForceRequest['onProgress']) => Promise<object>): Promise<ApiReply> {
   const stream = body.stream === true;
+  const progress = stream ? progressReporter(io) : undefined;
   try {
-    const result = await bruteForce(snapshot, {
-      ...request,
-      // The Find tab's stop button drops the request: stop the worker threads with it.
-      signal: io.signal,
-      onProgress: stream ? progressReporter(io) : undefined,
-    });
+    const result = await search(progress?.report);
     return stream ? { status: 200, body: { result }, stream } : reply(200, result);
   } catch (error) {
     if (io.signal?.aborted) return GONE;
     if (!stream) throw error;
     return { status: 200, body: { error: messageOf(error), ...(error instanceof InputError ? { code: error.code } : {}) }, stream };
+  } finally {
+    progress?.stop();
   }
 }
+
+// The Find tab's stop button drops the request: the signal stops the worker threads with it.
+const bruteForceRoute = (request: BruteForceRequest, api: ApiRequest): Promise<ApiReply> => (
+  streamable(api, (onProgress) => bruteForce(snapshot, { ...request, signal: api.io.signal, onProgress })));
 
 /** Everything the ability tab and the strip picker need in one list. */
 const abilitiesRoute = (): ApiReply => reply(200, Object.values(snapshot.damageAbilities ?? {})

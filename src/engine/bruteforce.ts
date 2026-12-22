@@ -25,7 +25,7 @@
  */
 import { availableParallelism } from 'node:os';
 import { Worker } from 'node:worker_threads';
-import { abortReason, queued, runOnPool, warmExactPool, workerLimits } from './bruteforce-pool.ts';
+import { abortReason, queued, runOnPool, summedProgress, warmExactPool, workerLimits } from './bruteforce-pool.ts';
 import type { Build, BuildMod } from './build.ts';
 import { COMPRESSION_NOT_AIMING, fireModeChoices, needsAiming, resolveBuild } from './build.ts';
 import { DEFAULT_KILLS, GROUP_SIZE, hitEnemy } from './damage.ts';
@@ -140,9 +140,9 @@ export interface BruteForceRequest extends MissionFields {
   snapshotPath?: string;
   /**
    * Called with (combinations evaluated, combinations planned) while the search runs, and before
-   * that with (greedy searches run, planned, 'planning') while the shortlist is planned (#220). After
-   * the walk, with (builds simulated, builds to simulate so far, 'simulating'): that total grows
-   * when the re-rank goes on past its first chunk (#308).
+   * that with (greedy searches run, planned, 'planning') while the shortlist is planned (#220): 0 of 0
+   * until their number is known (#300). After the walk, with (builds simulated, builds to simulate
+   * so far, 'simulating'): that total grows when the re-rank goes on past its first chunk (#308).
    */
   onProgress?: (done: number, total: number, phase?: BruteForcePhase) => void;
   /** Aborting it stops the worker threads; the search then rejects with the signal's reason. */
@@ -1020,8 +1020,11 @@ export type PlanJob = { kind: 'plan-search'; request: BruteForceRequest; tasks: 
 /** The request as a worker takes it: no callbacks, no signal. */
 const wireRequest = (request: BruteForceRequest): BruteForceRequest => ({ ...request, onProgress: undefined, signal: undefined });
 
-/** One pool job of the planning, run in a worker: greedy searches (the builds' mods of each, in task order), the Exilus pick, or the value of some mods. */
-export function runPlanJob(snapshot: Snapshot, job: PlanJob): string[][][] | PlanExilus | [string, number][] {
+/**
+ * One pool job of the planning, run in a worker: greedy searches (the builds' mods of each, in task
+ * order; `onProgress` gets the number finished), the Exilus pick, or the value of some mods.
+ */
+export function runPlanJob(snapshot: Snapshot, job: PlanJob, onProgress?: (done: number) => void): string[][][] | PlanExilus | [string, number][] {
   if (job.kind === 'plan-exilus') return planExilus(planSetup(snapshot, job.request), job.seedSets);
   if (job.kind === 'plan-rank') {
     const { context, all, scoreOf } = planSetup(snapshot, job.request);
@@ -1032,8 +1035,11 @@ export function runPlanJob(snapshot: Snapshot, job: PlanJob): string[][][] | Pla
   }
   const { context, fixedNames, excluded } = planSetup(snapshot, job.request);
   const targets = seedTargets(context);
-  return job.tasks.map((task) => greedyBuilds(context, excluded, targets[task.target], [...pinnedOf(context, fixedNames), ...task.forced], task.limit, task.model)
-    .map((build) => seedOf(context, fixedNames, build)));
+  return job.tasks.map((task, i) => {
+    const builds = greedyBuilds(context, excluded, targets[task.target], [...pinnedOf(context, fixedNames), ...task.forced], task.limit, task.model);
+    onProgress?.(i + 1);
+    return builds.map((build) => seedOf(context, fixedNames, build));
+  });
 }
 
 /** Fewest mods worth a thread of their own when the ranking is split. */
@@ -1053,6 +1059,9 @@ const distinctSets = (sets: string[][]): string[][] => [...new Map(sets.map((set
  * left-out mods' anchored searches, each target's seeds), so the event loop stays free and Stop
  * ends the threads at once. The searches' results are folded in the order planSteps runs them,
  * so the plan is exactly the one planSteps returns.
+ *
+ * Progress: 0 of 0 while the seeds are searched and the mods ranked (how many searches follow is
+ * not known yet), then each finished search of the extension.
  */
 async function planOnPool(snapshot: Snapshot, request: BruteForceRequest): Promise<BruteForcePlan> {
   const { signal, onProgress } = request;
@@ -1061,12 +1070,13 @@ async function planOnPool(snapshot: Snapshot, request: BruteForceRequest): Promi
   const { context } = setup;
   const wire = wireRequest(request);
   const workers = Math.max(1, Math.min(request.workers ?? availableParallelism(), 64));
-  const search = async (tasks: PlanTask[]): Promise<string[][][]> => {
+  const search = async (tasks: PlanTask[], finished?: (done: number) => void): Promise<string[][][]> => {
     const jobs = splitEvenly(tasks, workers).map((slice): PlanJob => ({ kind: 'plan-search', request: wire, tasks: slice }));
-    const parts = await runOnPool<string[][][]>(request.snapshotPath, jobs, signal);
+    const parts = await runOnPool<string[][][]>(request.snapshotPath, jobs, signal, summedProgress(jobs.length, finished));
     signal?.throwIfAborted();
     return parts.flat();
   };
+  onProgress?.(0, 0, 'planning');
   const targets = seedTargets(context);
   const seedSets = distinctSets((await search(targets.map((_, target) => ({ target, forced: [], limit: 3, model: false, twin: false })))).flat());
   const [picked] = await runOnPool<PlanExilus>(request.snapshotPath, [{ kind: 'plan-exilus', request: wire, seedSets }], signal);
@@ -1085,9 +1095,10 @@ async function planOnPool(snapshot: Snapshot, request: BruteForceRequest): Promi
     const { twins, anchors } = extension;
     const extraTasks: PlanTask[] = request.simulate !== false ? targets.map((_, target) => ({ target, forced: [], limit: 3, model: true, twin: false })) : [];
     const anchorList = anchorTasks(context, anchors, twins);
-    onProgress?.(0, anchorList.length, 'planning');
-    const found = await search([...extraTasks, ...anchorList]);
-    onProgress?.(anchorList.length, anchorList.length, 'planning');
+    const tasks = [...extraTasks, ...anchorList];
+    const finished = (done: number): void => { onProgress?.(done, tasks.length, 'planning'); };
+    finished(0);
+    const found = await search(tasks, finished);
     const extra = distinctSets(found.slice(0, extraTasks.length).flat());
     const anchored = foldAnchored(seedSets, found.slice(extraTasks.length).flatMap((sets, i) => sets.map((set) => ({ twin: anchorList[i].twin, set }))));
     extra.push(...anchored.plain);
@@ -1743,6 +1754,8 @@ export async function bruteForceFromCombinations(
   gpu: { combinations: number; elapsedMs: number; adapter?: string; drift?: number },
 ): Promise<BruteForceResult> {
   const started = performance.now() - gpu.elapsedMs;
+  // A short list is scored in this thread, where nothing else looks at the signal.
+  request.signal?.throwIfAborted();
   const plan = gpuPlan(snapshot, request);
   const limit = request.limit ?? 5;
   const pool = rerankPool(plan, request, limit);
@@ -1827,10 +1840,8 @@ export { runOnPool, warmExactPool };
 function scoreInWorkers(plan: BruteForcePlan, run: WorkerRun, combinations: string[][], onProgress?: (done: number) => void) {
   const { snapshotPath, workers, limit, signal } = run;
   const size = Math.ceil(combinations.length / workers);
-  const counts = new Array<number>(workers).fill(0);
   return runOnPool<{ top: ScoredCombination[]; evaluated: number }>(snapshotPath, Array.from({ length: workers }, (_, shard) => (
-    { kind: 'combinations', plan, limit, combinations: combinations.slice(shard * size, (shard + 1) * size) })), signal,
-  onProgress && ((shard, done) => { counts[shard] = done; onProgress(counts.reduce((sum, count) => sum + count, 0)); }));
+    { kind: 'combinations', plan, limit, combinations: combinations.slice(shard * size, (shard + 1) * size) })), signal, summedProgress(workers, onProgress));
 }
 
 /**
@@ -1987,9 +1998,8 @@ async function rerankOnPool<T>(snapshot: Snapshot, job: { kind: 'order' | 'set-r
   const workers = Math.max(1, Math.min(request.workers ?? availableParallelism(), RERANK_WORKERS, Math.ceil(ranked.length / 8)));
   if (workers === 1) return null;
   const size = Math.ceil(ranked.length / workers);
-  const counts = new Array<number>(workers).fill(0);
-  const parts = await runOnPool<T[]>(request.snapshotPath, counts.map((_, shard) => ({ ...job, ranked: ranked.slice(shard * size, (shard + 1) * size) })), request.signal,
-    onProgress && ((shard, done) => { counts[shard] = done; onProgress(counts.reduce((sum, count) => sum + count, 0)); }));
+  const parts = await runOnPool<T[]>(request.snapshotPath, Array.from({ length: workers }, (_, shard) => ({ ...job, ranked: ranked.slice(shard * size, (shard + 1) * size) })), request.signal,
+    summedProgress(workers, onProgress));
   request.signal?.throwIfAborted();
   return parts.flat();
 }
