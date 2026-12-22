@@ -159,6 +159,8 @@ export interface WeaponMode {
   falloff?: { start: number; end: number; reduction: number };
   /** Farthest target this attack reaches, in metres (mission, #261/#265): a hit-scan beam's wiki Range below 300 m, a melee swing's MeleeRange. Unset: unlimited. Reach mods are not modelled. */
   range?: number;
+  /** Share of the damage each further enemy hit by one melee swing takes (mission, #396; wiki FollowThrough). Unset: not a swing of the blade. */
+  followThrough?: number;
   /** Damage of the AoE part, kept separately from the direct hit. */
   aoeDamage?: number;
   /** The attack this AoE hangs off (wiki AttackParentIndex): fired by the same trigger pull. */

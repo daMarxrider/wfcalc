@@ -45,7 +45,7 @@ import { elementalOrders, innateElements, modElement, tauRoles } from './element
 import { byCodeUnit, byScore } from '../sort.ts';
 import { simulateUntilSafe, unprovenNote, type Kept } from './rerank.ts';
 import { isPositive } from '../numbers.ts';
-import { killsFor, missionAssumption, missionFieldsOf, missionFrom, missionRow, missionScoreOf, missionSettings, noScoreReason, type MissionFields, type MissionRow, type Objective } from './mission.ts';
+import { killsFor, missionAssumption, missionFieldsOf, missionFrom, missionRow, missionScoreOf, missionSettings, noScoreReason, swingAssumption, type MissionFields, type MissionRow, type Objective } from './mission.ts';
 import { noKillBelow, ROOM_SECONDS, roomRateScale, type MissionOptions } from './room.ts';
 import { pricedOnce, secondsAllowed, SharedFloor } from './pruning.ts';
 
@@ -738,6 +738,8 @@ function settingAssumptions(context: PlanContext, requireStatus: DamageType[]): 
   const { request } = context;
   const objective = context.set ? setAssumption(context.objective, context.set, context.mission) : objectiveAssumption(context.objective, context.enemy.name, context.level, context.mission);
   const lines = [capacityAssumption(context.capacity, context.maxForma), objective];
+  const swing = context.mission ? swingAssumption(resolveBuild(context.snapshot, { ...context.base, weapon: context.weapon.name, mods: [] })) : null;
+  if (swing) lines.push(swing);
   if (context.set ? context.set.enemies.some((entry) => entry.steelPath) : request.steelPath) lines.push('Steel Path: target health and shields x2.5 (armour unchanged)');
   if (request.eximus) lines.push('Eximus target: raised base health/shields and Overguard');
   if (requireStatus.length) lines.push(`Every build carries ${requireStatus.join(', ')} damage`);

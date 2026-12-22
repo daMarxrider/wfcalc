@@ -16,13 +16,15 @@
  *   Explosions and thrown weapons have none; neither do projectiles of ranged weapons: left out for now, though the wiki
  *   Range page gives a flight limit for some (Arca Plasmor 60 m/s x 0.5 s = 30 m). Mods that stretch it (Reach, Primed Reach)
  *   are not modelled.
+ * - `followThrough`: the share of the damage each further enemy in one swing takes (#396), the weapon's `FollowThrough`, on
+ *   the attacks that reach as far as its `MeleeRange` only (see `followThroughOf`).
  */
-export interface AttackFacts { ammoCost?: number; parent?: string; chargeTime?: number; burstCount?: number; burstDelay?: number; range?: number }
+export interface AttackFacts { ammoCost?: number; parent?: string; chargeTime?: number; burstCount?: number; burstDelay?: number; range?: number; followThrough?: number }
 interface Attack {
   AttackIndex?: number | string; AttackParentIndex?: number | string; AttackName?: string; AmmoCost?: number;
   ChargeTime?: number; FireRate?: number; BurstCount?: number; BurstDelay?: number; Trigger?: string; Range?: number; ShotType?: string; Falloff?: unknown;
 }
-interface Entry { Attacks?: unknown; Magazine?: number; CalcIgnoresFireRate?: boolean; MeleeRange?: number }
+interface Entry { Attacks?: unknown; Magazine?: number; CalcIgnoresFireRate?: boolean; MeleeRange?: number; FollowThrough?: number }
 
 /** The wiki's universal limit of a hit-scan shot (Damage Falloff, Update 22.0): a `Range` at or above it is no reach. */
 export const HITSCAN_LIMIT = 300;
@@ -52,6 +54,19 @@ export function reachOf(attack: Attack, entry: Entry | undefined): Pick<AttackFa
   return {};
 }
 
+/** Metres: a longer `MeleeRange` is no blade (Shadow Clones' 50 m is how far the clones go; the longest whip, Shattered Lash, has 12 m). */
+const LONGEST_BLADE = 12;
+
+/**
+ * The follow-through of one attack (wiki Melee, Follow Through): only the blade itself has one. It "does not affect (Heavy) Slam
+ * Attacks" nor "any attack that shoots projectiles or deals AoE", and the page's attribute list leaves out slides too.
+ */
+export function followThroughOf(attack: Attack, entry: Entry | undefined): Pick<AttackFacts, 'followThrough'> {
+  const share = Number(entry?.FollowThrough);
+  const blade = !/slide/i.test(attack.AttackName ?? '') && reachOf(attack, entry).range === entry?.MeleeRange;
+  return share > 0 && Number(entry?.MeleeRange) <= LONGEST_BLADE && blade ? { followThrough: share } : {};
+}
+
 const attacksOf = (entry: Entry | undefined): Attack[] =>
   (Array.isArray(entry?.Attacks) ? entry.Attacks : Object.values(entry?.Attacks ?? {})) as Attack[];
 
@@ -76,6 +91,7 @@ function weaponFacts(entry: Entry | undefined): Map<string, AttackFacts> {
       ...(charge > 0 && entry?.CalcIgnoresFireRate !== true ? { chargeTime: charge } : {}),
       ...burstOf(attack, Number(entry?.Magazine) || 0),
       ...reachOf(attack, entry),
+      ...followThroughOf(attack, entry),
     };
     if (attack.AttackName && Object.keys(fact).length) facts.set(attack.AttackName, fact);
   }

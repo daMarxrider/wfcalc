@@ -9,7 +9,7 @@ import { falloffFactor } from './build.ts';
 import { activeChain, attackTrigger } from './attacks.ts';
 import type { ResolvedBuild } from './build.ts';
 import { curveAt, ROOM_SIDE, runRoom } from './room.ts';
-import type { FightAt, FightCurve, MissionOptions, MissionResult, Movement, PullDamage, RoomChain, RoomSetup } from './room.ts';
+import type { FightAt, FightCurve, MissionOptions, MissionResult, Movement, PullDamage, RoomChain, RoomSetup, RoomSwing } from './room.ts';
 import { pullsBy, dotTicks, sustainedPulls } from './dot.ts';
 import { influenceMiss } from './influence.ts';
 import { cloudRadius } from './room-burn.ts';
@@ -20,7 +20,7 @@ import { findWarframe } from '../data.ts';
 import type { Snapshot } from '../types.ts';
 
 /** One source whose damage a kill spreads to the enemies around the dying target. */
-export interface SpreadSource { source: string; radius: number; shared?: boolean; fromPlayer?: boolean }
+export interface SpreadSource { source: string; radius: number; shared?: boolean; fromPlayer?: boolean; /** A status of the enemy hit: every enemy a swing hits spreads it (#396). */ status?: boolean }
 
 /**
  * Where a kill's damage goes, in the order of FightCurve.spreadAt. Radii from the wiki: Electricity 3 m (Damage/Electricity
@@ -29,9 +29,9 @@ export interface SpreadSource { source: string; radius: number; shared?: boolean
  * shared by the enemies in reach (exalted.ts); Secondary Irradiate 4.5 m + 0.5 m per rank (irradiateRadius).
  */
 export const SPREADS: SpreadSource[] = [
-  { source: 'electricity', radius: 3 },
-  { source: 'gas', radius: 3 },
-  { source: 'blast', radius: 5 },
+  { source: 'electricity', radius: 3, status: true },
+  { source: 'gas', radius: 3, status: true },
+  { source: 'blast', radius: 5, status: true },
   { source: 'exodia', radius: 6, fromPlayer: true },
   { source: 'zone', radius: 9 },
   { source: 'overspheres', radius: 30, shared: true },
@@ -54,7 +54,7 @@ export const irradiateRadius = (share: number): number => (share > 0 ? 4.5 + 2.5
 
 /** A source's radius for this build. */
 function radiusOf(spread: SpreadSource, build: ResolvedBuild, gasProcs: number): number {
-  if (spread.source === 'gas') return gasRadius(gasProcs, GAS_SECONDS * (1 + Math.max(-0.9, build.statusDurationBonus)));
+  if (spread.source === 'gas') return gasRadius(gasProcs, statusSeconds(build));
   return spread.source === 'irradiate' ? irradiateRadius(build.irradiateShare) : spread.radius;
 }
 
@@ -86,8 +86,17 @@ export interface CurveFight {
 
 /** `a` and `b` blended, `share` of the way to `b`. */
 function blendPull(a: PullDamage, b: PullDamage, share: number): PullDamage {
-  const blend = (key: keyof PullDamage): number => a[key] + (b[key] - a[key]) * share;
-  return { gasTick: blend('gasTick'), strike: blend('strike'), dot: blend('dot'), arcs: blend('arcs'), clouds: blend('clouds') };
+  const blend = (from: number, to: number): number => from + (to - from) * share;
+  return {
+    gasTick: blend(a.gasTick, b.gasTick),
+    strike: blend(a.strike, b.strike),
+    dot: blend(a.dot, b.dot),
+    arcs: blend(a.arcs, b.arcs),
+    clouds: blend(a.clouds, b.clouds),
+    bleed: blend(a.bleed, b.bleed),
+    shock: blend(a.shock, b.shock),
+    hit: blend(a.hit, b.hit),
+  };
 }
 
 /** The value of `field` between the trace's points at `seconds` (clamped to the trace). */
@@ -108,7 +117,7 @@ function along(points: TracePoint[], seconds: number, field: 'left' | 'electrici
   return b.t > a.t ? read(a) + ((read(b) - read(a)) * (seconds - a.t)) / (b.t - a.t) : read(b);
 }
 
-export const NO_PULL: PullDamage = { gasTick: 0, strike: 0, dot: 0, arcs: 0, clouds: 0 };
+export const NO_PULL: PullDamage = { gasTick: 0, strike: 0, dot: 0, arcs: 0, clouds: 0, bleed: 0, shock: 0, hit: 0 };
 
 /** Extras (Exodia Force, zone, overspheres) at a few knots of the fight, then interpolated: one hit evaluation each, not one per kill. */
 const EXTRA_KNOTS = 4;
@@ -370,7 +379,8 @@ export function roomSetupOf(input: RoomInput, movement?: Movement): RoomSetup {
   const chain = input.noAoe ? null : chainOf(build);
   const gas = input.radii ? undefined : gasCloudOf(build, input.gasProcs);
   const influence = input.radii || !build.influence ? undefined
-    : { ...build.influence, lasts: GAS_SECONDS * (1 + Math.max(-0.9, build.statusDurationBonus)), miss: influenceMiss(build), pulls: pullsOfKill(build) };
+    : { ...build.influence, lasts: statusSeconds(build), miss: influenceMiss(build), pulls: pullsOfKill(build) };
+  const swing = input.radii ? null : swingOf(build);
   return {
     options, curves, cycle, reloadTime: Math.max(0, build.reloadTime), minSeconds: 1 / Math.max(0.01, build.fireRate),
     falloff: range.falloff, reach: range.reach, radii, shared: SPREADS.map((spread) => spread.shared === true), fromPlayer: SPREADS.map((spread) => spread.fromPlayer === true), health,
@@ -380,6 +390,7 @@ export function roomSetupOf(input: RoomInput, movement?: Movement): RoomSetup {
     ...(chain ? { chain } : {}),
     ...(gas ? { gas } : {}),
     ...(influence ? { influence } : {}),
+    ...(swing ? { swing } : {}),
   };
 }
 
@@ -395,6 +406,18 @@ export function chainOf(build: ResolvedBuild): RoomChain | null {
     links: chain.maxTargets, falloff: chain.falloff, range: chain.range,
     sphere: (chain.sphere ?? 0) * build.blastRadiusMultiplier, edge: 1 / Math.max(1, build.multishot),
     ...(chain.star ? { star: true } : {}),
+  };
+}
+
+/** How long a status stays on its target: Slash, Heat, Toxin, Electricity and Gas alike. */
+const statusSeconds = (build: ResolvedBuild): number => GAS_SECONDS * (1 + Math.max(-0.9, build.statusDurationBonus));
+
+/** The swing of the attack fired (#396), null for one that is none or whose reach is unknown. A spectral Incarnon form's explosion is no part of it (aoeOf). */
+export function swingOf(build: ResolvedBuild): RoomSwing | null {
+  if (build.followThrough === null || !Number.isFinite(rangeOf(build).reach)) return null;
+  return {
+    followThrough: build.followThrough, direct: 1 - (aoeOf(build)?.centre ?? 0),
+    pulls: pullsOfKill(build), lasts: statusSeconds(build), statuses: SPREADS.map((spread) => spread.status === true),
   };
 }
 

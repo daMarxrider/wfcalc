@@ -12,7 +12,7 @@ const at = (x: number, y = 0): Spot => ({ x: ROOM_PLAYER.x + x, y: ROOM_PLAYER.y
 const FIGHT = 2;
 /** Two pulls a second, one Gas proc each, stacks of 6 s and 6 ticks. */
 const cloud: GasCloud = { procs: 2, perPull: 1, pulls: (seconds) => 2 * seconds, seconds: 6, ticks: 6 };
-const none: PullDamage = { gasTick: 0, strike: 0, dot: 0, arcs: 0, clouds: 0 };
+const none: PullDamage = { gasTick: 0, strike: 0, dot: 0, arcs: 0, clouds: 0, bleed: 0, shock: 0, hit: 0 };
 
 function run(spots: Spot[], over: Partial<RoomSetup>, { pull = {}, gas = 0 }: { pull?: Partial<PullDamage>; gas?: number } = {}): KillLog[] {
   const kills: KillLog[] = [];

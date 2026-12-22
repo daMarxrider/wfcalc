@@ -105,9 +105,10 @@ export function cloudReaches(cloud: GasCloud, distance: number): number {
  * The cloud a target that dies `seconds` into its fight leaves behind: the stacks on it and the seconds it keeps ticking,
  * the mean of what the stacks have left (wiki, Damage/Gas Damage: "for the average of the remaining Effect duration if
  * their host dies"). The killing pull's own procs are not counted: whether a proc on a dying enemy leaves a cloud is unknown.
+ * A host that lives on (`survives`, #396) has them.
  */
-export function cloudLeft(cloud: GasCloud, seconds: number): { stacks: number; seconds: number } {
-  const fired = cloud.pulls(seconds) - cloud.pulls(Math.max(0, seconds - cloud.seconds)) - 1;
+export function cloudLeft(cloud: GasCloud, seconds: number, survives = false): { stacks: number; seconds: number } {
+  const fired = cloud.pulls(seconds) - cloud.pulls(Math.max(0, seconds - cloud.seconds)) - (survives ? 0 : 1);
   const procs = cloud.perPull * fired;
   if (procs <= 0) return { stacks: 0, seconds: 0 };
   const stacks = Math.min(GAS_CAP, procs);
