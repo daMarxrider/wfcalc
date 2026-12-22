@@ -54,8 +54,11 @@ void test('riven layouts: at most one spliced stat in every layout', () => {
 });
 
 void test('riven layouts: the counts of a real rifle and a real melee weapon', () => {
-  assert.deepEqual(countsByLayout(enumerateRivens(real, 'Soma Prime')), { '+2': 696, '+2 -1': 15_792, '+3': 7714, '+3 -1': 169_344 });
-  assert.deepEqual(countsByLayout(enumerateRivens(real, 'Nikana Prime')), { '+2': 357, '+2 -1': 5610, '+3': 2800, '+3 -1': 41_990 });
+  // Soma Prime: 25 ordinary stats (no Impact: 10% of its damage, 6% in the form), 13 spliced, 20 of the ordinary ones can be negative.
+  // Pairs C(25,2) + 25 x 13; each negative is in 24 + 13 of them. Triples C(25,3) + C(25,2) x 13; in C(24,2) + 24 x 13 of them.
+  assert.deepEqual(countsByLayout(enumerateRivens(real, 'Soma Prime')), { '+2': 625, '+2 -1': 625 * 20 - 20 * 37, '+3': 6200, '+3 -1': 6200 * 20 - 20 * 588 });
+  // Nikana Prime: 17 ordinary (no Puncture), 10 spliced, 12 negatives (Melee Damage and the elements never are).
+  assert.deepEqual(countsByLayout(enumerateRivens(real, 'Nikana Prime')), { '+2': 306, '+2 -1': 306 * 12 - 12 * 26, '+3': 2040, '+3 -1': 2040 * 12 - 12 * 280 });
 });
 
 // Wiki, Riven Mods: base x 1.2 x layout weight x roll. Rifle bases: Multishot 90%, Critical Chance

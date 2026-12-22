@@ -25,7 +25,7 @@ import { elementalOrders, modElement } from './element-orders.ts';
 import type { ScaledEnemy } from './enemy.ts';
 import { DEFAULT_KILLS } from './damage.ts';
 import { SharedFloor } from './pruning.ts';
-import { hasRivenSlot, LARGEST_ROLL, perfectRiven, rivenClass, rivenEffects, rivenLayout, RIVEN_ATTRIBUTES, SMALLEST_ROLL, type RivenSpec } from './riven.ts';
+import { hasRivenSlot, LARGEST_ROLL, perfectRiven, rivenEffects, rivenLayout, RIVEN_ATTRIBUTES, rollableStats, SMALLEST_ROLL, unrollablePhysical, type RivenSpec } from './riven.ts';
 import { pickFireMode, searchableMods } from './search.ts';
 import { BASE_ELEMENTS, ELEMENT_COMBINATIONS, type BaseElement, type Snapshot } from '../types.ts';
 import { vectorModel, type GpuModel, type ModelItem, type ModelPlan } from './gpu-model.ts';
@@ -163,9 +163,7 @@ function choose<T>(list: readonly T[], size: number): T[][] {
 /** Every riven the weapon can roll: two or three positives (at most one spliced), with one negative or none. */
 export function enumerateRivens(snapshot: Snapshot, weaponName: string): RolledRiven[] {
   const weapon = snapshot.weapons[weaponName];
-  const table = snapshot.rivenStats[rivenClass(weapon)] ?? {};
-  const attributes = RIVEN_ATTRIBUTES.filter((attribute) => (table[attribute.label] ?? 0) > 0);
-  const maluses = attributes.filter((attribute) => !attribute.noMalus && !attribute.spliced);
+  const { positives: attributes, negatives: maluses } = rollableStats(snapshot, weapon);
   return [...choose(attributes, 3), ...choose(attributes, 2)]
     .filter((positives) => positives.filter((attribute) => attribute.spliced).length <= 1)
     .flatMap((positives) => {
@@ -439,6 +437,12 @@ export function exclusionNote({ rivenExclude = [], rivenExcludeMalus = [] }: { r
   return parts.length ? [`Rivens with these stats left out, ${parts.join('; ')}`] : [];
 }
 
+/** The assumption naming the physical damage stats this weapon's rivens cannot roll, or none. */
+export function physicalNote(snapshot: Snapshot, weaponName: string): string[] {
+  const types = unrollablePhysical(snapshot, snapshot.weapons[weaponName]);
+  return types.length ? [`Rivens with ${types.join(', ')} damage left out: under 25% of the damage in every attack of the weapon and its variants, so its rivens usually cannot roll it (wiki)`] : [];
+}
+
 /** Rivens grouped by what they do to damage. */
 function effectGroups(rivens: RolledRiven[], keys: DamageKeys): RolledRiven[][] {
   const groups = new Map<string, RolledRiven[]>();
@@ -581,7 +585,7 @@ export async function rivenPicker(snapshot: Snapshot, request: RivenPickerReques
     elapsedMs: Math.round(performance.now() - started + (gpu?.elapsedMs ?? 0)),
     picks,
     replacedCounts: gpu?.replacedCounts ?? replacedCounts,
-    assumptions: [...assumptionsOf(request, enemyName, level, rivens.length), ...exclusionNote(request)],
+    assumptions: [...assumptionsOf(request, enemyName, level, rivens.length), ...physicalNote(snapshot, weapon.name), ...exclusionNote(request)],
     ...(gpu ? { device: `GPU${adapterSuffix(gpu, ': ')}` } : {}),
   };
 }

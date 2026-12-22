@@ -87,6 +87,12 @@ export const findWarframe = (snap: Snapshot, query: string) => findByName(snap.w
 
 // Variant words seen on augment-compatible weapons (wiki augment pages); Dual Skana is its own weapon, not a variant.
 const VARIANT = /^(?:(?:kuva|tenet|coda|prisma|rakta|vaykor|sancti|synoid|secura|carmine|mara|dex) )?(.+?)(?: (?:prime|vandal|wraith))?$/;
+/** The name a weapon shares with its variants, in lower case: "hek" for Hek, Vaykor Hek and Kuva Hek. */
+export function variantFamily(name: string): string {
+  const plain = name.toLowerCase().replace(/^mk1-/, '');
+  return VARIANT.exec(plain)?.[1] ?? plain;
+}
+
 /**
  * Mod classes a weapon takes beyond its own `modClasses`. Weapon augments carry the weapon's name as
  * their class; variants take them too (Ballistica -> Rakta Ballistica, Ballistica Prime). "Assault

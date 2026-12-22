@@ -494,6 +494,27 @@ hurts there can help in the build that forms around the riven (-Status Duration 
 positive is taken to be 1.1; a magazine riven could do better at a roll inside the range (#351, 3.4), which is
 not searched.
 
+**Which stats a riven can roll** (the picker and `riven: "search"`; wiki `Riven Mods`, read 2026-12-22). A riven
+the player types in is not checked: it keeps every stat it says it has.
+
+- Never negative, note 1 of the Base Values table: "Positive values only (i.e. these attributes will never be a
+  negative trait)". It marks the four elements, Punch Through and Melee Damage (melee only: a gun's Damage can be
+  negative), and the combo and initial combo stats, which the calculator does not model.
+- Spliced: Orokin, Scaldra and Techrot damage are in the Spliced Traits table with the combined elements and Status
+  Damage. "Note that spliced traits will always be positive"; at most one per riven. Corpus, Grineer and Infested
+  damage are ordinary stats with a negative side.
+- Physical damage, note 2: "Weapons with less than 25% of a physical damage type usually cannot roll that
+  respective trait. For example, a Simulor Riven will never have +/- Slash Damage trait. Occasional exceptions
+  exist." So the rule covers the positive and the negative, exactly 25% can roll, and "usually" means exceptions the
+  page does not list. Such a riven is left out; one the player owns still works.
+
+The page does not say which damage the 25% is measured on. We take the reading that leaves out less: a type is left
+out only when it is under a quarter of the total damage (elements included) in **every** attack of the weapon **and
+of its variants** (a riven fits the whole family): the arsenal stats, each fire mode, slam attacks and the Incarnon
+form. Hek (15 / 65 / 20%) keeps Puncture only; Lex Prime (10 / 80 / 10%) keeps Impact for its form's 33%; Nikana
+Prime (5 / 5 / 90%) keeps Impact for its slam. Of the 1,881 weapon and type pairs, the arsenal stats alone would keep
+784, all attacks but slams 892, all attacks 1,005, and the variants bring it to 1,041.
+
 ## 10. AoE damage falloff
 
 WFCD ships a `falloff: { start, end, reduction }` per attack. The arsenal stat block
