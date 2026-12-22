@@ -7,12 +7,15 @@ import { loadSnapshot } from '../data.ts';
 import { orderSimulated, runPlanJob, runShard, scoreCombinations, setRowsOf, type BruteForcePlan, type PlanJob, type ScoredCombination } from './bruteforce.ts';
 import { rivenShard, type RivenShardJob } from './riven-picker.ts';
 
-const { plan, snapshotPath, shard, shards, limit, persistent } = workerData as {
+const { plan, snapshotPath, shard, shards, limit, persistent, prune, floor } = workerData as {
   plan: BruteForcePlan;
   snapshotPath?: string;
   shard: number;
   shards: number;
   limit: number;
+  /** The shared floor and whether to prune by it (pruning.ts). */
+  prune?: boolean;
+  floor?: ArrayBufferLike;
   /** Stay up and score `{ plan, limit, combinations }` messages instead of walking a tree. */
   persistent?: boolean;
 };
@@ -42,6 +45,6 @@ if (persistent) {
     }
   });
 } else {
-  const result = runShard(snapshot, plan, { shard, shards, limit, onProgress: (done) => { port.postMessage({ type: 'progress', done }); } });
+  const result = runShard(snapshot, plan, { shard, shards, limit, prune, floor, onProgress: (done) => { port.postMessage({ type: 'progress', done }); } });
   port.postMessage({ type: 'done', result });
 }

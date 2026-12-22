@@ -47,6 +47,7 @@ import { simulateUntilSafe, unprovenNote, type Kept } from './rerank.ts';
 import { isPositive } from '../numbers.ts';
 import { killsFor, missionAssumption, missionFieldsOf, missionFrom, missionRow, missionScoreOf, missionSettings, type MissionFields, type MissionRow, type Objective } from './mission.ts';
 import type { MissionOptions } from './room.ts';
+import { pricedOnce, secondsAllowed, SharedFloor } from './pruning.ts';
 
 /** The eight standard mod slots. */
 const STANDARD_SLOTS = 8;
@@ -126,6 +127,8 @@ export interface BruteForceRequest extends MissionFields {
   rivenExcludeMalus?: string[];
   /** Single-enemy searches with no mode in `base`: one brute force per attack (fireModeChoices), the best kept. */
   bestMode?: boolean;
+  /** Checks the exact pruning (pruning.ts): walks the tree with and without it, and fails when the kept builds differ. Twice the time and more. */
+  verifyPruning?: boolean;
   /** How many builds to return. */
   limit?: number;
   /**
@@ -204,11 +207,18 @@ export interface ShardOptions {
   shards?: number;
   limit?: number;
   onProgress?: (done: number) => void;
+  /** The walk's shared floor (SharedFloor.buffer); without it the shard prunes by its own builds alone. */
+  floor?: ArrayBufferLike;
+  /** Prune (pruning.ts); default true. The kept builds are the same either way. */
+  prune?: boolean;
 }
 
 export interface ShardResult {
   top: ScoredCombination[];
+  /** Builds scored, the ones given up included. */
   evaluated: number;
+  /** Of those, the builds given up part-way: proven too slow to be kept. */
+  givenUp: number;
   combinations: number;
 }
 
@@ -289,6 +299,8 @@ export interface BruteForceResult {
   /** Feasible combinations visited and builds scored (one per elemental pairing). */
   combinations: number;
   evaluated: number;
+  /** Of `evaluated`: builds given up part-way through their run of kills, proven too slow to be kept (pruning.ts). Varies a little with thread timing; the builds kept never do. */
+  givenUp?: number;
   elapsedMs: number;
   workers: number;
   /** Where the combinations were scored, when not on the server's threads ("GPU: <adapter>"). */
@@ -1160,25 +1172,29 @@ function objectiveValue(hit: ReturnType<typeof hitEnemy>, objective: Objective, 
   return (1 / Math.max(hit.timeToKill, 1e-9)) * (1 + 1e-4 * Math.min(1, Math.log10(1 + hit.damagePerShotHealth) / 10)) * tie;
 }
 
-/** Score of one mod list: higher is better for either objective. Invalid builds score -Infinity. */
-export function makeScorer(snapshot: Snapshot, weapon: string, base: Partial<Build>, target: ScorerTarget): ModScorer {
+/** Score of one mod list: higher is better for either objective. Invalid builds score -Infinity, and so does one given up as proven below `floor`. */
+export function makeScorer(snapshot: Snapshot, weapon: string, base: Partial<Build>, target: ScorerTarget): (mods: BuildMod[], exilus: BuildMod | null, floor?: ScoreFloor) => number {
   const { set } = target;
   const valuesOf = makeValuer(snapshot, weapon, base, { ...target, enemies: set ? set.targets.map((on) => on.scaled) : [target.scaled] });
-  return (mods, exilus) => {
-    const values = valuesOf(mods, exilus);
+  return (mods, exilus, floor) => {
+    // A set's score mixes its enemies: no single run proves anything about it.
+    const values = valuesOf(mods, exilus, set ? undefined : floor);
     if (!values) return -Infinity;
     return set ? setScore(values, set.targets, set.aggregate) : values[0];
   };
 }
 
 /** A mod list's objective value on each of the given enemies, `tie` applied; null for an invalid build. */
-type ModValuer = (mods: BuildMod[], exilus: BuildMod | null) => number[] | null;
+type ModValuer = (mods: BuildMod[], exilus: BuildMod | null, floor?: ScoreFloor) => number[] | null;
+
+/** The score a build must reach to matter, and how many were given up below it. */
+interface ScoreFloor { score: number; givenUp: number }
 
 function makeValuer(snapshot: Snapshot, weapon: string, base: Partial<Build>, target: Omit<ScorerTarget, 'scaled' | 'set'> & { enemies: ScaledEnemy[] }): ModValuer {
   const { objective, attenuation, mode = 'plain', requireStatus = [], kills = 1, enemies, mission } = target;
   if (objective === 'mission' && !mission) throw new Error('the mission objective is scored without its room options');
   const options = { attenuation, steadyStatus: mode === 'steady', simulate: mode === 'simulate', kills, targets: objective === 'group' ? GROUP_SIZE : undefined, mission };
-  return (mods, exilus) => {
+  return (mods, exilus, floor) => {
     try {
       const input = { ...base, weapon, mods: exilus ? [...mods, exilus] : mods };
       const resolved = resolveBuild(snapshot, input);
@@ -1187,6 +1203,12 @@ function makeValuer(snapshot: Snapshot, weapon: string, base: Partial<Build>, ta
       // Arcane stacks build up in the fight, as the reported build and /api/calc do (#143): the
       // simulated final order step by step, the ranking at the stacks halfway through the kill.
       const hitOptions = mode === 'plain' ? options : { ...options, input };
+      const giveUpSeconds = floor && mode === 'steady' ? secondsAllowed(objective, kills, floor.score) : Infinity;
+      if (floor && Number.isFinite(giveUpSeconds) && pricedOnce(snapshot, input, resolved)) {
+        const hit = hitEnemy(snapshot, resolved, enemies[0], { ...hitOptions, giveUpSeconds });
+        if (hit.gaveUp) floor.givenUp++;
+        return [objectiveValue(hit, objective, tie)];
+      }
       return enemies.map((enemy) => objectiveValue(hitEnemy(snapshot, resolved, enemy, hitOptions), objective, tie));
     } catch {
       return null;
@@ -1220,7 +1242,13 @@ export function runShard(snapshot: Snapshot, plan: BruteForcePlan, options: Shar
   const { shard = 0, shards = 1, limit = 5, onProgress } = options;
   const { mods, clashes, fits, scoreSet, twinsOk } = leafScorer(snapshot, plan);
   const top: ScoredCombination[] = [];
-  const keep = (candidate: ScoredCombination): void => { keepTop(top, candidate, limit); };
+  // Alone, a shard's floor is the last build it keeps itself.
+  const shared = new SharedFloor(options.floor ?? SharedFloor.buffer(1), options.floor ? shard : 0, limit);
+  const floor: ScoreFloor | undefined = options.prune === false ? undefined : { score: 0, givenUp: 0 };
+  const keep = (candidate: ScoredCombination): void => {
+    keepTop(top, candidate, limit);
+    if (floor && top.length >= shared.rank) shared.publish(top[shared.rank - 1].score);
+  };
 
   let leaf = 0;
   let evaluated = 0;
@@ -1237,7 +1265,8 @@ export function runShard(snapshot: Snapshot, plan: BruteForcePlan, options: Shar
     const current = leaf++;
     if (current % shards !== shard) return;
     if (!twinsOk(chosen)) return;
-    const { best, orders } = scoreSet(chosen);
+    if (floor) floor.score = shared.value();
+    const { best, orders } = scoreSet(chosen, floor);
     evaluated += orders;
     if (best && Number.isFinite(best.score)) keep(best);
   };
@@ -1270,7 +1299,7 @@ export function runShard(snapshot: Snapshot, plan: BruteForcePlan, options: Shar
   };
   walk([], 0);
   onProgress?.(covered);
-  return { top, evaluated, combinations: leaf };
+  return { top, evaluated, givenUp: floor?.givenUp ?? 0, combinations: leaf };
 }
 
 /**
@@ -1333,12 +1362,12 @@ function leafScorer(snapshot: Snapshot, plan: BruteForcePlan) {
     return fit.drain <= capacity && fit.formaNeeded <= plan.maxForma;
   };
 
-  const scoreSet = (chosen: number[]): { best: ScoredCombination | null; orders: number } => {
+  const scoreSet = (chosen: number[], floor?: ScoreFloor): { best: ScoredCombination | null; orders: number } => {
     const set: BuildMod[] = [...plan.fixed, ...chosen.map((i) => ({ name: plan.candidates[i] }))];
     let best: ScoredCombination | null = null;
     let orders = 0;
     for (const order of elementalOrders(set, elementOf, innate, tauRoleOf)) {
-      const score = scoreOf(order, plan.exilus);
+      const score = scoreOf(order, plan.exilus, floor);
       orders++;
       if (!best || score > best.score) best = { mods: order, score };
     }
@@ -1439,14 +1468,16 @@ interface WorkerRun {
   limit: number;
   onProgress?: (done: number) => void;
   signal?: AbortSignal;
+  prune?: boolean;
 }
 
 function runInWorkers(plan: BruteForcePlan, run: WorkerRun): Promise<ShardResult[]> {
-  const { snapshotPath, workers, limit, onProgress, signal } = run;
+  const { snapshotPath, workers, limit, onProgress, signal, prune } = run;
+  const floor = SharedFloor.sharedBuffer(workers);
   const progress = new Array<number>(workers).fill(0);
   return Promise.all(Array.from({ length: workers }, (_, shard) => new Promise<ShardResult>((resolve, reject) => {
     const worker = new Worker(new URL('./bruteforce-worker.ts', import.meta.url), {
-      workerData: { plan, snapshotPath, shard, shards: workers, limit },
+      workerData: { plan, snapshotPath, shard, shards: workers, limit, prune, floor },
       resourceLimits: workerLimits(workers),
     });
     const stop = (): void => {
@@ -1504,6 +1535,7 @@ export function bestArcaneSet(results: BruteForceResult[], elapsedMs: number): B
     elapsedMs: Math.round(elapsedMs),
     combinations: results.reduce((sum, result) => sum + result.combinations, 0),
     evaluated: results.reduce((sum, result) => sum + result.evaluated, 0),
+    givenUp: results.reduce((sum, result) => sum + (result.givenUp ?? 0), 0),
     notes: [`Arcanes chosen with the mods: the quick search's best ${String(results.length)} arcane set${results.length === 1 ? '' : 's'} (${results.map(label).join('; ')}) each got a full brute force; ${label(best)} won.`, ...best.notes],
   };
 }
@@ -1643,6 +1675,13 @@ async function rerankedOrder(
   return { ranked: result.ranked, ordered: result.ordered, unproven: result.proven ? undefined : unprovenNote(result.ranked.length, result.kept) };
 }
 
+/** verifyPruning: the pruned walk must keep the same builds, in the same order, with the same scores. */
+function checkSameKept(pruned: ScoredCombination[], full: ScoredCombination[]): void {
+  const line = (build?: ScoredCombination): string => (build ? `${build.mods.map((mod) => mod.name).join(' + ')} at ${String(build.score)}` : 'nothing');
+  const at = Array.from({ length: Math.max(pruned.length, full.length) }).findIndex((_, i) => line(pruned[i]) !== line(full[i]));
+  if (at >= 0) throw new Error(`exact pruning changed the search: place ${String(at + 1)} is ${line(pruned[at])}, without pruning ${line(full[at])}`);
+}
+
 async function bruteForceOnce(snapshot: Snapshot, request: BruteForceRequest): Promise<Reported> {
   const started = performance.now();
   request.signal?.throwIfAborted();
@@ -1655,14 +1694,17 @@ async function bruteForceOnce(snapshot: Snapshot, request: BruteForceRequest): P
   const pool = rerankPool(plan, request, limit);
   let first: ShardResult[] | undefined;
   // Walks the tree keeping this many by estimate; the first walk's counts are the search's.
-  const walk = async (keep: number): Promise<Kept> => {
-    const shards = workers === 1
-      ? [runShard(snapshot, plan, { limit: keep, onProgress: first ? undefined : progress })]
+  const walkTree = async (keep: number, prune: boolean): Promise<ShardResult[]> => (
+    workers === 1
+      ? [runShard(snapshot, plan, { limit: keep, prune, onProgress: first ? undefined : progress })]
       : await queued(() => {
         // Stopped while waiting its turn: no threads to start.
         request.signal?.throwIfAborted();
-        return runInWorkers(plan, { snapshotPath: request.snapshotPath, workers, limit: keep, onProgress: first ? undefined : progress, signal: request.signal });
-      });
+        return runInWorkers(plan, { snapshotPath: request.snapshotPath, workers, limit: keep, prune, onProgress: first ? undefined : progress, signal: request.signal });
+      }));
+  const walk = async (keep: number): Promise<Kept> => {
+    const shards = await walkTree(keep, true);
+    if (request.verifyPruning) checkSameKept(mergeTop(shards, keep), mergeTop(await walkTree(keep, false), keep));
     // An in-thread walk cannot be interrupted (it is small: under 2,000 leaves), so check after it.
     request.signal?.throwIfAborted();
     first ??= shards;
@@ -1676,6 +1718,7 @@ async function bruteForceOnce(snapshot: Snapshot, request: BruteForceRequest): P
     combinations: shards[0]?.combinations ?? 0,
     evaluated: shards.reduce((sum, shard) => sum + shard.evaluated, 0),
   });
+  reported.result.givenUp = shards.reduce((sum, shard) => sum + shard.givenUp, 0);
   if (unproven) reported.result.notes.push(unproven);
   return reported;
 }
@@ -1715,7 +1758,7 @@ export async function bruteForceFromCombinations(
       ? [scoreCombinations(snapshot, plan, usable, keep)]
       : await scoreInWorkers(plan, { snapshotPath: request.snapshotPath, workers, limit: keep, signal: request.signal }, usable);
     first ??= parts;
-    return { top: mergeTop(parts.map((part) => ({ ...part, combinations: 0 })), keep), complete: parts.reduce((sum, part) => sum + part.top.length, 0) < keep };
+    return { top: mergeTop(parts.map((part) => ({ ...part, givenUp: 0, combinations: 0 })), keep), complete: parts.reduce((sum, part) => sum + part.top.length, 0) < keep };
   };
   const { ranked, ordered, rows, unproven } = await rerankedOrder(snapshot, plan, request, { pool, limit, walk });
   const { result } = report(snapshot, plan, ranked, {
