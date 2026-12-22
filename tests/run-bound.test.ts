@@ -1,0 +1,106 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { loadSnapshot } from '../src/data.ts';
+import { scaleTarget } from '../src/engine/bruteforce.ts';
+import { resolveBuild, type Build } from '../src/engine/build.ts';
+import { fewestRunSeconds, hitEnemy } from '../src/engine/damage.ts';
+import { pricedOnce } from '../src/engine/pruning.ts';
+import { fewestPulls, type PullCeiling } from '../src/engine/run-bound.ts';
+
+const snapshot = loadSnapshot();
+
+const nothing: PullCeiling = {
+  pools: { overguard: 0, shield: 0, health: 0 },
+  direct: { overguard: 0, shield: 0, health: 0, bypass: 0 },
+  dot: { shield: 0, health: 0 },
+  heatPerSecond: { shield: 0, health: 0 },
+  heatSeconds: 6,
+};
+const about = (value: number, expected: number): void => { assert.ok(Math.abs(value / expected - 1) < 2e-3, `${String(value)} is not about ${String(expected)}`); };
+
+void test('one layer: the pools over what a pull deals', () => {
+  about(fewestPulls({ ...nothing, pools: { overguard: 0, shield: 0, health: 1000 }, direct: { ...nothing.direct, health: 15 }, dot: { shield: 0, health: 5 } }, 10, 60), 500);
+});
+
+void test('a pull can hit one layer and tick on another: both count', () => {
+  // 10 pulls take the Overguard down while their ticks take the health: 10 pulls, not 20.
+  const both = { ...nothing, pools: { overguard: 100, shield: 0, health: 100 }, direct: { ...nothing.direct, overguard: 10 }, dot: { shield: 0, health: 10 } };
+  assert.ok(fewestPulls(both, 1, 60) <= 10);
+});
+
+void test('bypassing Toxin counts on health while the shields are up', () => {
+  const toxin = { ...nothing, pools: { overguard: 0, shield: 1e6, health: 100 }, direct: { overguard: 0, shield: 1, health: 10, bypass: 10 } };
+  assert.ok(fewestPulls(toxin, 1, 60) <= 1e6);
+  // A layer nothing damages says nothing: the Toxin may kill past it.
+  assert.equal(fewestPulls({ ...toxin, direct: { ...toxin.direct, shield: 0 } }, 1, 60), 0);
+});
+
+void test('Heat ticks longer in a longer fight, so a longer run needs fewer pulls', () => {
+  const heat = { ...nothing, pools: { overguard: 0, shield: 0, health: 1000 }, heatPerSecond: { shield: 0, health: 1 } };
+  about(fewestPulls(heat, 10, 200), 500);
+  about(fewestPulls(heat, 10, 400), 250);
+  about(fewestPulls(heat, 10, 1), 10_000 / 6);
+});
+
+const RIFLE = ['Galvanized Chamber', 'Galvanized Aptitude', 'Serration', 'Split Chamber', 'Point Strike', 'Vital Sense', 'Primed Cryo Rounds', 'Infected Clip', 'Malignant Force', 'Vile Acceleration', 'Hunter Munitions', 'Hellfire', 'Stormbringer', 'Piercing Hit'];
+const SHOTGUN = ['Galvanized Hell', 'Galvanized Savvy', 'Primed Point Blank', "Hell's Chamber", 'Primed Ravage', 'Toxic Barrage', 'Frigid Blast', 'Shotgun Barrage', 'Primed Charged Shell', 'Scattering Inferno'];
+const MELEE = ['Primed Pressure Point', 'Condition Overload', 'Blood Rush', 'Weeping Wounds', 'Organ Shatter', 'Primed Fury', 'Virulent Scourge', 'Vicious Frost', 'Volcanic Edge', 'Galvanized Steel'];
+const WEAPONS: [string, string[]][] = [['Soma Prime', RIFLE], ['Dread', RIFLE], ['Ignis Wraith', RIFLE], ['Lanka', RIFLE], ['Hek', SHOTGUN], ['Tigris Prime', SHOTGUN], ['Nikana Prime', MELEE]];
+
+/** Every fourth-or-so subset of a mod list, the same ones each time. */
+function modSets(mods: string[]): string[][] {
+  return Array.from({ length: 12 }, (_, i) => mods.filter((_mod, k) => (i * 7 + k * (i + 3)) % 5 < 3).slice(0, 8));
+}
+
+interface Run { label: string; seconds: number; least: (limit: number) => number }
+
+/** One run of ten kills at the enemy's level with half its health as Overguard on top or not; null when it is not one run, or never kills. */
+function runOf(weapon: string, names: string[], { enemy, level, overguard }: { enemy: string; level: number; overguard: boolean }): Run | null {
+  const input: Build = { weapon, mods: names.map((name) => ({ name })) };
+  const build = resolveBuild(snapshot, input);
+  if (!pricedOnce(snapshot, input, build)) return null;
+  const plain = scaleTarget(snapshot, {}, snapshot.enemies[enemy], level);
+  const scaled = overguard ? { ...plain, overguard: plain.health / 2 } : plain;
+  const options = { steadyStatus: true, kills: 10, input };
+  const { timeToKill } = hitEnemy(snapshot, build, scaled, options);
+  if (timeToKill === null) return null;
+  return { label: `${names.join('+')} vs ${enemy}`, seconds: 10 * timeToKill, least: (limit) => fewestRunSeconds(snapshot, build, scaled, { ...options, limit }) };
+}
+
+const TARGETS = [
+  { enemy: 'Bombard', level: 150, overguard: false }, { enemy: 'Bombard', level: 150, overguard: true },
+  { enemy: 'Corpus Tech', level: 100, overguard: false }, { enemy: 'Ancient Healer', level: 60, overguard: false },
+];
+
+for (const [weapon, mods] of WEAPONS) {
+  // The claim itself, at a limit just past, above and far above the run's real time.
+  void test(`no run is faster than its proven minimum: ${weapon}`, () => {
+    const runs = modSets(mods).flatMap((names) => TARGETS.flatMap((target) => runOf(weapon, names, target) ?? []));
+    assert.ok(runs.length > 30);
+    for (const { label, seconds, least } of runs) {
+      for (const share of [1 + 1e-9, 1.5, 20]) {
+        const proven = least(share * seconds);
+        assert.ok(proven <= seconds, `${label}: takes ${String(seconds)} s, "proven" ${String(proven)} s`);
+      }
+    }
+  });
+
+  void test(`most runs four times too slow are proven so: ${weapon}`, () => {
+    const runs = modSets(mods).flatMap((names) => runOf(weapon, names, TARGETS[0]) ?? []);
+    const proven = runs.filter(({ seconds, least }) => least(seconds / 4) >= seconds / 4).length;
+    assert.ok(proven > runs.length / 2, `${String(proven)} of ${String(runs.length)}`);
+  });
+}
+
+void test('nothing is proven for one kill, without a limit, or where more crits can deal less', () => {
+  const input: Build = { weapon: 'Soma Prime', mods: [{ name: 'Serration' }] };
+  const build = resolveBuild(snapshot, input);
+  const scaled = scaleTarget(snapshot, {}, snapshot.enemies.Bombard, 150);
+  const least = (of: typeof build, options: { kills?: number; limit?: number }): number =>
+    fewestRunSeconds(snapshot, of, scaled, { steadyStatus: true, input, kills: 10, limit: 1, ...options });
+  assert.equal(least(build, {}), 1);
+  assert.equal(least(build, { kills: 1 }), 0);
+  assert.equal(least(build, { limit: Infinity }), 0);
+  assert.equal(least({ ...build, critMultiplier: 0.5 }, {}), 0);
+  assert.equal(least({ ...build, nonCritBonus: 1 }, {}), 0);
+});

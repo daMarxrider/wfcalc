@@ -241,13 +241,33 @@ Both engines alternating in one process, a quarter of each weapon's left-out mod
 
 Whole planning on 8 threads of a very busy PC gained less: 1.24x to 1.28x in CPU time (Hek 175.6 to 140.7 s, Soma Prime 164.7 to 128.8 s, Nikana Prime 151.8 to 122.5 s); wall time was too noisy to compare. The plans were identical, and so were the full results of 240 random searches (16 weapons, small budgets, low capacity, arcanes). dps, group and mission searches gain only from the skipped alternatives.
 
-What is left: 86% of a search's time goes to runs that are given up, after 0.5-0.8 ms each. Giving up sooner needs a proven lower bound on the kills still to come, and there is none.
+What is left: 86% of a search's time goes to runs that are given up, after 0.5-0.8 ms each. Giving up sooner needs a proven lower bound on the whole run (found in #407, below; it helps the walk, hardly these searches).
 
 ### Why the shortlists got longer after #357
 
 The gate's 20 requests planned before #371 and now (`maxEvaluations: 200_000`): the first shortlist is 20 mods in both, but the added mods went from 48 to 79 and the leaves from 8.3 M to 16.9 M. The steady ranking now credits Galvanized mods with the stacks a run earns, so 32 of them are in the first 20s instead of 11. Of the 79 added mods, 30 were added before too, 11 were in the old first 20 and got pushed out, and 38 are new.
 
 The added mods matter: 15 of the 20 winners use at least one (25 of the 79, 5 of them among the 11 pushed out). The other 54 are in no winner. In particular Frail Momentum, Overkill, Atomic Fallout and Sensate Rounds were added 6 or 7 times each and never won.
+
+## #407: a hopeless run is given up before its first fight (2026-12-22, this PC)
+
+Giving a run up part-way (#351) still priced 52-68 steps per build, about 1-1.4 ms: a third to two thirds of them in the first fight. Measured on real leaves, most builds are not close: over 90% are more than 1.5 times too slow. A proven minimum for the whole run (docs/formulas.md section 14, "A run that cannot be fast enough") needs one priced hit instead.
+
+Planning and one of 16 shards of the walk, 25 builds kept, one thread, old and new code in one process, CPU time, better of two:
+
+| Request | Walk before | Walk after | |
+|---|---|---|---|
+| Lanka vs Bombard 150, kpm | 12.4 s | 2.3 s | 5.5x |
+| Soma Prime vs Bombard 150, ttk | 15.7 s | 4.1 s | 3.8x |
+| Nikana Prime vs Bombard 150, ttk | 18.0 s | 8.0 s | 2.2x |
+| Tigris Prime vs Corpus Tech 100, ttk | 3.1 s | 1.4 s | 2.2x |
+| Hek vs Bombard 150, ttk | 4.2 s | 2.9 s | 1.4x |
+
+The plans, the kept builds and their scores were identical. Planning did not change measurably (0.88x to 1.21x on a shared PC): its quick searches mostly price swaps close to the best build. Tried against about 30,000 random runs at exactly the time each really took (guns and melee, 22,476 of them Incarnon forms; 6 enemies, 2 to 20 kills, on-kill stacks, head shots, Overguard, arcanes, extreme Status Duration, Tau): none was called too slow.
+
+Quality gate on GitHub (20 requests, quick search and brute force, 4 vCPUs): all 40 results the same, 6,107 s to 2,722 s in total (2.2x).
+
+A cheaper `resolveBuild` was a lead before this; it takes 0.035 ms per build, so it was never the cost.
 
 ## Attempts
 

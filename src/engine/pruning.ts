@@ -6,7 +6,8 @@
  *   ttk: kills / seconds x (1 + at most 1e-4) x (at most 1)     kpm: 60 x kills / seconds x (at most 1)
  * and `seconds` is a sum of kill times, none negative. Once the kills so far (and the time already
  * spent in the current fight) take longer than the floor allows, no later kill can bring the score
- * back. Bounds from "a stat only helps" are NOT used: every bucket tried has a counterexample or no
+ * back. hitEnemy also gives a run up before its first fight when it cannot be fast enough (run-bound.ts).
+ * Bounds from "a stat only helps" are NOT used: every bucket tried has a counterexample or no
  * proof (docs/formulas.md section 14, "Which stats only ever help").
  */
 import { arcaneBuildUp, runKillSources } from './arcanes.ts';
