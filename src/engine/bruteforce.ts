@@ -54,6 +54,9 @@ const STANDARD_SLOTS = 8;
 
 export type { Objective };
 
+/** What a progress call counts, when it is not the combinations of the walk. */
+export type BruteForcePhase = 'planning' | 'simulating';
+
 export interface BruteForceRequest extends MissionFields {
   weapon: string;
   enemy?: string;
@@ -137,8 +140,9 @@ export interface BruteForceRequest extends MissionFields {
   snapshotPath?: string;
   /**
    * Called with (combinations evaluated, combinations planned) while the search runs, and before
-   * that with (greedy searches run, planned, 'planning') while the shortlist is planned (#220), and once
-   * with 'simulating' when the walk is done and the best builds are simulated.
+   * that with (greedy searches run, planned, 'planning') while the shortlist is planned (#220). After
+   * the walk, with (builds simulated, builds to simulate so far, 'simulating'): that total grows
+   * when the re-rank goes on past its first chunk (#308).
    */
   onProgress?: (done: number, total: number, phase?: BruteForcePhase) => void;
   /** Aborting it stops the worker threads; the search then rejects with the signal's reason. */
@@ -1651,11 +1655,22 @@ async function rerankedOrder(
   run: { pool: number; limit: number; walk: (keep: number) => Promise<Kept> },
 ): Promise<{ ranked: ScoredCombination[]; ordered: ScoredCombination[] | null; rows?: SetRow[] | null; unproven?: string }> {
   const { pool, limit, walk } = run;
-  if (!plan.simulate || plan.set) {
+  // Builds simulated before this slice: the single-enemy re-rank goes on a chunk at a time.
+  let simulated = 0;
+  const progressOf = (count: number): ((done: number) => void) => {
+    const before = simulated;
+    simulated += count;
+    const progress = (done: number): void => { request.onProgress?.(before + done, simulated, 'simulating'); };
+    progress(0);
+    return progress;
+  };
+  if (!plan.simulate) return { ranked: (await walk(pool)).top, ordered: null };
+  if (plan.set) {
     const { top } = await walk(pool);
-    return { ranked: top, ordered: await orderInWorkers(snapshot, plan, top, request), rows: await setRowsInWorkers(snapshot, plan, top, request) };
+    const progress = progressOf(top.length);
+    return { ranked: top, ordered: null, rows: (await setRowsInWorkers(snapshot, plan, top, request, progress)) ?? setRowsOf(snapshot, plan, top, progress) };
   }
-  const simulate = async (slice: ScoredCombination[]): Promise<ScoredCombination[]> => (await orderInWorkers(snapshot, plan, slice, request)) ?? orderSimulated(snapshot, plan, slice);
+  const simulate = (slice: ScoredCombination[]): Promise<ScoredCombination[]> => orderBuilds(snapshot, plan, slice, request, progressOf(slice.length));
   const result = await simulateUntilSafe({ chunk: pool, limit, walk, simulate, signal: request.signal });
   return { ranked: result.ranked, ordered: result.ordered, unproven: result.proven ? undefined : unprovenNote(result.ranked.length, result.kept) };
 }
@@ -1692,7 +1707,6 @@ async function bruteForceOnce(snapshot: Snapshot, request: BruteForceRequest): P
     if (request.verifyPruning) checkSameKept(mergeTop(shards, keep), mergeTop(await walkTree(keep, false), keep));
     // An in-thread walk cannot be interrupted (it is small: under 2,000 leaves), so check after it.
     request.signal?.throwIfAborted();
-    if (!first) onProgress?.(plan.plannedCombinations, plan.plannedCombinations, 'simulating');
     first ??= shards;
     return { top: mergeTop(shards, keep), complete: shards.reduce((sum, shard) => sum + shard.top.length, 0) < keep };
   };
@@ -1746,7 +1760,7 @@ export async function bruteForceFromCombinations(
     const parts = workers === 1
       ? [scoreCombinations(snapshot, plan, usable, keep, progress)]
       : await scoreInWorkers(plan, { snapshotPath: request.snapshotPath, workers, limit: keep, signal: request.signal }, usable, progress);
-    if (!first) onProgress?.(usable.length, usable.length, 'simulating');
+    progress?.(usable.length);
     first ??= parts;
     return { top: mergeTop(parts.map((part) => ({ ...part, givenUp: 0, combinations: 0 })), keep), complete: parts.reduce((sum, part) => sum + part.top.length, 0) < keep };
   };
@@ -1785,9 +1799,6 @@ function candidateIndex(index: Map<string, number>, name: string): number {
   return found;
 }
 
-/** What a progress call is about, besides the walk itself. */
-export type BruteForcePhase = 'planning' | 'simulating';
-
 /** Builds between two progress calls of scoreCombinations (about 20 ms of work). */
 const PROGRESS_EVERY = 512;
 
@@ -1818,7 +1829,7 @@ function scoreInWorkers(plan: BruteForcePlan, run: WorkerRun, combinations: stri
   const size = Math.ceil(combinations.length / workers);
   const counts = new Array<number>(workers).fill(0);
   return runOnPool<{ top: ScoredCombination[]; evaluated: number }>(snapshotPath, Array.from({ length: workers }, (_, shard) => (
-    { kind: 'combinations', plan, limit, combinations: combinations.slice(shard * size, (shard + 1) * size), progress: Boolean(onProgress) })), signal,
+    { kind: 'combinations', plan, limit, combinations: combinations.slice(shard * size, (shard + 1) * size) })), signal,
   onProgress && ((shard, done) => { counts[shard] = done; onProgress(counts.reduce((sum, count) => sum + count, 0)); }));
 }
 
@@ -1904,26 +1915,30 @@ function bestOrder(orders: BuildMod[][], score: (mods: BuildMod[]) => number): S
 export interface SetRow { mods: BuildMod[]; value: number[] | null }
 
 /** Each kept build's row, against the bests as they were: the builds are independent, so slices of `ranked` can be rowed apart. */
-function setRows(snapshot: Snapshot, plan: BruteForcePlan, ranked: ScoredCombination[], set: SetTargets): SetRow[] {
+function setRows(snapshot: Snapshot, plan: BruteForcePlan, ranked: ScoredCombination[], set: SetTargets, onProgress?: (done: number) => void): SetRow[] {
   const valuesOf = makeValuer(snapshot, plan.weapon, plan.base, {
     objective: plan.objective, attenuation: plan.attenuation, mode: plan.simulate ? 'simulate' : 'plain', requireStatus: plan.requireStatus, kills: plan.kills, mission: plan.mission ?? undefined,
     enemies: set.targets.map((target) => target.scaled),
   });
   const ordersOf = slotOrdersOf(snapshot, plan);
-  return ranked.map((winner) => {
+  return ranked.map((winner, i) => {
+    // The values are kept from the ordering: measuring the best order again would simulate every enemy's fight twice.
+    const values = new Map<BuildMod[], number[] | null>();
     const { mods } = bestOrder(ordersOf(winner.mods), (orderMods) => {
       const value = valuesOf(orderMods, plan.exilus);
+      values.set(orderMods, value);
       return value ? setScore(value, set.targets, set.aggregate) : -Infinity;
     });
-    return { mods, value: valuesOf(mods, plan.exilus) };
+    onProgress?.(i + 1);
+    return { mods, value: values.get(mods) ?? null };
   });
 }
 
 /** A worker's share of setRows: the kept builds (the plan's own bests give the set). */
-export function setRowsOf(snapshot: Snapshot, plan: BruteForcePlan, ranked: ScoredCombination[]): SetRow[] {
+export function setRowsOf(snapshot: Snapshot, plan: BruteForcePlan, ranked: ScoredCombination[], onProgress?: (done: number) => void): SetRow[] {
   const set = setTargets(snapshot, plan, 'final');
   if (!set) throw new Error('setRows needs an all-rounder plan');
-  return setRows(snapshot, plan, ranked, set);
+  return setRows(snapshot, plan, ranked, set, onProgress);
 }
 
 /**
@@ -1947,44 +1962,46 @@ function rerankSet(snapshot: Snapshot, plan: BruteForcePlan, ranked: ScoredCombi
 }
 
 /** Each kept build in the slot order a simulated fight likes best, scored by that fight (a single enemy's final pass). */
-export function orderSimulated(snapshot: Snapshot, plan: BruteForcePlan, ranked: ScoredCombination[]): ScoredCombination[] {
+export function orderSimulated(snapshot: Snapshot, plan: BruteForcePlan, ranked: ScoredCombination[], onProgress?: (done: number) => void): ScoredCombination[] {
   const scaled = scaleTarget(snapshot, plan, snapshot.enemies[plan.enemy], plan.level);
   const simulated = makeScorer(snapshot, plan.weapon, plan.base, { scaled, objective: plan.objective, attenuation: plan.attenuation, mode: 'simulate', requireStatus: plan.requireStatus, kills: plan.kills, mission: plan.mission ?? undefined });
   const ordersOf = slotOrdersOf(snapshot, plan);
-  return ranked.map((winner) => bestOrder(ordersOf(winner.mods), (mods) => simulated(mods, plan.exilus)));
+  return ranked.map((winner, i) => {
+    const best = bestOrder(ordersOf(winner.mods), (mods) => simulated(mods, plan.exilus));
+    onProgress?.(i + 1);
+    return best;
+  });
 }
 
 /** More re-rank threads than this gain nothing (8 and 16 took the same time) and cost ~80 MB each. */
 const RERANK_WORKERS = 8;
 
 /**
- * orderSimulated split across the warm workers (#223): a fight is ~0.1 s and the pool holds 200+
- * builds in several orders each, a minute on one thread. Null when it runs in this thread instead.
+ * The final simulated pass over the kept builds, split across the warm workers (#223): a fight is
+ * ~0.1 s, and the pool holds 200+ builds in several slot orders each (on every enemy of a set), a
+ * minute or more on one thread. Null when it runs in this thread instead.
  */
-async function orderInWorkers(snapshot: Snapshot, plan: BruteForcePlan, ranked: ScoredCombination[], request: BruteForceRequest): Promise<ScoredCombination[] | null> {
-  if (!plan.simulate || plan.set || !workersCanLoad(snapshot, request)) return null;
+async function rerankOnPool<T>(snapshot: Snapshot, job: { kind: 'order' | 'set-rows'; plan: BruteForcePlan; ranked: ScoredCombination[] }, request: BruteForceRequest, onProgress?: (done: number) => void): Promise<T[] | null> {
+  const { ranked } = job;
+  if (!job.plan.simulate || !workersCanLoad(snapshot, request)) return null;
   const workers = Math.max(1, Math.min(request.workers ?? availableParallelism(), RERANK_WORKERS, Math.ceil(ranked.length / 8)));
   if (workers === 1) return null;
   const size = Math.ceil(ranked.length / workers);
-  const parts = await runOnPool<ScoredCombination[]>(request.snapshotPath, Array.from({ length: workers }, (_, shard) => (
-    { kind: 'order', plan, ranked: ranked.slice(shard * size, (shard + 1) * size) })), request.signal);
+  const counts = new Array<number>(workers).fill(0);
+  const parts = await runOnPool<T[]>(request.snapshotPath, counts.map((_, shard) => ({ ...job, ranked: ranked.slice(shard * size, (shard + 1) * size) })), request.signal,
+    onProgress && ((shard, done) => { counts[shard] = done; onProgress(counts.reduce((sum, count) => sum + count, 0)); }));
   request.signal?.throwIfAborted();
   return parts.flat();
 }
 
-/**
- * setRows split across the warm workers: a simulated fight is ~0.1 s and a set measures every kept
- * build in every slot order on every enemy. Null when it runs in this thread instead.
- */
-export async function setRowsInWorkers(snapshot: Snapshot, plan: BruteForcePlan, ranked: ScoredCombination[], request: BruteForceRequest): Promise<SetRow[] | null> {
-  if (!plan.simulate || !plan.set || !workersCanLoad(snapshot, request)) return null;
-  const workers = Math.max(1, Math.min(request.workers ?? availableParallelism(), RERANK_WORKERS, Math.ceil(ranked.length / 8)));
-  if (workers === 1) return null;
-  const size = Math.ceil(ranked.length / workers);
-  const parts = await runOnPool<SetRow[]>(request.snapshotPath, Array.from({ length: workers }, (_, shard) => (
-    { kind: 'set-rows', plan, ranked: ranked.slice(shard * size, (shard + 1) * size) })), request.signal);
-  request.signal?.throwIfAborted();
-  return parts.flat();
+/** orderSimulated on the pool, or in this thread when that is where it runs. */
+async function orderBuilds(snapshot: Snapshot, plan: BruteForcePlan, ranked: ScoredCombination[], request: BruteForceRequest, onProgress?: (done: number) => void): Promise<ScoredCombination[]> {
+  return (await rerankOnPool<ScoredCombination>(snapshot, { kind: 'order', plan, ranked }, request, onProgress)) ?? orderSimulated(snapshot, plan, ranked, onProgress);
+}
+
+/** setRowsOf on the pool; null when it runs in this thread instead. */
+export function setRowsInWorkers(snapshot: Snapshot, plan: BruteForcePlan, ranked: ScoredCombination[], request: BruteForceRequest, onProgress?: (done: number) => void): Promise<SetRow[] | null> {
+  return rerankOnPool<SetRow>(snapshot, { kind: 'set-rows', plan, ranked }, request, onProgress);
 }
 
 /** The kept builds in their final order (simulated, when asked), the set as finally measured, and notes on it. */

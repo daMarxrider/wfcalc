@@ -379,11 +379,20 @@ void test('POST /api/bruteforce: a plain reply without "stream"; progress lines 
   const streamed = await post('/api/bruteforce', { ...QUICK, stream: true }, { progress: (line) => lines.push(line) });
   assert.equal(streamed.stream, true);
   assert.deepEqual(at(streamed.body, 'result', 'builds', 0, 'mods'), at(plain.body, 'builds', 0, 'mods'));
-  const finished = lines.filter((line) => at(line, 'progress') === at(line, 'total') && at(line, 'phase') === undefined);
+  const finished = lines.filter((line) => at(line, 'progress') === at(line, 'total'));
   assert.equal(finished.length, 1, 'the finished line is sent once');
-  // The walk is done; the best builds are simulated next (#300), and that is the last line.
-  assert.equal(at(lines.at(-1), 'phase'), 'simulating');
-  assert.equal(lines.at(-2), finished[0]);
+  assert.equal(lines.at(-1), finished[0]);
+});
+
+void test('POST /api/bruteforce: a simulated stream goes on after the walk with lines that count the builds simulated', async () => {
+  const lines: { progress: number; total: number; phase?: string }[] = [];
+  const reply = await post('/api/bruteforce', { ...QUICK, simulate: true, stream: true }, { progress: (line) => lines.push(line as typeof lines[number]) });
+  assert.equal(reply.status, 200);
+  const walked = lines.findIndex((line) => !line.phase && line.progress === line.total);
+  assert.ok(walked >= 0, 'the walk ends with its full count');
+  const after = lines.slice(walked + 1);
+  assert.deepEqual([...new Set(after.map((line) => line.phase))], ['simulating']);
+  assert.equal(after[0].progress, 0, 'the new phase is sent at once');
 });
 
 void test('POST /api/bruteforce: "pool", "limit" and "maxEvaluations" are clamped, not trusted', async () => {

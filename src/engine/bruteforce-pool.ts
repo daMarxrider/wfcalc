@@ -90,13 +90,13 @@ export function queued<T>(work: () => Promise<T>): Promise<T> {
   return run;
 }
 
+/** Called with a job's index and its count so far, for jobs that post `{ type: 'progress', done }` messages. */
+export type JobProgress = (job: number, done: number) => void;
+
 /**
  * Runs one job per warm worker and collects the results. A stopped search (signal) does not start
  * when its turn comes, and one already running has its workers terminated and replaced.
  */
-/** Called with a job's index and its count so far, for jobs that post `{ type: 'progress', done }` messages. */
-export type JobProgress = (job: number, done: number) => void;
-
 export function runOnPool<T>(snapshotPath: string | undefined, jobs: object[], signal?: AbortSignal, onProgress?: JobProgress): Promise<T[]> {
   return queued(async () => {
     signal?.throwIfAborted();

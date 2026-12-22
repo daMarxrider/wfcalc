@@ -21,14 +21,15 @@ const { plan, snapshotPath, shard, shards, limit, persistent, prune, floor } = w
 };
 
 /** What the warm pool runs: a GPU shortlist slice, a riven shard, or a slice of the simulated final order (#223), or a step of the planning (#227). */
-type PoolJob = { kind: 'combinations'; plan: BruteForcePlan; limit: number; combinations: string[][]; progress?: boolean } | { kind: 'order'; plan: BruteForcePlan; ranked: ScoredCombination[] } | { kind: 'set-rows'; plan: BruteForcePlan; ranked: ScoredCombination[] } | RivenShardJob | PlanJob;
+type PoolJob = { kind: 'combinations'; plan: BruteForcePlan; limit: number; combinations: string[][] } | { kind: 'order'; plan: BruteForcePlan; ranked: ScoredCombination[] } | { kind: 'set-rows'; plan: BruteForcePlan; ranked: ScoredCombination[] } | RivenShardJob | PlanJob;
 
 function runJob(job: PoolJob): unknown {
   if (job.kind === 'riven') return rivenShard(snapshot, job);
   if (job.kind === 'plan-search' || job.kind === 'plan-exilus' || job.kind === 'plan-rank') return runPlanJob(snapshot, job);
-  if (job.kind === 'set-rows') return setRowsOf(snapshot, job.plan, job.ranked);
-  if (job.kind === 'order') return orderSimulated(snapshot, job.plan, job.ranked);
-  return scoreCombinations(snapshot, job.plan, job.combinations, job.limit, job.progress ? (done) => { port.postMessage({ type: 'progress', done }); } : undefined);
+  const onProgress = (done: number): void => { port.postMessage({ type: 'progress', done }); };
+  if (job.kind === 'set-rows') return setRowsOf(snapshot, job.plan, job.ranked, onProgress);
+  if (job.kind === 'order') return orderSimulated(snapshot, job.plan, job.ranked, onProgress);
+  return scoreCombinations(snapshot, job.plan, job.combinations, job.limit, onProgress);
 }
 
 if (!parentPort) throw new Error('bruteforce-worker.ts only runs as a worker thread');

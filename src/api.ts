@@ -572,21 +572,24 @@ async function rivenPickerRoute({ url, body, io }: ApiRequest): Promise<ApiReply
   return reply(200, await rivenPicker(snapshot, { ...request, signal: io.signal }));
 }
 
-/** Brute force progress for `stream: true`: at most every 200 ms, and the final count once. */
+/** Brute force progress for `stream: true`: at most every 200 ms, a new phase at once, and the walk's final count once. */
 function progressReporter(io: ApiIo) {
   let lastSent = 0;
+  let lastPhase: BruteForcePhase | undefined;
+  let finalSent = false;
   return (done: number, total: number, phase?: BruteForcePhase): void => {
     const now = Date.now();
     const finished = done >= total && !phase;
-    // A phase change is always news; the counts between are throttled.
-    if (!phase && (finished ? lastSent === Infinity : now - lastSent < 200)) return;
-    lastSent = finished ? Infinity : now;
+    if (finished ? finalSent : phase === lastPhase && now - lastSent < 200) return;
+    finalSent ||= finished;
+    lastSent = now;
+    lastPhase = phase;
     io.progress?.(phase ? { progress: done, total, phase } : { progress: done, total });
   };
 }
 
 /** `stream: true`: {"progress","total"} lines through io.progress while the leaves are walked (with
- * "phase": "planning" while the shortlist is planned),
+ * "phase": "planning" while the shortlist is planned, "simulating" while the best builds are),
  * then {"result"} or {"error"} as the last line. */
 async function bruteForceRoute(request: BruteForceRequest, { body, io }: ApiRequest): Promise<ApiReply> {
   const stream = body.stream === true;

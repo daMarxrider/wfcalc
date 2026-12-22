@@ -2273,10 +2273,10 @@ async function runBruteForce(weapon) {
   const showProgress = (done, total, phase, info) => {
     if (phase === 'planning' || phase === 'simulating') {
       // These leave the bar alone: the staged runs scale done and total, and the combinations restart it.
-      $('find-phase').textContent = phase === 'planning' ? 'Ranking the candidate mods…' : 'Simulating the best builds over the fight…';
+      $('find-phase').textContent = phase === 'planning' ? 'Ranking the candidate mods…' : `Simulating the best builds over the fight: ${fmt(done, 0)} of ${fmt(total, 0)}`;
       status?.update(phase === 'planning'
         ? { label: 'Ranking the candidate mods', done, total, unit: 'steps' }
-        : { label: 'Simulating the best builds over the fight' });
+        : { label: 'Simulating the best builds over the fight', done, total, unit: 'builds' });
       return;
     }
     const share = total > 0 ? Math.min(1, done / total) : 0;
