@@ -7,6 +7,8 @@ import { InputError } from '../errors.ts';
 import { missionOptions, ROOM_SECONDS, ROOM_SIDE } from './room.ts';
 import type { MissionMove, MissionOptions, MissionResult } from './room.ts';
 import { DEFAULT_KILLS, type EnemyHit } from './damage.ts';
+import { rangeOf } from './room-fight.ts';
+import type { ResolvedBuild } from './build.ts';
 
 /** What a search or brute force can rank builds by. `mission` is the 100 m room, the others the weapon alone. */
 export type Objective = 'ttk' | 'dps' | 'kpm' | 'group' | 'mission';
@@ -161,6 +163,14 @@ const moveNote = (options: MissionOptions): string => (options.move === 'off' ? 
 export function missionSettings(options: MissionOptions): string {
   const respawn = options.respawn === null ? 'no respawns: scored by the clear rate' : `respawn ${String(options.respawn)} s`;
   return `${String(ROOM_SIDE)} m x ${String(ROOM_SIDE)} m room of ${String(options.count)}, ${respawn}, seed ${String(options.seed)}, mean of ${String(options.layouts)} layouts${moveNote(options)}`;
+}
+
+/** What the room assumes of a melee swing (#396; docs/formulas.md, Room swing); null when the attack fired is none. */
+export function swingAssumption(build: ResolvedBuild): string | null {
+  const { followThrough } = build;
+  const { reach } = rangeOf(build);
+  if (followThrough === null || !Number.isFinite(reach)) return null;
+  return `Melee swings hit every enemy within reach (${String(reach)} m) in the half circle in front of the player, each further one for x${String(followThrough)} of the damage of the one before (follow-through); the player steps in when that takes more health per second. The half circle is an assumption: no source gives a swing's arc`;
 }
 
 /** The objective as a sentence. */

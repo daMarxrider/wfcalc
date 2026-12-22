@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
 import { loadSnapshot } from '../src/data.ts';
 import type { Snapshot, WeaponData, WeaponMode } from '../src/types.ts';
-import { attackFactsFrom, reachOf } from '../tools/lib/attack-facts.ts';
+import { attackFactsFrom, followThroughOf, reachOf } from '../tools/lib/attack-facts.ts';
 import { applyReach, cachedFacts } from '../tools/patch-weapon-reach.ts';
 
 // #265 (part D of #261): the reach of a mode, from the wiki modules (Range of a hit-scan beam, MeleeRange of a melee swing).
@@ -153,4 +153,41 @@ void test('applyReach leaves a weapon alone that the cached modules do not have 
   const snap = tiny('Arch Gun', [12, undefined]);
   assert.deepEqual(applyReach(snap, facts('Other', [27])), []);
   assert.deepEqual(snap.weapons['Arch Gun'].modes.map((mode) => mode.range), [12, undefined]);
+});
+
+void test('follow-through: on the swings alone, from the wiki module (#396)', () => {
+  // Wiki, Follow Through: not for slams, projectiles, throws or explosions. Mutation: every melee attack gets it; Shadow Clones' 50 m counts as a blade.
+  assert.equal(modeNamed('Skana', 'Normal Attack').followThrough, 0.6);
+  assert.equal(modeNamed('Nikana Prime', 'Normal Attack').followThrough, 0.7);
+  assert.equal(modeNamed('Kuva Ghoulsaw', 'Normal Attack').followThrough, 1);
+  for (const [weapon, mode] of [['Skana', 'Slam Attack'], ['Glaive Prime', 'Throw'], ['Zenistar', 'Disc Impact'], ['Exalted Blade', 'Normal Attack'], ['Shadow Clones', 'Normal Attack']]) {
+    assert.equal(modeNamed(weapon, mode).followThrough, undefined, `${weapon} ${mode}`);
+  }
+  for (const weapon of Object.values(snapshot.weapons)) for (const mode of weapon.modes) {
+    if (mode.followThrough === undefined) continue;
+    assert.ok(weapon.category.includes('melee') && mode.range !== undefined && mode.followThrough >= 0.4 && mode.followThrough <= 1, `${weapon.name} ${mode.name}`);
+  }
+});
+
+void test('applyReach writes follow-through beside the reach and removes a stale one (#396)', () => {
+  const melee = (attack: Record<string, unknown>): ReturnType<typeof attackFactsFrom> => attackFactsFrom([{ Weapons: { Blade: { MeleeRange: 3, FollowThrough: 0.6, Attacks: [{ AttackName: 'Normal Attack', ...attack }] } } }]);
+  const base = modeNamed('Skana', 'Normal Attack');
+  const snap = { weapons: { Blade: { ...weaponNamed('Skana'), name: 'Blade', modes: [{ ...base, range: 3, followThrough: undefined }] } } } as unknown as Snapshot;
+  delete snap.weapons.Blade.modes[0].followThrough;
+  assert.equal(applyReach(snap, melee({})).length, 1);
+  assert.equal(snap.weapons.Blade.modes[0].followThrough, 0.6);
+  assert.deepEqual(applyReach(snap, melee({})), []);
+  // The same attack as a wave with a longer range of its own (Exalted Blade): no blade.
+  applyReach(snap, melee({ Range: 40 }));
+  assert.equal('followThrough' in snap.weapons.Blade.modes[0], false);
+  assert.equal(snap.weapons.Blade.modes[0].range, 40);
+});
+
+void test('a shot under a swing\'s name, a slide and a clone have no follow-through (#396)', () => {
+  const entry = { MeleeRange: 3, FollowThrough: 0.6 };
+  assert.deepEqual(followThroughOf({ AttackName: 'Normal Attack' }, entry), { followThrough: 0.6 });
+  assert.deepEqual(followThroughOf({ AttackName: 'Heavy Attack' }, entry), { followThrough: 0.6 });
+  assert.deepEqual(followThroughOf({ AttackName: 'Normal Attack', ShotType: 'Projectile' }, entry), {});
+  assert.deepEqual(followThroughOf({ AttackName: 'Slide Attack' }, entry), {});
+  assert.deepEqual(followThroughOf({ AttackName: 'Normal Attack' }, { ...entry, MeleeRange: 50 }), {});
 });

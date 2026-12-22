@@ -1,9 +1,10 @@
 /**
- * Writes each fire mode's reach (`range`, metres; #265) into data/snapshot.json from the wiki modules
- * cached in data/raw, without a rebuild: a hit-scan beam's `Range` below the 300 m hit-scan limit
- * (Ignis Wraith 27) and a melee swing's `MeleeRange`. The rule is tools/lib/attack-facts.ts `reachOf`,
- * the same code `build-data.ts` runs, so a rebuild gives the same values and this is only the shortcut
- * for a snapshot built before the rule existed.
+ * Writes each fire mode's reach (`range`, metres; #265) and a swing's follow-through (`followThrough`; #396)
+ * into data/snapshot.json from the wiki modules cached in data/raw, without a rebuild: a hit-scan beam's
+ * `Range` below the 300 m hit-scan limit (Ignis Wraith 27), a melee swing's `MeleeRange` and its
+ * `FollowThrough`. The rules are tools/lib/attack-facts.ts `reachOf` and `followThroughOf`, the same code
+ * `build-data.ts` runs, so a rebuild gives the same values and this is only the shortcut for a snapshot
+ * built before the rule existed.
  *
  * The modes are matched by weapon and attack name, as build-data matches them. A mode whose facts have
  * no range loses a stale one, so a second run changes nothing. A module that is not cached
@@ -40,18 +41,21 @@ export function cachedFacts(raw: string): Facts {
   return attackFactsFrom(modules);
 }
 
-/** Sets each mode's range from the facts. Returns one line per mode that changed. */
+/** Sets each mode's range and follow-through from the facts. Returns one line per value that changed. */
 export function applyReach(snapshot: Snapshot, facts: Facts): string[] {
   const changed: string[] = [];
   for (const weapon of Object.values(snapshot.weapons)) {
     const known = facts.get(weapon.name);
     if (!known) continue;
     for (const mode of weapon.modes) {
-      const range = known.get(mode.name)?.range;
-      if (mode.range === range) continue;
-      if (range === undefined) delete mode.range;
-      else mode.range = range;
-      changed.push(`${weapon.name} / ${mode.name}: ${String(range)}`);
+      const facts = known.get(mode.name);
+      for (const key of ['range', 'followThrough'] as const) {
+        const value = facts?.[key];
+        if (mode[key] === value) continue;
+        if (value === undefined) Reflect.deleteProperty(mode, key);
+        else mode[key] = value;
+        changed.push(`${weapon.name} / ${mode.name}: ${key === 'range' ? '' : 'follow-through '}${String(value)}`);
+      }
     }
   }
   return changed;

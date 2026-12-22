@@ -311,6 +311,8 @@ export interface ResolvedBuild {
   residualZone: { type: DamageType; dps: number; seconds: number } | null;
   /** Melee Influence (#389): metres its statuses reach and seconds it lasts; null when none, on a glaive, or when the attack fired is no direct strike. */
   influence: { radius: number; seconds: number } | null;
+  /** Share of the damage each further enemy one swing of the blade hits takes (#396, mission room only); null when the attack fired is no swing. */
+  followThrough: number | null;
   /**
    * Ammo (engine/ammo.ts): the always-on Ammo Efficiency (summed, uncapped), the multiplicative
    * sources (Energized Munitions), the timed buffs, and the ammo per shot from the always-on part.
@@ -2224,6 +2226,15 @@ function residualZoneOf(build: Build, bonus: Bonus): ResolvedBuild['residualZone
   return dps > 0 && type ? { type, dps, seconds: bonus('residualZoneSeconds') } : null;
 }
 
+/**
+ * Wiki (Melee, Follow Through): not for slams, projectiles or throws, which carry none in the data. A heavy attack without a heavy
+ * attack total in the data is one of those too: a glaive throws, a gunblade shoots.
+ */
+function followThroughOf(r: Resolving): number | null {
+  const thrownOrShot = r.build.heavyAttack && !r.weapon.heavyAttack && !r.spectralForm;
+  return thrownOrShot ? null : (r.mode ?? r.weapon.modes.at(0))?.followThrough ?? null;
+}
+
 /** Wiki (Melee Influence): "only triggers from direct melee strikes" and "does not work with Glaive (Weapon Type) weapons": no throw, no explosion. Slams count (its list "Weapons With Forced Electric Procs"). */
 function influenceOf(r: Resolving, bonus: Bonus): ResolvedBuild['influence'] {
   const radius = bonus('influence');
@@ -2358,6 +2369,7 @@ function resolveOnce(snapshot: Snapshot, build: Build): ResolvedBuild {
     blastRadiusMultiplier: modded.blastRadiusMultiplier,
     residualZone: residualZoneOf(build, bonus),
     influence: influenceOf(r, bonus),
+    followThrough: followThroughOf(r),
     ammo: shot.ammo,
     timedBuff: collected.timed ?? undefined,
     critTierBonus: shot.vigilante,

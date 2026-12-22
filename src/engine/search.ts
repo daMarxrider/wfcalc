@@ -23,7 +23,7 @@ import { byExactName, currentModName, modsForWeapon } from '../data.ts';
 import { hasRivenSlot, rivenAsMod } from './riven.ts';
 import { InputError } from '../errors.ts';
 import { pricedOnce, secondsAllowed } from './pruning.ts';
-import { killsFor, missionAssumption, missionFrom, missionRow, missionScoreOf, noScoreReason, type MissionFields, type MissionRow, type Objective as ObjectiveName } from './mission.ts';
+import { killsFor, missionAssumption, missionFrom, missionRow, missionScoreOf, noScoreReason, swingAssumption, type MissionFields, type MissionRow, type Objective as ObjectiveName } from './mission.ts';
 import type { MissionOptions } from './room.ts';
 import { lookup } from '../lookup.ts';
 import { byCodeUnit } from '../sort.ts';
@@ -1008,11 +1008,13 @@ function contextAssumptions(setup: SearchSetup, request: SearchRequest, strength
   return assumptions;
 }
 
-function searchAssumptions(setup: SearchSetup, request: SearchRequest, strength: UsedStrength): string[] {
-  const { capacity } = setup;
+function searchAssumptions(snapshot: Snapshot, setup: SearchSetup, request: SearchRequest, strength: UsedStrength): string[] {
+  const { capacity, mission, base, weapon } = setup;
+  const swing = mission ? swingAssumption(resolveBuild(snapshot, { ...base, weapon: weapon.name, mods: [] })) : null;
   return [
     `All mods at max rank, ${String(capacity)} capacity${capacity === 60 ? ' (Orokin Catalyst)' : ''}`,
     objectiveAssumption(setup),
+    ...(swing ? [swing] : []),
     ...buildAssumptions(setup),
     ...contextAssumptions(setup, request, strength),
   ];
@@ -1069,7 +1071,7 @@ function searchOnce(snapshot: Snapshot, request: SearchRequest): SearchResult {
     overguard: setup.scaled.overguard,
     attenuation: setup.attenuation,
     builds: builds.slice(0, setup.limit),
-    assumptions: searchAssumptions(setup, request, strength),
+    assumptions: searchAssumptions(snapshot, setup, request, strength),
     notes: searchNotes(search, tiers.length, builds),
   };
 }

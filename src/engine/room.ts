@@ -95,7 +95,9 @@ function mulberry32(seed: number): () => number {
 
 /** Seeds kept: a search uses a few layouts, a long-lived server must not grow with every seed asked for. */
 const SPOT_CACHE_SEEDS = 64;
-const spotCache = new Map<string, { next: () => number; spots: Spot[]; centres: Spot[] }>();
+/** The spots drawn so far for one seed and packing, and the generator that draws the next. */
+interface SpotSource { packs: RoomPacks; next: () => number; spots: Spot[]; centres: Spot[] }
+const spotCache = new Map<string, SpotSource>();
 
 /** Seeds in the spot cache (tests). */
 export const spotCacheSize = (): number => spotCache.size;
@@ -105,7 +107,8 @@ export const spotCacheSize = (): number => spotCache.size;
  * n spots of a bigger room are those of a smaller one, and every build sees the same room.
  */
 export function roomSpots(seed: number, count: number, packs: RoomPacks = EVEN): Spot[] {
-  return Array.from({ length: count }, (_, index) => spotAt(seed, index, packs));
+  const source = spotSource(seed, packs);
+  return Array.from({ length: count }, (_, index) => spotAt(source, index));
 }
 
 /** How the spots group (#378): `pack` enemies within `radius` m of a centre. */
@@ -114,21 +117,24 @@ const EVEN: RoomPacks = { pack: 1, radius: 0 };
 /** The packs a room's options ask for. */
 export const packsOf = (options: Pick<MissionOptions, 'pack' | 'packRadius'>): RoomPacks => ({ pack: options.pack, radius: options.packRadius });
 
+/** The spots of a seed, from the cache when they are there. A room asks once and keeps it for all its spawns. */
+function spotSource(seed: number, packs: RoomPacks): SpotSource {
+  const key = packs.pack === 1 ? String(seed) : `${String(seed)}|${String(packs.pack)}|${String(packs.radius)}`;
+  const known = spotCache.get(key);
+  if (known) return known;
+  const source: SpotSource = { packs, next: mulberry32(seed), spots: [], centres: [] };
+  spotCache.set(key, source);
+  // The oldest seed goes first (Map keeps insertion order); its spots are regenerated identically if asked for again.
+  const oldest = spotCache.size > SPOT_CACHE_SEEDS ? [...spotCache.keys()].at(0) : undefined;
+  if (oldest !== undefined) spotCache.delete(oldest);
+  return source;
+}
+
 /**
  * Spawn number `index` of a seed. Packs of one are the even spread (two numbers per spot, as before #378). In a bigger
  * pack its first member draws the centre, then each member a spot uniform over the disc around it (kept in the room).
  */
-function spotAt(seed: number, index: number, packs: RoomPacks): Spot {
-  const key = packs.pack === 1 ? String(seed) : `${String(seed)}|${String(packs.pack)}|${String(packs.radius)}`;
-  let entry = spotCache.get(key);
-  if (!entry) {
-    entry = { next: mulberry32(seed), spots: [], centres: [] };
-    spotCache.set(key, entry);
-    // The oldest seed goes first (Map keeps insertion order); its spots are regenerated identically if asked for again.
-    const oldest = spotCache.size > SPOT_CACHE_SEEDS ? [...spotCache.keys()].at(0) : undefined;
-    if (oldest !== undefined) spotCache.delete(oldest);
-  }
-  const { next, spots, centres } = entry;
+function spotAt({ packs, next, spots, centres }: SpotSource, index: number): Spot {
   while (spots.length <= index) {
     if (packs.pack === 1) {
       spots.push({ x: ROOM_SIDE * next(), y: ROOM_SIDE * next() });
@@ -170,6 +176,11 @@ export interface PullDamage {
   dot: number;
   arcs: number;
   clouds: number;
+  /** One trigger pull's own statuses, their whole damage over time (#396): Slash, Heat and Toxin on the enemy hit, and Electricity on all within 3 m of it. */
+  bleed: number;
+  shock: number;
+  /** One trigger pull's direct damage in whole enemies (every pool), statuses left out. */
+  hit: number;
 }
 
 /** Melee Influence as the room plays it (#389). */
@@ -230,6 +241,21 @@ export interface RoomSetup {
   gas?: GasCloud;
   /** Melee Influence (#389). Absent: statuses stay on the target. */
   influence?: RoomInfluence;
+  /** A melee swing (#396): every strike on the target also hits the live enemies within `reach` of the player, in the half circle towards the target. Absent: it hits the target alone. */
+  swing?: RoomSwing;
+}
+
+/** One swing of a melee weapon (#396). */
+export interface RoomSwing {
+  /** Share of the damage each further enemy takes: enemy k after the first takes `followThrough^k` of `direct`. */
+  followThrough: number;
+  /** The blade's share of the whole hit (the rest is an explosion, `aoe`). */
+  direct: number;
+  /** Trigger pulls of a fight by its seconds, and the seconds a status lasts. */
+  pulls: (seconds: number) => number;
+  lasts: number;
+  /** Which of the spread sources are statuses that every enemy hit carries, in the order of `radii`. */
+  statuses: boolean[];
 }
 
 export interface RoomChain { links: number; falloff: number; range: number; sphere: number; edge: number; star?: boolean }
@@ -278,8 +304,14 @@ interface Shot { x: number; curve: FightCurve; at: FightAt; need: number | null 
 /** A fight that killed its target in `seconds`; `scale`: the range falloff it was fought at. */
 interface Fought { curve: FightCurve; at: FightAt; seconds: number; scale: number }
 
-/** What Melee Influence spreads off a dead target: the enemies it reached, and each one's share of its health per second of burn, by kind. */
-interface Influenced { hosts: Enemy[]; rest: number; cloud: number; dot: number; arcs: number; clouds: number }
+/** What Melee Influence spreads off a dead target and the enemies struck with it: the enemies it reached with the strikes each took (a share of its health), and what one strike burns per second, by kind. */
+interface Influenced { hosts: { host: Enemy; strikes: number }[]; rest: number; cloud: number; dot: number; arcs: number; clouds: number }
+
+/** An enemy the swings at the target also hit, and its share of their damage. */
+interface Struck { enemy: Enemy; share: number }
+
+/** Where a melee player may stop on the way to the target, in shares of the distance at which its swing first reaches it (#396). */
+const SWING_STOPS = [1, 0.75, 0.5, 0.25];
 
 /** Metres an Electricity proc arcs (wiki, Damage/Electricity Damage). */
 const ARC_RADIUS = 3;
@@ -320,8 +352,7 @@ export function curveAt(curves: FightCurve[], phase: number, cycle: number): Fig
 class Layout {
   readonly setup: RoomSetup;
   readonly seed: number;
-  /** How the spots group (#378). */
-  readonly packs: RoomPacks;
+  readonly spots: SpotSource;
   /** Every enemy spawned and not yet passed over as dead, by (distance to the player, spawn number); `head` skips the dead in front. */
   order: Enemy[] = [];
   head = 0;
@@ -357,7 +388,7 @@ class Layout {
   constructor(setup: RoomSetup, seed: number, log?: KillLog[]) {
     this.setup = setup;
     this.seed = seed;
-    this.packs = packsOf(setup.options);
+    this.spots = spotSource(seed, packsOf(setup.options));
     this.log = log;
     this.movement = setup.movement;
     this.buff = new BuffClock(setup.influence?.seconds ?? 0);
@@ -371,7 +402,7 @@ class Layout {
   }
 
   spawn(index: number): void {
-    const spot = this.setup.spots?.[index] ?? spotAt(this.seed, index, this.packs);
+    const spot = this.setup.spots?.[index] ?? spotAt(this.spots, index);
     const enemy: Enemy = { index, spot, distance: distanceBetween(spot, ROOM_PLAYER), left: 1, alive: true };
     if (this.movement) {
       this.live.push(enemy);
@@ -421,11 +452,17 @@ class Layout {
   nearestToPlayer(): Enemy | null {
     let best: Enemy | null = null;
     let bestDistance = Infinity;
+    // The squared distance only discards the clearly farther ones; the rest are decided by the same hypot as ever.
+    let loose = Infinity;
     for (const enemy of this.live) {
+      const dx = enemy.spot.x - this.player.x;
+      const dy = enemy.spot.y - this.player.y;
+      if (dx * dx + dy * dy > loose) continue;
       const distance = distanceBetween(enemy.spot, this.player);
       if (distance < bestDistance || (distance === bestDistance && best !== null && enemy.index < best.index)) {
         best = enemy;
         bestDistance = distance;
+        loose = distance * distance * (1 + 1e-9) + 1e-12;
       }
     }
     return best;
@@ -523,9 +560,11 @@ class Layout {
     this.phase = Number.isFinite(cycle) ? (this.phase + seconds) % cycle : 0;
     this.cooldowns = cooldownsAfter(this.cooldowns, seconds);
     this.kill(target);
-    const influenced = this.influence(target, fight);
-    this.spread(target, fight, influenced?.hurt);
+    const struck = this.swing(target, fight);
+    const influenced = this.influence(target, fight, struck);
+    this.spread(target, fight, struck, influenced?.hurt);
     this.linger(target, fight);
+    this.lastSwing(struck, fight);
     if (influenced) this.lastInfluence(influenced);
     if (this.kills >= ROOM_MAX_KILLS) {
       this.capped = true;
@@ -579,13 +618,13 @@ class Layout {
 
   /**
    * Moving (#270): shoots the target from where the player stands, or walks to its engage distance first, whichever kills
-   * sooner (a fast-killing shotgun keeps shooting from afar, a slow one walks up). Travel reads no fight, so the steady
+   * sooner (a fast-killing shotgun keeps shooting from afar, a slow one walks up; a melee player steps in further when its swing
+   * then hits more, closeIn). Travel reads no fight, so the steady
    * estimate and the simulation travel alike; only this choice compares two fight times. The player stays where the kill was.
    */
   fightMoving(target: Enemy, movement: Movement): void {
     const { setup } = this;
     const distance = distanceBetween(this.player, target.spot);
-    const engage = Math.min(movement.engage, setup.reach);
     const asked = (left: number, scale: number, phase: number): Shot => {
       const x = left / Math.max(1e-9, scale);
       const curve = curveAt(setup.curves, phase, setup.cycle);
@@ -593,6 +632,8 @@ class Layout {
       const seconds = curve.timeFor(x, at);
       return { x, curve, at, need: seconds === null ? null : Math.max(seconds, setup.minSeconds) };
     };
+    const farthest = Math.min(movement.engage, setup.reach);
+    const engage = setup.swing ? this.closeIn(target, farthest, movement, asked(target.left, setup.falloff(farthest), this.phase)) : farthest;
     const stand = distance <= setup.reach ? asked(target.left, setup.falloff(distance), this.phase) : null;
     let plan: ReturnType<typeof travelPlan> | null = null;
     let walk: ReturnType<typeof asked> | null = null;
@@ -604,7 +645,7 @@ class Layout {
     const total = (option: { need: number | null } | null, trip: number): number => (option?.need == null ? Infinity : trip + option.need);
     const standTotal = total(stand, 0);
     const walkTotal = total(walk, plan?.seconds ?? 0);
-    const walking = plan !== null && (stand === null || walkTotal < standTotal);
+    const walking = plan !== null && (stand === null || engage < farthest || walkTotal < standTotal);
     const chosen = walking ? walk : stand;
     // Unreachable: a target in reach can be shot, one out of reach has a walk. Returning here would loop for ever.
     if (chosen === null) throw new Error('room: a target that can neither be shot nor walked to');
@@ -623,8 +664,7 @@ class Layout {
       for (const [name, count] of Object.entries(plan.casts)) this.casts[name] = (this.casts[name] ?? 0) + count;
       this.cooldowns = plan.cooldowns;
       this.phase = plan.seconds >= setup.reloadTime ? 0 : this.phase;
-      const keep = engage / distance;
-      this.player = { x: target.spot.x + (this.player.x - target.spot.x) * keep, y: target.spot.y + (this.player.y - target.spot.y) * keep };
+      this.player = this.pointBefore(target, engage);
       // It may have burnt on the way.
       if (!target.alive) return;
       if (target.left !== left) {
@@ -636,11 +676,11 @@ class Layout {
   }
 
   /** What the dead target's fight dealt the neighbours in each source's radius; whoever runs out of health dies, spreading nothing. */
-  spread(target: Enemy, fight: Fought, already: Enemy[] = []): void {
+  spread(target: Enemy, fight: Fought, struck: Struck[], already: Enemy[] = []): void {
     const { scale } = fight;
     const spread = fight.curve.spreadAt(fight.seconds, fight.at);
-    const { radii, shared, fromPlayer, health, gas } = this.setup;
-    const hurt = new Set<Enemy>(already);
+    const { radii, shared, fromPlayer, health, gas, swing } = this.setup;
+    const hurt = new Set<Enemy>([...struck.map(({ enemy }) => enemy), ...already]);
     radii.forEach((radius, source) => {
       const amount = spread[source] ?? 0;
       if (amount <= 0 || radius <= 0) return;
@@ -651,13 +691,17 @@ class Layout {
         }
         return;
       }
-      const near = this.around(target, radius);
-      const each = shared?.[source] ? amount / Math.max(1, near.length) : amount;
-      for (const enemy of near) {
-        const dealt = gas && source === GAS ? this.gasIn(fight, each, distanceBetween(enemy.spot, target.spot)) : each;
-        enemy.left -= (dealt * scale) / health;
-        hurt.add(enemy);
-      }
+      const from = (origin: Enemy, share: number): void => {
+        const near = this.around(origin, radius);
+        const each = shared?.[source] ? amount / Math.max(1, near.length) : amount;
+        for (const enemy of near) {
+          const dealt = gas && source === GAS ? this.gasIn(fight, each, distanceBetween(enemy.spot, origin.spot)) : each;
+          enemy.left -= (dealt * share * scale) / health;
+          hurt.add(enemy);
+        }
+      };
+      from(target, 1);
+      if (swing?.statuses[source]) for (const { enemy, share } of struck) from(enemy, share);
     });
     this.explode(target, hurt);
     this.chain(target, hurt);
@@ -679,7 +723,7 @@ class Layout {
   /** What outlives the target: its Gas cloud keeps ticking where it died. */
   linger(target: Enemy, { curve, at, seconds, scale }: Fought): void {
     const { gas, health } = this.setup;
-    const pull = curve.pullAt?.(seconds, at);
+    const pull = gas ? curve.pullAt?.(seconds, at) : undefined;
     if (!pull || !gas) return;
     const cloud = cloudLeft(gas, seconds);
     if (cloud.stacks <= 0) return;
@@ -688,32 +732,146 @@ class Layout {
   }
 
   /**
+   * Who a swing at the target from `player` also hits (#396): the live enemies in reach, in the half circle towards the
+   * target. The target is hit first, then the nearest to the player (ties: the lower spawn number). `near`: the enemies to
+   * look at, all those within twice the reach of the target (the player stands within one of it).
+   */
+  inSwing(target: Enemy, player: Spot, near: Enemy[]): Struck[] {
+    const { swing, reach } = this.setup;
+    if (!swing) return [];
+    const hit: { enemy: Enemy; distance: number }[] = [];
+    const aimX = target.spot.x - player.x;
+    const aimY = target.spot.y - player.y;
+    const loose = reach * reach * (1 + 1e-9) + 1e-12;
+    for (const enemy of near) {
+      const dx = enemy.spot.x - player.x;
+      const dy = enemy.spot.y - player.y;
+      if (dx * dx + dy * dy > loose || dx * aimX + dy * aimY < 0) continue;
+      const distance = distanceBetween(enemy.spot, player);
+      if (distance <= reach) hit.push({ enemy, distance });
+    }
+    if (!hit.length) return [];
+    hit.sort((a, b) => a.distance - b.distance || a.enemy.index - b.enemy.index);
+    return hit.map(({ enemy }, k) => ({ enemy, share: swing.direct * swing.followThrough ** (k + 1) }));
+  }
+
+  /**
+   * What the swings of a fight dealt their first enemy, in enemies' worth. A kill takes whole swings: when less than the swings
+   * made would have killed the target, all their damage counts, not only what the target had left to lose.
+   */
+  swingDealt(left: number, { curve, at, seconds, scale }: Fought): number {
+    const { swing } = this.setup;
+    const spent = curve.dealtBy(seconds, at) * scale;
+    const needed = curve.timeFor(left / Math.max(1e-9, scale), at);
+    if (!swing || needed === null || needed >= seconds) return spent;
+    return Math.max(spent, swing.pulls(seconds) * (curve.pullAt?.(seconds, at).hit ?? 0) * scale);
+  }
+
+  /** A melee swing (#396): the enemies the fight's swings also hit, each with its share of their damage taken. */
+  swing(target: Enemy, fight: Fought): Struck[] {
+    const { swing, reach } = this.setup;
+    const struck = swing ? this.inSwing(target, this.player, this.around(target, 2 * reach)) : [];
+    if (!struck.length) return struck;
+    const dealt = this.swingDealt(target.left, fight);
+    for (const { enemy, share } of struck) enemy.left -= dealt * share;
+    return struck;
+  }
+
+  /** The point `stop` m from the target on the straight line to it. */
+  pointBefore(target: Enemy, stop: number): Spot {
+    const keep = stop / distanceBetween(this.player, target.spot);
+    return { x: target.spot.x + (this.player.x - target.spot.x) * keep, y: target.spot.y + (this.player.y - target.spot.y) * keep };
+  }
+
+  /**
+   * How close a melee player goes to the target (#396). At full reach a swing never touches anyone but the nearest enemy, so
+   * with others near it the player steps in as far as takes the most health per second, the longer walk included.
+   * `engage` (as far as the swing reaches) when nobody else would be hit.
+   */
+  closeIn(target: Enemy, engage: number, movement: Movement, shot: Shot): number {
+    const { reach, swing, radii, health } = this.setup;
+    const distance = distanceBetween(this.player, target.spot);
+    if (!swing || shot.need === null || distance <= 0) return engage;
+    const near = this.around(target, 2 * reach);
+    if (!near.length) return engage;
+    const far = Math.min(engage, distance);
+    const stops = SWING_STOPS.map((step) => ({ step, stop: far * step, struck: this.inSwing(target, this.pointBefore(target, far * step), near) }))
+      .filter(({ step, struck }) => step === 1 || struck.length);
+    if (stops.length === 1) return engage;
+    const dealt = this.swingDealt(target.left, { curve: shot.curve, at: shot.at, seconds: shot.need, scale: 1 / shot.at.scale });
+    // What the target's own statuses take from its neighbours wherever the player stands is no reason to step in.
+    const spread = shot.curve.spreadAt(shot.need, shot.at);
+    const left = (enemy: Enemy): number => {
+      const distance = distanceBetween(enemy.spot, target.spot);
+      const lost = swing.statuses.reduce((sum, status, source) => (status && distance <= radii[source] ? sum + spread[source] : sum), 0);
+      return Math.max(0, enemy.left - lost / health);
+    };
+    let best = { stop: engage, rate: 0 };
+    for (const { step, stop, struck } of stops) {
+      const trip = distance > stop ? travelPlan(distance, movement.stats, movement.abilities, { cooldowns: this.cooldowns, stopWithin: stop }).seconds : 0;
+      const taken = struck.reduce((sum, { enemy, share }) => sum + Math.min(left(enemy), dealt * share), target.left);
+      const rate = taken / (trip + shot.need);
+      if (rate > best.rate * (1 + 1e-9)) best = { stop: step === 1 ? engage : stop, rate };
+    }
+    return best.stop;
+  }
+
+  /** The statuses the swings left on the enemies they hit (#396): on a survivor its own burn and its Electricity on all around it, and the Gas cloud of each. */
+  lastSwing(struck: Struck[], { curve, at, seconds, scale }: Fought): void {
+    const { swing, gas, health } = this.setup;
+    const pull = swing && struck.length ? curve.pullAt?.(seconds, at) : undefined;
+    if (!swing || !pull) return;
+    const { landed, rest } = landedShare(seconds, swing.lasts);
+    const perSecond = (swing.pulls(seconds) * (1 - landed) * scale) / (rest * health);
+    const until = this.t + rest;
+    for (const { enemy, share } of struck) {
+      if (enemy.alive) {
+        this.burns.add(enemy, { rate: perSecond * share * pull.bleed, until });
+        for (const near of this.inReach(enemy, ARC_RADIUS, pull.shock)) this.burns.add(near, { rate: perSecond * share * pull.shock, until, host: enemy });
+      }
+      if (!gas) continue;
+      const cloud = cloudLeft(gas, seconds, enemy.alive);
+      if (cloud.stacks <= 0) continue;
+      const burn = { rate: (cloud.stacks * pull.gasTick * share * scale) / health, until: this.t + cloud.seconds };
+      for (const near of this.around(enemy, cloudRadius(cloud.stacks))) this.burns.add(near, burn);
+      if (enemy.alive) this.burns.add(enemy, burn);
+    }
+  }
+
+  /**
    * Melee Influence (#389): while the buff is up, the elemental statuses of every strike on the target also land on the live
    * enemies within its radius, with the element's damage. Pays what has landed by the target's death; the rest burns on
    * (lastInfluence). The killing strike spreads nothing (wiki: "statuses proc'd from such kills while the buff is active do not spread").
+   * Every enemy a swing hits (#396) can start the buff and spreads its own statuses, at its share of the damage.
    */
-  influence(target: Enemy, { curve, at, seconds, scale }: Fought): (Influenced & { hurt: Enemy[] }) | null {
+  influence(target: Enemy, { curve, at, seconds, scale }: Fought, struck: Struck[]): (Influenced & { hurt: Enemy[] }) | null {
     const { influence, health, gas } = this.setup;
-    const pull = curve.pullAt?.(seconds, at);
+    const pull = influence ? curve.pullAt?.(seconds, at) : undefined;
     if (!influence || !pull) return null;
     const pulls = influence.pulls(seconds);
-    const up = this.buff.fight(this.t - seconds, this.t, pulls, influence.miss);
-    const strikes = (up * Math.max(0, pulls - 1) * scale) / health;
-    if (strikes <= 0) return null;
-    const hosts = this.around(target, influence.radius);
+    const up = this.buff.fight(this.t - seconds, this.t, pulls * (1 + struck.length), influence.miss);
+    const taken = new Map<Enemy, number>();
+    const from = (origin: Enemy, share: number, count: number): void => {
+      const strikes = (up * Math.max(0, count) * scale * share) / health;
+      if (strikes > 0) for (const host of this.around(origin, influence.radius)) taken.set(host, (taken.get(host) ?? 0) + strikes);
+    };
+    from(target, 1, pulls - 1);
+    for (const { enemy, share } of struck) from(enemy, share, enemy.left <= 1e-12 ? pulls - 1 : pulls);
+    if (!taken.size) return null;
+    const hosts = [...taken].map(([host, strikes]) => ({ host, strikes }));
     const cloud = cloudRadius(gas ? cloudLeft(gas, seconds).stacks : 1);
     const { landed, rest } = landedShare(seconds, influence.lasts);
-    const hurt = new Set(hosts);
+    const hurt = new Set(taken.keys());
     const hit = (enemy: Enemy, amount: number): void => {
-      enemy.left -= strikes * amount;
+      enemy.left -= amount;
       hurt.add(enemy);
     };
-    for (const host of hosts) {
-      hit(host, pull.strike + landed * pull.dot);
-      this.inReach(host, ARC_RADIUS, pull.arcs).forEach((enemy) => { hit(enemy, landed * pull.arcs); });
-      this.inReach(host, cloud, pull.clouds).forEach((enemy) => { hit(enemy, landed * pull.clouds); });
+    for (const { host, strikes } of hosts) {
+      hit(host, strikes * (pull.strike + landed * pull.dot));
+      this.inReach(host, ARC_RADIUS, pull.arcs).forEach((enemy) => { hit(enemy, strikes * landed * pull.arcs); });
+      this.inReach(host, cloud, pull.clouds).forEach((enemy) => { hit(enemy, strikes * landed * pull.clouds); });
     }
-    const perSecond = (strikes * (1 - landed)) / rest;
+    const perSecond = (1 - landed) / rest;
     return { hosts, hurt: [...hurt], rest, cloud, dot: perSecond * pull.dot, arcs: perSecond * pull.arcs, clouds: perSecond * pull.clouds };
   }
 
@@ -725,10 +883,10 @@ class Layout {
   /** The statuses Melee Influence put on the survivors run on. */
   lastInfluence({ hosts, rest, cloud, dot, arcs, clouds }: Influenced): void {
     const until = this.t + rest;
-    for (const host of hosts.filter((enemy) => enemy.alive)) {
-      this.burns.add(host, { rate: dot, until });
-      for (const enemy of this.inReach(host, ARC_RADIUS, arcs)) this.burns.add(enemy, { rate: arcs, until, host });
-      for (const enemy of this.inReach(host, cloud, clouds)) this.burns.add(enemy, { rate: clouds, until });
+    for (const { host, strikes } of hosts.filter((entry) => entry.host.alive)) {
+      this.burns.add(host, { rate: strikes * dot, until });
+      for (const enemy of this.inReach(host, ARC_RADIUS, arcs)) this.burns.add(enemy, { rate: strikes * arcs, until, host });
+      for (const enemy of this.inReach(host, cloud, clouds)) this.burns.add(enemy, { rate: strikes * clouds, until });
     }
   }
 
