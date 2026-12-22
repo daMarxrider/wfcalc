@@ -13,15 +13,16 @@ import { DAMAGE_TYPES, type DamageType, type Snapshot, type WeaponChain } from '
 import { radialOf, resolveBuild, statsForMode, type Build, type ResolvedBuild } from './build.ts';
 import { arcaneBuildUp, buildUpStacksAt, runKillSources, type BuildUpSource } from './arcanes.ts';
 import { armorDamageReduction, type ScaledEnemy } from './enemy.ts';
-import { arcaneProcRates, atLeastTen, computeDot, firingStretches, procRates, pullsBy, pullsIntegral, shieldTakes, sustainedPulls, effectiveArmor, TICK_DAMAGE_TYPE, viralMultiplier, type DotContext, type DotEntry } from './dot.ts';
+import { arcaneProcRates, atLeastTen, computeDot, firingStretches, GAS_CAP, procRates, pullsBy, pullsIntegral, shieldTakes, sustainedPulls, effectiveArmor, TICK_DAMAGE_TYPE, viralMultiplier, type DotContext, type DotEntry } from './dot.ts';
 import { automaticAttenuation, resolveAttenuation, type AttenuationProfile, type ResolvedAttenuation } from './attenuation.ts';
 import { hitProfile, type HitProfile } from './hit.ts';
 import { AMMO_EFFICIENCY_CAP, ammoBuffUptime, expectedAmmoCost } from './ammo.ts';
 import { BEAM_DECAY_DELAY, BEAM_DECAY_TIME, BEAM_RAMP_TIME, beamStart, simulateKill, type SimulationOptions, type SimulationResult } from './simulate.ts';
 import { OVERSPHERE, spawnsOverspheres } from './exalted.ts';
 import { marrowNote } from './marrow.ts';
-import { KnotCurve, knotScales, LinearCurve, nextPhase, rangeOf, roomOf, TraceCurve, type CurveFight, type RoomInput, type TracePoint } from './room-fight.ts';
-import { blendRoom, ROOM_SECONDS, type FightCurve, type MissionOptions, type MissionResult, type RoomSetup } from './room.ts';
+import { KnotCurve, knotScales, LinearCurve, NO_PULL, nextPhase, rangeOf, roomOf, TraceCurve, type CurveFight, type RoomInput, type TracePoint } from './room-fight.ts';
+import { influenceChances } from './influence.ts';
+import { blendRoom, ROOM_SECONDS, type FightCurve, type MissionOptions, type MissionResult, type PullDamage, type RoomSetup } from './room.ts';
 import { activeChain } from './attacks.ts';
 import { lookup } from '../lookup.ts';
 import { exceeds, isPositive } from '../numbers.ts';
@@ -619,8 +620,8 @@ function scaledPools(scaled: ScaledEnemy, x: number): ScaledEnemy {
 const gasProcsOf = (dot: DotEntry[]): number => dot.find((entry) => entry.type === 'gas')?.procsPerSecond ?? 0;
 
 /**
- * What Exodia Force, the residual zone and Corecracker's overspheres spread to the neighbours of a target that dies `seconds`
- * into the fight (groupClear prices the same three per kill), at the state halfway through it. The overspheres' damage is the
+ * What Exodia Force, the residual zone, Corecracker's overspheres and Secondary Irradiate spread to the neighbours of a target that dies `seconds`
+ * into the fight (groupClear prices the first three per kill), at the state halfway through it. The overspheres' damage is the
  * beams' whole (one neighbour); the room shares it among the neighbours in reach.
  */
 export function extraSpreadOf(snapshot: Snapshot, input: ResolvedBuild, scaled: ScaledEnemy, seconds: number): number[] {
@@ -628,14 +629,59 @@ export function extraSpreadOf(snapshot: Snapshot, input: ResolvedBuild, scaled: 
   const { build, overguardBuild } = steadyBuilds(input, scaled, options);
   const context = hitContext(snapshot, build, scaled, options);
   const shot = shotDamage(context, overguardBuild);
-  const exodia = exodiaDpsOf(build, shot.health * sustainedPulls(build) * beamShare(build, Infinity)) * seconds;
-  return [exodia, residualZoneDamage(context, seconds), oversphereDamage(context, 2)];
+  // Wiki (Exodia Force): critical hits and Condition Overload do not affect its damage. The room fades it with the distance to the player.
+  const exodia = exodiaDpsOf(build, (shot.health / context.hit.averageCrit) * build.withoutOverload * sustainedPulls(build) * beamShare(build, Infinity)) * seconds;
+  return [exodia, residualZoneDamage(context, seconds), oversphereDamage(context, 2), irradiatedDamage(context, seconds)];
 }
 
-/** The extras of a build that has any (Exodia Force, a residual zone, overspheres), else none. */
+/** The extras of a build that has any (Exodia Force, a residual zone, overspheres, Secondary Irradiate), else none. */
 function extrasOf(snapshot: Snapshot, build: ResolvedBuild, scaled: ScaledEnemy): CurveFight['extrasAt'] {
-  const wanted = build.exodiaForceShare > 0 || build.residualZone !== null || spawnsOverspheres(build.weapon);
+  const wanted = build.exodiaForceShare > 0 || build.residualZone !== null || spawnsOverspheres(build.weapon) || build.irradiateShare > 0;
   return wanted ? (seconds: number) => extraSpreadOf(snapshot, build, scaled, seconds) : undefined;
+}
+
+/**
+ * What Melee Influence deals each enemy in its radius per strike on the target (#389): the damage of every element the
+ * strike procced ("affected enemies are also dealt damage equal to that element's damage from the original attack", crits and
+ * Condition Overload included) and those procs' own damage over time. Faction damage counts once more on both (wiki: twice on
+ * the hit, thrice on the procs). Priced as body hits, at the target's armour and Viral like every spread of the room.
+ */
+function influencePullOf(head: HitContext): Omit<PullDamage, 'gasTick'> {
+  const build: ResolvedBuild = { ...head.build, hitZone: 'body' };
+  const context = hitContext(head.snapshot, build, head.scaled, head.options);
+  const { factionMultiplier, hit } = context;
+  const dot = computeDot(head.snapshot, build, { scaled: head.scaled, context: context.debuffs, factionMultiplier });
+  const pulls = sustainedPulls(build);
+  const chanceOf = influenceChances(build, hit.critChance);
+  const strike = projectileDamage(context).breakdown.reduce((sum, entry) => sum + entry.toHealth * chanceOf(entry.type), 0);
+  const perPull = (...types: DamageType[]): number => dot.filter((entry) => types.includes(entry.type)).reduce((sum, entry) => sum + entry.dps, 0) * factionMultiplier / pulls;
+  return {
+    // A Blast stack pays its own hit; the bursts of the neighbours' stacks are left out.
+    strike: strike * hit.averageCrit * build.multishot * factionMultiplier * factionMultiplier + perPull('blast'),
+    dot: perPull('heat', 'toxin'), arcs: perPull('electricity'), clouds: perPull('gas'),
+  };
+}
+
+/** What single procs deal a neighbour in the state halfway through a fight of `seconds` (#389). */
+function pullDamageOf(snapshot: Snapshot, input: ResolvedBuild, scaled: ScaledEnemy, seconds: number): PullDamage {
+  const options: HitOptions = { steadyStatus: true, at: seconds / 2 };
+  const { build } = steadyBuilds(input, scaled, options);
+  const context = hitContext(snapshot, build, scaled, options);
+  const { debuffs, factionMultiplier } = context;
+  const dot = computeDot(snapshot, build, { scaled, context: debuffs, factionMultiplier });
+  const spread = build.influence ? influencePullOf(context) : NO_PULL;
+  const gas = dot.find((entry) => entry.type === 'gas');
+  if (!gas) return { ...spread, gasTick: 0 };
+  // A sustained rate past ten stacks keeps only ten ticking (dot.ts): one stack's tick is the whole of what the kept ones deal.
+  const stacks = gas.procsPerSecond * gas.ticks;
+  return { ...spread, gasTick: (gas.dps / stacks) * Math.max(1, stacks / GAS_CAP) };
+}
+
+/** pullDamageOf for a build whose statuses outlive the target (Gas) or spread off it (Melee Influence), else none. */
+function pullsOf(snapshot: Snapshot, build: ResolvedBuild, scaled: ScaledEnemy): CurveFight['pullAt'] {
+  const gas = procRates(build, 1, 1)('gas');
+  const wanted = gas.natural + gas.forced > 0 || build.encumberChance > 0 || build.scourgeProcs > 0 || build.influence !== null;
+  return wanted ? (seconds: number) => pullDamageOf(snapshot, build, scaled, seconds) : undefined;
 }
 
 /** The room of these curves, with the test hooks of the hit options. */
@@ -652,14 +698,15 @@ interface SteadyRoomInput { snapshot: Snapshot; build: ResolvedBuild; scaled: Sc
 function steadyCurves(input: SteadyRoomInput, fights: CollectedFight[], cycle: number): FightCurve[] {
   const { snapshot, build, scaled } = input;
   const extrasAt = extrasOf(snapshot, build, scaled);
+  const pullAt = pullsOf(snapshot, build, scaled);
   let phase = 0;
   return fights.map(({ fight, hit: fought }) => {
     const seconds = fought.timeToKill;
     const trace = fight?.trace;
     const at = phase;
     phase = nextPhase(phase, seconds, cycle);
-    if (!fight || !trace) return new LinearCurve(seconds, fought.totalDps / poolsOf(scaled), () => [0, 0, 0, 0, 0, 0], at);
-    return new TraceCurve({ points: trace, seconds, blastAt: (at2) => fight.blastBy(at2), extrasAt }, at, poolsOf(scaled));
+    if (!fight || !trace) return new LinearCurve(seconds, fought.totalDps / poolsOf(scaled), () => [0, 0, 0, 0, 0, 0], { phase: at });
+    return new TraceCurve({ points: trace, seconds, blastAt: (at2) => fight.blastBy(at2), extrasAt, pullAt }, at, poolsOf(scaled));
   });
 }
 
@@ -690,6 +737,7 @@ function simulatedCurves(context: HitContext, shot: { first: SimulationResult; f
   const { snapshot, build, scaled } = context;
   const { first, fights } = shot;
   const extrasAt = extrasOf(snapshot, build, scaled);
+  const pullAt = pullsOf(snapshot, build, scaled);
   const found: { points: TracePoint[]; seconds: number | null }[] = first.timeToKill === null
     ? [{ points: first.trace ?? [], seconds: null }]
     : fights.map((fight) => ({ points: fight.trace ?? [], seconds: fight.seconds }));
@@ -697,7 +745,7 @@ function simulatedCurves(context: HitContext, shot: { first: SimulationResult; f
   return found.map(({ points, seconds }) => {
     const at = phase;
     phase = nextPhase(phase, seconds, cycle);
-    return new TraceCurve({ points, seconds, extrasAt }, at, poolsOf(scaled));
+    return new TraceCurve({ points, seconds, extrasAt, pullAt }, at, poolsOf(scaled));
   });
 }
 
@@ -730,8 +778,9 @@ function plainRoom(context: HitContext, hit: { kill: Kill; dot: DotEntry[]; tota
   const seconds = hit.kill.timeToKill;
   const rate = (type: string): number => dot.filter((entry) => entry.type === type).reduce((sum, entry) => sum + entry.dps, 0);
   const extrasAt = extrasOf(snapshot, build, scaled);
+  const pullAt = pullsOf(snapshot, build, scaled);
   const spread = (at: number): number[] => [rate('electricity') * at, rate('gas') * at, blastPendingOf(build, dot, at), ...(extrasAt ? extrasAt(at) : [0, 0, 0])];
-  const curve = new LinearCurve(seconds, hit.totalDps / poolsOf(scaled), spread);
+  const curve = new LinearCurve(seconds, hit.totalDps / poolsOf(scaled), spread, { pullAt });
   return priceRoom(options, { curves: [curve], build, snapshot, health: scaled.health, gasProcs: gasProcsOf(dot), cycle: magazineCycle(build) });
 }
 
@@ -1565,13 +1614,31 @@ function areaTargets(context: HitContext, targets: number, totalDps: number): Gr
 function irradiate(context: HitContext, group: Group, rates: { targets: number; totalDps: number; pullsPerSecond: number; directHealthDps: number }): Group {
   const { build } = context;
   const { targets, totalDps, pullsPerSecond } = rates;
-  const own = procRates(build, pullsPerSecond, context.hit.critChance)('radiation');
-  const rate = own.natural + own.forced + (arcaneProcRates(build, pullsPerSecond, () => 0).radiation ?? 0);
-  const up = atLeastTen(rate * 12 * (1 + Math.max(-0.9, build.statusDurationBonus)));
+  const up = irradiatedHits(context, pullsPerSecond, Infinity);
   if (!isPositive(up)) return group;
   const dps = totalDps * group.factor + (targets - 1) * build.irradiateShare * up * rates.directHealthDps;
   context.warnings.push(`Secondary Irradiate: ${String(targets - 1)} nearby target(s) take ${(build.irradiateShare * 100).toFixed(0)}% of the direct hit, ${(up * 100).toFixed(0)}% of hits on 10 Radiation stacks`);
   return { factor: dps / totalDps, dps };
+}
+
+/** Share of the hits that land on 10 or more Radiation stacks, `seconds` into the fight. */
+function irradiatedHits({ build, hit }: HitContext, pullsPerSecond: number, seconds: number): number {
+  const own = procRates(build, pullsPerSecond, hit.critChance)('radiation');
+  const rate = own.natural + own.forced + (arcaneProcRates(build, pullsPerSecond, () => 0).radiation ?? 0);
+  return atLeastTen(rate * Math.min(seconds, 12 * (1 + Math.max(-0.9, build.statusDurationBonus))));
+}
+
+/**
+ * Secondary Irradiate in the room (#389): what each enemy in its radius takes in a fight of `seconds`. The hits count as body
+ * hits (wiki: no headshot or weak point multipliers) without per-status damage ("Galvanized Shot does not work on the spread
+ * hit"), and at the Radiation stacks halfway through the fight.
+ */
+function irradiatedDamage(context: HitContext, seconds: number): number {
+  if (context.build.irradiateShare <= 0) return 0;
+  const build: ResolvedBuild = { ...context.build, hitZone: 'body' };
+  const body = hitContext(context.snapshot, build, context.scaled, context.options);
+  const pulls = sustainedPulls(build);
+  return build.irradiateShare * irradiatedHits(body, pulls, seconds / 2) * shotDamage(body, null).health * build.withoutOverload * pulls * seconds;
 }
 
 /** The fight's numbers the group estimates build on. */

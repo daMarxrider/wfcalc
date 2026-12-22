@@ -1125,7 +1125,7 @@ const RELEVANT_ARCANE_TARGETS = new Set([
   'baseDamage', 'multishot', 'critChance', 'critDamage', 'statusChance', 'fireRate',
   'element', 'directDamage', 'factionDamage', 'headshotMultiplier', 'reloadSpeed',
   'statusDamage', 'weakPointOverride', 'weakPointCritChance', 'damageMultiplier', 'doughty', 'duplicateChance',
-  'elementMultiplier', 'platedRound', 'enervateResets', 'overguardDamage', 'procDamage', 'debilitate', 'encumber', 'cryogenic', 'exodiaForce',
+  'elementMultiplier', 'platedRound', 'enervateResets', 'overguardDamage', 'procDamage', 'debilitate', 'encumber', 'cryogenic', 'exodiaForce', 'influence', 'irradiate',
   'weakPointDamage', 'scourge',
 ]);
 

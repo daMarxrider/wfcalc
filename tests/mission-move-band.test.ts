@@ -29,8 +29,8 @@ const cases: [string, Build, string, number, number, [number, number]][] = [
   ['Amprex Excalibur', { weapon: 'Amprex', mods: amprexMods, frame: 'Excalibur' }, 'Charger', 60, 1.01, [0.99, 1.03]],
   // Ignis Wraith (27 m reach, no falloff: engage = reach, so there is never a stand-or-move choice) leaves the 1.0 band for another reason: the steady fight curve
   // kills in 3.787 s where the simulation takes 3.423 s (1.106). The standing room hides it: respawns limit its kills (7-12 s idle), ratio 1.041. Reported, not widened.
-  // In packs (#378) the moving player reaches the next enemy sooner, so more of the fight gap shows: 1.119 -> 1.188.
-  ['Ignis Wraith Volt', { weapon: 'Ignis Wraith', mods: ignisMods, frame: 'Volt' }, 'Charger', 60, 1.188, [1.17, 1.21]],
+  // In packs (#378) the moving player reaches the next enemy sooner, so more of the fight gap shows: 1.119 -> 1.188. The lingering Gas cloud (#389): 1.163.
+  ['Ignis Wraith Volt', { weapon: 'Ignis Wraith', mods: ignisMods, frame: 'Volt' }, 'Charger', 60, 1.163, [1.14, 1.18]],
 ];
 
 void test('the simulated mission score with movement is within a measured band of the steady one (#270)', { timeout: 300000 }, () => {

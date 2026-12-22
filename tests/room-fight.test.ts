@@ -142,8 +142,8 @@ void test('gas clouds grow 0.3 m per stack from 3 m, up to 10 stacks (#262)', ()
   close(gasRadius(0.5), 3 + 0.3 * 2);
   close(gasRadius(5), 5.7);
   close(gasRadius(100), 5.7);
-  assert.deepEqual(SPREADS.map((spread) => spread.source), ['electricity', 'gas', 'blast', 'exodia', 'zone', 'overspheres']);
-  assert.deepEqual(SPREADS.map((spread) => spread.radius), [3, 3, 5, 6, 9, 30]);
+  assert.deepEqual(SPREADS.map((spread) => spread.source), ['electricity', 'gas', 'blast', 'exodia', 'zone', 'overspheres', 'irradiate']);
+  assert.deepEqual(SPREADS.map((spread) => spread.radius), [3, 3, 5, 6, 9, 30, 7]);
 });
 
 void test('asking for the room changes no other number of the hit, and the simulation trace changes none of the simulation (#262)', () => {

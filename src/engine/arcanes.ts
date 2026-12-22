@@ -193,6 +193,11 @@ const CURATED: Record<string, (r: number, context: ArcaneContext) => Effect[]> =
   'Theorem Demulcent': (r, { residualElement = 'toxin' }) => [effect('element', 0.02 * (r + 1), `In a Residual ${residualElement} zone: +${pct(0.02 * (r + 1))} ${residualElement} damage per second, up to 15x`, { condition: 'inResidualZone', maxStacks: 15, element: residualElement as DamageType })],
   // Value = share of the weapon's damage a status event deals to enemies within 6m, at 50% chance (damage.ts: group objective).
   'Exodia Force': (r) => [effect('exodiaForce', 0.5 * (r + 1), `On Status Effect: 50% chance to deal ${pct(0.5 * (r + 1))} Weapon Damage to enemies within 6m`)],
+  // Value = metres around the enemy hit; the 20% chance and what spreads are room-only (damage.ts influencePullOf, #389).
+  'Melee Influence': (r) => [
+    effect('influence', 10 + 2 * r, `On a Melee Electricity Status Effect: 20% chance for ${String(3 * (r + 1))}s that elemental Melee Status Effects also apply to enemies within ${String(10 + 2 * r)}m (missions only)`),
+    effect('influenceSeconds', 3 * (r + 1), `Melee Influence lasts ${String(3 * (r + 1))}s and cannot be refreshed`),
+  ],
   'Secondary Encumber': (r) => [effect('encumber', 0.04 * (r + 1), `On Status Effect: +${pct(0.04 * (r + 1))} chance for a second random status`)],
   'Secondary Cryogenic': (r) => [effect('cryogenic', [1, 1, 2, 2, 3, 3][r], `On Puncture: ${String([1, 1, 2, 2, 3, 3][r])} Cold stacks on the target and enemies nearby`)],
   // Value = share of the hit dealt to nearby enemies; damage.ts adds it to the multi-target figure.
