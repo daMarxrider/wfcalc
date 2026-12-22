@@ -20,7 +20,8 @@ import { AMMO_EFFICIENCY_CAP, ammoBuffUptime, expectedAmmoCost } from './ammo.ts
 import { BEAM_DECAY_DELAY, BEAM_DECAY_TIME, BEAM_RAMP_TIME, beamStart, simulateKill, type SimulationOptions, type SimulationResult } from './simulate.ts';
 import { OVERSPHERE, spawnsOverspheres } from './exalted.ts';
 import { marrowNote } from './marrow.ts';
-import { KnotCurve, knotScales, LinearCurve, nextPhase, rangeOf, roomOf, TraceCurve, type CurveFight, type RoomInput, type TracePoint } from './room-fight.ts';
+import { KnotCurve, knotScales, LinearCurve, NO_PULL, nextPhase, rangeOf, roomOf, TraceCurve, type CurveFight, type RoomInput, type TracePoint } from './room-fight.ts';
+import { influenceChances } from './influence.ts';
 import { blendRoom, ROOM_SECONDS, type FightCurve, type MissionOptions, type MissionResult, type PullDamage, type RoomSetup } from './room.ts';
 import { activeChain } from './attacks.ts';
 import { lookup } from '../lookup.ts';
@@ -638,22 +639,47 @@ function extrasOf(snapshot: Snapshot, build: ResolvedBuild, scaled: ScaledEnemy)
   return wanted ? (seconds: number) => extraSpreadOf(snapshot, build, scaled, seconds) : undefined;
 }
 
+/**
+ * What Melee Influence deals each enemy in its radius per strike on the target (#389): the damage of every element the
+ * strike procced ("affected enemies are also dealt damage equal to that element's damage from the original attack", crits and
+ * Condition Overload included) and those procs' own damage over time. Faction damage counts once more on both (wiki: twice on
+ * the hit, thrice on the procs). Priced as body hits, at the target's armour and Viral like every spread of the room.
+ */
+function influencePullOf(head: HitContext): Omit<PullDamage, 'gasTick'> {
+  const build: ResolvedBuild = { ...head.build, hitZone: 'body' };
+  const context = hitContext(head.snapshot, build, head.scaled, head.options);
+  const { factionMultiplier, hit } = context;
+  const dot = computeDot(head.snapshot, build, { scaled: head.scaled, context: context.debuffs, factionMultiplier });
+  const pulls = sustainedPulls(build);
+  const chanceOf = influenceChances(build, hit.critChance);
+  const strike = projectileDamage(context).breakdown.reduce((sum, entry) => sum + entry.toHealth * chanceOf(entry.type), 0);
+  const perPull = (...types: DamageType[]): number => dot.filter((entry) => types.includes(entry.type)).reduce((sum, entry) => sum + entry.dps, 0) * factionMultiplier / pulls;
+  return {
+    // A Blast stack pays its own hit; the bursts of the neighbours' stacks are left out.
+    strike: strike * hit.averageCrit * build.multishot * factionMultiplier * factionMultiplier + perPull('blast'),
+    dot: perPull('heat', 'toxin'), arcs: perPull('electricity'), clouds: perPull('gas'),
+  };
+}
+
 /** What single procs deal a neighbour in the state halfway through a fight of `seconds` (#389). */
 function pullDamageOf(snapshot: Snapshot, input: ResolvedBuild, scaled: ScaledEnemy, seconds: number): PullDamage {
   const options: HitOptions = { steadyStatus: true, at: seconds / 2 };
   const { build } = steadyBuilds(input, scaled, options);
-  const { debuffs, factionMultiplier } = hitContext(snapshot, build, scaled, options);
-  const gas = computeDot(snapshot, build, { scaled, context: debuffs, factionMultiplier }).find((entry) => entry.type === 'gas');
-  if (!gas) return { gasTick: 0 };
+  const context = hitContext(snapshot, build, scaled, options);
+  const { debuffs, factionMultiplier } = context;
+  const dot = computeDot(snapshot, build, { scaled, context: debuffs, factionMultiplier });
+  const spread = build.influence ? influencePullOf(context) : NO_PULL;
+  const gas = dot.find((entry) => entry.type === 'gas');
+  if (!gas) return { ...spread, gasTick: 0 };
   // A sustained rate past ten stacks keeps only ten ticking (dot.ts): one stack's tick is the whole of what the kept ones deal.
   const stacks = gas.procsPerSecond * gas.ticks;
-  return { gasTick: (gas.dps / stacks) * Math.max(1, stacks / GAS_CAP) };
+  return { ...spread, gasTick: (gas.dps / stacks) * Math.max(1, stacks / GAS_CAP) };
 }
 
-/** pullDamageOf for a build whose statuses outlive the target (Gas), else none. */
+/** pullDamageOf for a build whose statuses outlive the target (Gas) or spread off it (Melee Influence), else none. */
 function pullsOf(snapshot: Snapshot, build: ResolvedBuild, scaled: ScaledEnemy): CurveFight['pullAt'] {
   const gas = procRates(build, 1, 1)('gas');
-  const wanted = gas.natural + gas.forced > 0 || build.encumberChance > 0 || build.scourgeProcs > 0;
+  const wanted = gas.natural + gas.forced > 0 || build.encumberChance > 0 || build.scourgeProcs > 0 || build.influence !== null;
   return wanted ? (seconds: number) => pullDamageOf(snapshot, build, scaled, seconds) : undefined;
 }
 

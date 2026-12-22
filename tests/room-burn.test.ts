@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { BuffClock, Burns, cloudLeft, cloudRadius, landedShare } from '../src/engine/room-burn.ts';
 import type { GasCloud } from '../src/engine/room-burn.ts';
 import { missionOptions, ROOM_PLAYER, runLayout } from '../src/engine/room.ts';
-import type { KillLog, PullDamage, RoomSetup, Spot } from '../src/engine/room.ts';
+import type { KillLog, PullDamage, RoomInfluence, RoomSetup, Spot } from '../src/engine/room.ts';
 import { close } from './builders.ts';
 
 // #389: damage over time in the room. Hand-placed enemies of 1 health, a weapon that takes 2 s per enemy, no respawns.
@@ -12,13 +12,13 @@ const at = (x: number, y = 0): Spot => ({ x: ROOM_PLAYER.x + x, y: ROOM_PLAYER.y
 const FIGHT = 2;
 /** Two pulls a second, one Gas proc each, stacks of 6 s and 6 ticks. */
 const cloud: GasCloud = { procs: 2, perPull: 1, pulls: (seconds) => 2 * seconds, seconds: 6, ticks: 6 };
-const none: PullDamage = { gasTick: 0 };
+const none: PullDamage = { gasTick: 0, strike: 0, dot: 0, arcs: 0, clouds: 0 };
 
-function run(spots: Spot[], over: Partial<RoomSetup>, { pull = none, gas = 0 }: { pull?: PullDamage; gas?: number } = {}): KillLog[] {
+function run(spots: Spot[], over: Partial<RoomSetup>, { pull = {}, gas = 0 }: { pull?: Partial<PullDamage>; gas?: number } = {}): KillLog[] {
   const kills: KillLog[] = [];
   runLayout({
     options: missionOptions({ count: spots.length, respawn: null, pack: 1 }), spots,
-    curves: [{ phase: 0, timeFor: (x) => x * FIGHT, dealtBy: (s) => s / FIGHT, spreadAt: (s) => [0, gas * s], pullAt: () => pull }],
+    curves: [{ phase: 0, timeFor: (x) => x * FIGHT, dealtBy: (s) => s / FIGHT, spreadAt: (s) => [0, gas * s], pullAt: () => ({ ...none, ...pull }) }],
     cycle: Infinity, reloadTime: 0, minSeconds: 0, falloff: () => 1, reach: Infinity, radii: [3, 5.7], health: 1, ...over,
   }, 1, kills);
   return kills;
@@ -101,4 +101,39 @@ void test('a buff that cannot be refreshed: up for its seconds, then triggered a
   close(chance.fight(2, 3, 0, 0.8), 1 - 0.8 ** 2);
   // It lapses 18 s after it triggered.
   assert.equal(chance.fight(21, 22, 0, 0.8), 0);
+});
+
+// Melee Influence: two strikes a second, the buff up from the first one on (miss 0), statuses of 6 s, 20 m.
+const influence: RoomInfluence = { radius: 20, seconds: 18, lasts: 6, miss: 0, pulls: (seconds) => 2 * seconds };
+/** The buff's share in the first fight of 2 s: half of the first second (it starts on average in its middle), all of the second. */
+const UP = 0.75;
+
+void test('Melee Influence: every strike but the killing one lands on the enemies in its radius of the target (#389)', () => {
+  // 4 strikes, 3 of them spreading, up 75% of the time: 3 x 0.75 x 0.2 = 0.45 off index 1 (19.9 m from the target) at 2 s, nothing off index 2 (20.1 m).
+  // Mutations: the radius from the player; the killing strike counted; the buff always up.
+  const kills = run([at(5), at(-14.9), at(5, 20.1)], { influence }, { pull: { strike: 0.2 } });
+  assert.deepEqual(kills.map((kill) => kill.index), [0, 1, 2]);
+  close(kills[1].at, 2 + (1 - 3 * UP * 0.2) * FIGHT);
+  // The second fight (1.1 s, 2.2 strikes) spreads too, but index 2 is 28 m from index 1.
+  close(kills[2].at, kills[1].at + FIGHT);
+});
+
+void test('Melee Influence: a one-strike kill spreads nothing, a lone enemy gains nothing, a buff never triggered neither (#389)', () => {
+  const pull = { strike: 0.2, dot: 1, arcs: 1, clouds: 1 };
+  assert.deepEqual(run([at(5)], { influence }, { pull }), [{ index: 0, at: 2, bySpread: false }]);
+  const single = { ...influence, pulls: () => 1 };
+  close(run([at(5), at(6)], { influence: single }, { pull })[1].at, 4);
+  close(run([at(5), at(6)], { influence: { ...influence, miss: 1 } }, { pull })[1].at, 4);
+});
+
+void test('Melee Influence: Heat and Toxin burn each enemy hit, Electricity arcs to all within 3 m of it (#389)', () => {
+  // 2.25 spreading strikes over 2 s, statuses of 6 s: 1/6 has landed by the kill, the rest over 5 s. The dot of 0.1: 0.225 in all, 0.0375 at once.
+  const strikes = 3 * UP;
+  const [landed, rest] = [1 / 6, 5];
+  const alone = run([at(5), at(9)], { influence }, { pull: { dot: 0.1 } });
+  const left = 1 - strikes * 0.1 * landed;
+  close(alone[1].at, 2 + left / (1 / FIGHT + (strikes * 0.1 * (1 - landed)) / rest), 1e-6);
+  // Index 1 and 2 stand 2 m apart, so each takes its own arcs and the other's: twice as much. Index 3 is far from both: its arcs do not reach them.
+  const arcs = run([at(5), at(9), at(9, 2), at(-9)], { influence }, { pull: { arcs: 0.1 } });
+  close(arcs[1].at, 2 + (1 - 2 * strikes * 0.1 * landed) / (1 / FIGHT + (2 * strikes * 0.1 * (1 - landed)) / rest), 1e-6);
 });

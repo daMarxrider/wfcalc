@@ -9,7 +9,7 @@ import { cooldownsAfter, travelPlan } from './movement.ts';
 import type { MovementAbility, TravelStats } from './movement.ts';
 import { aoeShare } from './room-aoe.ts';
 import type { Aoe } from './room-aoe.ts';
-import { Burns, cloudLeft, cloudRadius, cloudReaches } from './room-burn.ts';
+import { BuffClock, Burns, cloudLeft, cloudRadius, cloudReaches, landedShare } from './room-burn.ts';
 import type { GasCloud } from './room-burn.ts';
 
 export const ROOM_SIDE = 100;
@@ -164,6 +164,22 @@ export interface FightCurve {
 export interface PullDamage {
   /** One tick of one Gas stack. */
   gasTick: number;
+  /** Melee Influence, per trigger pull while its buff is up: the elements' damage at once, each enemy's own Heat and Toxin, one enemy's Electricity to all within 3 m, and one enemy's Gas cloud. */
+  strike: number;
+  dot: number;
+  arcs: number;
+  clouds: number;
+}
+
+/** Melee Influence as the room plays it (#389). */
+export interface RoomInfluence {
+  radius: number;
+  /** Seconds the buff lasts, and those a status it spreads lasts. */
+  seconds: number;
+  lasts: number;
+  /** Chance that a trigger pull does not start the buff. */
+  miss: number;
+  pulls: (seconds: number) => number;
 }
 
 /**
@@ -209,6 +225,8 @@ export interface RoomSetup {
   chain?: RoomChain;
   /** The Gas on the target (#389): its cloud grows through the fight and keeps ticking after the target's death. Absent: `radii` holds from the start and nothing lingers. */
   gas?: GasCloud;
+  /** Melee Influence (#389). Absent: statuses stay on the target. */
+  influence?: RoomInfluence;
 }
 
 export interface RoomChain { links: number; falloff: number; range: number; sphere: number; edge: number; star?: boolean }
@@ -254,6 +272,12 @@ interface Shot { x: number; curve: FightCurve; at: FightAt; need: number | null 
 
 /** A fight that killed its target in `seconds`; `scale`: the range falloff it was fought at. */
 interface Fought { curve: FightCurve; at: FightAt; seconds: number; scale: number }
+
+/** What Melee Influence spreads off a dead target: the enemies it reached, and each one's share of its health per second of burn, by kind. */
+interface Influenced { hosts: Enemy[]; rest: number; cloud: number; dot: number; arcs: number; clouds: number }
+
+/** Metres an Electricity proc arcs (wiki, Damage/Electricity Damage). */
+const ARC_RADIUS = 3;
 
 /** The Gas entry of the curves' `spreadAt` (room-fight.ts SPREADS). */
 const GAS = 1;
@@ -323,6 +347,7 @@ class Layout {
   casts: Record<string, number> = {};
   /** Damage over time on the live enemies (#389). */
   readonly burns = new Burns<Enemy>();
+  readonly buff: BuffClock;
 
   constructor(setup: RoomSetup, seed: number, log?: KillLog[]) {
     this.setup = setup;
@@ -330,6 +355,7 @@ class Layout {
     this.packs = packsOf(setup.options);
     this.log = log;
     this.movement = setup.movement;
+    this.buff = new BuffClock(setup.influence?.seconds ?? 0);
     this.nextSpawn = setup.options.count;
     for (let index = 0; index < setup.options.count; index++) this.spawn(index);
   }
@@ -492,8 +518,10 @@ class Layout {
     this.phase = Number.isFinite(cycle) ? (this.phase + seconds) % cycle : 0;
     this.cooldowns = cooldownsAfter(this.cooldowns, seconds);
     this.kill(target);
-    this.spread(target, fight);
+    const influenced = this.influence(target, fight);
+    this.spread(target, fight, influenced?.hurt);
     this.linger(target, fight);
+    if (influenced) this.lastInfluence(influenced);
     if (this.kills >= ROOM_MAX_KILLS) {
       this.capped = true;
       this.ended = true;
@@ -602,11 +630,11 @@ class Layout {
   }
 
   /** What the dead target's fight dealt the neighbours in each source's radius; whoever runs out of health dies, spreading nothing. */
-  spread(target: Enemy, fight: Fought): void {
+  spread(target: Enemy, fight: Fought, already: Enemy[] = []): void {
     const { scale } = fight;
     const spread = fight.curve.spreadAt(fight.seconds, fight.at);
     const { radii, shared, health, gas } = this.setup;
-    const hurt = new Set<Enemy>();
+    const hurt = new Set<Enemy>(already);
     radii.forEach((radius, source) => {
       const amount = spread[source] ?? 0;
       if (amount <= 0 || radius <= 0) return;
@@ -644,6 +672,51 @@ class Layout {
     if (cloud.stacks <= 0) return;
     const burn = { rate: (cloud.stacks * pull.gasTick * scale) / health, until: this.t + cloud.seconds };
     for (const enemy of this.around(target, cloudRadius(cloud.stacks))) this.burns.add(enemy, burn);
+  }
+
+  /**
+   * Melee Influence (#389): while the buff is up, the elemental statuses of every strike on the target also land on the live
+   * enemies within its radius, with the element's damage. Pays what has landed by the target's death; the rest burns on
+   * (lastInfluence). The killing strike spreads nothing (wiki: "statuses proc'd from such kills while the buff is active do not spread").
+   */
+  influence(target: Enemy, { curve, at, seconds, scale }: Fought): (Influenced & { hurt: Enemy[] }) | null {
+    const { influence, health, gas } = this.setup;
+    const pull = curve.pullAt?.(seconds, at);
+    if (!influence || !pull) return null;
+    const pulls = influence.pulls(seconds);
+    const up = this.buff.fight(this.t - seconds, this.t, pulls, influence.miss);
+    const strikes = (up * Math.max(0, pulls - 1) * scale) / health;
+    if (strikes <= 0) return null;
+    const hosts = this.around(target, influence.radius);
+    const cloud = cloudRadius(gas ? cloudLeft(gas, seconds).stacks : 1);
+    const { landed, rest } = landedShare(seconds, influence.lasts);
+    const hurt = new Set(hosts);
+    const hit = (enemy: Enemy, amount: number): void => {
+      enemy.left -= strikes * amount;
+      hurt.add(enemy);
+    };
+    for (const host of hosts) {
+      hit(host, pull.strike + landed * pull.dot);
+      this.inReach(host, ARC_RADIUS, pull.arcs).forEach((enemy) => { hit(enemy, landed * pull.arcs); });
+      this.inReach(host, cloud, pull.clouds).forEach((enemy) => { hit(enemy, landed * pull.clouds); });
+    }
+    const perSecond = (strikes * (1 - landed)) / rest;
+    return { hosts, hurt: [...hurt], rest, cloud, dot: perSecond * pull.dot, arcs: perSecond * pull.arcs, clouds: perSecond * pull.clouds };
+  }
+
+  /** A host and the live enemies within `radius` of it; none when there is nothing to deal them. */
+  inReach(host: Enemy, radius: number, amount: number): Enemy[] {
+    return amount > 0 ? [host, ...this.around(host, radius)] : [];
+  }
+
+  /** The statuses Melee Influence put on the survivors run on. */
+  lastInfluence({ hosts, rest, cloud, dot, arcs, clouds }: Influenced): void {
+    const until = this.t + rest;
+    for (const host of hosts.filter((enemy) => enemy.alive)) {
+      this.burns.add(host, { rate: dot, until });
+      for (const enemy of this.inReach(host, ARC_RADIUS, arcs)) this.burns.add(enemy, { rate: arcs, until, host });
+      for (const enemy of this.inReach(host, cloud, clouds)) this.burns.add(enemy, { rate: clouds, until });
+    }
   }
 
   /**

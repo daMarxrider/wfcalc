@@ -307,6 +307,8 @@ export interface ResolvedBuild {
   blastRadiusMultiplier: number;
   /** Residual Malodor/Viremia: the zone a kitgun kill leaves (20% chance), its damage type, damage per second and seconds; null when none. */
   residualZone: { type: DamageType; dps: number; seconds: number } | null;
+  /** Melee Influence (#389): metres its statuses reach and seconds it lasts; null when none, on a glaive, or when the attack fired is no direct strike. */
+  influence: { radius: number; seconds: number } | null;
   /**
    * Ammo (engine/ammo.ts): the always-on Ammo Efficiency (summed, uncapped), the multiplicative
    * sources (Energized Munitions), the timed buffs, and the ammo per shot from the always-on part.
@@ -2212,6 +2214,13 @@ function residualZoneOf(build: Build, bonus: Bonus): ResolvedBuild['residualZone
   return dps > 0 && type ? { type, dps, seconds: bonus('residualZoneSeconds') } : null;
 }
 
+/** Wiki (Melee Influence): "only triggers from direct melee strikes" and "does not work with Glaive (Weapon Type) weapons": no slam, no throw. */
+function influenceOf(r: Resolving, bonus: Bonus): ResolvedBuild['influence'] {
+  const radius = bonus('influence');
+  const struck = r.mode?.trigger !== 'AoE' && r.mode?.trigger !== 'Thrown' && !r.weapon.tags?.includes('GLAIVES_STANCE');
+  return radius > 0 && struck ? { radius, seconds: bonus('influenceSeconds') } : null;
+}
+
 function impactProcsOf(r: Resolving, bonus: Bonus, fireRate: number, critChance: number): Partial<Record<DamageType, number>> {
   const uncovered = (type: DamageType): number => r.collected.forcedProcs.filter((proc) => proc.type === type)
     .reduce((none, proc) => none * (1 - Math.min(1, proc.chance * (proc.requiresCrit ? Math.min(1, Math.max(0, critChance)) : 1))), 1);
@@ -2336,6 +2345,7 @@ function resolveOnce(snapshot: Snapshot, build: Build): ResolvedBuild {
     exodiaForceShare: bonus('exodiaForce'),
     blastRadiusMultiplier: modded.blastRadiusMultiplier,
     residualZone: residualZoneOf(build, bonus),
+    influence: influenceOf(r, bonus),
     ammo: shot.ammo,
     timedBuff: collected.timed ?? undefined,
     critTierBonus: shot.vigilante,

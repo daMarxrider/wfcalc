@@ -8,7 +8,7 @@ import { scaleEnemy } from '../src/engine/enemy.ts';
 import type { ScaledEnemy } from '../src/engine/enemy.ts';
 import { missionOptions } from '../src/engine/room.ts';
 import type { FightCurve, MissionResult, RoomSetup } from '../src/engine/room.ts';
-import { defined } from './builders.ts';
+import { close, defined } from './builders.ts';
 
 // #389: area effects of real builds in the mission room, against the wiki's numbers worked out by hand.
 
@@ -52,4 +52,56 @@ void test('the lingering cloud kills more in a pack, the same alone, and in the 
     // main: 32.1 steady and 36.5 simulated in a pack (8 layouts), without the lingering cloud.
     assert.ok(pack.killsPerMinute > 1.05 * apart.killsPerMinute, `${String(pack.killsPerMinute)} in packs, ${String(apart.killsPerMinute)} apart`);
   }
+});
+
+const influencer = (weapon: string, mods: string[], over: Partial<Build> = {}): Build => ({ weapon, mods, arcanes: [{ name: 'Melee Influence', rank: 5 }], ...over });
+/** Averages 1 + chance x (multiplier - 1) for a crit chance under 100%. */
+const crit = (chance: number, multiplier: number): number => 1 + chance * (multiplier - 1);
+
+void test('Melee Influence spreads the element\'s damage and its status, faction damage once more on each (#389, wiki example)', () => {
+  // The wiki's Skana: 120 base, Pressure Point +120%, Vicious Frost, Virulent Scourge and Voltaic Strike 60% each. An Electricity
+  // proc spreads 120 x 2.2 x 0.6 = 158.4 Electricity, and a status of 120 x 2.2 x 1.6 / 2 = 211.2 a tick; a Viral proc 316.8 Viral.
+  const mods = ['Pressure Point', 'Vicious Frost', 'Virulent Scourge', 'Voltaic Strike'];
+  const enemy = enemyAt('Charger', 30);
+  const resolved = resolveBuild(snapshot, influencer('Skana', mods));
+  close(defined(resolved.damage.perProjectile.electricity), 158.4, 0.1);
+  close(defined(resolved.damage.perProjectile.viral), 316.8, 0.1);
+  assert.deepEqual(resolved.influence, { radius: 20, seconds: 18 });
+  const { curve } = room(influencer('Skana', mods), enemy);
+  // At the fight's first moment no Viral stack amplifies anything. One proc a hit at most: chance x share of the hit's damage.
+  const pull = defined(curve.pullAt?.(0));
+  const total = resolved.damage.projectileTotal;
+  const proc = (damage: number): number => resolved.statusChance * (damage / total);
+  const average = crit(resolved.critChance, resolved.critMultiplier);
+  assert.ok(resolved.statusChance < 1);
+  close(pull.strike, (158.4 * proc(158.4) + 316.8 * proc(316.8)) * average, 0.1);
+  close(pull.arcs, 6 * 211.2 * proc(158.4) * average, 6);
+  assert.equal(pull.dot, 0);
+  // Bane mods: counted on the hit already, once more on what spreads; three times on the status.
+  const bane = defined(room(influencer('Skana', [...mods, 'Smite Infested']), enemy).curve.pullAt?.(0));
+  const faction = 1 + defined(resolveBuild(snapshot, influencer('Skana', [...mods, 'Smite Infested'])).factionBonus.infested);
+  close(bane.strike / pull.strike, faction ** 2, 1e-6);
+  close(bane.arcs / pull.arcs, faction ** 3, 0.01);
+});
+
+void test('Melee Influence needs a direct strike with an elemental status (#389)', () => {
+  const mods = ['Voltaic Strike'];
+  assert.equal(resolveBuild(snapshot, influencer('Glaive Prime', mods)).influence, null);
+  assert.equal(resolveBuild(snapshot, influencer('Skana', mods, { mode: 'Slam Attack' })).influence, null);
+  const lancer = enemyAt('Lancer', 60);
+  const physical = influencer('Nikana Prime', ['Primed Pressure Point', 'Organ Shatter', 'Primed Fury', 'Weeping Wounds']);
+  assert.deepEqual(room(physical, lancer).mission, room({ ...physical, arcanes: [] }, lancer).mission);
+});
+
+void test('Melee Influence in the room: more kills the more enemies stand near, none for a lone one, simulated as estimated (#389)', () => {
+  const electric = influencer('Nikana Prime', ['Primed Pressure Point', 'Shocking Touch', 'Voltaic Strike', 'Organ Shatter', 'Primed Fury', 'Weeping Wounds', 'Condition Overload', 'Blood Rush']);
+  const lancer = enemyAt('Lancer', 100);
+  const kpm = (build: Build, over: Parameters<typeof room>[2]): number => room(build, lancer, over).mission.killsPerMinute;
+  assert.equal(kpm(electric, { count: 1 }), kpm({ ...electric, arcanes: [] }, { count: 1 }));
+  const steady = [1, 6, 50].map((count) => kpm(electric, { count }));
+  assert.ok(steady[0] < steady[1] && steady[1] < steady[2], String(steady));
+  // Measured (8 layouts): 9.6 kills a minute without the arcane, 21.9 with it, estimate and simulation alike.
+  assert.ok(steady[2] > 1.8 * kpm({ ...electric, arcanes: [] }, { count: 50 }));
+  const simulated = kpm(electric, { count: 50, simulate: true });
+  assert.ok(Math.abs(simulated / steady[2] - 1) < 0.05, `simulated ${String(simulated)}, steady ${String(steady[2])}`);
 });

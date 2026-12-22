@@ -11,6 +11,7 @@ import type { ResolvedBuild } from './build.ts';
 import { curveAt, ROOM_SIDE, runRoom } from './room.ts';
 import type { FightAt, FightCurve, MissionOptions, MissionResult, Movement, PullDamage, RoomChain, RoomSetup } from './room.ts';
 import { pullsBy, dotTicks, sustainedPulls } from './dot.ts';
+import { influenceMiss } from './influence.ts';
 import { cloudRadius } from './room-burn.ts';
 import type { GasCloud } from './room-burn.ts';
 import { movementAbilitiesOf } from './movement.ts';
@@ -47,13 +48,14 @@ export function gasRadius(procsPerSecond: number, seconds = GAS_SECONDS): number
   return cloudRadius(procsPerSecond * seconds);
 }
 
+/** The trigger pulls of a fight by its seconds: a kill is at least one whole pull. */
+const pullsOfKill = (build: ResolvedBuild) => (seconds: number): number => (seconds > 0 ? Math.max(1, pullsBy(build, seconds)) : 0);
+
 /** The Gas this build puts on a target (#389), for the cloud's growth and what it leaves behind; undefined without Gas procs. */
 function gasCloudOf(build: ResolvedBuild, procs: number): GasCloud | undefined {
   if (procs <= 0) return undefined;
   const duration = 1 + Math.max(-0.9, build.statusDurationBonus);
-  // A kill is at least one whole pull.
-  const pulls = (seconds: number): number => (seconds > 0 ? Math.max(1, pullsBy(build, seconds)) : 0);
-  return { procs, perPull: procs / sustainedPulls(build), pulls, seconds: GAS_SECONDS * duration, ticks: dotTicks(duration) };
+  return { procs, perPull: procs / sustainedPulls(build), pulls: pullsOfKill(build), seconds: GAS_SECONDS * duration, ticks: dotTicks(duration) };
 }
 
 /** The target's state at a moment of a fight: pools left (all three summed) and the spread dealt so far. */
@@ -73,9 +75,10 @@ export interface CurveFight {
 }
 
 /** `a` and `b` blended, `share` of the way to `b`. */
-const blendPull = (a: PullDamage, b: PullDamage, share: number): PullDamage => ({
-  gasTick: a.gasTick + (b.gasTick - a.gasTick) * share,
-});
+function blendPull(a: PullDamage, b: PullDamage, share: number): PullDamage {
+  const blend = (key: keyof PullDamage): number => a[key] + (b[key] - a[key]) * share;
+  return { gasTick: blend('gasTick'), strike: blend('strike'), dot: blend('dot'), arcs: blend('arcs'), clouds: blend('clouds') };
+}
 
 /** The value of `field` between the trace's points at `seconds` (clamped to the trace). */
 function along(points: TracePoint[], seconds: number, field: 'left' | 'electricity' | 'gas' | 'blast'): number {
@@ -95,7 +98,7 @@ function along(points: TracePoint[], seconds: number, field: 'left' | 'electrici
   return b.t > a.t ? read(a) + ((read(b) - read(a)) * (seconds - a.t)) / (b.t - a.t) : read(b);
 }
 
-const NO_PULL: PullDamage = { gasTick: 0 };
+export const NO_PULL: PullDamage = { gasTick: 0, strike: 0, dot: 0, arcs: 0, clouds: 0 };
 
 /** Extras (Exodia Force, zone, overspheres) at a few knots of the fight, then interpolated: one hit evaluation each, not one per kill. */
 const EXTRA_KNOTS = 4;
@@ -356,6 +359,8 @@ export function roomSetupOf(input: RoomInput, movement?: Movement): RoomSetup {
   const aoe = input.noAoe ? null : aoeOf(build);
   const chain = input.noAoe ? null : chainOf(build);
   const gas = input.radii ? undefined : gasCloudOf(build, input.gasProcs);
+  const influence = input.radii || !build.influence ? undefined
+    : { ...build.influence, lasts: GAS_SECONDS * (1 + Math.max(-0.9, build.statusDurationBonus)), miss: influenceMiss(build), pulls: pullsOfKill(build) };
   return {
     options, curves, cycle, reloadTime: Math.max(0, build.reloadTime), minSeconds: 1 / Math.max(0.01, build.fireRate),
     falloff: range.falloff, reach: range.reach, radii, shared: SPREADS.map((spread) => spread.shared === true), health,
@@ -364,6 +369,7 @@ export function roomSetupOf(input: RoomInput, movement?: Movement): RoomSetup {
     ...(aoe ? { aoe } : {}),
     ...(chain ? { chain } : {}),
     ...(gas ? { gas } : {}),
+    ...(influence ? { influence } : {}),
   };
 }
 
