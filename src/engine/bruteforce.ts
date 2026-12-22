@@ -129,9 +129,9 @@ export interface BruteForceRequest extends MissionFields {
   bestMode?: boolean;
   /**
    * false: the shortlist without the mods the quick search's starts from other elements add (#401).
-   * Default true: they are added on top, so the shortlist holds every mod it holds with false (tests).
+   * Omitted: they are added on top, so the shortlist holds every mod it holds with false (tests).
    */
-  otherStarts?: boolean;
+  otherStarts?: false;
   /** Checks the exact pruning (pruning.ts): walks the tree with and without it, and fails when the kept builds differ. Twice the time and more. */
   verifyPruning?: boolean;
   /**
