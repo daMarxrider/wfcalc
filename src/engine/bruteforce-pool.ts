@@ -6,13 +6,12 @@ import { availableParallelism } from 'node:os';
 import { Worker } from 'node:worker_threads';
 
 /**
- * A small young generation for the search threads, sized by how many run at once (#374). The engine allocates a
- * short-lived object per step, and with V8's default nursery (16 MB or more) the threads stream it through memory and
- * slow each other down: 8 at once ran each 3x slower than one alone. Measured (Hek brute force, 20,000 evaluations):
- * 8 threads: default 354-358 s, 2 MB 225-230 s, 8 MB 309-312 s; 4 threads: default 370 s, 2 MB 338-352 s, 8 MB 313-316 s;
- * on CI's 4 vCPUs 2 MB was 0.78x. So 2 MB from 8 threads up, 8 MB below. A browser's Web Worker ignores the option.
+ * A small young generation for the search threads when many run at once (#374). The engine allocates short-lived
+ * objects on every step, and with V8's default nursery (16 MB or more) the threads stream them through memory and slow
+ * each other down. Measured (Hek brute force, 20,000 evaluations, 8 threads): default 354-358 s, 2 MB 225-230 s.
+ * Fewer threads keep V8's default: on CI's 4 vCPUs 2 MB was 0.78x and 8 MB 0.91x. A browser's Web Worker ignores it.
  */
-export const workerLimits = (threads: number): { maxYoungGenerationSizeMb: number } => ({ maxYoungGenerationSizeMb: threads >= 8 ? 2 : 8 });
+export const workerLimits = (threads: number): { maxYoungGenerationSizeMb?: number } => (threads >= 8 ? { maxYoungGenerationSizeMb: 2 } : {});
 
 /** Warm threads cost ~80 MB each (the idle release gives them back); nothing scales past a few dozen. */
 const POOL_MAX = 64;
