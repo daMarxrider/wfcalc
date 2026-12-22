@@ -722,6 +722,7 @@ export function betterAnchored(context: PlanContext, scoreOf: ModScorer, seeds: 
  */
 export function extensionMods(context: PlanContext, scoreOf: ModScorer, seeds: string[][], { plain, twin, starts = [] }: ExtraBuilds): string[] {
   const admitted = [...betterAnchored(context, scoreOf, seeds, plain), ...betterAnchored(context, scoreOf, seeds, twin)];
+  if (!starts.length) return admitted.flat();
   return [...admitted, ...betterAnchored(context, scoreOf, [...seeds, ...admitted], starts).slice(0, 1)].flat();
 }
 
