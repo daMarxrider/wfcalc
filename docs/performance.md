@@ -94,6 +94,25 @@ Threads that search at the same time slow each other down through the garbage th
 | Quick search, 20 requests (CI) | 79 s | 73 s (1.08x) |
 | Brute force, 20 requests (CI) | 29,173 s | 26,974 s (1.08x; 1.06x to 1.14x each) |
 
+## #384: the walk stops pricing a build that is sure to miss its list (2026-12-22)
+
+#371 (on-kill stacks from the run's own kills) made the brute force about 3x slower: 12,428 s for the gate's 20 brute forces on the #364 branch, 36,998 s on main after it (different runners). It scores 1.84x the builds (11.4 M to 21.0 M, longer shortlists), and each costs 1.6x to 2x: a run of 10 kills fights at 0, 1, 2... stacks, so a build takes 8 fights, 5.6 resolves and 132 priced steps.
+
+Once a shard's kept list is full, the walk now hands the scorer the worst kept score. The scorer prices the run's best case first (one fight from a full magazine at the most stacks the run can earn) and stops when that, or later the time so far, is too slow (`HitOptions.giveUp`). It covers ttk, kpm and dps, and the GPU search's exact pass too.
+
+The best case is measured, not proven. Over 29,597 random builds on 5 enemies no run's mean fell below 0.961 of it and no single kill below 0.778; the checks allow 0.9 and 0.75.
+
+One shard of the walk (1/512 of the tree, 12 builds kept), both engines alternating in one process, ms per build scored in CPU time, on a busy machine:
+
+| Request | main | #384 |
+|---|---|---|
+| Hek vs Bombard 150 ttk | 5.33 | 0.85 (6.3x) |
+| Tigris Prime vs Bombard 150 ttk | 6.27 | 1.34 (4.7x) |
+| Lex Prime vs Heavy Gunner 100 ttk | 10.06 | 0.94 (10.7x) |
+| Soma Prime vs Bombard 150 kpm | 9.56 | 1.37 (7.0x) |
+
+The kept builds, element orders and scores are bit-identical. Quality gate on CI: pending (`gate/384`).
+
 ## Attempts
 
 | Idea | Baseline → result | Verdict | Why |
@@ -102,11 +121,15 @@ Threads that search at the same time slow each other down through the garbage th
 | 8 instead of 16 workers for the re-rank | 13.4 → 12.8 s | kept (cap) | inside noise on time, half the threads: the re-rank is capped at 8 workers |
 | Quick search restarts 2 → 3 (#352) | 1.15x evaluations | kept | Tigris Prime ttk 2.77 → 2.67 s; no request worse in the gate |
 | WeakMap memo for `hitProfile` per build (#376) | 5.2 → 5.5 s | dropped | the lookup costs more than the profile |
+| Best-case fight sharing the run's step cache (#384) | 1e-9 score moves | dropped | a score then depended on whether the list was full, so on the thread count |
+| The settled hit as a cheaper best case (#384) | not built | dropped | with Heat the real fight can take 0.31 of its time |
 | Per-type Map memo in `procRates` (#376) | no change, inside noise | dropped | each closure is asked for few types |
 
 ## Open leads (measured, not yet done)
 
-- #352 made each simulated evaluation about 1.55x as expensive (above); #364 won back about 1.25x of it. The kill-time root is the next place to look: fewer tries, or skipping it when the kill falls clearly inside a step.
+- After #384 the planning is the biggest part left that is not the walk: Hek vs Bombard 150 ttk at `maxEvaluations: 20_000` on 8 threads took 48 s of planning (322 CPU-seconds of quick searches), 63 s of walk and 4 s of re-rank. The quick search could use the same early stop, but it caches full scores (`scoreCache`), so a stopped one must not land there.
+- The early stop does not cover the group, all-rounder and mission objectives, whose scores don't follow from one kill time.
+- #352 made each simulated evaluation about 1.55x as expensive (above); #364 won back about 1.25x of it. The kill-time root was 13.5% of a steady estimate before #384; in the walk after it, it is no longer among the 40 most expensive functions (most builds stop before their kill), so only the quick search would still gain from a cheaper one.
 - What remains of the slow scenario is the tree walk (about 22 s on 16 workers).
 - All-rounder sets (`rerankSet`) still re-rank in-thread.
 - PR #225 (#220) adds 18–58 s of single-threaded planning to simulated searches: one anchored quick search per left-out mod. Those searches are independent of each other, so they could go to the same pool.

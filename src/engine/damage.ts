@@ -102,6 +102,12 @@ export interface HitOptions {
    * Only the step simulation and `steadyStatus` use it.
    */
   kills?: number;
+  /**
+   * With `steadyStatus`: the longest mean kill time that still matters to the caller. A run that is
+   * sure to be slower stops early and comes back as one that never kills (outOfReach); a run within
+   * it is priced to the last bit as without it. Only for ranking many builds against a bar.
+   */
+  giveUp?: number;
   /** With `at`: the Cold crit multiplier bonus the settled magazine cycle averages (settledColdBonus), instead of the one the window's stacks give. */
   coldBonus?: number;
   /**
@@ -276,11 +282,12 @@ const healthModifier = (snapshot: Snapshot, type: DamageType, healthType: string
  * shortcut: Overdrive's precedence over Arcane Pistoleer is not modelled; both count when equipped.
  */
 export function hitEnemy(snapshot: Snapshot, build: ResolvedBuild, scaled: ScaledEnemy, options: HitOptions = {}): EnemyHit {
-  const on = builtUpHit(snapshot, build, scaled, options);
   const timed = build.timedBuff;
+  // The blend of a timed buff needs both states' real kill times.
+  const on = builtUpHit(snapshot, build, scaled, timed?.off ? { ...options, giveUp: undefined } : options);
   if (!timed?.off || on.timeToKill === null) return withMarrowNote(build, on);
   // shortcut: arcane build-up runs in the buffed state only; the off state keeps its counted stacks.
-  const off = ammoHit(snapshot, timed.off, scaled, { ...options, input: undefined });
+  const off = ammoHit(snapshot, timed.off, scaled, { ...options, input: undefined, giveUp: undefined });
   const interval = timed.trigger === 'weakPointKill'
     ? 60 / off.killsPerMinute
     : 1 / (sustainedPulls(timed.off) * Math.max(1, timed.off.multishot));
@@ -308,25 +315,27 @@ function withMarrowNote(build: ResolvedBuild, hit: EnemyHit): EnemyHit {
 function builtUpHit(snapshot: Snapshot, build: ResolvedBuild, scaled: ScaledEnemy, options: HitOptions): EnemyHit {
   const { input } = options;
   if (!input || !options.steadyStatus || options.simulate || options.at !== undefined) return ammoHit(snapshot, build, scaled, options);
-  // The probe fights are priced without the mission; the mission is priced once, on the build they settle on.
-  const rounds = options.mission === undefined ? options : { ...options, mission: undefined };
-  const first = ammoHit(snapshot, build, scaled, rounds);
-  const asked = (): EnemyHit => (rounds === options ? first : ammoHit(snapshot, build, scaled, options));
-  if (first.timeToKill === null) return asked();
   // A source a run of kills earns is priced kill by kill (fightRun), not at a fixed share here.
   const earned = new Set(killsOf(options) > 1 ? runKillSources(snapshot, input, build).map((source) => source.name) : []);
   const sources = arcaneBuildUp(snapshot, input, build).filter((source) => !earned.has(source.name));
+  const reloads = build.reloadBuffSeconds.length > 0;
+  // The probe fights are priced without the mission; the mission is priced once, on the build they settle on.
+  // A probe's own kill time is needed whatever it is, so only a hit that is final may give up early.
+  const probes = sources.length > 0 || reloads;
+  const rounds = options.mission === undefined && !(probes && options.giveUp !== undefined) ? options : { ...options, mission: undefined, giveUp: undefined };
+  const first = ammoHit(snapshot, build, scaled, rounds);
+  const asked = (): EnemyHit => (options.mission === undefined ? first : ammoHit(snapshot, build, scaled, options));
+  if (first.timeToKill === null) return asked();
   const half = first.timeToKill / 2;
   const stacks = sources.map((source) => buildUpStacksAt(source, triggersPerPull(build, source), (seconds) => pullsBy(build, seconds), half));
   const builtUp = sources.some((source, i) => stacks[i] < source.stacks);
-  const reloads = build.reloadBuffSeconds.length > 0;
   if (!builtUp && !reloads) return asked();
   const kills = killsOf(options);
   const next: Build = { ...input };
   if (builtUp) next.sourceStacks = { ...(input.sourceStacks ?? {}), ...Object.fromEntries(sources.map((source, i) => [source.name, stacks[i]])) };
   if (!reloads) return ammoHit(snapshot, resolveBuild(snapshot, next), scaled, { ...options, runFrom: next });
   const settled = settleReloads({ snapshot, build, scaled, rounds }, next, first, kills);
-  return rounds === options ? settled.hit : ammoHit(snapshot, settled.build, scaled, { ...options, runFrom: settled.from });
+  return options.mission === undefined ? settled.hit : ammoHit(snapshot, settled.build, scaled, { ...options, runFrom: settled.from });
 }
 
 /** The build the reload buffs settle on and its hit (priced without the mission, as the rounds are). */
@@ -397,7 +406,7 @@ function ammoHit(snapshot: Snapshot, build: ResolvedBuild, scaled: ScaledEnemy, 
   const { ammo } = build;
   // The rounds of the ammo loop are priced without the room; the room is priced once, at the cost the loop settles on.
   const looped = ammo.buffs.length > 0 && build.reloadTime > 0;
-  const rounds = options.mission !== undefined && looped ? { ...options, mission: undefined } : options;
+  const rounds = looped && (options.mission !== undefined || options.giveUp !== undefined) ? { ...options, mission: undefined, giveUp: undefined } : options;
   let hit = hitOnce(snapshot, build, scaled, rounds);
   let uptimes = ammo.buffs.map(() => 0);
   let cost = ammo.cost;
@@ -409,7 +418,7 @@ function ammoHit(snapshot: Snapshot, build: ResolvedBuild, scaled: ScaledEnemy, 
     cost = expectedAmmoCost(ammo.efficiency, ammo.multipliers, ammo.buffs, uptimes);
     hit = hitOnce(snapshot, { ...build, ammo: { ...ammo, cost } }, scaled, rounds);
   }
-  if (rounds !== options) hit = hitOnce(snapshot, { ...build, ammo: { ...ammo, cost } }, scaled, options);
+  if (rounds.mission !== options.mission) hit = hitOnce(snapshot, { ...build, ammo: { ...ammo, cost } }, scaled, options);
   if (cost < 1) hit.warnings.push(ammoWarning(ammo, cost, uptimes));
   return hit;
 }
@@ -451,6 +460,25 @@ function fightLengthHit(snapshot: Snapshot, build: ResolvedBuild, scaled: Scaled
 const killsOf = (options: HitOptions): number => Math.min(MAX_KILLS, Math.max(1, Math.floor(options.kills ?? 1)));
 
 /**
+ * What a run is sure to take at least, as a share of its best case (a fight from a full magazine at
+ * the most on-kill stacks): the mean of a whole run, and one kill inside it. Measured, not proven:
+ * over 29,600 random builds of every weapon on 5 enemies no run's mean fell below 0.961 of it and no
+ * single kill below 0.778 (a kill that starts mid-magazine can be a pull luckier). tests/give-up.test.ts
+ * keeps watch.
+ */
+const RUN_FLOOR = 0.9;
+const KILL_FLOOR = 0.75;
+
+/** The caller's limit (HitOptions.giveUp); null without one, and for the room (collect) and a group, which need the whole run. */
+const giveUpOf = (options: HitOptions): number | null => (options.collect === undefined && (options.targets ?? 1) <= 1 ? options.giveUp ?? null : null);
+
+/** The most stacks a run of `kills` can have on each source: the best case of its kills. */
+const mostStacks = (run: BuildUpSource[], kills: number): number[] => run.map((source) => Math.min(source.cap ?? source.stacks, source.stacks + kills - 1));
+
+/** A hit that gave up (HitOptions.giveUp): it scores like a build that never kills. */
+const outOfReach = (hit: EnemyHit): EnemyHit => ({ ...hit, timeToKill: null, shotsToKill: Infinity, killsPerMinute: 0, totalDps: 0, groupTimeToKill: null });
+
+/**
  * The run of kills of fightLengthHit. On-kill stacks the run earns (runKillSources, #357): each
  * kill starts with what the last one left plus its own stack; inside a fight one is lost per
  * timer, priced at the fight's mean stacks.
@@ -460,8 +488,14 @@ function fightRun(snapshot: Snapshot, build: ResolvedBuild, scaled: ScaledEnemy,
   const from = options.runFrom ?? options.input;
   const run = kills > 1 && from ? runKillSources(snapshot, from, build) : [];
   const fight = runFight({ snapshot, build, scaled, options }, from, run);
+  const giveUp = giveUpOf(options);
+  const best = giveUp === null ? null : fight(mostStacks(run, kills), undefined, giveUp / RUN_FLOOR);
+  /** Whether the run is sure to miss the caller's limit, `spent` seconds in with `left` kills to go, each at least `floor` of the best case. */
+  const misses = (spent: number, left: number, floor: number): boolean => giveUp !== null && spent + left * floor * (best?.timeToKill ?? 0) > giveUp * kills;
+  if (best && misses(0, kills, RUN_FLOOR)) return outOfReach(best);
   let stacks = run.map((source) => source.stacks);
-  const first = fight(stacks, undefined);
+  // Without run sources the best case is the first fight itself.
+  const first = best && !run.length ? best : fight(stacks, undefined);
   const cycle = magazineCycle(build);
   // A trigger that never reloads fights every kill alike, unless the run earns stacks.
   if (kills === 1 || first.timeToKill === null || first.timeToKill <= 0 || (!Number.isFinite(cycle) && !run.length)) return first;
@@ -472,6 +506,7 @@ function fightRun(snapshot: Snapshot, build: ResolvedBuild, scaled: ScaledEnemy,
   let phase = seconds % cycle;
   let last = first.timeToKill;
   for (let kill = 1; kill < kills; kill++) {
+    if (misses(seconds, kills - kill, KILL_FLOOR)) return outOfReach(first);
     const left = stacks;
     stacks = run.map((source, i) => nextKillStacks(source, left[i], last));
     const next = fight(stacks, Number.isFinite(cycle) ? phase : undefined);
@@ -489,12 +524,14 @@ function fightRun(snapshot: Snapshot, build: ResolvedBuild, scaled: ScaledEnemy,
  * One fight of fightRun at the run sources' stacks it starts with (in `run` order), from the magazine
  * `phase` (undefined: the build's own). A fight longer than a source's timer is priced again at its
  * mean stacks. The build per stack count is resolved once; without run sources it is `build` itself.
+ * With `until` it is the probe of the run's best case, which stops at that many seconds. The probe of a
+ * run with sources stays out of the shared fights, so it moves no later one by a float.
  */
 function runFight(
   { snapshot, build, scaled, options }: { snapshot: Snapshot; build: ResolvedBuild; scaled: ScaledEnemy; options: HitOptions },
   from: Build | undefined,
   run: BuildUpSource[],
-): (stacks: number[], phase: number | undefined) => EnemyHit {
+): (stacks: number[], phase: number | undefined, until?: number) => EnemyHit {
   const builds = new Map<string, ResolvedBuild>([[run.map((source) => source.stacks).join(','), build]]);
   const at = (stacks: number[]): ResolvedBuild => {
     const key = stacks.join(',');
@@ -510,15 +547,16 @@ function runFight(
   // The run's shared steps and fights per stack count (#364); not with `collect`, where the room
   // reads each fight's own record.
   const shared = killsOf(options) > 1 ? new Map<string, { hits: Map<string, EnemyHit>; whole?: EnemyHit; record?: CollectedFight }>() : null;
-  const once = (stacks: number[], phase: number | undefined): EnemyHit => {
+  const once = (stacks: number[], phase: number | undefined, until: number | undefined): EnemyHit => {
     const resolved = at(stacks);
     const fireTime = magazineFireTime(resolved);
     const start = phase ?? 0;
     const key = stacks.join(',');
-    let mine = shared?.get(key);
-    if (shared && !mine) {
+    const steps = until !== undefined && run.length ? null : shared;
+    let mine = steps?.get(key);
+    if (steps && !mine) {
       mine = { hits: new Map() };
-      shared.set(key, mine);
+      steps.set(key, mine);
     }
     // A fight that starts and ends inside one magazine fires every pull at the same time into it as
     // any other such fight at these stacks: the same fight. The room (collect) gets its record again.
@@ -527,21 +565,21 @@ function runFight(
       if (mine?.record) options.collect?.push(mine.record);
       return whole;
     }
-    const hit = singleFight({ snapshot, build: phase === undefined ? resolved : { ...resolved, startPhase: phase }, scaled, options, steps: mine ? { limit: fireTime - start, hits: mine.hits } : undefined });
+    const hit = singleFight({ snapshot, build: phase === undefined ? resolved : { ...resolved, startPhase: phase }, scaled, options, steps: mine ? { limit: fireTime - start, hits: mine.hits } : undefined, until });
     if (mine && hit.timeToKill !== null && hit.timeToKill > 0 && start + hit.timeToKill <= fireTime) {
       mine.whole = hit;
       mine.record = options.collect?.at(-1);
     }
     return hit;
   };
-  return (stacks, phase) => {
+  return (stacks, phase, until) => {
     const recorded = options.collect?.length ?? 0;
-    const hit = once(stacks, phase);
+    const hit = once(stacks, phase, until);
     const seconds = hit.timeToKill;
     if (seconds === null || !run.some((source, i) => stacks[i] > 0 && seconds > source.seconds)) return hit;
     // Priced again at the mean stacks: the room keeps only that fight's record.
     options.collect?.splice(recorded);
-    return once(run.map((source, i) => meanKillStacks(stacks[i], source.seconds, seconds)), phase);
+    return once(run.map((source, i) => meanKillStacks(stacks[i], source.seconds, seconds)), phase, until);
   };
 }
 
@@ -725,7 +763,15 @@ function plainRoom(context: HitContext, hit: { kill: Kill; dot: DotEntry[]; tota
 }
 
 /** What a fight is about: the build, the target and the hit options. */
-interface FightInput { snapshot: Snapshot; build: ResolvedBuild; scaled: ScaledEnemy; options: HitOptions; steps?: RunSteps }
+interface FightInput {
+  snapshot: Snapshot;
+  build: ResolvedBuild;
+  scaled: ScaledEnemy;
+  options: HitOptions;
+  steps?: RunSteps;
+  /** Seconds past which the fight stops: its kill time is then only the time it got to. */
+  until?: number;
+}
 
 /**
  * The hits the fights of one run share (fightRun). The grid depends on the time alone (#352), so
@@ -964,7 +1010,9 @@ class SteadyFight {
     const { build } = this.input;
     // The grid runs to the kill (#352): skipping whole magazine cycles once settled started the last
     // steps at a time that moved with Status Duration. A build whose settled rate never kills stops there.
+    const { until = Infinity } = this.input;
     for (let i = 0; i < 48; i++) {
+      if (this.t > until) return { ...this.full, timeToKill: this.t };
       if (this.t >= this.settled && !this.checked) {
         this.checked = true;
         if (spendLayers({ ...this.pools }, Infinity, this.cycleRates()) === null) break;
