@@ -263,7 +263,9 @@ Planning and one of 16 shards of the walk, 25 builds kept, one thread, old and n
 | Tigris Prime vs Corpus Tech 100, ttk | 3.1 s | 1.4 s | 2.2x |
 | Hek vs Bombard 150, ttk | 4.2 s | 2.9 s | 1.4x |
 
-The plans, the kept builds and their scores were identical. Planning did not change measurably (0.88x to 1.21x on a shared PC): its quick searches mostly price swaps close to the best build. Tried against 4,441 random runs at exactly the time each really took (13 weapons, 6 enemies, 2 to 20 kills, on-kill stacks, head shots, Overguard, arcanes): none was called too slow.
+The plans, the kept builds and their scores were identical. Planning did not change measurably (0.88x to 1.21x on a shared PC): its quick searches mostly price swaps close to the best build. Tried against about 30,000 random runs at exactly the time each really took (guns and melee, 22,476 of them Incarnon forms; 6 enemies, 2 to 20 kills, on-kill stacks, head shots, Overguard, arcanes, extreme Status Duration, Tau): none was called too slow.
+
+Quality gate on GitHub (20 requests, quick search and brute force, 4 vCPUs): all 40 results the same, 6,107 s to 2,722 s in total (2.2x).
 
 A cheaper `resolveBuild` was a lead before this; it takes 0.035 ms per build, so it was never the cost.
 
