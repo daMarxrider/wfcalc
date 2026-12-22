@@ -120,7 +120,7 @@ export interface BruteForceRequest extends MissionFields {
    * first; the best riven groups in its winner each get a brute force with that riven fixed.
    */
   riven?: 'search';
-  /** With `riven: "search"`: how many brute force runs with a fixed riven (default RIVEN_RUNS, 8). */
+  /** With `riven: "search"`: how many brute force runs with a fixed riven per shortlist (default RIVEN_RUNS, 8). */
   rivenRuns?: number;
   /** With `riven: "search"`: stats no riven may carry as a positive, and as its negative (#351 point 5). */
   rivenExclude?: string[];
@@ -129,6 +129,11 @@ export interface BruteForceRequest extends MissionFields {
   bestMode?: boolean;
   /** Checks the exact pruning (pruning.ts): walks the tree with and without it, and fails when the kept builds differ. Twice the time and more. */
   verifyPruning?: boolean;
+  /**
+   * Only builds with at least this estimate (on the walk's scale: 1 / time to kill, kills per minute...) are kept
+   * and simulated. For a search that already holds builds from other runs (riven-search.ts); default: all.
+   */
+  keepAbove?: number;
   /** How many builds to return. */
   limit?: number;
   /**
@@ -211,6 +216,8 @@ export interface ShardOptions {
   floor?: ArrayBufferLike;
   /** Prune (pruning.ts); default true. The kept builds are the same either way. */
   prune?: boolean;
+  /** Builds with a lower estimate are not kept (BruteForceRequest.keepAbove). */
+  keepAbove?: number;
 }
 
 export interface ShardResult {
@@ -1201,7 +1208,7 @@ export function makeScorer(snapshot: Snapshot, weapon: string, base: Partial<Bui
 type ModValuer = (mods: BuildMod[], exilus: BuildMod | null, floor?: ScoreFloor) => number[] | null;
 
 /** The score a build must reach to matter, and how many were given up below it. */
-interface ScoreFloor { score: number; givenUp: number }
+export interface ScoreFloor { score: number; givenUp: number }
 
 function makeValuer(snapshot: Snapshot, weapon: string, base: Partial<Build>, target: Omit<ScorerTarget, 'scaled' | 'set'> & { enemies: ScaledEnemy[] }): ModValuer {
   const { objective, attenuation, mode = 'plain', requireStatus = [], kills = 1, enemies, mission } = target;
@@ -1252,7 +1259,7 @@ export function keepTop(top: ScoredCombination[], candidate: ScoredCombination, 
  * fits (a seven-mod build is the answer when nothing else fits the capacity).
  */
 export function runShard(snapshot: Snapshot, plan: BruteForcePlan, options: ShardOptions = {}): ShardResult {
-  const { shard = 0, shards = 1, limit = 5, onProgress } = options;
+  const { shard = 0, shards = 1, limit = 5, keepAbove = -Infinity, onProgress } = options;
   const { mods, clashes, fits, scoreSet, twinsOk } = leafScorer(snapshot, plan);
   const top: ScoredCombination[] = [];
   // Alone, a shard's floor is the last build it keeps itself.
@@ -1278,10 +1285,10 @@ export function runShard(snapshot: Snapshot, plan: BruteForcePlan, options: Shar
     const current = leaf++;
     if (current % shards !== shard) return;
     if (!twinsOk(chosen)) return;
-    if (floor) floor.score = shared.value();
+    if (floor) floor.score = Math.max(shared.value(), keepAbove);
     const { best, orders } = scoreSet(chosen, floor);
     evaluated += orders;
-    if (best && Number.isFinite(best.score)) keep(best);
+    if (best && Number.isFinite(best.score) && best.score >= keepAbove) keep(best);
   };
 
   const walk = (chosen: number[], start: number): void => {
@@ -1483,15 +1490,16 @@ interface WorkerRun {
   onProgress?: (done: number) => void;
   signal?: AbortSignal;
   prune?: boolean;
+  keepAbove?: number;
 }
 
 function runInWorkers(plan: BruteForcePlan, run: WorkerRun): Promise<ShardResult[]> {
-  const { snapshotPath, workers, limit, onProgress, signal, prune } = run;
+  const { snapshotPath, workers, limit, onProgress, signal, prune, keepAbove } = run;
   const floor = SharedFloor.sharedBuffer(workers);
   const progress = new Array<number>(workers).fill(0);
   return Promise.all(Array.from({ length: workers }, (_, shard) => new Promise<ShardResult>((resolve, reject) => {
     const worker = new Worker(new URL('./bruteforce-worker.ts', import.meta.url), {
-      workerData: { plan, snapshotPath, shard, shards: workers, limit, prune, floor },
+      workerData: { plan, snapshotPath, shard, shards: workers, limit, prune, floor, keepAbove },
       resourceLimits: workerLimits(workers),
     });
     const stop = (): void => {
@@ -1667,7 +1675,7 @@ function rerankPool(plan: BruteForcePlan, request: BruteForceRequest, limit: num
 async function rerankedOrder(
   snapshot: Snapshot, plan: BruteForcePlan, request: BruteForceRequest,
   run: { pool: number; limit: number; walk: (keep: number) => Promise<Kept> },
-): Promise<{ ranked: ScoredCombination[]; ordered: ScoredCombination[] | null; rows?: SetRow[] | null; unproven?: string }> {
+): Promise<{ ranked: ScoredCombination[]; ordered: ScoredCombination[] | null; rows?: SetRow[] | null; unproven?: string; ratio?: number }> {
   const { pool, limit, walk } = run;
   // Builds simulated before this slice: the single-enemy re-rank goes on a chunk at a time.
   let simulated = 0;
@@ -1686,7 +1694,7 @@ async function rerankedOrder(
   }
   const simulate = (slice: ScoredCombination[]): Promise<ScoredCombination[]> => orderBuilds(snapshot, plan, slice, request, progressOf(slice.length));
   const result = await simulateUntilSafe({ chunk: pool, limit, walk, simulate, signal: request.signal, scale: plan.mission ? roomRateScale(plan.mission.layouts) : undefined });
-  return { ranked: result.ranked, ordered: result.ordered, unproven: result.proven ? undefined : unprovenNote(result.ranked.length, result.kept) };
+  return { ranked: result.ranked, ordered: result.ordered, unproven: result.proven ? undefined : unprovenNote(result.ranked.length, result.kept), ratio: result.ratio };
 }
 
 /** verifyPruning: the pruned walk must keep the same builds, in the same order, with the same scores. */
@@ -1696,25 +1704,26 @@ function checkSameKept(pruned: ScoredCombination[], full: ScoredCombination[]): 
   if (at >= 0) throw new Error(`exact pruning changed the search: place ${String(at + 1)} is ${line(pruned[at])}, without pruning ${line(full[at])}`);
 }
 
-async function bruteForceOnce(snapshot: Snapshot, request: BruteForceRequest): Promise<Reported> {
+/** One brute force of one enemy, attack and arcane set, with what its re-rank learned (Reported.ratio). */
+export async function bruteForceOnce(snapshot: Snapshot, request: BruteForceRequest): Promise<Reported> {
   const started = performance.now();
   request.signal?.throwIfAborted();
   const plan = await planBruteForceAsync(snapshot, request);
   const limit = request.limit ?? 5;
   // Small trees are not worth a thread start-up each.
   const workers = !workersCanLoad(snapshot, request) || plan.plannedCombinations < 2000 ? 1 : Math.max(1, Math.min(request.workers ?? availableParallelism(), 64));
-  const { onProgress } = request;
+  const { onProgress, keepAbove } = request;
   const progress = onProgress && ((done: number) => { onProgress(Math.min(done, plan.plannedCombinations), plan.plannedCombinations); });
   const pool = rerankPool(plan, request, limit);
   let first: ShardResult[] | undefined;
   // Walks the tree keeping this many by estimate; the first walk's counts are the search's.
   const walkTree = async (keep: number, prune: boolean): Promise<ShardResult[]> => (
     workers === 1
-      ? [runShard(snapshot, plan, { limit: keep, prune, onProgress: first ? undefined : progress })]
+      ? [runShard(snapshot, plan, { limit: keep, prune, keepAbove, onProgress: first ? undefined : progress })]
       : await queued(() => {
         // Stopped while waiting its turn: no threads to start.
         request.signal?.throwIfAborted();
-        return runInWorkers(plan, { snapshotPath: request.snapshotPath, workers, limit: keep, prune, onProgress: first ? undefined : progress, signal: request.signal });
+        return runInWorkers(plan, { snapshotPath: request.snapshotPath, workers, limit: keep, prune, keepAbove, onProgress: first ? undefined : progress, signal: request.signal });
       }));
   const walk = async (keep: number): Promise<Kept> => {
     const shards = await walkTree(keep, true);
@@ -1724,7 +1733,7 @@ async function bruteForceOnce(snapshot: Snapshot, request: BruteForceRequest): P
     first ??= shards;
     return { top: mergeTop(shards, keep), complete: shards.reduce((sum, shard) => sum + shard.top.length, 0) < keep };
   };
-  const { ranked, ordered, rows, unproven } = await rerankedOrder(snapshot, plan, request, { pool, limit, walk });
+  const { ranked, ordered, rows, unproven, ratio } = await rerankedOrder(snapshot, plan, request, { pool, limit, walk });
   const shards = first ?? [];
   // Every worker counts every leaf it walks, so one shard's count is the tree's.
   const reported = report(snapshot, plan, ranked, {
@@ -1734,7 +1743,7 @@ async function bruteForceOnce(snapshot: Snapshot, request: BruteForceRequest): P
   });
   reported.result.givenUp = shards.reduce((sum, shard) => sum + shard.givenUp, 0);
   if (unproven) reported.result.notes.push(unproven);
-  return reported;
+  return { ...reported, ratio };
 }
 
 /**
@@ -2051,6 +2060,8 @@ function raisedBestNotes(before: SetTargets, after: SetTargets, objective: Objec
 interface Reported {
   result: BruteForceResult;
   best: EnemyBest | null;
+  /** The largest simulated / estimate ratio the re-rank saw (rerank.ts), for a single-enemy simulated search. */
+  ratio?: number;
 }
 
 /** Why no build that fits has a mission score, read off the room of the fixed mods alone: the reach is the same for every mod list. */

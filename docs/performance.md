@@ -158,6 +158,59 @@ Two other ceilings for one build were tried on random builds. One fight from a f
 
 Ruling mods out before the walk (points 1.1, 1.2, 1.4) gains nothing either. Mods that do nothing: none on Hek, Soma Prime's and Dread's Primed Firestorm, Dread's Split Flights, Nikana Prime's Killing Blow, all outside the shortlist already. Twins: one pair each on Tigris Prime, Hek, Dread and Nikana Prime, never both in the shortlist. Dominance needs proven stats, and there are none. Dropping even a useless mod can change the kept builds, because a full build holding it can beat the same build with a mod that costs status rolls.
 
+## #351, riven layouts: all four, with the early stop (2026-12-22, this PC)
+
+The riven picker scores +2, +2 -1, +3 and +3 -1 rivens (docs/formulas.md section 9), and the negative at both ends of its roll. That is 193,546 rivens in 36,275 effect groups on Soma Prime and Hek (main: 169,344 in 29,245), 50,757 in 14,963 on Nikana Prime (main: 41,990 in 11,432). The early stop pays for it where it applies (ttk, kpm). Riven tab with element-mod swaps, Bombard 150, kills 10, 16 threads, one run each:
+
+| Case | main | all layouts |
+|---|---|---|
+| ttk, Soma Prime | 279 s (772,412 builds) | 227 s (1,747,483 builds, 93% given up) |
+| ttk, Hek | 213 s | 145 s |
+| ttk, Nikana Prime | 106 s | 81 s |
+| dps, Hek (nothing can be given up) | 222 s | **403 s (1.8x slower)** |
+
+Riven search (`riven: "search"`, 14 threads, Bombard 150 unless named, ttk unless named, one run each; the PC was in use, so times are good to about 20%). Both sides are scored by the same simulation:
+
+| Request | main | all layouts | main | all layouts |
+|---|---|---|---|---|
+| Soma Prime, pool 17 | 0.6860 s | **0.6475 s** | 98 s | 94 s |
+| Hek, pool 17 | 0.5287 s | 0.5287 s | 94 s | 61 s |
+| Nikana Prime, pool 17 | 1.1747 s | 1.1747 s | 104 s | 71 s |
+| Lex Prime, pool 14 | 1.0580 s | 1.0580 s | 86 s | 65 s |
+| Tigris Prime, Heavy Gunner | 0.5487 s | 0.5487 s | 109 s | 86 s |
+| Dread, Corpus Tech | 0.3850 s | 0.3850 s | 43 s | 46 s |
+| Acceltra, Heavy Gunner | 0.6380 s | 0.6380 s | 75 s | 50 s |
+| Kuva Bramma | 0.3730 s | 0.3730 s | 38 s | 34 s |
+| Lanka, Corpus Tech | 0.3472 s | 0.3472 s | 25 s | 29 s |
+| Orthos Prime, Corpus Tech | 0.3204 s | 0.3204 s | 46 s | 35 s |
+| Ignis Wraith, kpm | 69.79 /min | **70.59 /min** | 58 s | 45 s |
+| Braton Prime, kpm, Ancient Healer | 0.9602 s | 0.9602 s | 67 s | 39 s |
+| Hek, dps | same build | same build | 70 s | **91 s** |
+| Soma Prime, mission | score 40.9 | **score 50.0** | 155 s | **239 s** |
+| Lex Prime, all-rounder (pool 9, 3 runs) | ratio 1.0413 | ratio 1.0413 | 753 s | **872 s** |
+
+What was learned:
+
+- **One shortlist is not enough.** With the 8 best of all layouts only, new rivens pushed out better ones: Tigris Prime 0.5487 → 0.8111 s, Lanka 0.3472 → 0.5241 s. A riven's score in the plain winner says little about the build that forms around it. So main's list (+3 -1, negative at its largest roll) runs first, and the best of every layout after it.
+- **A run leaves out what cannot win.** Its builds must reach the `limit`-th best simulated score so far, divided by the re-rank's margin (#230). That pays for the second list on ttk and kpm. Mission and all-rounder searches have no such bar, so they pay for up to twice the runs.
+- **A harmless negative is not always the best one.** -Status Duration beats it on Heat builds: Heat strips armor faster (docs/formulas.md section 14). Dropping every riven whose negative counts would have lost the best riven of most rows above.
+- **The best roll can lie inside the range.** Soma Prime's winner with -Status Duration at 74 / 82 / 90%: 0.6605 / 0.6465 / 0.6970 s. Only the two ends are tried.
+
+### One joint walk over mods and rivens: measured, not built
+
+Could one walk hold every mod set x every riven, with one floor, instead of a brute force per riven? Shortlist of 20 mods, 7 slots (77,520 mod sets), 6,000 random pairs per weapon, floor at the best build known (the best case for giving up). A negative that counts makes two variants of its group. CPU time on shared cores, so good to about a factor of 2:
+
+| | Soma Prime | Hek | Nikana Prime |
+|---|---|---|---|
+| Groups / variants | 36,275 / 67,137 | 36,275 / 67,137 | 14,963 / 27,083 |
+| Element orders given up | 96.9% | 97.4% | 96.0% |
+| CPU time per pair | 2.8 ms | 1.3 ms | 2.5 ms |
+| Projected walk | 4,000 CPU h | 1,900 CPU h | 1,500 CPU h |
+| Same on 16 threads | about 10 days | 5 days | 4 days |
+| Variants within 80% / 50% of the best, in the best build | 9 / 347 | 49 / 10,884 | 40 / 586 |
+
+Giving up is already near its limit; what is left is the cost of starting each pair (resolving the build, the first kills). A search over all groups is out of reach by about three orders of magnitude, and no bound on a whole subtree is proven (above). Few rivens come near the best in the best build, though, so a second pre-score in the best build found so far, with a brute force for the new rivens at its top, is the cheaper way to look further. It is not measured.
+
 ## #387: the quick searches of the planning give losing swaps up (2026-12-22, this PC)
 
 Planning a simulated brute force was 48 of 115 s for Hek vs Bombard 150 (ttk, `maxEvaluations: 20_000`, 8 threads). CPU time of its parts in one thread:
@@ -200,6 +253,8 @@ The added mods matter: 15 of the 20 winners use at least one (25 of the 79, 5 of
 | Small nursery on 4 threads or fewer (#374) | CI 0.78x (2 MB), 0.91x (8 MB) | dropped | slower on CI; faster only on this PC |
 | Give a run of kills up once too slow (#351) | walks 1.35-6.6x faster | kept | same builds and scores; needs no claim about stats |
 | Subtree bound from the best value per stat (#351) | below the real best on Hek in 25-55% of subtrees | not built | no stat is proven to only help |
+| All riven layouts in one shortlist of 8 (#351) | Tigris Prime 0.5487 → 0.8111 s | dropped | better rivens were pushed out; two lists now |
+| One walk over mods x rivens (#351) | 1,500-4,000 CPU hours projected | not built | too many pairs, even with 96-97% given up |
 | Rule mods out before the walk (#351) | 0-2 mods a weapon, none in a shortlist | not built | nothing to gain |
 
 ## Open leads (measured, not yet done)

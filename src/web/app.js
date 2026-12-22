@@ -6,7 +6,7 @@
  * build is shareable) and to localStorage (so it survives closing the tab).
  */
 
-import { gpuAdapter, adapterName, gpuSearch, gpuRivenSearch } from './gpu-search.js';
+import { gpuAdapter, adapterName, gpuSearch, gpuRivenSearch, rivenAt } from './gpu-search.js';
 import { initDropsTab, openItemDrops, showDropsTab, showRecipe } from './drops.js';
 import { modDropsButton, openModDrops, syncDropsButton } from './mod-drops.js';
 import { showPrimesTab } from './primes.js';
@@ -834,17 +834,13 @@ async function gpuRivenPicker(payload, post) {
     onProgress: (done, total) => { $('riven-out').innerHTML = `<p class="hint">GPU: ${fmt(done, 0)} of ${fmt(total, 0)} riven × mod pairs…</p>`; },
   });
   const rivens = model.rivenIndex.length / 4;
-  const specOf = (riven) => {
-    const names = model.rivenIndex.slice(riven * 4, riven * 4 + 4).map((index) => model.candidates[index].slice(1));
-    return { stats: names.slice(0, 3), malus: names[3] };
-  };
   const replacedCounts = Object.fromEntries(model.candidates.slice(0, model.slots).map((name) => [name, 0]));
   for (let riven = 0; riven < rivens; riven++) replacedCounts[model.candidates[found.bestSlot[riven]]]++;
   const wanted = (spec) => payload.stats.every((id) => spec.stats.includes(id)) && (!payload.malus || spec.malus === payload.malus);
   const order = Array.from({ length: rivens }, (_, riven) => riven).sort((a, b) => found.bestScore[b] - found.bestScore[a]);
   const shortlist = [];
   for (const riven of order) {
-    const spec = specOf(riven);
+    const spec = rivenAt(model, riven);
     if (wanted(spec)) shortlist.push(spec);
     if (shortlist.length >= 2000) break;
   }
@@ -865,8 +861,8 @@ function applyRiven(pick) {
   const old = state.mods.findIndex((mod) => mod.name === RIVEN);
   if (old >= 0) state.mods[old] = { name: '', rank: undefined };
   state.mods[at] = { name: RIVEN, rank: 0 };
-  // the picker scores rank 8 at the best roll, so the card gets the same numbers
-  Object.assign(state, { riven: { stats: pick.stats, malus: pick.malus }, rivenRoll: 1.1, rivenRank: 8 });
+  // the card gets the values the picker scored, so the build has the same numbers
+  Object.assign(state, { riven: { stats: pick.stats, malus: pick.malus, values: pick.values }, rivenRoll: 1.1, rivenRank: 8 });
   // The attack a best-fire-mode pick was scored on ('' = arsenal).
   if (shownMode !== undefined) state.mode = shownMode ?? '';
   rivenLines = [];
@@ -905,6 +901,7 @@ function renderRivenResult(result) {
     <div class="riven-rows">${result.picks.map((pick, index) => `<div class="riven-row">
       <b class="riven-rank">${index + 1}</b>
       <div class="riven-stats">${pick.lines.map((line) => `<span class="chip${/ -/.test(line) ? ' warn' : ''}">${escapeHtml(line)}</span>`).join('')}
+        <span class="hint">${escapeHtml(pick.layout)}</span>
         ${pick.equivalent > 1 ? `<span class="hint" title="${escapeHtml(pick.examples.join('\n'))}">+${pick.equivalent - 1} riven(s) with the same effect here</span>` : ''}</div>
       <div class="riven-action"><div>replaces <b>${escapeHtml(pick.replaces)}</b> → ${value(pick.score, pick.timeToKill)}
         ${pick.swap ? `<div class="hint">then ${escapeHtml(pick.swap.out)} → ${escapeHtml(pick.swap.in)}: ${value(pick.swap.score, pick.swap.timeToKill)}</div>` : ''}</div>
@@ -2589,7 +2586,8 @@ function rivenChip(build) {
   const many = pick.equivalent > 1;
   const same = many ? ` · ${pick.equivalent} rivens score the same here` : '';
   const examples = pick.examples.length ? ` (e.g. ${pick.examples.join('; ')})` : '';
-  const title = `riven chosen by the search: +${pick.stats.join(' +')} -${pick.malus}${same}${examples}`;
+  const stats = [...pick.stats.map((id) => `+${id}`), ...(pick.malus ? [`-${pick.malus}`] : [])];
+  const title = `${pick.layout} riven chosen by the search: ${stats.join(' ')}${same}${examples}`;
   const count = many ? ` <small>×${pick.equivalent}</small>` : '';
   return `<span class="chip" title="${escapeHtml(title)}">Riven: ${lines}${count}</span>`;
 }
@@ -2703,8 +2701,8 @@ function renderFind(result) {
         arcanes: build.arcanes?.length ? build.arcanes.map(({ name, rank }) => ({ name, rank })) : state.arcanes,
         // The attack a best-fire-mode search chose ('' = arsenal); another weapon's mode is dropped.
         mode: result.mode === undefined ? keptMode : (result.mode ?? ''),
-        // A riven the riven search chose comes along at the roll it was scored with.
-        riven: build.rivenPick ? { stats: [...build.rivenPick.stats], malus: build.rivenPick.malus, roll: 1.1, rank: 8 } : state.riven,
+        // A riven the riven search chose comes along at the values it was scored with.
+        riven: build.rivenPick ? { stats: [...build.rivenPick.stats], malus: build.rivenPick.malus, values: { ...build.rivenPick.values }, rank: 8 } : state.riven,
       };
       renderModularBuilder();
       await loadModsForWeapon();
@@ -2912,7 +2910,7 @@ const TIPS = {
   'find-max-evals': 'How many combinations the brute force may try. Bigger = more candidate mods, slower. It sizes the shortlist; builds that beat every seed may add mods past it.',
   'find-status': 'Only builds that deal these damage types, e.g. Blast for its procs or Viral for the damage bonus. Combined elements come from their mods\' order.',
   'setting-shortlist': 'On: the brute force picks the best candidate mods, as many as Max combinations allows. Off: every combination of every candidate mod, with no shortlist. Can take a very long time.',
-  'find-riven-search': 'Choose the riven with the mods. The plain brute force runs first and its builds stay in the race, so the result is never worse. Then every riven the weapon can roll (+3 -1, best roll) is scored in its winner, and the best 8 each get a brute force with that riven fixed. Runs on the CPU and takes many times longer than the plain brute force.',
+  'find-riven-search': 'Choose the riven with the mods. The plain brute force runs first and its builds stay in the race, so the result is never worse. Then every riven the weapon can roll (two or three positive stats, with or without a negative, perfect rolls) is scored in its winner, and up to 16 of the best each get a brute force with that riven fixed. Runs on the CPU and takes many times longer than the plain brute force.',
   'find-incarnon': 'Let the quick search also pick Incarnon evolutions.',
   'find-arcane-auto': 'Also choose the arcanes: every empty arcane slot is filled (arch-guns get a primary and a secondary arcane), arcanes typed above stay. The best 3 arcane sets each get a full brute force, so it takes about 3x as long. With All-rounder, each enemy\'s own search chooses its arcanes, then the arcane sets that won on most enemies get one all-rounder search each.',
   'find-arcane': 'Weapon arcane, used as given (arch-guns: the Primary one).',

@@ -2237,7 +2237,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>, @builtin(num_workgroups) 
 
 /**
  * WGSL for the riven picker: thread (riven r, slot i) scores the build without its mod i plus the
- * riven's four stat vectors (candidates slots + ... in the model).
+ * riven's four stat vectors (candidates slots + ... in the model; an empty one for a stat it lacks).
  */
 export function rivenShaderSource(unroll = true) {
   return scoringWgsl(unroll) + /* wgsl */ `
@@ -2434,6 +2434,35 @@ export async function gpuSearch(model, { onProgress, signal, allowFallback = fal
   }
 }
 
+/** How many rivens gpuRivenSearch checks the shader on, spread over all of them. */
+const DRIFT_SAMPLE = 400;
+
+/**
+ * How far the shader is from proxyScore, as a share of the score: the gap 95% of a sample of the
+ * rivens stay within. The score has steps (a fire-rate cycle that ends exactly with the fight counts
+ * or not), and single precision can land on the other side of one: 1-2% of the rivens on Soma Prime and
+ * Hek, up to 0.7% apart. Every stat is on more than 5% of the rivens, so an error in one still shows.
+ */
+export function rivenDrift(model, { bestScore, bestSlot }) {
+  const rivens = bestScore.length;
+  const sample = Math.min(rivens, DRIFT_SAMPLE);
+  const gaps = Array.from({ length: sample }, (_, k) => {
+    const riven = Math.floor((k * rivens) / sample);
+    const kept = Array.from({ length: model.slots }, (_unused, slot) => slot).filter((slot) => slot !== bestSlot[riven]);
+    const expected = proxyScore({ ...model, requires: undefined }, [...kept, ...model.rivenIndex.slice(riven * 4, riven * 4 + 4)]);
+    return Math.abs(bestScore[riven] - expected) / Math.max(1e-12, expected);
+  });
+  gaps.sort((a, b) => a - b);
+  return gaps[Math.floor(0.95 * (sample - 1))];
+}
+
+/** The riven at a position of the model, read back from its vectors' names ("+viral +2 -1", "-zoom +3 -1", "none"). */
+export function rivenAt(model, riven) {
+  const names = model.rivenIndex.slice(riven * 4, riven * 4 + 4).map((index) => model.candidates[index].split(' ')[0]);
+  const malus = names.find((name) => name.startsWith('-'))?.slice(1);
+  return { stats: names.filter((name) => name.startsWith('+')).map((name) => name.slice(1)), ...(malus ? { malus } : {}) };
+}
+
 /**
  * The riven picker on the GPU: every riven against every replaceable mod (thread = riven x slot),
  * scored with the reduced model. Returns, per riven, its best score and the slot it replaces.
@@ -2491,14 +2520,8 @@ export async function gpuRivenSearch(model, { onProgress, signal, allowFallback 
       }
       onProgress?.(Math.min(total, base + count), total);
     }
-    // The shader and proxyScore must agree (same check as the build search).
-    let drift = 0;
-    for (let riven = 0; riven < Math.min(rivens, 40); riven++) {
-      const slot = bestSlot[riven];
-      const combo = [...Array.from({ length: slots }, (_, i) => i).filter((i) => i !== slot), ...model.rivenIndex.slice(riven * 4, riven * 4 + 4)];
-      const expected = proxyScore({ ...model, requires: undefined }, combo);
-      drift = Math.max(drift, Math.abs(bestScore[riven] - expected) / Math.max(1e-12, expected));
-    }
+    // The shader and proxyScore must agree.
+    const drift = rivenDrift(model, { bestScore, bestSlot });
     return { bestScore, bestSlot, drift, adapter: adapterName(adapter), elapsedMs: performance.now() - started };
   } finally {
     for (const buffer of buffers) buffer.destroy();

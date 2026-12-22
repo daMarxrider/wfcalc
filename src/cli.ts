@@ -1439,8 +1439,9 @@ buffs, --strength, --incarnon and --arcane are fixed inputs, not searched):
                                beat every plain seed may add mods past it (the result says by how much)
          --all-combinations    no shortlist: every candidate mod, however long it takes
          --riven-search        choose the riven with the mods: the plain brute force, then one per best
-                               riven group (+3 -1 at the best roll) with that riven fixed; never worse
-         --riven-runs N        riven brute force runs (default 8; a riven with a base element counts twice)
+                               riven group (+2, +2 -1, +3, +3 -1; perfect rolls) with that riven fixed; never worse
+         --riven-runs N        riven brute force runs per shortlist (default 8; a riven with a base element counts twice):
+                               the best +3 -1 with the negative at its largest roll, then the best of every layout
          --riven-exclude a,b   riven stats left out as positives (ids, e.g. status-duration,zoom)
          --riven-exclude-malus a,b   riven stats left out as the negative
          --pool N              a shortlist of N candidate mods (never fewer than the seed builds' mods); nothing is added past it

@@ -55,11 +55,11 @@ void test('riven search: a riven that adds damage here wins, with its card lines
   assert.ok(result.notes[0].startsWith('Riven search:'));
 });
 
-void test('riven search: at most rivenRuns brute force runs, each with a riven the weapon can roll', async () => {
+void test('riven search: at most rivenRuns brute force runs per shortlist, each with a riven the weapon can roll', async () => {
   const result = await bruteForce(world(), { ...request, riven: 'search', rivenRuns: 2 }) as RivenSearchResult;
-  assert.ok(result.rivenSearch.runs.length >= 1 && result.rivenSearch.runs.length <= 2, String(result.rivenSearch.runs.length));
+  assert.ok(result.rivenSearch.runs.length >= 1 && result.rivenSearch.runs.length <= 4, String(result.rivenSearch.runs.length));
   const rollable = new Set(['damage', 'multishot', 'crit-chance', 'viral', 'zoom', 'recoil']);
-  for (const run of result.rivenSearch.runs) for (const id of [...run.stats, run.malus]) assert.ok(rollable.has(id), id);
+  for (const run of result.rivenSearch.runs) for (const id of [...run.stats, ...(run.malus ? [run.malus] : [])]) assert.ok(rollable.has(id), id);
   assert.ok(result.rivenSearch.groups > 0);
 });
 

@@ -147,14 +147,14 @@ REQUESTS.forEach((request, index) => {
 for (const replaceRiven of [false, true]) void test(`GPU riven picker${replaceRiven ? ', riven in the build' : ''}: the riven shader on every riven x slot, then the exact pass, picks what the CPU picker does`, { skip, timeout: TIMEOUT }, async () => {
   const riven = { weapon: 'Soma Prime', form: 'normal', mods: [{ name: 'Serration' }, { name: 'Split Chamber' }, { name: 'Point Strike' }], replaceRiven, enemy: 'Bombard', level: 150, stats: [], limit: 1 };
   const gpuRiven = await opened().evaluate(page, `(async () => {
-    const { gpuRivenSearch } = await import('/gpu-search.js');
+    const { gpuRivenSearch, rivenAt } = await import('/gpu-search.js');
     const post = (path, body) => fetch(path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }).then((r) => r.json());
     const body = ${JSON.stringify(riven)};
     const model = await post('/api/riven-picker/gpu-model', body);
     const found = await gpuRivenSearch(model, { allowFallback: true });
     const count = model.rivenIndex.length / 4;
     const order = Array.from({ length: count }, (_, r) => r).sort((a, b) => found.bestScore[b] - found.bestScore[a]).slice(0, 500);
-    const rivens = order.map((r) => { const names = model.rivenIndex.slice(r * 4, r * 4 + 4).map((i) => model.candidates[i].slice(1)); return { stats: names.slice(0, 3), malus: names[3] }; });
+    const rivens = order.map((r) => rivenAt(model, r));
     const result = await post('/api/riven-picker/gpu-finish', { ...body, rivens, gpu: { rivens: count, replacedCounts: {}, elapsedMs: 0 } });
     return { drift: found.drift, pick: result.picks?.[0], error: result.error };
   })()`) as GpuRivenAnswer;

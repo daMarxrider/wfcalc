@@ -451,6 +451,10 @@ void test('POST /api/riven-picker/gpu-finish: scores only the rivens sent, drops
   assert.equal(at(reply.body, 'rivens'), 5000);
   assert.equal(list(reply.body, 'picks').length, 1);
   assert.deepEqual(at(reply.body, 'picks', 0, 'stats'), ['damage', 'multishot', 'crit-chance']);
+  assert.equal(at(reply.body, 'picks', 0, 'layout'), '+3 -1');
+  // Shotgun bases x 1.2 x 0.9375 x 1.1, and the harmless zoom at x 0.75 x 0.9 (wiki: Riven Mods).
+  assert.ok(Math.abs(num(reply.body, 'picks', 0, 'values', 'multishot') - 119.7 * 1.2 * 0.9375 * 1.1) < 1e-5);
+  assert.ok(Math.abs(num(reply.body, 'picks', 0, 'values', 'zoom') - 41.994 * 1.2 * 0.75 * 0.9) < 1e-5);
   assert.equal(at(reply.body, 'device'), 'GPU: Test GPU');
   assert.deepEqual(at(reply.body, 'replacedCounts'), { 'Hell\'s Chamber': 12, 'Primed Point Blank': 0 });
   assert.match(text(reply.body, 'assumptions', 0), /^GPU pre-filter on Test GPU: all 5,000 rivens/);
@@ -465,6 +469,13 @@ void test('POST /api/riven-picker/gpu-model: the model without the riven specs t
   const index = list(reply.body, 'rivenIndex');
   assert.ok(index.length > 0);
   assert.equal(index.length % 4, 0);
+});
+
+void test('POST /api/riven-picker/gpu-finish: a riven without a negative stat is a riven too', async () => {
+  const reply = await post('/api/riven-picker/gpu-finish', { ...RIVEN, rivens: [{ stats: ['damage', 'multishot'] }], gpu: { rivens: 1 } });
+  assert.equal(list(reply.body, 'picks').length, 1);
+  assert.equal(at(reply.body, 'picks', 0, 'layout'), '+2');
+  assert.equal(at(reply.body, 'picks', 0, 'malus'), undefined);
 });
 
 // ------------------------------------------------------------- drop tables and Baro Ki'Teer

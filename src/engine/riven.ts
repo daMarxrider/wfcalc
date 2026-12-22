@@ -162,11 +162,39 @@ export function rivenClass(weapon: WeaponData): string {
   }
 }
 
-/** Bonus/malus weights by riven build shape (wiki: Attribute Value Formula). */
-function rivenWeights(stats: string[], malus: string | undefined): { bonus: number; malus: number } {
+/** Bonus/malus weights by riven layout (wiki: Attribute Value Formula). */
+export function rivenWeights(stats: string[], malus: string | undefined): { bonus: number; malus: number } {
   const hasMalus = Boolean(malus);
   if (stats.length >= 3) return { bonus: hasMalus ? 0.9375 : 0.75, malus: hasMalus ? -0.75 : 0 };
   return { bonus: hasMalus ? 1.2375 : 0.99, malus: hasMalus ? -0.495 : 0 };
+}
+
+/** The ends of a stat's random roll (wiki: "a range between 90% and 110% of the base value"). */
+export const LARGEST_ROLL = 1.1;
+export const SMALLEST_ROLL = 0.9;
+
+/** The layout as players write it: "+2", "+2 -1", "+3" or "+3 -1". */
+export const rivenLayout = ({ stats, malus }: Pick<RivenSpec, 'stats' | 'malus'>): string => `+${String(stats.length)}${malus ? ' -1' : ''}`;
+
+/**
+ * A max-rank stat as its card prints it: percent, the multiplier for faction stats, the plain amount
+ * for metres and seconds. `share` is the signed layout weight times the roll. Six decimals, far below
+ * what the card shows, so a value copied into a build is the value that was scored.
+ */
+function printedValue(table: Record<string, number>, id: string, share: number): number {
+  const attribute = findRivenAttribute(id);
+  const value = (attribute && lookup(table, attribute.label) ? table[attribute.label] : 0) * RIVEN_DISPOSITION * share;
+  if (attribute?.faction) return Number((1 + value).toFixed(6));
+  return Number((Math.abs(value) * (attribute?.flat ? 1 : 100)).toFixed(6));
+}
+
+/** The riven with every positive at its largest roll and the negative at `malusRoll`, each as its own card value. */
+export function perfectRiven(snapshot: Snapshot, weapon: WeaponData, { stats, malus }: Pick<RivenSpec, 'stats' | 'malus'>, malusRoll: number): RivenSpec & { values: Record<string, number> } {
+  const table = lookup(snapshot.rivenStats, rivenClass(weapon)) ?? {};
+  const weights = rivenWeights(stats, malus);
+  const values = Object.fromEntries(stats.map((id) => [id, printedValue(table, id, weights.bonus * LARGEST_ROLL)]));
+  if (!malus) return { stats, values, rank: 8 };
+  return { stats, malus, values: { ...values, [malus]: printedValue(table, malus, weights.malus * malusRoll) }, rank: 8 };
 }
 
 export interface RivenResult {
@@ -236,7 +264,8 @@ function rivenStatEffect(id: string, negative: boolean, context: RivenStatContex
   // The negative stat is always a drawback: less recoil is good, so a recoil malus adds recoil
   // and a recoil bonus removes it.
   if (LOWER_IS_BETTER.has(attribute.target)) value = -value;
-  const raw = `${attribute.label} ${value >= 0 ? '+' : ''}${(value * 100).toFixed(1)}%`;
+  const amount = attribute.flat ? `${value.toFixed(1)}m` : `${(value * 100).toFixed(1)}%`;
+  const raw = `${attribute.label} ${value >= 0 ? '+' : ''}${amount}`;
   return {
     target: attribute.target,
     op: 'add',

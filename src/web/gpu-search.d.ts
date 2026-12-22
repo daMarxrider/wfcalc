@@ -1,5 +1,6 @@
 // Types for what TypeScript imports from gpu-search.js (plain JS: the browser loads it as is).
 import type { GpuModel } from '../engine/gpu-model.ts';
+import type { RivenGpuModel } from '../engine/riven-picker.ts';
 
 export const CHANNELS: string[];
 export const CH: Record<string, number>;
@@ -17,6 +18,10 @@ export const UP: { status: number; anyStatus: number; crit: number; hit: number;
 export function binomial(n: number, k: number): number;
 export function critTierAverage(crit: number, tier: number, perTier: number): number;
 export function proxyScore(model: GpuModel, combo: number[]): number;
+/** The riven at a position of a riven model (rivenIndex), as the server takes it. */
+export function rivenAt(model: { rivenIndex: number[]; candidates: string[] }, riven: number): { stats: string[]; malus?: string };
+/** How far the riven shader's scores are from proxyScore on a sample of the rivens. */
+export function rivenDrift(model: RivenGpuModel, found: { bestScore: ArrayLike<number>; bestSlot: ArrayLike<number> }): number;
 export function cpuSearch(model: GpuModel, limit?: number): { combo: number[]; score: number }[];
 
 /** The best `limit` (score, combination) pairs; exact score ties are broken by sorted mod names. */
