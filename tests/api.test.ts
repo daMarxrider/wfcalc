@@ -384,6 +384,17 @@ void test('POST /api/bruteforce: a plain reply without "stream"; progress lines 
   assert.equal(lines.at(-1), finished[0]);
 });
 
+void test('POST /api/bruteforce: a simulated stream goes on after the walk with lines that count the builds simulated', async () => {
+  const lines: { progress: number; total: number; phase?: string }[] = [];
+  const reply = await post('/api/bruteforce', { ...QUICK, simulate: true, stream: true }, { progress: (line) => lines.push(line as typeof lines[number]) });
+  assert.equal(reply.status, 200);
+  const walked = lines.findIndex((line) => !line.phase && line.progress === line.total);
+  assert.ok(walked >= 0, 'the walk ends with its full count');
+  const after = lines.slice(walked + 1);
+  assert.deepEqual([...new Set(after.map((line) => line.phase))], ['simulating']);
+  assert.equal(after[0].progress, 0, 'the new phase is sent at once');
+});
+
 void test('POST /api/bruteforce: "pool", "limit" and "maxEvaluations" are clamped, not trusted', async () => {
   const reply = await post('/api/bruteforce', { ...QUICK, pool: -5, limit: 0, maxEvaluations: 'lots' });
   assert.equal(reply.status, 200);

@@ -167,7 +167,7 @@ void test('progress counts pruned branches, so it ends exactly at the planned to
   const snapshot = testSnapshot(pool);
   const seen: [number, number][] = [];
   // 30 capacity, no Forma: many branches are pruned, which used to leave the count short.
-  await bruteForce(snapshot, { weapon: 'Test Rifle', enemy: 'Heavy', capacity: 30, maxForma: 0, workers: 1, onProgress: (done, total) => seen.push([done, total]) });
+  await bruteForce(snapshot, { weapon: 'Test Rifle', enemy: 'Heavy', capacity: 30, maxForma: 0, workers: 1, onProgress: (done, total, phase) => { if (!phase) seen.push([done, total]); } });
   const [done, total] = defined(seen.at(-1));
   assert.equal(done, total);
   assert.ok(seen.every(([d], i) => i === 0 || d >= seen[i - 1][0]));

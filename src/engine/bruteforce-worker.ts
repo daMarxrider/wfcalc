@@ -26,8 +26,9 @@ type PoolJob = { kind: 'combinations'; plan: BruteForcePlan; limit: number; comb
 function runJob(job: PoolJob): unknown {
   if (job.kind === 'riven') return rivenShard(snapshot, job);
   if (job.kind === 'plan-search' || job.kind === 'plan-exilus' || job.kind === 'plan-rank') return runPlanJob(snapshot, job);
-  if (job.kind === 'set-rows') return setRowsOf(snapshot, job.plan, job.ranked);
-  if (job.kind === 'order') return orderSimulated(snapshot, job.plan, job.ranked);
+  const onProgress = (done: number): void => { port.postMessage({ type: 'progress', done }); };
+  if (job.kind === 'set-rows') return setRowsOf(snapshot, job.plan, job.ranked, onProgress);
+  if (job.kind === 'order') return orderSimulated(snapshot, job.plan, job.ranked, onProgress);
   return scoreCombinations(snapshot, job.plan, job.combinations, job.limit);
 }
 
