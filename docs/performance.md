@@ -94,6 +94,22 @@ Threads that search at the same time slow each other down through the garbage th
 | Quick search, 20 requests (CI) | 79 s | 73 s (1.08x) |
 | Brute force, 20 requests (CI) | 29,173 s | 26,974 s (1.08x; 1.06x to 1.14x each) |
 
+## #308: the all-rounder re-rank measures each build once (2026-12-22, this PC, 8 threads)
+
+The all-rounder re-rank already ran on the warm pool (since #227; the open lead that said otherwise was out of date). But it simulated a build's best slot order twice on every enemy: once to pick the order, once more for the values. It now keeps the values from the picking. The re-rank also reports the builds it simulates (phase `simulating`), for one enemy and for a set.
+
+The re-rank alone, Soma Prime, 45 builds on 4 enemies (level 100, kills 10), main and the branch in turn, other jobs running on the PC:
+
+| Pair | main: time / CPU | #308: time / CPU | Faster |
+|---|---|---|---|
+| 1 | 15.2 s / 72 s | 7.1 s / 33 s | 2.2x |
+| 2 | 17.1 s / 73 s | 7.1 s / 40 s | 2.4x |
+| 3 | 22.8 s / 120 s | 10.3 s / 57 s | 2.2x |
+
+The rows (mods and every enemy's value) are identical. The change halves the simulations at most (a build with one slot order; less for one with several), so what is above 2x here is noise from the other jobs.
+
+The open lead about exact ties was out of date too: equal scores are ordered by mod names since #233. A test now pins the all-rounder list for 1, 2 and 8 workers.
+
 ## Attempts
 
 | Idea | Baseline → result | Verdict | Why |
@@ -108,7 +124,5 @@ Threads that search at the same time slow each other down through the garbage th
 
 - #352 made each simulated evaluation about 1.55x as expensive (above); #364 won back about 1.25x of it. The kill-time root is the next place to look: fewer tries, or skipping it when the kill falls clearly inside a step.
 - What remains of the slow scenario is the tree walk (about 22 s on 16 workers).
-- All-rounder sets (`rerankSet`) still re-rank in-thread.
 - PR #225 (#220) adds 18–58 s of single-threaded planning to simulated searches: one anchored quick search per left-out mod. Those searches are independent of each other, so they could go to the same pool.
 - `tests/gpu-browser.test.ts` runs its CPU reference with `workers: 1`, so it gains nothing from the pool. Locally it can pass its 15-minute timeout when the machine is busy.
-- Exact ties (equal time to kill) can come out in a different order depending on the tree walk's worker count. This happens on main too; it is not a speed problem, but a tie-break by mod names would make results reproducible.
