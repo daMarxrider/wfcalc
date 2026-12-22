@@ -211,6 +211,14 @@ Could one walk hold every mod set x every riven, with one floor, instead of a br
 
 Giving up is already near its limit; what is left is the cost of starting each pair (resolving the build, the first kills). A search over all groups is out of reach by about three orders of magnitude, and no bound on a whole subtree is proven (above). Few rivens come near the best in the best build, though, so a second pre-score in the best build found so far, with a brute force for the new rivens at its top, is the cheaper way to look further. It is not measured.
 
+## #351, mission: no trial fight when nothing depends on it (2026-12-22, this PC)
+
+With the mission objective, `builtUpHit` first priced every build without the mission to learn its kill time, and then again with it. The kill time is only needed for arcanes that build up during the fight and for on-reload buffs. A build with neither is now priced once. In that case the old code always returned the second pricing unchanged, so no result changes.
+
+Checked on the code after #400 (melee swings): random 7-mod builds on 22 gun and melee setups against three enemies, 1,320 estimates and 440 simulations with the room, old and new code in the same process, taking turns to go first. Every result is identical, in every field. Among them were 111 estimates with a reload buff, which still get the trial fight. CPU time of all estimates: 29.7 → 22.6 s (24% less; 17 to 28% per group of setups).
+
+Measured before #400 on one thread, Soma Prime with a riven, pool 14: planning 1,229 → 870 ms, one of six shards of the walk 4,160 → 2,417 ms, and the same hash over the 800 kept builds and their scores. Builds with such an arcane or buff gain nothing.
+
 ## #387: the quick searches of the planning give losing swaps up (2026-12-22, this PC)
 
 Planning a simulated brute force was 48 of 115 s for Hek vs Bombard 150 (ttk, `maxEvaluations: 20_000`, 8 threads). CPU time of its parts in one thread:
