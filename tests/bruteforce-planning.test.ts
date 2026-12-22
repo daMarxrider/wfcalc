@@ -29,6 +29,17 @@ for (const [name, request] of [['a simulated plan', simulated], ['a plain plan',
   });
 }
 
+void test('planning on the pool reports a line before its first search and each finished one, and the plan stays the same (#300)', async () => {
+  const steps: [number, number][] = [];
+  const plan = await planBruteForceAsync(snapshot, { ...twin, onProgress: (done, total, phase) => { if (phase === 'planning') steps.push([done, total]); } });
+  assert.deepEqual(plan, planBruteForce(snapshot, twin));
+  const [first, ...searches] = steps;
+  assert.deepEqual(first, [0, 0], 'the number of searches is not known yet');
+  const total = searches[0][1];
+  assert.ok(total > 2, 'the case runs several searches');
+  assert.deepEqual(searches, Array.from({ length: total + 1 }, (_, done) => [done, total]), 'one line per finished search');
+});
+
 void test('the event loop keeps turning while a simulated plan is made (its sequential run blocks it for seconds)', async () => {
   let gap = 0;
   let last = performance.now();
@@ -53,14 +64,14 @@ void test('Stop during planning ends the planning threads and the next plan is n
   const events: string[] = [];
   const stopped = planBruteForceAsync(snapshot, {
     ...simulated, workers: 2, signal: controller.signal,
-    onProgress: (_done, _total, phase) => {
-      events.push(String(phase));
-      // The first planning event comes as the anchored searches go to the pool: stop with them running.
-      if (events.length === 1) setImmediate(() => { controller.abort(); });
+    onProgress: (done, total, phase) => {
+      events.push(`${String(phase)} ${String(done)}`);
+      // The number of searches is known as the anchored ones go to the pool: stop with them running.
+      if (total > 0 && done === 0) setImmediate(() => { controller.abort(); });
     },
   });
   await assert.rejects(stopped, { name: 'AbortError' });
-  assert.deepEqual(events, ['planning']);
+  assert.deepEqual(events, ['planning 0', 'planning 0']);
   // One thread per search job, at most the two asked for: the ones running the searches were terminated and left the pool.
   assert.ok(poolSize() < before && poolSize() >= before - 2, `pool went from ${String(before)} to ${String(poolSize())}`);
   const next = await planBruteForceAsync(snapshot, plain);
