@@ -26,7 +26,7 @@ export interface SpreadSource { source: string; radius: number; shared?: boolean
  * Where a kill's damage goes, in the order of FightCurve.spreadAt. Radii from the wiki: Electricity 3 m (Damage/Electricity
  * Damage), Blast 5 m with no falloff (Damage/Blast Damage), Gas 3 m growing 0.3 m per stack (gasRadius); Exodia Force 6 m
  * (arcanes.ts), the residual zone 9 m (docs/formulas.md, Residual zones), Corecracker's overspheres 30 m with 3 beams
- * shared by the enemies in reach (exalted.ts).
+ * shared by the enemies in reach (exalted.ts); Secondary Irradiate 4.5 m + 0.5 m per rank (irradiateRadius).
  */
 export const SPREADS: SpreadSource[] = [
   { source: 'electricity', radius: 3 },
@@ -35,6 +35,7 @@ export const SPREADS: SpreadSource[] = [
   { source: 'exodia', radius: 6 },
   { source: 'zone', radius: 9 },
   { source: 'overspheres', radius: 30, shared: true },
+  { source: 'irradiate', radius: 7 },
 ];
 
 /** How long a Gas proc stays on the target: the stacks that are up at once. */
@@ -46,6 +47,15 @@ const GAS_SECONDS = 6;
  */
 export function gasRadius(procsPerSecond: number, seconds = GAS_SECONDS): number {
   return cloudRadius(procsPerSecond * seconds);
+}
+
+/** Secondary Irradiate's radius (wiki): 80% of the hit within 4.5 m at rank 0, 20% and 0.5 m more a rank. */
+export const irradiateRadius = (share: number): number => (share > 0 ? 4.5 + 2.5 * (share - 0.8) : 0);
+
+/** A source's radius for this build. */
+function radiusOf(spread: SpreadSource, build: ResolvedBuild, gasProcs: number): number {
+  if (spread.source === 'gas') return gasRadius(gasProcs, GAS_SECONDS * (1 + Math.max(-0.9, build.statusDurationBonus)));
+  return spread.source === 'irradiate' ? irradiateRadius(build.irradiateShare) : spread.radius;
 }
 
 /** The trigger pulls of a fight by its seconds: a kill is at least one whole pull. */
@@ -355,7 +365,7 @@ export function movementOf(input: Pick<RoomInput, 'options' | 'build' | 'snapsho
 export function roomSetupOf(input: RoomInput, movement?: Movement): RoomSetup {
   const { options, curves, build, health, cycle } = input;
   const range = rangeOf(build);
-  const radii = input.radii ?? SPREADS.map((spread) => (spread.source === 'gas' ? gasRadius(input.gasProcs, GAS_SECONDS * (1 + Math.max(-0.9, build.statusDurationBonus))) : spread.radius));
+  const radii = input.radii ?? SPREADS.map((spread) => radiusOf(spread, build, input.gasProcs));
   const aoe = input.noAoe ? null : aoeOf(build);
   const chain = input.noAoe ? null : chainOf(build);
   const gas = input.radii ? undefined : gasCloudOf(build, input.gasProcs);

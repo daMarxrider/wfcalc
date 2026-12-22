@@ -620,8 +620,8 @@ function scaledPools(scaled: ScaledEnemy, x: number): ScaledEnemy {
 const gasProcsOf = (dot: DotEntry[]): number => dot.find((entry) => entry.type === 'gas')?.procsPerSecond ?? 0;
 
 /**
- * What Exodia Force, the residual zone and Corecracker's overspheres spread to the neighbours of a target that dies `seconds`
- * into the fight (groupClear prices the same three per kill), at the state halfway through it. The overspheres' damage is the
+ * What Exodia Force, the residual zone, Corecracker's overspheres and Secondary Irradiate spread to the neighbours of a target that dies `seconds`
+ * into the fight (groupClear prices the first three per kill), at the state halfway through it. The overspheres' damage is the
  * beams' whole (one neighbour); the room shares it among the neighbours in reach.
  */
 export function extraSpreadOf(snapshot: Snapshot, input: ResolvedBuild, scaled: ScaledEnemy, seconds: number): number[] {
@@ -630,12 +630,12 @@ export function extraSpreadOf(snapshot: Snapshot, input: ResolvedBuild, scaled: 
   const context = hitContext(snapshot, build, scaled, options);
   const shot = shotDamage(context, overguardBuild);
   const exodia = exodiaDpsOf(build, shot.health * sustainedPulls(build) * beamShare(build, Infinity)) * seconds;
-  return [exodia, residualZoneDamage(context, seconds), oversphereDamage(context, 2)];
+  return [exodia, residualZoneDamage(context, seconds), oversphereDamage(context, 2), irradiatedDamage(context, seconds)];
 }
 
-/** The extras of a build that has any (Exodia Force, a residual zone, overspheres), else none. */
+/** The extras of a build that has any (Exodia Force, a residual zone, overspheres, Secondary Irradiate), else none. */
 function extrasOf(snapshot: Snapshot, build: ResolvedBuild, scaled: ScaledEnemy): CurveFight['extrasAt'] {
-  const wanted = build.exodiaForceShare > 0 || build.residualZone !== null || spawnsOverspheres(build.weapon);
+  const wanted = build.exodiaForceShare > 0 || build.residualZone !== null || spawnsOverspheres(build.weapon) || build.irradiateShare > 0;
   return wanted ? (seconds: number) => extraSpreadOf(snapshot, build, scaled, seconds) : undefined;
 }
 
@@ -1613,13 +1613,30 @@ function areaTargets(context: HitContext, targets: number, totalDps: number): Gr
 function irradiate(context: HitContext, group: Group, rates: { targets: number; totalDps: number; pullsPerSecond: number; directHealthDps: number }): Group {
   const { build } = context;
   const { targets, totalDps, pullsPerSecond } = rates;
-  const own = procRates(build, pullsPerSecond, context.hit.critChance)('radiation');
-  const rate = own.natural + own.forced + (arcaneProcRates(build, pullsPerSecond, () => 0).radiation ?? 0);
-  const up = atLeastTen(rate * 12 * (1 + Math.max(-0.9, build.statusDurationBonus)));
+  const up = irradiatedHits(context, pullsPerSecond, Infinity);
   if (!isPositive(up)) return group;
   const dps = totalDps * group.factor + (targets - 1) * build.irradiateShare * up * rates.directHealthDps;
   context.warnings.push(`Secondary Irradiate: ${String(targets - 1)} nearby target(s) take ${(build.irradiateShare * 100).toFixed(0)}% of the direct hit, ${(up * 100).toFixed(0)}% of hits on 10 Radiation stacks`);
   return { factor: dps / totalDps, dps };
+}
+
+/** Share of the hits that land on 10 or more Radiation stacks, `seconds` into the fight. */
+function irradiatedHits({ build, hit }: HitContext, pullsPerSecond: number, seconds: number): number {
+  const own = procRates(build, pullsPerSecond, hit.critChance)('radiation');
+  const rate = own.natural + own.forced + (arcaneProcRates(build, pullsPerSecond, () => 0).radiation ?? 0);
+  return atLeastTen(rate * Math.min(seconds, 12 * (1 + Math.max(-0.9, build.statusDurationBonus))));
+}
+
+/**
+ * Secondary Irradiate in the room (#389): what each enemy in its radius takes in a fight of `seconds`. The hits count as body
+ * hits (wiki: no headshot or weak point multipliers), and at the Radiation stacks halfway through the fight.
+ */
+function irradiatedDamage(context: HitContext, seconds: number): number {
+  if (context.build.irradiateShare <= 0) return 0;
+  const build: ResolvedBuild = { ...context.build, hitZone: 'body' };
+  const body = hitContext(context.snapshot, build, context.scaled, context.options);
+  const pulls = sustainedPulls(build);
+  return build.irradiateShare * irradiatedHits(body, pulls, seconds / 2) * shotDamage(body, null).health * pulls * seconds;
 }
 
 /** The fight's numbers the group estimates build on. */

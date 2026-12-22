@@ -3,9 +3,10 @@ import assert from 'node:assert/strict';
 import { findEnemy, loadSnapshot } from '../src/data.ts';
 import { resolveBuild } from '../src/engine/build.ts';
 import type { Build } from '../src/engine/build.ts';
-import { hitEnemy } from '../src/engine/damage.ts';
+import { extraSpreadOf, hitEnemy } from '../src/engine/damage.ts';
 import { scaleEnemy } from '../src/engine/enemy.ts';
 import type { ScaledEnemy } from '../src/engine/enemy.ts';
+import { irradiateRadius } from '../src/engine/room-fight.ts';
 import { missionOptions } from '../src/engine/room.ts';
 import type { FightCurve, MissionResult, RoomSetup } from '../src/engine/room.ts';
 import { close, defined } from './builders.ts';
@@ -104,4 +105,25 @@ void test('Melee Influence in the room: more kills the more enemies stand near, 
   assert.ok(steady[2] > 1.8 * kpm({ ...electric, arcanes: [] }, { count: 50 }));
   const simulated = kpm(electric, { count: 50, simulate: true });
   assert.ok(Math.abs(simulated / steady[2] - 1) < 0.05, `simulated ${String(simulated)}, steady ${String(steady[2])}`);
+});
+
+void test('Secondary Irradiate reaches the room: hits on 10 Radiation stacks strike the pack (#389)', () => {
+  // Wiki: 80% within 4.5 m at rank 0, 180% within 7 m at rank 5.
+  close(irradiateRadius(0.8), 4.5);
+  close(irradiateRadius(1.8), 7);
+  assert.equal(irradiateRadius(0), 0);
+  const plain: Build = { weapon: 'Lex Prime', mods: ['Hornet Strike', 'Barrel Diffusion', 'Lethal Torrent', 'Convulsion', 'Heated Charge', 'Jolt', 'Scorch', 'Primed Target Cracker'] };
+  const build: Build = { ...plain, arcanes: [{ name: 'Secondary Irradiate', rank: 5 }] };
+  const bombard = enemyAt('Bombard', 60);
+  for (const simulate of [false, true]) {
+    assert.equal(room(build, bombard, { count: 1, simulate }).mission.killsPerMinute, room(plain, bombard, { count: 1, simulate }).mission.killsPerMinute);
+    assert.ok(room(build, bombard, { count: 50, simulate }).mission.killsPerMinute > 1.1 * room(plain, bombard, { count: 50, simulate }).mission.killsPerMinute);
+  }
+  // Early in the fight there are no 10 stacks: the first second spreads nothing worth counting.
+  const { curve, seconds } = room(build, bombard);
+  assert.ok(curve.spreadAt(seconds)[6] > 0);
+  assert.ok(curve.spreadAt(0.25 * seconds)[6] < 0.25 * curve.spreadAt(seconds)[6]);
+  // The body hit whatever the aim: no headshot multiplier on what spreads.
+  const head = { ...resolveBuild(snapshot, build), hitZone: 'head' as const };
+  close(extraSpreadOf(snapshot, head, bombard, 5)[3], extraSpreadOf(snapshot, resolveBuild(snapshot, build), bombard, 5)[3], 1e-6);
 });
