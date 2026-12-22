@@ -41,7 +41,7 @@ import { InputError } from '../errors.ts';
 /** Brute force runs with a fixed riven per shortlist (default; a riven with a base element counts twice). */
 export const RIVEN_RUNS = 8;
 /** Rounds of scoring the rivens in the best build so far and running the best of them (default). */
-export const RIVEN_ROUNDS = 3;
+export const RIVEN_ROUNDS = 2;
 /** The plain search's default budget (bruteforce.ts), split over the riven runs. */
 const DEFAULT_BUDGET = 2_000_000;
 
