@@ -25,7 +25,7 @@
  */
 import { availableParallelism } from 'node:os';
 import { Worker } from 'node:worker_threads';
-import { abortReason, queued, runOnPool, warmExactPool } from './bruteforce-pool.ts';
+import { abortReason, queued, runOnPool, warmExactPool, workerLimits } from './bruteforce-pool.ts';
 import type { Build, BuildMod } from './build.ts';
 import { COMPRESSION_NOT_AIMING, fireModeChoices, needsAiming, resolveBuild } from './build.ts';
 import { DEFAULT_KILLS, GROUP_SIZE, hitEnemy } from './damage.ts';
@@ -1447,6 +1447,7 @@ function runInWorkers(plan: BruteForcePlan, run: WorkerRun): Promise<ShardResult
   return Promise.all(Array.from({ length: workers }, (_, shard) => new Promise<ShardResult>((resolve, reject) => {
     const worker = new Worker(new URL('./bruteforce-worker.ts', import.meta.url), {
       workerData: { plan, snapshotPath, shard, shards: workers, limit },
+      resourceLimits: workerLimits(workers),
     });
     const stop = (): void => {
       if (signal) reject(abortReason(signal));

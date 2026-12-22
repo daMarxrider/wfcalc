@@ -94,6 +94,18 @@ Threads that search at the same time slow each other down through the garbage th
 | Quick search, 20 requests (CI) | 79 s | 73 s (1.08x) |
 | Brute force, 20 requests (CI) | 29,173 s | 26,974 s (1.08x; 1.06x to 1.14x each) |
 
+## #374: small nursery for many threads (2026-12-22)
+
+Brute-force threads slow each other down through V8's young generation (16 MB or more per thread, streamed through memory). With 8 or more threads the workers now get `maxYoungGenerationSizeMb: 2`; with fewer they keep V8's default, as before. Only the garbage collector's sizing changes, so builds and scores stay the same (both gate runs: 0 worse, 0 better, 40 the same). A browser's Web Worker ignores the option.
+
+| Measured | default | 2 MB | 8 MB |
+|---|---|---|---|
+| Hek, 20,000 evaluations, 8 threads (i7-14700KF) | 354-358 s | 225-230 s | 309-312 s |
+| Same, 4 threads (i7-14700KF) | 370 s | 338-352 s | 313-316 s |
+| Quality gate, 20 brute forces (CI, 4 vCPUs) | 1x | 0.78x (slower) | 0.91x (slower: 36,998 s to 40,647 s) |
+
+CI cannot measure the setting that ships: its runners have 4 vCPUs, where nothing changes.
+
 ## #308: the all-rounder re-rank measures each build once (2026-12-22, this PC, 8 threads)
 
 The all-rounder re-rank already ran on the warm pool (since #227; the open lead that said otherwise was out of date). But it simulated a build's best slot order twice on every enemy: once to pick the order, once more for the values. It now keeps the values from the picking. The re-rank also reports the builds it simulates (phase `simulating`), for one enemy and for a set.
@@ -119,6 +131,7 @@ The open lead about exact ties was out of date too: equal scores are ordered by 
 | Quick search restarts 2 → 3 (#352) | 1.15x evaluations | kept | Tigris Prime ttk 2.77 → 2.67 s; no request worse in the gate |
 | WeakMap memo for `hitProfile` per build (#376) | 5.2 → 5.5 s | dropped | the lookup costs more than the profile |
 | Per-type Map memo in `procRates` (#376) | no change, inside noise | dropped | each closure is asked for few types |
+| Small nursery on 4 threads or fewer (#374) | CI 0.78x (2 MB), 0.91x (8 MB) | dropped | slower on CI; faster only on this PC |
 
 ## Open leads (measured, not yet done)
 

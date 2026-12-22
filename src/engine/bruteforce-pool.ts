@@ -5,6 +5,14 @@
 import { availableParallelism } from 'node:os';
 import { Worker } from 'node:worker_threads';
 
+/**
+ * A small young generation for the search threads when many run at once (#374). The engine allocates short-lived
+ * objects on every step, and with V8's default nursery (16 MB or more) the threads stream them through memory and slow
+ * each other down. Measured (Hek brute force, 20,000 evaluations, 8 threads): default 354-358 s, 2 MB 225-230 s.
+ * Fewer threads keep V8's default: on CI's 4 vCPUs 2 MB was 0.78x and 8 MB 0.91x. A browser's Web Worker ignores it.
+ */
+export const workerLimits = (threads: number): { maxYoungGenerationSizeMb?: number } => (threads >= 8 ? { maxYoungGenerationSizeMb: 2 } : {});
+
 /** Warm threads cost ~80 MB each (the idle release gives them back); nothing scales past a few dozen. */
 const POOL_MAX = 64;
 
@@ -57,7 +65,7 @@ export function warmExactPool(snapshotPath?: string, workers = availableParallel
   const pool = exactPool.get(key) ?? [];
   exactPool.set(key, pool);
   while (pool.length < Math.min(workers, POOL_MAX)) {
-    const worker = new Worker(new URL('./bruteforce-worker.ts', import.meta.url), { workerData: { snapshotPath, persistent: true } });
+    const worker = new Worker(new URL('./bruteforce-worker.ts', import.meta.url), { workerData: { snapshotPath, persistent: true }, resourceLimits: workerLimits(Math.min(workers, POOL_MAX)) });
     worker.unref();
     // A dying worker leaves the pool at once ('exit' follows a tick later); the next request starts a fresh one.
     // A Web Worker's error is not followed by an exit: end it, or it lives on unreachable (a no-op on Node).
