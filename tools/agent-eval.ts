@@ -36,7 +36,9 @@ const GOLDEN = {
   // faster Thermite Rounds / Vile Acceleration build in place of the Hammer Shot one (6.23s -> 5.97s).
   // #357: a run of 10 kills earns Galvanized stacks (Chamber 0 -> 5, Aptitude 0 -> 2); the On-kill field
   // used to hold them at 0, so Galvanized Chamber was a weaker Split Chamber. Both now win (5.97s -> 3.46s).
-  somaSearchTtk: '3.46s',
+  // #401: the search also starts from the elements its best build does without, and finds Cold + Toxin
+  // beside the Heat it stopped at (3.46s -> 1.89s).
+  somaSearchTtk: '1.89s',
   somaSearchDps: '34,232.8 dps',
   // Kuva weapons carry their bonus element: with none picked, the in-game maximum of 60% Heat.
   // Base crit multiplier in 32/4095 steps and DoT timing (2026-11-02) moved these by under 0.1%.

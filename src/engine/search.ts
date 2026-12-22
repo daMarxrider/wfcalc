@@ -765,18 +765,23 @@ class ModSearch {
 
   /** Greedy fill plus local search for the current Incarnon selection. */
   optimizeMods(seed: string[]): string[] {
-    let best = this.localSearch(this.greedyFill(seed), { restarts: true });
+    return this.climb(this.greedyFill(seed)).names;
+  }
+
+  /** The local search from `start`, and again from the best few builds next to where it ends. */
+  climb(start: Best): Best {
+    let best = this.localSearch(start, { restarts: true });
     // Time to kill moves in reload-sized steps, so two swaps can win where each alone loses
     // (#200): the local search runs again from the best few builds one swap away.
     // The restarts stop early enough to leave the alternative builds part of the budget.
     this.stopAt = Math.floor(this.setup.budget * RESTART_SHARE);
-    for (const start of this.neighbours(best.names)) {
+    for (const neighbour of this.neighbours(best.names)) {
       if (this.overBudget()) break;
-      const found = this.localSearch(start, { hints: start.back });
+      const found = this.localSearch(neighbour, { hints: neighbour.back });
       if (found.score > best.score + 1e-9) best = found;
     }
     this.stopAt = this.setup.budget;
-    return best.names;
+    return best;
   }
 
   /**
@@ -806,7 +811,7 @@ class ModSearch {
       if (filled.score > best.score + 1e-9) best = filled;
     }
     if (best.names === names) return null;
-    const found = this.localSearch(best);
+    const found = this.climb(best);
     return found.score > score + 1e-9 ? this.finished(found.names) : null;
   }
 
