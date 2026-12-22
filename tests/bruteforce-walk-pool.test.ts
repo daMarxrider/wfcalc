@@ -2,17 +2,18 @@
 import { test, after, mock } from 'node:test';
 import assert from 'node:assert/strict';
 import { loadSnapshot } from '../src/data.ts';
-import { bruteForce, planBruteForce, planBruteForceAsync, type BruteForceRequest, type ShardResult } from '../src/engine/bruteforce.ts';
-import { poolSize, runOnPool, warmExactPool, workerLimits } from '../src/engine/bruteforce-pool.ts';
+import { bruteForce, planBruteForce, type BruteForceRequest, type ShardResult } from '../src/engine/bruteforce.ts';
+import { poolSize, runOnPool, warmExactPool } from '../src/engine/bruteforce-pool.ts';
 import { SharedFloor } from '../src/engine/pruning.ts';
 
 const snapshot = loadSnapshot();
 // Above the 2,000 combinations from which the walk uses threads, estimates only: planning and walk, no simulations.
 const request: BruteForceRequest = { weapon: 'Hek', enemy: 'Corpus Tech', level: 150, pool: 12, kills: 1, simulate: false, limit: 5, workers: 3 };
+const walkers = (): ReturnType<typeof warmExactPool> => warmExactPool(undefined, 0, 'walk');
 const inThread = await bruteForce(snapshot, { ...request, workers: 1 });
 
 // A hung worker thread keeps node alive when a test fails: end them all.
-after(() => { for (const worker of [...warmExactPool(undefined, 0)]) void worker.terminate(); });
+after(() => { for (const worker of [...warmExactPool(undefined, 0), ...walkers()]) void worker.terminate(); });
 
 void test('a second search walks on the threads of the first and finds the builds of the walk in this thread', async () => {
   assert.ok(inThread.combinations >= 2000, 'the search is large enough for threads');
@@ -67,7 +68,7 @@ void test('the walk reports its progress up to the number of combinations', asyn
 });
 
 void test('Stop during the walk ends its threads, and the next search is right', async () => {
-  warmExactPool(undefined, 3);
+  warmExactPool(undefined, 3, 'walk');
   const size = poolSize();
   const controller = new AbortController();
   const stopped = bruteForce(snapshot, { ...request, signal: controller.signal, onProgress: (_done, _total, phase) => { if (!phase) controller.abort(); } });
@@ -86,10 +87,9 @@ void test('an error in a walk reaches the caller and its thread stays usable', a
   assert.equal(poolSize(), size);
 });
 
-void test('the planning starts its threads with the memory limits of the whole search, also when it needs only a few', async () => {
-  for (const worker of [...warmExactPool(undefined, 0)]) await worker.terminate();
-  await planBruteForceAsync(snapshot, { ...request, workers: 10 });
-  const limits = warmExactPool(undefined, 0).map((worker) => worker.resourceLimits?.maxYoungGenerationSizeMb);
-  assert.ok(limits.length > 0 && limits.length < 8, `${String(limits.length)} threads: fewer than get the small limit by themselves`);
-  assert.deepEqual(new Set(limits), new Set([workerLimits(10).maxYoungGenerationSizeMb]));
+void test('the planning and the walk keep threads of their own', async () => {
+  await bruteForce(snapshot, request);
+  const others = warmExactPool(undefined, 0);
+  assert.equal(walkers().length, 3);
+  assert.ok(others.length > 0 && !walkers().some((worker) => others.includes(worker)));
 });

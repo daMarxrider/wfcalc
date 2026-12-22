@@ -26,7 +26,14 @@ export function abortReason(signal: AbortSignal): Error {
 }
 
 /**
- * Warm workers for the exact pass, per snapshot path: a thread spends ~0.4 s loading the snapshot,
+ * Which warm threads run a job. The tree walk has its own (#406): V8 optimises the engine for what a thread has run, and
+ * on threads that did the planning first a walk took 20-27% more CPU (Soma Prime dps, 4 threads: 13.3 -> 16-17 s).
+ */
+type Crew = 'shared' | 'walk';
+const crewOf = (jobs: object[]): Crew => (jobs.some((job) => 'kind' in job && job.kind === 'walk') ? 'walk' : 'shared');
+
+/**
+ * Warm workers for the exact pass, per crew and snapshot path: a thread spends ~0.4 s loading the snapshot,
  * longer than its share of a 20,000-build shortlist takes, so they are kept between requests.
  * Unref'd, so they never keep the process alive.
  */
@@ -59,16 +66,13 @@ function drop(pool: Worker[], worker: Worker): void {
   if (at >= 0) pool.splice(at, 1);
 }
 
-/**
- * Starts (or tops up) the exact-pass workers, e.g. while the GPU is still busy. `threads`: how many the search will use
- * in the end, which decides their memory limits; a thread keeps the limits it was started with.
- */
-export function warmExactPool(snapshotPath?: string, workers = availableParallelism(), threads = workers): Worker[] {
-  const key = snapshotPath ?? '';
+/** Starts (or tops up) the exact-pass workers, e.g. while the GPU is still busy. */
+export function warmExactPool(snapshotPath?: string, workers = availableParallelism(), crew: Crew = 'shared'): Worker[] {
+  const key = `${crew} ${snapshotPath ?? ''}`;
   const pool = exactPool.get(key) ?? [];
   exactPool.set(key, pool);
   while (pool.length < Math.min(workers, POOL_MAX)) {
-    const worker = new Worker(new URL('./bruteforce-worker.ts', import.meta.url), { workerData: { snapshotPath }, resourceLimits: workerLimits(Math.min(threads, POOL_MAX)) });
+    const worker = new Worker(new URL('./bruteforce-worker.ts', import.meta.url), { workerData: { snapshotPath }, resourceLimits: workerLimits(Math.min(workers, POOL_MAX)) });
     worker.unref();
     // A dying worker leaves the pool at once ('exit' follows a tick later); the next request starts a fresh one.
     // A Web Worker's error is not followed by an exit: end it, or it lives on unreachable (a no-op on Node).
@@ -124,7 +128,7 @@ export function runOnPool<T>(snapshotPath: string | undefined, jobs: object[], s
 }
 
 async function runJobs<T>(snapshotPath: string | undefined, jobs: object[], signal?: AbortSignal, onProgress?: JobProgress): Promise<T[]> {
-  const pool = warmExactPool(snapshotPath, jobs.length);
+  const pool = warmExactPool(snapshotPath, jobs.length, crewOf(jobs));
   const used = pool.slice(0, jobs.length);
   // A thread cannot be interrupted mid-job: it is terminated (its 'exit' rejects the job below) and leaves the pool.
   const stop = (): void => { for (const worker of used) { drop(pool, worker); void worker.terminate(); } };

@@ -1088,16 +1088,13 @@ async function planOnPool(snapshot: Snapshot, request: BruteForceRequest): Promi
   };
   onProgress?.(0, 0, 'planning');
   const targets = seedTargets(context);
-  const names = setup.all.map((mod) => mod.name);
-  const rankJobs = Math.min(workers, Math.ceil(names.length / RANK_SLICE));
-  // The first steps need few threads, but the walk goes on with them: start them with the limits of the whole search (#406).
-  warmExactPool(request.snapshotPath, Math.max(Math.min(workers, targets.length), rankJobs), workers);
   const seedSets = distinctSets((await search(targets.map((_, target) => ({ target, forced: [], limit: 3, model: false, twin: false })))).flat());
   const [picked] = await runOnPool<PlanExilus>(request.snapshotPath, [{ kind: 'plan-exilus', request: wire, seedSets }], signal);
   signal?.throwIfAborted();
   context.exilus = picked.exilus;
   context.exilusPicked = picked.exilusPicked;
-  const values = await runOnPool<[string, number][]>(request.snapshotPath, splitEvenly(names, rankJobs).map((mods): PlanJob => (
+  const names = setup.all.map((mod) => mod.name);
+  const values = await runOnPool<[string, number][]>(request.snapshotPath, splitEvenly(names, Math.min(workers, Math.ceil(names.length / RANK_SLICE))).map((mods): PlanJob => (
     { kind: 'plan-rank', request: wire, seedSets, exilus: picked.exilus, mods })), signal);
   signal?.throwIfAborted();
   const ranked = rankByValue(names, values.flat());
@@ -1500,7 +1497,7 @@ interface WorkerRun {
 /** One shard of the tree walk, as a job of the warm pool. */
 export interface WalkJob { kind: 'walk'; plan: BruteForcePlan; options: Omit<ShardOptions, 'onProgress'> }
 
-/** The tree walk on the warm pool (#406): its threads already have the snapshot and warm code from the planning. */
+/** The tree walk on its own warm threads (#406): a later walk finds the snapshot loaded and its code optimised. */
 function runInWorkers(plan: BruteForcePlan, run: WorkerRun): Promise<ShardResult[]> {
   const { snapshotPath, workers, limit, onProgress, signal, prune, keepAbove } = run;
   const floor = SharedFloor.sharedBuffer(workers);
