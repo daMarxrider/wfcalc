@@ -2237,7 +2237,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>, @builtin(num_workgroups) 
 
 /**
  * WGSL for the riven picker: thread (riven r, slot i) scores the build without its mod i plus the
- * riven's four stat vectors (candidates slots + ... in the model).
+ * riven's four stat vectors (candidates slots + ... in the model; an empty one for a stat it lacks).
  */
 export function rivenShaderSource(unroll = true) {
   return scoringWgsl(unroll) + /* wgsl */ `
@@ -2432,6 +2432,13 @@ export async function gpuSearch(model, { onProgress, signal, allowFallback = fal
   } finally {
     for (const buffer of buffers) buffer.destroy();
   }
+}
+
+/** The riven at a position of the model, read back from its vectors' names ("+viral +2 -1", "-zoom +3 -1", "none"). */
+export function rivenAt(model, riven) {
+  const names = model.rivenIndex.slice(riven * 4, riven * 4 + 4).map((index) => model.candidates[index].split(' ')[0]);
+  const malus = names.find((name) => name.startsWith('-'))?.slice(1);
+  return { stats: names.filter((name) => name.startsWith('+')).map((name) => name.slice(1)), ...(malus ? { malus } : {}) };
 }
 
 /**

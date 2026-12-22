@@ -527,10 +527,10 @@ async function gpuFinishRoute(api: ApiRequest): Promise<ApiReply> {
   }));
 }
 
-/** The rivens the GPU found best, as { stats, malus }. */
+/** The rivens the GPU found best, as { stats, malus? }. */
 const rivensFrom = (list: unknown[]) => list.map(asBody).map((riven) => ({
   stats: isList(riven.stats) ? riven.stats.map(String) : [],
-  malus: text(riven.malus),
+  malus: text(riven.malus) || undefined,
 }));
 
 /** Riven tab: which build mod each possible riven should replace. The GPU variant fetches a model,
@@ -545,7 +545,7 @@ async function rivenPickerRoute({ url, body, io }: ApiRequest): Promise<ApiReply
   }
   if (url.pathname === '/api/riven-picker/gpu-finish') {
     if (!isList(body.rivens) || body.rivens.length > 20_000) {
-      return reply(400, { error: 'rivens: a list of up to 20,000 { stats, malus }', code: 'invalid_argument' });
+      return reply(400, { error: 'rivens: a list of up to 20,000 { stats, malus? }', code: 'invalid_argument' });
     }
     const { gpu, elapsedMs, adapter } = gpuRunOf(body);
     return reply(200, await rivenPicker(snapshot, {

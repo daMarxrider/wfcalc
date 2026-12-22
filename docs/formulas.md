@@ -466,10 +466,33 @@ value = base × disposition × weight × roll
 
 - `base` comes from the wiki base-value table, per weapon class (rifle / shotgun /
   pistol / archgun / melee). Bows, snipers and launchers use the rifle table.
-- `disposition` is the game's own multiplier (`omegaAttenuation`), e.g. 0.7.
+- `disposition` is 1.2 for every weapon (the wiki's "default Riven Disposition constant of 1.2x"; per-weapon
+  dispositions are retired).
 - `weight`: 2 bonuses 0.99 · 3 bonuses 0.75 · 2+malus 1.2375/−0.495 · 3+malus 0.9375/−0.75.
 - `roll`: 0.9–1.1, default 1.0 (average riven).
 - Rank scales as `(rank + 1) / 9`, matching the 8-rank riven scale.
+
+The wiki (`Riven Mods`, Attribute Value Formula, read 2026-12-22): values are "randomly chosen from a range
+between 90% and 110% of the base value, multiplied by the default Riven Disposition constant of 1.2x, and then
+multiplied by the following weighted bonus or malus values":
+
+| Layout | Bonus | Malus | Rifle Multishot (base 90%) at its best roll | Rifle Zoom (base 59.994%) as the malus at its smallest roll |
+|---|---|---|---|---|
+| +2 | 0.99 | - | 117.6% | - |
+| +2 -1 | 1.2375 | -0.495 | 147.0% | -32.1% |
+| +3 | 0.75 | - | 89.1% | - |
+| +3 -1 | 0.9375 | -0.75 | 111.4% | -48.6% |
+
+**Perfect rivens** (the riven picker and `riven: "search"`, #351). Every riven of the four layouts is
+enumerated, at most one spliced stat each. The positives are at roll 1.1. The negative is scored at 0.9 and at
+1.1 and the better score counts: a stat that hurts ends up at its smallest, one that helps on this target
+(less Impact for more Slash procs) at its largest. A negative whose effects never reach the score (the effect
+key is empty: zoom, recoil, ammo, projectile speed, another faction) is harmless and shown at 0.9. No layout is
+dropped on the claim that a bigger bonus is better: +2 and +3 are scored like the others. The riven search also runs
+the best +3 -1 rivens with the negative at 1.1 whatever it does in the plain winner, because a negative that
+hurts there can help in the build that forms around the riven (-Status Duration on Tigris Prime). The best roll of a
+positive is taken to be 1.1; a magazine riven could do better at a roll inside the range (#351, 3.4), which is
+not searched.
 
 ## 10. AoE damage falloff
 

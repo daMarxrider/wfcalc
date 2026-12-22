@@ -70,6 +70,8 @@ export interface Reranked {
   proven: boolean;
   /** How many builds the final walk kept. */
   kept: number;
+  /** The largest simulated / estimate ratio seen (0: none), which the margin was learned from. */
+  ratio: number;
 }
 
 export interface RerankOptions {
@@ -126,7 +128,7 @@ export async function simulateUntilSafe(options: RerankOptions): Promise<Reranke
   const { chunk, limit, walk, simulate, signal, cap = MAX_KEPT, scale = SCORES_ARE_RATES } = options;
   const size = Math.max(1, chunk);
   const state: State = { ranked: [], ordered: [], seen: new Set(), scores: [], ratio: 0, scale };
-  const result = (proven: boolean, keep: number): Reranked => ({ ranked: state.ranked, ordered: state.ordered, proven, kept: keep });
+  const result = (proven: boolean, keep: number): Reranked => ({ ranked: state.ranked, ordered: state.ordered, proven, kept: keep, ratio: state.ratio });
   let keep = Math.min(cap, size * RERANK_KEEP_FACTOR);
   let kept = await walk(keep);
   for (;;) {

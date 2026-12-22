@@ -1710,14 +1710,13 @@ void test('Incarnon "Increase Base X" raises the base stat before mods; perks al
   close(build(['Point Strike'], ['EVO5:Prelude']).critMultiplier, 2);
 });
 
-void test('riven picker: 3 positives (at most one spliced) + 1 negative that may roll negative', () => {
+void test('riven picker, +3 -1: 3 positives (at most one spliced) + 1 negative that may roll negative', () => {
   const snap = snapshot([weapon({ impact: 100 })], []);
   snap.rivenStats.rifle = { Damage: 1.65, Multishot: 0.9, Zoom: 0.6, 'Critical Chance': 1.5, 'Viral Damage': 0.9 };
-  const rivens = enumerateRivens(snap, 'Test Weapon');
+  const rivens = enumerateRivens(snap, 'Test Weapon').filter((riven) => riven.stats.length === 3 && riven.malus);
   // 10 positive triples: the 6 with Viral leave 2 negatives each, the 4 without leave 1.
   assert.equal(rivens.length, 6 * 2 + 4 * 1);
   assert.ok(rivens.every((riven) => riven.malus !== 'viral' && !riven.stats.includes(defined(riven.malus))));
-  assert.ok(rivens.every((riven) => riven.roll === 1.1 && riven.rank === 8));
 });
 
 void test('riven picker: each riven replaces the build mod it is worth most against, counts cover every riven', async () => {

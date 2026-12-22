@@ -17,6 +17,8 @@ export const UP: { status: number; anyStatus: number; crit: number; hit: number;
 export function binomial(n: number, k: number): number;
 export function critTierAverage(crit: number, tier: number, perTier: number): number;
 export function proxyScore(model: GpuModel, combo: number[]): number;
+/** The riven at a position of a riven model (rivenIndex), as the server takes it. */
+export function rivenAt(model: { rivenIndex: number[]; candidates: string[] }, riven: number): { stats: string[]; malus?: string };
 export function cpuSearch(model: GpuModel, limit?: number): { combo: number[]; score: number }[];
 
 /** The best `limit` (score, combination) pairs; exact score ties are broken by sorted mod names. */
