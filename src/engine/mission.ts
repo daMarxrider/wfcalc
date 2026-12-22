@@ -43,11 +43,14 @@ export function hitWithRoom(price: (options: { kills?: number; mission?: Mission
   // calc's own default is DEFAULT_KILLS (hitEnemy's is 1), with or without a mission.
   const kills = asked ?? DEFAULT_KILLS;
   if (!mission) return price({ kills });
-  if (kills >= MISSION_MIN_KILLS) return price({ kills, mission });
+  if (kills >= MISSION_MIN_KILLS) {
+    const hit = price({ kills, mission });
+    return hit.mission ? { ...hit, mission: labelled(hit.mission) } : hit;
+  }
   const plain = price({ kills });
   const room = price({ kills: MISSION_MIN_KILLS, mission });
   const added = room.warnings.filter((warning) => !plain.warnings.includes(warning));
-  return { ...plain, ...(room.mission ? { mission: room.mission } : {}), warnings: [...plain.warnings, ...added] };
+  return { ...plain, ...(room.mission ? { mission: labelled(room.mission) } : {}), warnings: [...plain.warnings, ...added] };
 }
 
 const isGiven = (request: MissionFields): boolean =>
@@ -109,17 +112,46 @@ export interface MissionRow {
   travelSeconds: number;
   /** Casts per movement ability (mean over the layouts). */
   casts: Record<string, number>;
+  /** Only for a room without a kill in any layout: noKillLabel. */
+  noKill?: string;
+  /** With `noKill`: the share of the first kill dealt, 0 to under 1 (mean over the layouts). */
+  progress?: number;
+}
+
+const percent = (share: number): string => (share < 0.001 ? 'under 0.1' : String(Math.floor(share * 1000 + 1e-6) / 10));
+
+/** What to say of a room without a kill in any layout: how far it got, or why it got nowhere; undefined when there was a kill. */
+export function noKillLabel(room: MissionResult): string | undefined {
+  if (room.kills > 0) return undefined;
+  const none = `doesn't finish a kill in ${String(ROOM_SECONDS)} s`;
+  if (room.progress > 0) return `${none}: ${percent(room.progress)}% of the first kill done`;
+  // The mean over the layouts, so rounded: everybody out of reach in every layout.
+  if (room.outOfReach < room.count - 1e-6) return `${none}: the weapon does no damage to this enemy`;
+  return `${none}: no enemy comes within reach${room.moving ? '' : ' while the player stands still'}`;
+}
+
+/** The room with its noKillLabel, when it has one. */
+function labelled(room: MissionResult): MissionResult {
+  const noKill = noKillLabel(room);
+  return noKill === undefined ? room : { ...room, noKill };
 }
 
 export function missionRow(result: MissionResult | undefined): MissionRow | null {
   if (!result) return null;
   const { killsPerMinute, kills, clearTime, cleared, spreadKills, outOfReach, moving, moved, travelSeconds, casts } = result;
-  return { killsPerMinute, kills, clearTime, cleared, spreadKills, outOfReach, moving, moved, travelSeconds, casts };
+  const noKill = noKillLabel(result);
+  return { killsPerMinute, kills, clearTime, cleared, spreadKills, outOfReach, moving, moved, travelSeconds, casts, ...(noKill === undefined ? {} : { noKill, progress: result.progress }) };
 }
 
-/** The score a row ranks by; null when the build never kills in the room (-Infinity, which JSON cannot carry). */
+/** The score a row ranks by; null when the build damages nobody in the room (-Infinity, which JSON cannot carry). */
 export function missionScoreOf(result: MissionResult | undefined): number | null {
   return result && Number.isFinite(result.score) ? result.score : null;
+}
+
+/** Why no build of a mission search has a score, from the room of one of its builds without one. */
+export function noScoreReason(room: MissionRow): string {
+  const hint = !room.moving && room.outOfReach > 0 ? ' Let the player move (movement "on"), or put more enemies in the room.' : '';
+  return `The mods fit, but no build has a score in the mission room: it ${room.noKill ?? 'kills nobody'}.${hint}`;
 }
 
 /** What the movement setting adds to the objective's text; nothing for `off`, which is the standing room of before. */

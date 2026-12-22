@@ -70,5 +70,12 @@ export function resultScore(result) {
 
 /** An all-rounder build's result on one enemy when it was priced in the room: its room kills/min; null without one (the card then shows the time to kill). */
 export function enemyRoomText(entry) {
+  if (entry.mission?.noKill) return 'no room kill';
   return entry.mission ? `${number(entry.mission.killsPerMinute, 1)} room kills/min` : null;
+}
+
+/** The lines under a build that finishes no kill in a room: how far it got, per enemy for an all-rounder (whose own room is its first enemy's). */
+export function noKillLines(build) {
+  if (build.enemies) return build.enemies.filter((entry) => entry.mission?.noKill).map((entry) => `${entry.enemy}: ${entry.mission.noKill}`);
+  return build.mission?.noKill ? [build.mission.noKill] : [];
 }

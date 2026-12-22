@@ -32,7 +32,7 @@ import { DEFAULT_KILLS, GROUP_SIZE, hitEnemy } from './damage.ts';
 import type { SimulationResult } from './simulate.ts';
 import { scaleEnemy, type ScaledEnemy } from './enemy.ts';
 import { ARCANE_SET_TRIES, arcaneCandidates, bestSetResult } from '../web/all-rounder.js';
-import { aggregateRatio, enemyLabel, planSet, setRatios, setScore, type Aggregate, type EnemyBest, type EnemyEntry, type PlanEnemy, type PlanSet, type SetTarget } from './enemy-set.ts';
+import { enemyLabel, planSet, setRatio, setRatios, setScore, type Aggregate, type EnemyBest, type EnemyEntry, type PlanEnemy, type PlanSet, type SetTarget } from './enemy-set.ts';
 import type { AttenuationProfile } from './attenuation.ts';
 import { DAMAGE_TARGETS, drawbackTwins, factionModsAssumption, fitMods, isDrawback, objectiveScore, pickFireMode, rankArcaneSets, search, searchableMods } from './search.ts';
 import { InputError } from '../errors.ts';
@@ -45,8 +45,8 @@ import { elementalOrders, innateElements, modElement, tauRoles } from './element
 import { byCodeUnit, byScore } from '../sort.ts';
 import { simulateUntilSafe, unprovenNote, type Kept } from './rerank.ts';
 import { isPositive } from '../numbers.ts';
-import { killsFor, missionAssumption, missionFieldsOf, missionFrom, missionRow, missionScoreOf, missionSettings, type MissionFields, type MissionRow, type Objective } from './mission.ts';
-import type { MissionOptions } from './room.ts';
+import { killsFor, missionAssumption, missionFieldsOf, missionFrom, missionRow, missionScoreOf, missionSettings, noScoreReason, type MissionFields, type MissionRow, type Objective } from './mission.ts';
+import { noKillBelow, ROOM_SECONDS, roomRateScale, type MissionOptions } from './room.ts';
 import { pricedOnce, secondsAllowed, SharedFloor } from './pruning.ts';
 
 /** The eight standard mod slots. */
@@ -234,7 +234,7 @@ export interface BruteForceBuild {
   killsPerMinute: number;
   /** Seconds to clear GROUP_SIZE enemies in range (only for the group objective). */
   groupTimeToKill: number | null;
-  /** The `mission` objective only: the room's result (mean over its layouts) and the score the builds are ranked by (null: never kills). */
+  /** The `mission` objective only: the room's result (mean over its layouts) and the score the builds are ranked by (null: damages nobody). */
   mission?: MissionRow | null;
   missionScore?: number | null;
   critChance: number;
@@ -308,6 +308,8 @@ export interface BruteForceResult {
   /** The combination budget that sized the shortlist; null when none applied (`allCombinations`, `pool`). */
   budget: number | null;
   builds: BruteForceBuild[];
+  /** The `mission` objective only, with no builds although some fit: why none has a score (also in `notes`). */
+  noScore?: string;
   /** All-rounder searches: the set, and how the ratios were combined. `enemy` and the pools above are its first enemy. */
   set?: { aggregate: Aggregate; enemies: ResultEnemy[] };
   /**
@@ -819,7 +821,7 @@ export function planningScorer(context: PlanContext): ModScorer {
   const scaled = scaleTarget(snapshot, { ...request, steelPath }, context.enemy, context.level);
   return makeScorer(snapshot, context.weapon.name, context.base, {
     scaled, objective: context.objective, attenuation: request.attenuation, mode: request.simulate === false ? 'plain' : 'steady', kills: killsFor(context.objective, request.kills, DEFAULT_KILLS), mission: context.mission ?? undefined,
-    set: setTargets(snapshot, { set, eximus: Boolean(request.eximus), overguard: request.overguard }, 'ranking'),
+    set: setTargets(snapshot, { set, eximus: Boolean(request.eximus), overguard: request.overguard, mission: context.mission }, 'ranking'),
   });
 }
 
@@ -1114,7 +1116,7 @@ export function scaleTarget(
 }
 
 /** An all-rounder set's enemies scaled, each measured by its best score while ranking or in the final order. */
-function setTargets(snapshot: Snapshot, plan: Pick<BruteForcePlan, 'set' | 'eximus' | 'overguard'>, which: keyof EnemyBest): ScorerTarget['set'] {
+function setTargets(snapshot: Snapshot, plan: Pick<BruteForcePlan, 'set' | 'eximus' | 'overguard' | 'mission'>, which: keyof EnemyBest): ScorerTarget['set'] {
   const { set } = plan;
   if (!set) return undefined;
   const targets = set.enemies.map((entry): SetTarget => {
@@ -1122,7 +1124,7 @@ function setTargets(snapshot: Snapshot, plan: Pick<BruteForcePlan, 'set' | 'exim
     const scale = { eximus: plan.eximus, overguard: plan.overguard, steelPath: entry.steelPath };
     return { scaled: scaleTarget(snapshot, scale, snapshot.enemies[entry.enemy], entry.level), weight: entry.weight, best: entry.best[which] };
   });
-  return { targets, aggregate: set.aggregate };
+  return { targets, aggregate: set.aggregate, noKillBelow: plan.mission ? noKillBelow(plan.mission.layouts) : 0 };
 }
 
 /**
@@ -1152,7 +1154,7 @@ export interface ScorerTarget {
   /** The room of the `mission` objective (required for it). */
   mission?: MissionOptions;
   /** An all-rounder set: scored on each of its enemies against their best (enemy-set.ts setScore); `scaled` is then unused. */
-  set?: { targets: SetTarget[]; aggregate: Aggregate };
+  set?: { targets: SetTarget[]; aggregate: Aggregate; noKillBelow: number };
 }
 
 /** A hit's score for the objective, `tie` applied; -Infinity when it never kills. */
@@ -1175,7 +1177,7 @@ export function makeScorer(snapshot: Snapshot, weapon: string, base: Partial<Bui
     // A set's score mixes its enemies: no single run proves anything about it.
     const values = valuesOf(mods, exilus, set ? undefined : floor);
     if (!values) return -Infinity;
-    return set ? setScore(values, set.targets, set.aggregate) : values[0];
+    return set ? setScore(values, set.targets, set.aggregate, set.noKillBelow) : values[0];
   };
 }
 
@@ -1401,7 +1403,8 @@ type HitOptions = Parameters<typeof hitEnemy>[3];
 function onEnemies(snapshot: Snapshot, build: { resolved: ReturnType<typeof resolveBuild>; mods: BuildMod[]; objective: Objective; options: HitOptions }, set: SetTargets): Pick<BruteForceBuild, 'enemies' | 'aggregateRatio'> {
   const tie = 1 - 1e-9 * tiePenalty(snapshot, build.mods);
   const hits = set.targets.map((target) => hitEnemy(snapshot, build.resolved, target.scaled, build.options));
-  const ratios = setRatios(hits.map((hit) => objectiveValue(hit, build.objective, tie)), set.targets);
+  const values = hits.map((hit) => objectiveValue(hit, build.objective, tie));
+  const ratios = setRatios(values, set.targets);
   const enemies = hits.map((hit, i): BuildOnEnemy => {
     const { scaled } = set.targets[i];
     return {
@@ -1410,7 +1413,7 @@ function onEnemies(snapshot: Snapshot, build: { resolved: ReturnType<typeof reso
       ...(hit.mission ? { mission: missionRow(hit.mission) } : {}),
     };
   });
-  return { enemies, aggregateRatio: aggregateRatio(ratios, set.targets, set.aggregate) };
+  return { enemies, aggregateRatio: setRatio(values, set.targets, set.aggregate, set.noKillBelow) };
 }
 
 /** Full report for one winning combination. */
@@ -1655,7 +1658,7 @@ async function rerankedOrder(
     return { ranked: top, ordered: await orderInWorkers(snapshot, plan, top, request), rows: await setRowsInWorkers(snapshot, plan, top, request) };
   }
   const simulate = async (slice: ScoredCombination[]): Promise<ScoredCombination[]> => (await orderInWorkers(snapshot, plan, slice, request)) ?? orderSimulated(snapshot, plan, slice);
-  const result = await simulateUntilSafe({ chunk: pool, limit, walk, simulate, signal: request.signal });
+  const result = await simulateUntilSafe({ chunk: pool, limit, walk, simulate, signal: request.signal, scale: plan.mission ? roomRateScale(plan.mission.layouts) : undefined });
   return { ranked: result.ranked, ordered: result.ordered, unproven: result.proven ? undefined : unprovenNote(result.ranked.length, result.kept) };
 }
 
@@ -1897,7 +1900,7 @@ function setRows(snapshot: Snapshot, plan: BruteForcePlan, ranked: ScoredCombina
   return ranked.map((winner) => {
     const { mods } = bestOrder(ordersOf(winner.mods), (orderMods) => {
       const value = valuesOf(orderMods, plan.exilus);
-      return value ? setScore(value, set.targets, set.aggregate) : -Infinity;
+      return value ? setScore(value, set.targets, set.aggregate, set.noKillBelow) : -Infinity;
     });
     return { mods, value: valuesOf(mods, plan.exilus) };
   });
@@ -1924,7 +1927,7 @@ function rerankSet(snapshot: Snapshot, plan: BruteForcePlan, ranked: ScoredCombi
   const winners = ranked
     .map((winner, k) => {
       const value = values[k];
-      return { ...winner, mods: ordered[k], score: value ? setScore(value, targets, set.aggregate) : -Infinity };
+      return { ...winner, mods: ordered[k], score: value ? setScore(value, targets, set.aggregate, set.noKillBelow) : -Infinity };
     })
     .sort((a, b) => b.score - a.score);
   return { winners, set: raised };
@@ -2001,6 +2004,16 @@ interface Reported {
   best: EnemyBest | null;
 }
 
+/** Why no build that fits has a mission score, read off the room of the fixed mods alone: the reach is the same for every mod list. */
+function noRoomScore(snapshot: Snapshot, plan: BruteForcePlan, scaled: ScaledEnemy): string | undefined {
+  if (!plan.mission) return undefined;
+  const mods = plan.exilus ? [...plan.fixed, plan.exilus] : plan.fixed;
+  const resolved = resolveBuild(snapshot, { ...plan.base, weapon: plan.weapon, mods });
+  const { mission } = hitEnemy(snapshot, resolved, scaled, { attenuation: plan.attenuation, kills: plan.kills, mission: plan.mission });
+  const row = missionRow(mission);
+  return row && missionScoreOf(mission) === null ? noScoreReason(row) : undefined;
+}
+
 /** Simulates the best few (when asked), describes the winners and fills in the result. */
 function report(
   snapshot: Snapshot,
@@ -2015,11 +2028,16 @@ function report(
   const best = ranked.length && winners.length ? { ranking: ranked[0].score, final: winners[0].score } : null;
   winners = winners.slice(0, limit);
   if (plan.simulate) notes.push(`Ranked with a fast estimate of the status build-up; the best ${String(ranked.length)} were simulated over the fight for the final order, going on until no build left out was likely to beat them (the margin is learned from the builds simulated so far).`);
-  if (!winners.length) {
+  const noScore = !winners.length && evaluated > 0 ? noRoomScore(snapshot, plan, scaled) : undefined;
+  if (noScore) {
+    notes.push(noScore);
+  } else if (!winners.length) {
     notes.push(plan.requireStatus.length
       ? `No combination of the candidates fits the capacity and Forma limits and carries ${plan.requireStatus.join(', ')}.`
       : 'No combination of the candidates fits the capacity and Forma limits.');
   }
+  const builds = winners.map((winner) => describe(snapshot, plan, { scaled, set }, winner));
+  if (!set && builds[0]?.mission?.noKill) notes.push(`No build finishes a kill in the room in ${String(ROOM_SECONDS)} s: they are ranked by how far they get into the first one.`);
   const result: BruteForceResult = {
     weapon: plan.weapon,
     objective: plan.objective,
@@ -2040,7 +2058,8 @@ function report(
     leftOut: plan.leftOut,
     plannedCombinations: plan.plannedCombinations,
     budget: plan.budget,
-    builds: winners.map((winner) => describe(snapshot, plan, { scaled, set }, winner)),
+    builds,
+    ...(noScore ? { noScore } : {}),
     ...(plan.set && set ? { set: resultSet(plan.set, set) } : {}),
     ...(!plan.set && best ? { best } : {}),
     assumptions: plan.assumptions,

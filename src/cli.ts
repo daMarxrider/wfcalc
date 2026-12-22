@@ -317,7 +317,8 @@ function enemySetFromArgs(args: Args): Pick<BruteForceRequest, 'enemies' | 'allR
 function perEnemyLine(build: BruteForceBuild): string {
   return (build.enemies ?? []).map((entry) => {
     const ttk = entry.timeToKill === null ? 'no kill' : `${num(entry.timeToKill, 2)}s`;
-    return `${entry.enemy} ${ttk} (${pct(1 / entry.ratio)} of best)`;
+    const room = entry.mission?.noKill ? `, ${entry.mission.noKill}` : '';
+    return `${entry.enemy} ${ttk} (${pct(1 / entry.ratio)} of best${room})`;
   }).join(' · ');
 }
 
@@ -365,7 +366,9 @@ function objectiveFromArgs(args: Args): Objective {
 /** What a build reports of its room, in one line. */
 function missionLine(row: MissionRow, extra = ''): string {
   const rate = `${num(row.killsPerMinute, 1)} kills/min`;
-  const head = row.cleared && row.clearTime !== null ? `cleared in ${num(row.clearTime, 2)} s (${rate}` : `${rate} over 60 s (${num(row.kills, 1)} kills`;
+  let head = `${rate} over 60 s (${num(row.kills, 1)} kills`;
+  if (row.noKill) head = `${row.noKill} (0 kills`;
+  else if (row.cleared && row.clearTime !== null) head = `cleared in ${num(row.clearTime, 2)} s (${rate}`;
   const reach = row.outOfReach > 0 ? `, ${num(row.outOfReach, 1)} out of reach` : '';
   const casts = Object.entries(row.casts).map(([name, count]) => `${name} ${num(count, 1)}`).join(', ');
   const travel = row.moving ? `, moved ${num(row.moved, 0)} m in ${num(row.travelSeconds, 1)} s${casts ? `, casts ${casts}` : ', no casts'}` : '';
@@ -1083,7 +1086,7 @@ async function main(): Promise<void> {
         if (build.mission) console.log(`   mission ${missionLine(build.mission)}`);
         console.log(`   elements ${build.elements.slice(0, 4).map((entry) => `${entry.type} ${pct(entry.share)}`).join(', ')}`);
         console.log(`   capacity ${String(build.capacityUsed)}/${String(build.capacity)}${build.formaNeeded ? ` — ${String(build.formaNeeded)} forma` : ''}`);
-        if (build.enemies && build.aggregateRatio !== undefined) console.log(`   all-rounder ${pct(1 / build.aggregateRatio)} of the best: ${perEnemyLine(build)}`);
+        if (build.enemies && build.aggregateRatio !== undefined) console.log(`   all-rounder ${build.enemies.some((entry) => entry.mission?.noKill) ? 'does not kill every enemy' : `${pct(1 / build.aggregateRatio)} of the best`}: ${perEnemyLine(build)}`);
         console.log(`   ${modList(build)}\n`);
       });
       if (result.builds.some((build) => build.mods.some((mod) => mod.fixed) || build.exilus)) console.log('* fixed mod');

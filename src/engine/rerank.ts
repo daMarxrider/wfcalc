@@ -40,6 +40,21 @@ export function mayBeat(estimate: number, target: number, margin: number): boole
   return Number.isFinite(estimate) ? estimate * margin >= target : estimate === Infinity;
 }
 
+/**
+ * How scores turn into the rates the margin compares. The identity, except for the mission, where a room without a kill
+ * is scored far below its rate (room.ts roomRateScale).
+ */
+export interface RateScale {
+  rate: (score: number) => number;
+  /** The highest rate of any build that scores at most this. */
+  most: (score: number) => number;
+  /** The lowest rate that can beat this score. */
+  least: (score: number) => number;
+}
+
+const same = (score: number): number => score;
+const SCORES_ARE_RATES: RateScale = { rate: same, most: same, least: same };
+
 /** What a walk of the combinations kept: the best by estimate, and whether nothing was dropped. */
 export interface Kept {
   top: ScoredCombination[];
@@ -67,6 +82,7 @@ export interface RerankOptions {
   simulate: (slice: ScoredCombination[]) => Promise<ScoredCombination[]>;
   signal?: AbortSignal;
   cap?: number;
+  scale?: RateScale;
 }
 
 const keyOf = (build: ScoredCombination): string => build.mods.map((mod) => mod.name).join('\n');
@@ -80,12 +96,13 @@ interface State {
   scores: number[];
   /** The largest simulated / estimate ratio seen. */
   ratio: number;
+  scale: RateScale;
 }
 
 function absorb(state: State, part: ScoredCombination[], done: ScoredCombination[]): void {
   for (const [i, build] of done.entries()) {
     state.seen.add(keyOf(part[i]));
-    const r = simulationRatio(part[i].score, build.score);
+    const r = simulationRatio(state.scale.rate(part[i].score), state.scale.rate(build.score));
     if (r !== null) state.ratio = Math.max(state.ratio, r);
     state.scores.push(build.score);
   }
@@ -96,7 +113,8 @@ function absorb(state: State, part: ScoredCombination[], done: ScoredCombination
 
 /** Whether a build with an estimate of at most `bound` may still enter the best `limit` simulations. */
 function open(state: State, limit: number, bound: number): boolean {
-  return mayBeat(bound, state.scores.length < limit ? -Infinity : state.scores[limit - 1], marginFor(state.ratio));
+  const target = state.scores.length < limit ? -Infinity : state.scores[limit - 1];
+  return mayBeat(state.scale.most(bound), state.scale.least(target), marginFor(state.ratio));
 }
 
 /**
@@ -105,9 +123,9 @@ function open(state: State, limit: number, bound: number): boolean {
  * times the margin is below it. A list that runs out is widened once, by walking again with the cap as the keep.
  */
 export async function simulateUntilSafe(options: RerankOptions): Promise<Reranked> {
-  const { chunk, limit, walk, simulate, signal, cap = MAX_KEPT } = options;
+  const { chunk, limit, walk, simulate, signal, cap = MAX_KEPT, scale = SCORES_ARE_RATES } = options;
   const size = Math.max(1, chunk);
-  const state: State = { ranked: [], ordered: [], seen: new Set(), scores: [], ratio: 0 };
+  const state: State = { ranked: [], ordered: [], seen: new Set(), scores: [], ratio: 0, scale };
   const result = (proven: boolean, keep: number): Reranked => ({ ranked: state.ranked, ordered: state.ordered, proven, kept: keep });
   let keep = Math.min(cap, size * RERANK_KEEP_FACTOR);
   let kept = await walk(keep);
