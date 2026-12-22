@@ -559,7 +559,8 @@ function foldAnchored(seeds: string[][], entries: AnchoredEntry[]): AnchoredFoun
   return { plain: [...found.values()], twin: [...foundByTwin].filter(([key]) => !found.has(key)).map(([, set]) => set) };
 }
 
-type ModScorer = (mods: BuildMod[], exilus: BuildMod | null) => number;
+/** `bar`: a build sure to score under it may come back as -Infinity instead of its score. */
+type ModScorer = (mods: BuildMod[], exilus: BuildMod | null, bar?: number) => number;
 
 /** Whether the mods fit next to the fixed ones and the riven with an Exilus drain of `drain`, within the Forma budget. */
 function setFits(context: PlanContext, set: string[], drain: number): boolean {
@@ -1159,21 +1160,34 @@ function objectiveValue(hit: ReturnType<typeof hitEnemy>, objective: Objective, 
 export function makeScorer(snapshot: Snapshot, weapon: string, base: Partial<Build>, target: ScorerTarget): ModScorer {
   const { set } = target;
   const valuesOf = makeValuer(snapshot, weapon, base, { ...target, enemies: set ? set.targets.map((on) => on.scaled) : [target.scaled] });
-  return (mods, exilus) => {
-    const values = valuesOf(mods, exilus);
+  return (mods, exilus, bar) => {
+    const values = valuesOf(mods, exilus, set ? undefined : bar);
     if (!values) return -Infinity;
     return set ? setScore(values, set.targets, set.aggregate) : values[0];
   };
 }
 
 /** A mod list's objective value on each of the given enemies, `tie` applied; null for an invalid build. */
-type ModValuer = (mods: BuildMod[], exilus: BuildMod | null) => number[] | null;
+type ModValuer = (mods: BuildMod[], exilus: BuildMod | null, bar?: number) => number[] | null;
+
+/**
+ * The mean kill time a build must stay under to score at least `bar` (objectiveValue, inverted), with
+ * more slack than its tie-breaks move a score. Undefined where a score does not follow from the kill time alone.
+ */
+function giveUpFor(objective: Objective, bar: number | undefined, scaled: ScaledEnemy): number | undefined {
+  if (bar === undefined || !Number.isFinite(bar) || bar <= 0) return undefined;
+  const slack = 1.001;
+  if (objective === 'ttk') return slack / bar;
+  if (objective === 'kpm') return (slack * 60) / bar;
+  if (objective === 'dps') return (slack * (scaled.overguard + scaled.shield + scaled.health)) / bar;
+  return undefined;
+}
 
 function makeValuer(snapshot: Snapshot, weapon: string, base: Partial<Build>, target: Omit<ScorerTarget, 'scaled' | 'set'> & { enemies: ScaledEnemy[] }): ModValuer {
   const { objective, attenuation, mode = 'plain', requireStatus = [], kills = 1, enemies, mission } = target;
   if (objective === 'mission' && !mission) throw new Error('the mission objective is scored without its room options');
   const options = { attenuation, steadyStatus: mode === 'steady', simulate: mode === 'simulate', kills, targets: objective === 'group' ? GROUP_SIZE : undefined, mission };
-  return (mods, exilus) => {
+  return (mods, exilus, bar) => {
     try {
       const input = { ...base, weapon, mods: exilus ? [...mods, exilus] : mods };
       const resolved = resolveBuild(snapshot, input);
@@ -1182,7 +1196,7 @@ function makeValuer(snapshot: Snapshot, weapon: string, base: Partial<Build>, ta
       // Arcane stacks build up in the fight, as the reported build and /api/calc do (#143): the
       // simulated final order step by step, the ranking at the stacks halfway through the kill.
       const hitOptions = mode === 'plain' ? options : { ...options, input };
-      return enemies.map((enemy) => objectiveValue(hitEnemy(snapshot, resolved, enemy, hitOptions), objective, tie));
+      return enemies.map((enemy) => objectiveValue(hitEnemy(snapshot, resolved, enemy, bar === undefined ? hitOptions : { ...hitOptions, giveUp: giveUpFor(objective, bar, enemy) }), objective, tie));
     } catch {
       return null;
     }
@@ -1202,6 +1216,9 @@ export function keepTop(top: ScoredCombination[], candidate: ScoredCombination, 
   top.splice(low, 0, candidate);
   if (top.length > limit) top.pop();
 }
+
+/** The score a build must reach to enter a full list of the best `limit`; undefined while there is room. */
+const barOf = (top: ScoredCombination[], limit: number): number | undefined => (top.length >= limit ? top.at(-1)?.score : undefined);
 
 /**
  * Walks the combination tree and scores this shard's share of the leaves.
@@ -1232,7 +1249,7 @@ export function runShard(snapshot: Snapshot, plan: BruteForcePlan, options: Shar
     const current = leaf++;
     if (current % shards !== shard) return;
     if (!twinsOk(chosen)) return;
-    const { best, orders } = scoreSet(chosen);
+    const { best, orders } = scoreSet(chosen, barOf(top, limit));
     evaluated += orders;
     if (best && Number.isFinite(best.score)) keep(best);
   };
@@ -1328,12 +1345,13 @@ function leafScorer(snapshot: Snapshot, plan: BruteForcePlan) {
     return fit.drain <= capacity && fit.formaNeeded <= plan.maxForma;
   };
 
-  const scoreSet = (chosen: number[]): { best: ScoredCombination | null; orders: number } => {
+  /** The set's best elemental order. An order sure to score under `bar`, or under the best order so far, is not priced to the end. */
+  const scoreSet = (chosen: number[], bar?: number): { best: ScoredCombination | null; orders: number } => {
     const set: BuildMod[] = [...plan.fixed, ...chosen.map((i) => ({ name: plan.candidates[i] }))];
     let best: ScoredCombination | null = null;
     let orders = 0;
     for (const order of elementalOrders(set, elementOf, innate, tauRoleOf)) {
-      const score = scoreOf(order, plan.exilus);
+      const score = scoreOf(order, plan.exilus, best ? Math.max(best.score, bar ?? -Infinity) : bar);
       orders++;
       if (!best || score > best.score) best = { mods: order, score };
     }
@@ -1744,12 +1762,11 @@ export function scoreCombinations(snapshot: Snapshot, plan: BruteForcePlan, comb
   for (const names of combinations) {
     const picked = names.map((name) => candidateIndex(index, name)).sort((a, b) => a - b);
     if (picked.some((i) => picked.some((j) => clashes[i].has(j))) || !twinsOk(picked) || !fits(picked)) continue;
-    const { best, orders } = scoreSet(picked);
+    const { best, orders } = scoreSet(picked, barOf(top, limit));
     evaluated += orders;
-    if (best && Number.isFinite(best.score)) top.push(best);
+    if (best && Number.isFinite(best.score)) keepTop(top, best, limit);
   }
-  top.sort(byScore);
-  return { top: top.slice(0, limit), evaluated };
+  return { top, evaluated };
 }
 
 export { runOnPool, warmExactPool };
