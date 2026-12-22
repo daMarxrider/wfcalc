@@ -313,18 +313,20 @@ function withMarrowNote(build: ResolvedBuild, hit: EnemyHit): EnemyHit {
 function builtUpHit(snapshot: Snapshot, build: ResolvedBuild, scaled: ScaledEnemy, options: HitOptions): EnemyHit {
   const { input } = options;
   if (!input || !options.steadyStatus || options.simulate || options.at !== undefined) return ammoHit(snapshot, build, scaled, options);
+  // A source a run of kills earns is priced kill by kill (fightRun), not at a fixed share here.
+  const earned = new Set(killsOf(options) > 1 ? runKillSources(snapshot, input, build).map((source) => source.name) : []);
+  const sources = arcaneBuildUp(snapshot, input, build).filter((source) => !earned.has(source.name));
+  const reloads = build.reloadBuffSeconds.length > 0;
+  // Nothing depends on the kill time: no probe fight to price first (it would double the mission's fights).
+  if (!sources.length && !reloads) return ammoHit(snapshot, build, scaled, options);
   // The probe fights are priced without the mission; the mission is priced once, on the build they settle on.
   const rounds = options.mission === undefined ? options : { ...options, mission: undefined };
   const first = ammoHit(snapshot, build, scaled, rounds);
   const asked = (): EnemyHit => (rounds === options ? first : ammoHit(snapshot, build, scaled, options));
   if (first.timeToKill === null) return asked();
-  // A source a run of kills earns is priced kill by kill (fightRun), not at a fixed share here.
-  const earned = new Set(killsOf(options) > 1 ? runKillSources(snapshot, input, build).map((source) => source.name) : []);
-  const sources = arcaneBuildUp(snapshot, input, build).filter((source) => !earned.has(source.name));
   const half = first.timeToKill / 2;
   const stacks = sources.map((source) => buildUpStacksAt(source, triggersPerPull(build, source), (seconds) => pullsBy(build, seconds), half));
   const builtUp = sources.some((source, i) => stacks[i] < source.stacks);
-  const reloads = build.reloadBuffSeconds.length > 0;
   if (!builtUp && !reloads) return asked();
   const kills = killsOf(options);
   const next: Build = { ...input };
