@@ -490,7 +490,7 @@ export function greedyBuilds(context: PlanContext, excluded: Set<string>, target
   return search(snapshot, {
     weapon: weapon.name, objective, enemy: target.enemy, level: target.level, capacity, maxForma,
     exclude: [...excluded], mustInclude, eximus: request.eximus, overguard: request.overguard, steelPath: target.steelPath,
-    attenuation: request.attenuation, base, limit, factionMods: request.factionMods, ...missionFieldsOf(request),
+    attenuation: request.attenuation, base, limit, keepAll: limit > 1, factionMods: request.factionMods, ...missionFieldsOf(request),
     ...(model ? { simulate: request.simulate !== false, kills: request.kills ?? DEFAULT_KILLS } : {}),
   }).builds;
 }

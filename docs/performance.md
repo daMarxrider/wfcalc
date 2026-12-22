@@ -248,6 +248,7 @@ The added mods matter: 15 of the 20 winners use at least one (25 of the 79, 5 of
 | Re-rank on the warm pool, contiguous slices (#224) | 85.4 → 37.7 s | kept | 62.7 s single-threaded tail gone |
 | 8 instead of 16 workers for the re-rank | 13.4 → 12.8 s | kept (cap) | inside noise on time, half the threads: the re-rank is capped at 8 workers |
 | Quick search restarts 2 → 3 (#352) | 1.15x evaluations | kept | Tigris Prime ttk 2.77 → 2.67 s; no request worse in the gate |
+| Quick search also starts from the elements its best build does without (#401) | 1.01-1.13x evaluations where nothing is found (Lanka dps 1.41x), 1.2-2.1x where a better build is | kept | 36 simulated searches: 13 better (+5% to +117%), 0 worse, 23 the same; time only measured on a loaded PC |
 | WeakMap memo for `hitProfile` per build (#376) | 5.2 → 5.5 s | dropped | the lookup costs more than the profile |
 | Per-type Map memo in `procRates` (#376) | no change, inside noise | dropped | each closure is asked for few types |
 | Small nursery on 4 threads or fewer (#374) | CI 0.78x (2 MB), 0.91x (8 MB) | dropped | slower on CI; faster only on this PC |

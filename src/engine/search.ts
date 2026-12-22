@@ -17,8 +17,8 @@ import { arcaneEffectsAt, RESIDUAL_ARCANE_ELEMENT, runKillSources } from './arca
 import { DEFAULT_KILLS, GROUP_SIZE, hitEnemy, type EnemyHit, type HitOptions } from './damage.ts';
 import { scaleEnemy, type ScaledEnemy } from './enemy.ts';
 import { automaticAttenuation, resolveAttenuation, type AttenuationProfile, type ResolvedAttenuation } from './attenuation.ts';
-import type { ModData, Snapshot, WeaponData } from '../types.ts';
-import { LOWER_IS_BETTER } from '../types.ts';
+import type { BaseElement, ModData, Snapshot, WeaponData } from '../types.ts';
+import { BASE_ELEMENTS, LOWER_IS_BETTER } from '../types.ts';
 import { byExactName, currentModName, modsForWeapon } from '../data.ts';
 import { hasRivenSlot, rivenAsMod } from './riven.ts';
 import { InputError } from '../errors.ts';
@@ -26,6 +26,7 @@ import { pricedOnce, secondsAllowed } from './pruning.ts';
 import { killsFor, missionAssumption, missionFrom, missionRow, missionScoreOf, noScoreReason, swingAssumption, type MissionFields, type MissionRow, type Objective as ObjectiveName } from './mission.ts';
 import type { MissionOptions } from './room.ts';
 import { lookup } from '../lookup.ts';
+import { modElement } from './element-orders.ts';
 import { byCodeUnit } from '../sort.ts';
 
 /** Effect axes that can change damage, and so are worth searching over. */
@@ -79,6 +80,11 @@ const SEARCH_SLOTS = 8;
 const RESTARTS = 3;
 /** Share of the budget the restarts may use, so the alternative builds still get evaluations (#352). */
 const RESTART_SHARE = 0.8;
+/**
+ * How near a fill from another element must come to a build with no element pair to be searched on
+ * from (#401): Nikana Prime's dps fill from Cold is at 95% of the Heat build and ends 21% ahead.
+ */
+const UNPAIRED_NEAR = 0.9;
 
 export interface SearchRequest extends MissionFields {
   weapon: string;
@@ -127,6 +133,8 @@ export interface SearchRequest extends MissionFields {
   budget?: number;
   /** Give a build up once it is proven too slow to be taken (evaluateOrder); default true. The builds found are the same either way (tests). */
   prune?: boolean;
+  /** Return every build found, past `limit` too: the brute force's shortlist seeds, where a better build must not push another out (#401). */
+  keepAll?: boolean;
   /** With no mode in `base`: search every attack of the weapon (fireModeChoices) and keep the best. */
   bestMode?: boolean;
 }
@@ -360,6 +368,9 @@ export class BestSwaps {
 /** A running best during the local search. */
 interface Best { score: number; names: string[] }
 
+/** A mod the search may add. */
+interface Candidate { mod: ModData; rank: number }
+
 /** `name` put in `slot`: one swap of a local search round. */
 interface Swap { slot: number; name: string }
 
@@ -533,9 +544,12 @@ class ModSearch {
    * which perks are installed, so the selection is part of the cache key.
    */
   incarnonSelection: string[];
-  readonly candidates: { mod: ModData; rank: number }[];
+  readonly candidates: Candidate[];
   /** A mod that is another plus drawbacks (Heavy Caliber) only joins a build that has the other one. */
   readonly twins: Map<string, string>;
+  /** The first greedy fill, in the order its mods were added, and every mod that was in a build the search stood on (otherElements). */
+  path: string[] | null = null;
+  readonly proven = new Set<string>();
 
   readonly snapshot: Snapshot;
   readonly request: SearchRequest;
@@ -654,13 +668,13 @@ class ModSearch {
   }
 
   /** The candidate that improves most on `floor` when added to `names`, if any. `hint`: the one to price first (headStart). */
-  bestAddition(names: string[], skip: (name: string) => boolean, floor: number, { respectBudget, hint = null }: { respectBudget: boolean; hint?: string | null }): { name: string | null; score: number; next: string | null } {
+  bestAddition(names: string[], skip: (name: string) => boolean, floor: number, { respectBudget, hint = null, among = this.candidates }: { respectBudget: boolean; hint?: string | null; among?: Candidate[] }): { name: string | null; score: number; next: string | null } {
     let best: { name: string | null; score: number } = { name: null, score: floor };
     // The best addition but the one taken: a good first try for the next slot.
     let next: string | null = hint;
     const ahead = hint !== null && !skip(hint) && this.fits([...names, hint]).ok ? [[...names, hint]] : [];
-    const bar = this.headStart(ahead, this.candidates.length).best;
-    for (const { mod } of this.candidates) {
+    const bar = this.headStart(ahead, among.length).best;
+    for (const { mod } of among) {
       if (skip(mod.name)) continue;
       if (respectBudget && this.overBudget()) break;
       const trial = [...names, mod.name];
@@ -674,18 +688,19 @@ class ModSearch {
     return { ...best, next };
   }
 
-  greedyFill(seed: string[]): Best {
+  greedyFill(seed: string[], among = this.candidates): Best {
     let names = [...seed];
     let score = this.evaluateOrder(names);
     let hint: string | null = null;
     while (names.length < this.setup.slots && !this.overBudget()) {
       const taken = new Set(names);
-      const best = this.bestAddition(names, (name) => taken.has(name), score, { respectBudget: true, hint });
+      const best = this.bestAddition(names, (name) => taken.has(name), score, { respectBudget: true, hint, among });
       if (!best.name) break;
       names = [...names, best.name];
       score = best.score;
       hint = best.next;
     }
+    this.path ??= names;
     return { names, score };
   }
 
@@ -743,6 +758,7 @@ class ModSearch {
       ahead = round.found.top.map(({ swap }) => swap);
       improved = best.names !== current.names;
       current = best;
+      for (const name of current.names) this.proven.add(name);
     }
     return current;
   }
@@ -761,6 +777,37 @@ class ModSearch {
     }
     this.stopAt = this.setup.budget;
     return best.names;
+  }
+
+  /**
+   * The greedy fill follows the first element that pays, and single swaps rarely lead from one element
+   * pair to another (#401: Shocking Touch taken before Molten Impact, and the search ended three swaps
+   * from the Blast build). So each base element `names` does without gets the slot of that first element
+   * once, filled up from the element mods and the mods that were in some build already. The best fill is
+   * searched on from when it beats `names`, or comes near it (UNPAIRED_NEAR) when `names` has no element
+   * pair. Null when nothing better comes of it. Runs last, on what is left of the budget.
+   */
+  otherElements(names: string[]): string[] | null {
+    const elementOf = (name: string): BaseElement | null => modElement(this.setup.pool.get(name));
+    const path = this.path ?? names;
+    const fixed = this.setup.mustInclude.length;
+    const first = path.findIndex((name, index) => index >= fixed && elementOf(name) !== null);
+    // Without an element on the way: two slots for a pair.
+    const before = path.slice(0, first < 0 ? Math.max(fixed, this.setup.slots - 2) : first);
+    const has = new Set(names.map(elementOf));
+    const among = this.candidates.filter(({ mod }) => this.proven.has(mod.name) || modElement(mod) !== null);
+    const score = this.evaluateOrder(names);
+    has.delete(null);
+    let best: Best = { names, score: has.size < 2 && score > 0 ? UNPAIRED_NEAR * score : score };
+    for (const element of BASE_ELEMENTS.filter((candidate) => !has.has(candidate))) {
+      const lead = this.bestAddition(before, (name) => before.includes(name) || elementOf(name) !== element, -Infinity, { respectBudget: true, among }).name;
+      if (!lead) continue;
+      const filled = this.greedyFill([...before, lead], among);
+      if (filled.score > best.score + 1e-9) best = filled;
+    }
+    if (best.names === names) return null;
+    const found = this.localSearch(best);
+    return found.score > score + 1e-9 ? this.finished(found.names) : null;
   }
 
   /** The best RESTARTS builds one swap away from `names`, best first. */
@@ -945,9 +992,12 @@ class ModSearch {
       // A different set of perks can favour different mods, so the mods are searched again.
       if (this.incarnonSelection.join('+') !== beforeChoice) current = this.optimizeMods(current);
     }
-    // Element order is free to change without touching capacity.
-    current = bestElementOrder(current, (order) => this.evaluateOrder(order, true));
-    return this.preferAccurate(current);
+    return this.finished(current);
+  }
+
+  /** The last touches: element order is free to change without touching capacity, and equal builds differ in accuracy. */
+  finished(names: string[]): string[] {
+    return this.preferAccurate(bestElementOrder(names, (order) => this.evaluateOrder(order, true)));
   }
 }
 
@@ -1049,6 +1099,16 @@ function searchNotes(search: ModSearch, tiers: number, builds: SearchBuild[]): s
   return notes;
 }
 
+/** The builds of the search and, when another first element leads to a better one (otherElements), its builds too: best first. */
+function withOtherElements(search: ModSearch, current: string[]): SearchBuild[] {
+  const builds = search.alternatives(current);
+  const other = search.otherElements(current);
+  if (!other) return builds;
+  const known = new Set(builds.map((build) => modNamesKey(build.mods.map((mod) => mod.name))));
+  const more = search.alternatives(other).filter((build) => !known.has(modNamesKey(build.mods.map((mod) => mod.name))));
+  return [...builds, ...more].sort(compareBuilds(search.setup.objective));
+}
+
 function searchOnce(snapshot: Snapshot, request: SearchRequest): SearchResult {
   const started = performance.now();
   const setup = searchSetup(snapshot, request);
@@ -1057,7 +1117,7 @@ function searchOnce(snapshot: Snapshot, request: SearchRequest): SearchResult {
   // best crit perk and the best base-damage perk swap places depending on the rest of the build.
   const tiers = incarnonTiersOf(snapshot, setup.weapon.name);
   const current = search.bestMods(tiers);
-  const builds = search.alternatives(current);
+  const builds = withOtherElements(search, current);
   // Looked up by the bare mod list, which is not how the cache is keyed (see keyOf).
   const strength = search.scoreCache.get(current.join('|'))?.resolved;
   return {
@@ -1070,7 +1130,7 @@ function searchOnce(snapshot: Snapshot, request: SearchRequest): SearchResult {
     elapsedMs: Math.round(performance.now() - started),
     overguard: setup.scaled.overguard,
     attenuation: setup.attenuation,
-    builds: builds.slice(0, setup.limit),
+    builds: request.keepAll ? builds : builds.slice(0, setup.limit),
     assumptions: searchAssumptions(snapshot, setup, request, strength),
     notes: searchNotes(search, tiers.length, builds),
   };

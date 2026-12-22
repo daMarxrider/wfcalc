@@ -244,3 +244,29 @@ void test('arcane auto fills both arch-gun slots, keeps a given arcane, and the 
   assert.equal(kept[0], 'Primary Deadhead');
   assert.deepEqual(slots(kept), ['primary', 'secondary'], kept.join(', '));
 });
+
+void test('the search also starts from the elements its best build does without (#401)', () => {
+  // Orthos Prime took Shocking Touch before Molten Impact and ended at 50.20, three swaps from the Blast build with 52.63.
+  const blast = search(snapshot, { weapon: 'Orthos Prime', objective: 'mission', enemy: 'Lancer', level: 100, simulate: true, limit: 3 });
+  assert.ok(defined(blast.builds[0].missionScore) > 52.6, String(blast.builds[0].missionScore));
+  // What it found before stays in the list of a caller that wants every build (the brute force's seeds), best first.
+  const all = search(snapshot, { weapon: 'Gram Prime', objective: 'ttk', enemy: 'Corrupted Bombard', level: 150, simulate: true, limit: 2, keepAll: true }).builds.map((build) => defined(build.timeToKill));
+  assert.ok(all.length > 2, String(all));
+  assert.deepEqual(all, all.toSorted((a, b) => a - b));
+  // Heat alone: 2.44 s. With Cold and Toxin: 1.39 s.
+  assert.ok(all[0] < 1.45 && all.some((seconds) => Math.abs(seconds - 2.441) < 0.01), String(all));
+});
+
+void test('a build without any element pair is searched on from a start that comes near it (#401)', () => {
+  // Nikana Prime ends on Heat alone (40,637); the fill from Cold reaches 95% of it and climbs to 49,215.
+  const { builds } = search(snapshot, { weapon: 'Nikana Prime', objective: 'dps', enemy: 'Bombard', level: 150, simulate: true, limit: 1 });
+  assert.ok(builds[0].totalDps > 49_000, String(builds[0].totalDps));
+});
+
+void test('the other starts only spend what the search left of its budget (#401)', () => {
+  // Gram Prime's search takes about 2,170 evaluations and the other starts 1,340 more: cut at 2,300 they cannot run on.
+  const request = { weapon: 'Gram Prime', objective: 'ttk', enemy: 'Corrupted Bombard', level: 150, simulate: true, limit: 1 } as const;
+  const { evaluated, builds } = search(snapshot, { ...request, budget: 2300 });
+  assert.ok(evaluated <= 2400, String(evaluated));
+  assert.ok(defined(builds[0].timeToKill) < 2.45);
+});
