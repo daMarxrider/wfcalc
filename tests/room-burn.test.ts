@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { BuffClock, Burns, cloudLeft, cloudRadius, landedShare } from '../src/engine/room-burn.ts';
 import type { GasCloud } from '../src/engine/room-burn.ts';
-import { missionOptions, ROOM_PLAYER, runLayout } from '../src/engine/room.ts';
+import { missionOptions, noKillBelow, ROOM_PLAYER, runLayout, runRoom } from '../src/engine/room.ts';
 import type { KillLog, PullDamage, RoomInfluence, RoomSetup, Spot } from '../src/engine/room.ts';
 import { close } from './builders.ts';
 
@@ -144,4 +144,38 @@ void test('a source from the player fades with the distance to them, not to the 
   close(kills[1].at, 2 + (1 - 0.4 * 0.5) * FIGHT);
   // The second fight takes 1.6 s; nobody else is near the player.
   close(kills[2].at, kills[1].at + FIGHT);
+});
+
+/** The run at 60 s: 0 dies at 2 s and leaves 0.3 (tick 0.1) a second for 4.5 s within 3.6 m; 1 takes 100 s to shoot; 2 is never shot at. */
+function unfinished(spots: Spot[], gasTick: number, curve: { timeFor: (x: number) => number | null; dealtBy: (s: number) => number }) {
+  return {
+    options: missionOptions({ count: spots.length, respawn: null, pack: 1, layouts: 1 }), spots,
+    curves: [{ phase: 0, ...curve, spreadAt: () => [0, 0], pullAt: () => ({ ...none, gasTick }) }],
+    cycle: Infinity, reloadTime: 0, minSeconds: 0, falloff: (distance: number) => (distance > 5.2 ? 0.02 : 1), reach: Infinity, radii: [3, 5.7], health: 1, gas: cloud,
+  };
+}
+const kill2s = { timeFor: (x: number) => x * FIGHT, dealtBy: (s: number) => s / FIGHT };
+
+void test('a neighbour burns out while the target is still alive at 60 s: one kill more, the target keeps its own progress (#331, #389)', () => {
+  // The target (7.4 m from the cloud) is shot from 2 to 60 s, 58 of 100 s. Mutation: progress counted from the burnt neighbour's death.
+  const room = runLayout(unfinished([at(5), at(0, 5.5), at(6, 3.4)], 0.1, kill2s), 1);
+  assert.deepEqual([room.kills, room.spreadKills, room.cleared], [2, 1, false]);
+  close(room.progress, 0.58, 1e-6);
+  close(room.killsPerMinute, 2.58, 1e-6);
+});
+
+void test('what burnt off the target counts as progress on it (#331, #389)', () => {
+  // 0.5 m from the cloud's centre at 0.02 a tick: 3 stacks x 0.02 x 4.5 s = 0.27, and 58 of 100 s shot.
+  const room = runLayout(unfinished([at(5), at(5.5)], 0.02, kill2s), 1);
+  assert.equal(room.kills, 1);
+  close(room.progress, 0.27 + 0.58, 1e-6);
+});
+
+void test('nothing burns before the first kill: a room without one has no spread kill and ranks below any with one (#331, #389)', () => {
+  const never = unfinished([at(5), at(5.5), at(6)], 10, { timeFor: () => null, dealtBy: (s) => s / 61 });
+  const room = runRoom(never);
+  assert.deepEqual([room.kills, room.spreadKills], [0, 0]);
+  close(room.progress, 60 / 61);
+  assert.ok(room.score < noKillBelow(1));
+  assert.ok(runRoom(unfinished([at(5), at(0, 5.5), at(6, 3.4)], 0.1, kill2s)).score > noKillBelow(1));
 });

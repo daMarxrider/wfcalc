@@ -11,6 +11,7 @@ import { aoeShare } from './room-aoe.ts';
 import type { Aoe } from './room-aoe.ts';
 import { BuffClock, Burns, cloudLeft, cloudRadius, cloudReaches, landedShare } from './room-burn.ts';
 import type { GasCloud } from './room-burn.ts';
+import type { RateScale } from './rerank.ts';
 
 export const ROOM_SIDE = 100;
 export const ROOM_SECONDS = 60;
@@ -264,6 +265,8 @@ export interface MissionResult {
   travelSeconds: number;
   /** Casts per movement ability (mean over the layouts in a room). */
   casts: Record<string, number>;
+  /** Reports only (mission.ts noKillLabel): what to say of a room without a kill. */
+  noKill?: string;
 }
 
 /** One kill of a run. */
@@ -557,7 +560,8 @@ class Layout {
     const now = this.t;
     const dead = (t: number): boolean => {
       const left = target.left - this.burns.burned(target, now, t);
-      const seconds = curve.timeFor(Math.max(0, left) / Math.max(1e-9, scale), at);
+      // Burnt to death: no fight time to ask for, even of a curve that never kills.
+      const seconds = left <= 1e-12 ? 0 : curve.timeFor(left / Math.max(1e-9, scale), at);
       return seconds !== null && start + Math.max(seconds, this.setup.minSeconds) <= t;
     };
     const alone = curve.timeFor(target.left / Math.max(1e-9, scale), at);
@@ -829,19 +833,53 @@ export function runLayout(setup: RoomSetup, seed: number, log?: KillLog[]): Miss
   return new Layout(setup, seed, log).run();
 }
 
+/**
+ * What a room is ranked by. `rate` is the mean over the layouts, a layout without a kill counting as its progress on the
+ * first one. One kill in one layout is a rate of 1 / layouts, the least a room with a kill scores (only a buff blend can
+ * fall below it). A room without any kill has a rate under 1 and scores it over twice the layouts: under half that least,
+ * so neither the idle nudge (1e-4) nor the mod tie-break (about 1e-5) can reorder the two. Nothing dealt: -Infinity.
+ */
+function roomScore(rate: number, kills: number, layouts: number): number {
+  if (kills > 0) return Math.max(rate, 1 / layouts);
+  return rate > 0 ? rate * noKillBelow(layouts) : -Infinity;
+}
+
+/** Every room with a kill scores above this, every room without one below it. */
+export const noKillBelow = (layouts: number): number => 1 / (2 * layouts);
+
+/** The rate behind a room's score: the score itself, or the progress of a room without a kill. */
+const rateOf = (room: MissionResult): number => (room.kills > 0 ? room.score : room.killsPerMinute);
+
+/**
+ * Scores as rates for the re-rank's margin (rerank.ts RateScale). An estimate just short of a kill and a simulation that
+ * makes it are close as rates and far apart as scores.
+ */
+export function roomRateScale(layouts: number): RateScale {
+  const limit = noKillBelow(layouts);
+  const rate = (score: number): number => (score < limit ? score / limit : score);
+  return {
+    rate,
+    // Behind a build with a kill in few layouts may stand one that nearly kills in all of them.
+    most: (score) => (score < limit ? rate(score) : Math.max(score, 1)),
+    // One kill in one layout beats any progress.
+    least: (score) => (score < limit ? Math.min(rate(score), 1 / layouts) : score),
+  };
+}
+
 /** The mean over `options.layouts` layouts (seeds seed, seed + 1, ...). */
 export function runRoom(setup: RoomSetup): MissionResult {
   const { layouts, seed } = setup.options;
   const runs = Array.from({ length: layouts }, (_, i) => runLayout(setup, seed + i));
   const mean = (pick: (run: MissionResult) => number): number => runs.reduce((sum, run) => sum + pick(run), 0) / runs.length;
   const cleared = runs.every((run) => run.cleared);
+  const kills = mean((run) => run.kills);
   return {
     count: setup.options.count, respawn: setup.options.respawn, seed, layouts, seconds: ROOM_SECONDS,
-    kills: mean((run) => run.kills), progress: mean((run) => run.progress), elapsed: mean((run) => run.elapsed),
+    kills, progress: mean((run) => run.progress), elapsed: mean((run) => run.elapsed),
     cleared, clearTime: cleared ? mean((run) => run.clearTime ?? 0) : null,
     killsPerMinute: mean((run) => run.killsPerMinute),
-    // A layout that never kills scores -Infinity: so does the mean (Infinity - Infinity would be NaN).
-    score: runs.some((run) => run.score === -Infinity) ? -Infinity : mean((run) => run.score),
+    // A layout where nothing was dealt scores -Infinity alone and adds 0 here.
+    score: roomScore(mean((run) => Math.max(0, run.score)), kills, layouts),
     idle: mean((run) => run.idle), spreadKills: mean((run) => run.spreadKills), outOfReach: mean((run) => run.outOfReach),
     capped: runs.some((run) => run.capped),
     moving: setup.movement !== undefined, moved: mean((run) => run.moved), travelSeconds: mean((run) => run.travelSeconds),
@@ -858,13 +896,12 @@ function meanCasts(layouts: Record<string, number>[]): Record<string, number> {
 /** The room of a buff's uptime: the buffed and the plain fight blended by time, as the other per-run numbers are. */
 export function blendRoom(on: MissionResult, off: MissionResult, uptime: number): MissionResult {
   const blend = (a: number, b: number): number => uptime * a + (1 - uptime) * b;
-  // A plain fight that never kills scores -Infinity: it adds no kills.
-  const finite = (value: number): number => (value === -Infinity ? 0 : value);
+  const kills = blend(on.kills, off.kills);
   return {
     ...on,
-    kills: blend(on.kills, off.kills), progress: blend(on.progress, off.progress), elapsed: blend(on.elapsed, off.elapsed),
+    kills, progress: blend(on.progress, off.progress), elapsed: blend(on.elapsed, off.elapsed),
     cleared: on.cleared && off.cleared, clearTime: on.clearTime !== null && off.clearTime !== null ? blend(on.clearTime, off.clearTime) : null,
-    killsPerMinute: blend(on.killsPerMinute, off.killsPerMinute), score: blend(finite(on.score), finite(off.score)),
+    killsPerMinute: blend(on.killsPerMinute, off.killsPerMinute), score: roomScore(blend(rateOf(on), rateOf(off)), kills, on.layouts),
     idle: blend(on.idle, off.idle), spreadKills: blend(on.spreadKills, off.spreadKills), outOfReach: blend(on.outOfReach, off.outOfReach),
     capped: on.capped || off.capped,
     moving: on.moving || off.moving, moved: blend(on.moved, off.moved), travelSeconds: blend(on.travelSeconds, off.travelSeconds),
