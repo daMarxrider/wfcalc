@@ -59,13 +59,16 @@ function drop(pool: Worker[], worker: Worker): void {
   if (at >= 0) pool.splice(at, 1);
 }
 
-/** Starts (or tops up) the exact-pass workers, e.g. while the GPU is still busy. */
-export function warmExactPool(snapshotPath?: string, workers = availableParallelism()): Worker[] {
+/**
+ * Starts (or tops up) the exact-pass workers, e.g. while the GPU is still busy. `threads`: how many the search will use
+ * in the end, which decides their memory limits; a thread keeps the limits it was started with.
+ */
+export function warmExactPool(snapshotPath?: string, workers = availableParallelism(), threads = workers): Worker[] {
   const key = snapshotPath ?? '';
   const pool = exactPool.get(key) ?? [];
   exactPool.set(key, pool);
   while (pool.length < Math.min(workers, POOL_MAX)) {
-    const worker = new Worker(new URL('./bruteforce-worker.ts', import.meta.url), { workerData: { snapshotPath, persistent: true }, resourceLimits: workerLimits(Math.min(workers, POOL_MAX)) });
+    const worker = new Worker(new URL('./bruteforce-worker.ts', import.meta.url), { workerData: { snapshotPath }, resourceLimits: workerLimits(Math.min(threads, POOL_MAX)) });
     worker.unref();
     // A dying worker leaves the pool at once ('exit' follows a tick later); the next request starts a fresh one.
     // A Web Worker's error is not followed by an exit: end it, or it lives on unreachable (a no-op on Node).
