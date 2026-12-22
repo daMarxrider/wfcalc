@@ -3,7 +3,9 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { loadSnapshot } from '../src/data.ts';
 import { bruteForce, bruteForceFromCombinations, planBruteForce, runShard, type ScoredCombination } from '../src/engine/bruteforce.ts';
-import { MAX_KEPT, MIN_MARGIN, marginFor, mayBeat, simulateUntilSafe, simulationRatio, type Kept } from '../src/engine/rerank.ts';
+import { leastEstimate, MAX_KEPT, MIN_MARGIN, marginFor, mayBeat, simulateUntilSafe, simulationRatio, type Kept } from '../src/engine/rerank.ts';
+import { roomReaching } from '../src/engine/riven-search.ts';
+import { noKillBelow, roomRateScale } from '../src/engine/room.ts';
 
 const build = (score: number, name: string): ScoredCombination => ({ mods: [{ name }], score });
 const names = (builds: ScoredCombination[]): string[] => builds.map((b) => b.mods[0].name);
@@ -158,4 +160,18 @@ void test('the CPU search widens its walk too: a tiny first chunk simulates past
   const wide = await bruteForce(loadSnapshot(), { ...request, rerank: 200 });
   assert.deepEqual(small.builds[0].mods, wide.builds[0].mods);
   assert.ok(simulatedIn(small.notes) > 20, `widened past the first keep of 20: ${String(simulatedIn(small.notes))}`);
+});
+
+void test('the least estimate is exactly where mayBeat turns, on the mission\'s scale too', () => {
+  const layouts = 8;
+  const scale = roomRateScale(layouts);
+  const limit = noKillBelow(layouts);
+  assert.equal(leastEstimate(-Infinity, 1.2, scale, roomReaching(layouts)), -Infinity);
+  // Rooms without a kill, one just past the first kill, and full ones.
+  for (const target of [0.2 * limit, 0.9 * limit, 1 / layouts, 0.9, 1.1, 5, 50]) {
+    const least = leastEstimate(target, 1.2, scale, roomReaching(layouts));
+    const open = (estimate: number): boolean => mayBeat(scale.most(estimate), scale.least(target), 1.2);
+    assert.ok(open(least * (1 + 1e-9)), `closed at ${String(least)} for ${String(target)}`);
+    assert.ok(!open(least * (1 - 1e-9)), `open below ${String(least)} for ${String(target)}`);
+  }
 });

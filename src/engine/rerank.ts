@@ -53,7 +53,15 @@ export interface RateScale {
 }
 
 const same = (score: number): number => score;
-const SCORES_ARE_RATES: RateScale = { rate: same, most: same, least: same };
+export const SCORES_ARE_RATES: RateScale = { rate: same, most: same, least: same };
+
+/**
+ * The lowest estimate that may still simulate better than `target` (mayBeat on this scale); -Infinity: any.
+ * `reaching` undoes the scale's `most`: the lowest score that reaches a rate.
+ */
+export function leastEstimate(target: number, margin: number, scale: RateScale, reaching = same): number {
+  return target === -Infinity ? -Infinity : reaching(scale.least(target) / margin);
+}
 
 /** What a walk of the combinations kept: the best by estimate, and whether nothing was dropped. */
 export interface Kept {

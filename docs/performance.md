@@ -209,7 +209,39 @@ Could one walk hold every mod set x every riven, with one floor, instead of a br
 | Same on 16 threads | about 10 days | 5 days | 4 days |
 | Variants within 80% / 50% of the best, in the best build | 9 / 347 | 49 / 10,884 | 40 / 586 |
 
-Giving up is already near its limit; what is left is the cost of starting each pair (resolving the build, the first kills). A search over all groups is out of reach by about three orders of magnitude, and no bound on a whole subtree is proven (above). Few rivens come near the best in the best build, though, so a second pre-score in the best build found so far, with a brute force for the new rivens at its top, is the cheaper way to look further. It is not measured.
+Giving up is already near its limit; what is left is the cost of starting each pair (resolving the build, the first kills). A search over all groups is out of reach by about three orders of magnitude, and no bound on a whole subtree is proven (above). Few rivens come near the best in the best build, though, so a second pre-score in the best build found so far, with a brute force for the new rivens at its top, is the cheaper way to look further: the rounds, next section.
+
+## #351, riven rounds (2026-12-22, this PC)
+
+The riven search now repeats: when its runs find a better build, every riven is scored again in that build and the best ones that have not run yet get a brute force, up to `rivenRounds` (default 3) rounds. Earlier builds stay in the race. Rounds of 8 + 8 runs against one round (what the search did before), 14 threads, one run each, Bombard 150 and ttk unless named. These runs were made before the riven rules of #399, so they still held rivens that cannot exist; none of the winners below is one:
+
+| Request | One round | Up to 3 rounds | One round | Up to 3 rounds |
+|---|---|---|---|---|
+| Orthos Prime, Corpus Tech | 0.3204 s | **0.2809 s** | 35 s | **82 s** |
+| Hek, dps | 141,684 | **160,034** | 91 s | 82 s |
+| Soma Prime, mission | score 50.0 | **score 56.0** | 239 s | **356 s** |
+| Soma Prime, pool 17 | 0.6475 s | same | 94 s | 119 s |
+| Hek, pool 17 | 0.5287 s | same | 61 s | 77 s |
+| Nikana Prime, pool 17 | 1.1747 s | same | 71 s | 100 s |
+| Lex Prime | 1.0580 s | same | 65 s | 76 s |
+| Tigris Prime, Heavy Gunner | 0.5487 s | same | 86 s | 110 s |
+| Dread, Corpus Tech | 0.3850 s | same | 46 s | 67 s |
+| Acceltra, Heavy Gunner | 0.6380 s | same | 50 s | 67 s |
+| Ignis Wraith, kpm | 70.59 /min | same | 45 s | 64 s |
+| Kuva Bramma | 0.3730 s | same | 34 s | 54 s |
+| Lanka, Corpus Tech | 0.3472 s | same | 29 s | 40 s |
+| Braton Prime, kpm, Ancient Healer | 62.49 /min | same | 39 s | 64 s |
+
+The times of the rounds include the speed-ups below and one for the mission that is a change of its own. A second round found a better build in 3 of 14 requests. A third ran only for those three and never helped. The price is 17 to 64% more time on ttk and kpm requests that gain nothing.
+
+What did not work:
+
+- **Fewer runs in the first round** (4 + 4, tried on 5 requests): faster on most, but Lex Prime got worse, 1.0580 → 1.1719 s.
+- **Fewer runs in the later rounds** (8 + 8, then 4 + 4): Hek dps reached only 153,702 instead of 160,034, and Soma Prime's mission stayed at 50.0. So every round has 8 + 8.
+
+**The early stop for dps (#417) also cuts the picker.** On one thread its walk over 5,004 builds took 6,132 → 2,526 ms on Hek and 8,158 → 2,240 ms on Soma Prime with identical picks, counts and baseline. The whole Riven tab, Hek dps, 16 threads: 367.5 → 152.0 s in runs right after each other, with the same rows.
+
+**Both shortlists come from one pass.** The +3 -1 list with the negative at its largest roll and the list of every layout were two passes over the rivens; the scores of the first are part of the second. **Missions have the bar too:** a run leaves out builds that cannot enter the best so far, on the mission's own scale.
 
 ## #351, mission: no trial fight when nothing depends on it (2026-12-22, this PC)
 

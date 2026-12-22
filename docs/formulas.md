@@ -490,7 +490,9 @@ enumerated, at most one spliced stat each. The positives are at roll 1.1. The ne
 key is empty: zoom, recoil, ammo, projectile speed, another faction) is harmless and shown at 0.9. No layout is
 dropped on the claim that a bigger bonus is better: +2 and +3 are scored like the others. The riven search also runs
 the best +3 -1 rivens with the negative at 1.1 whatever it does in the plain winner, because a negative that
-hurts there can help in the build that forms around the riven (-Status Duration on Tigris Prime). The best roll of a
+hurts there can help in the build that forms around the riven (-Status Duration on Tigris Prime). When a round of runs
+finds a better build, every riven is scored again in that build and the best new ones run, up to `rivenRounds`
+rounds. The best roll of a
 positive is taken to be 1.1; a magazine riven could do better at a roll inside the range (#351, 3.4), which is
 not searched.
 

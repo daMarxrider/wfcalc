@@ -57,10 +57,8 @@ export interface RivenPickerRequest {
   stats?: string[];
   /** Only rivens with this negative stat. */
   malus?: string;
-  /** Only rivens of these layouts ("+3 -1"); default: all four. */
-  layouts?: string[];
-  /** Score every negative that counts at this roll only (0.9 to 1.1); default: both ends, the better one kept. */
-  malusRoll?: number;
+  /** Also report this many of the best +3 -1 rivens with the negative at its largest roll (RivenPickerResult.largest). Only with `replaceRiven` and no `swaps`. */
+  largest?: number;
   /** Stats (ids) no riven may carry as a positive (#351 point 5), e.g. ones the player never rolls for. */
   rivenExclude?: string[];
   /** Stats (ids) no riven may carry as its negative. */
@@ -123,6 +121,8 @@ export interface RivenPickerResult {
   elapsedMs: number;
   /** The best riven groups, best first: one row per distinct effect on this target. */
   picks: RivenPick[];
+  /** With RivenPickerRequest.largest: the +3 -1 rivens with the negative at its largest roll, whatever its smallest would score. */
+  largest?: RivenPick[];
   /** Where the rivens were scored, when not on the server's threads ("GPU: <adapter>"). */
   device?: string;
   /** For every build mod, how many of all rivens replace it. */
@@ -214,6 +214,8 @@ interface GroupJob {
   malusRolls: number[];
   /** Whether the request's filters let any riven of the group become a row. */
   wanted: boolean;
+  /** Whether a riven of the group is a +3 -1 one asked for at its largest negative (RivenPickerRequest.largest). */
+  largest: boolean;
 }
 
 export interface RivenShardJob {
@@ -223,6 +225,8 @@ export interface RivenShardJob {
   shard: number;
   /** The floor the shards share (SharedFloor); without it a shard prunes by its own groups alone. */
   floor?: ArrayBufferLike;
+  /** The same for the rows of RivenPickerRequest.largest. */
+  largestFloor?: ArrayBufferLike;
 }
 
 /** A group's best placement, before the picker turns it into a row. */
@@ -236,6 +240,9 @@ interface ScoredRiven extends RolledRiven {
 
 export interface RivenShardResult {
   picks: ScoredRiven[];
+  /** For every pick, the mod the counts name: the one replaced at the roll that scores best before any element swap. */
+  counted: string[];
+  largest: ScoredRiven[];
   evaluated: number;
   givenUp: number;
 }
@@ -370,15 +377,45 @@ function scoreAtRoll(context: ShardContext, riven: RolledRiven, malusRoll: numbe
   return { ...riven, malusRoll, replaces: placed.replaces, score: placed.score, timeToKill: timeToKillOf(context.objective, placed.score), ...(swap ? { swap } : {}) };
 }
 
-/** The group's riven at the better roll of its negative stat. */
-function scoreGroup(context: ShardContext, { riven, malusRolls }: GroupJob, floor: number): ScoredRiven | null {
+/** The group's riven at the better roll of its negative stat, and at the last one tried (its largest). */
+function scoreGroup(context: ShardContext, { riven, malusRolls, largest }: GroupJob, floors: { rows: number; largest: number }): { best: ScoredRiven | null; placed: ScoredRiven | null; last: ScoredRiven | null } {
   let best: ScoredRiven | null = null;
-  for (const malusRoll of malusRolls) {
+  let last: ScoredRiven | null = null;
+  // Swaps below the rows' floor are given up, and that floor depends on the other threads' progress: the counts go by the plain slot.
+  let placed: ScoredRiven | null = null;
+  for (const [i, malusRoll] of malusRolls.entries()) {
     const reached = best ? bestScore(best) : 0;
-    const pick = scoreAtRoll(context, riven, malusRoll, { reached, floor });
-    if (pick && (!best || bestScore(pick) > reached)) best = pick;
+    // A row of its own at the largest roll need not beat the smallest one.
+    const alone = largest && i === malusRolls.length - 1;
+    const bars = alone ? { reached: Math.min(Math.max(reached, floors.rows), floors.largest), floor: 0 } : { reached, floor: floors.rows };
+    last = scoreAtRoll(context, riven, malusRoll, bars);
+    if (last && (!best || bestScore(last) > reached)) best = last;
+    if (last && (!placed || last.score > placed.score)) placed = last;
   }
-  return best;
+  return { best, placed, last };
+}
+
+/** The best scores of a shard's rows, best first, as many as it publishes from. */
+class ShardRows {
+  readonly #best: number[] = [];
+  readonly #shared: SharedFloor;
+
+  constructor(floor: ArrayBufferLike | undefined, shard: number, limit: number) {
+    this.#shared = new SharedFloor(floor ?? SharedFloor.buffer(1), floor ? shard : 0, limit);
+  }
+
+  /** What a row must score to be among the best of all shards. */
+  floor(): number {
+    return this.#shared.value();
+  }
+
+  add(score: number): void {
+    const { rank } = this.#shared;
+    this.#best.push(score);
+    this.#best.sort((a, b) => b - a);
+    this.#best.length = Math.min(this.#best.length, rank);
+    if (this.#best.length === rank) this.#shared.publish(this.#best[rank - 1]);
+  }
 }
 
 /** Scores a slice of the effect groups exactly (one worker's share). */
@@ -394,21 +431,22 @@ export function rivenShard(snapshot: Snapshot, job: RivenShardJob): RivenShardRe
     objective: request.objective ?? 'ttk',
     pool: searchableMods(snapshot, weapon).map((mod) => mod.name).filter((name) => ![...mods, ...fixed].some((mod) => mod.name === name)),
   };
-  const shared = new SharedFloor(job.floor ?? SharedFloor.buffer(1), job.floor ? job.shard : 0, request.limit ?? DEFAULT_LIMIT);
-  // The best scores of this shard's rows, best first, as many as it publishes from.
-  const rows: number[] = [];
+  const rows = new ShardRows(job.floor, job.shard, request.limit ?? DEFAULT_LIMIT);
+  const largestRows = new ShardRows(job.largestFloor, job.shard, request.largest ?? 1);
   const picks: ScoredRiven[] = [];
+  const counted: string[] = [];
+  const largest: ScoredRiven[] = [];
   for (const group of job.groups) {
-    const pick = scoreGroup(context, group, shared.value());
-    if (!pick) continue;
-    picks.push(pick);
-    if (!group.wanted) continue;
-    rows.push(bestScore(pick));
-    rows.sort((a, b) => b - a);
-    rows.length = Math.min(rows.length, shared.rank);
-    if (rows.length === shared.rank) shared.publish(rows[shared.rank - 1]);
+    const { best, placed, last } = scoreGroup(context, group, { rows: rows.floor(), largest: largestRows.floor() });
+    if (best) picks.push(best);
+    if (placed) counted.push(placed.replaces);
+    if (best && group.wanted) rows.add(bestScore(best));
+    if (last && group.largest) {
+      largest.push(last);
+      largestRows.add(bestScore(last));
+    }
   }
-  return { picks, evaluated: context.evaluated, givenUp: context.givenUp };
+  return { picks, counted, largest, evaluated: context.evaluated, givenUp: context.givenUp };
 }
 
 const rivenKey = (riven: RolledRiven): string => `${riven.stats.join(',')}/${riven.malus ?? ''}`;
@@ -471,22 +509,31 @@ function workerCount(snapshot: Snapshot, request: RivenPickerRequest, groups: nu
 /** A row before its card lines: the riven shown, and the roll its negative was scored at. */
 type RivenRow = ScoredRiven & Pick<RivenPick, 'equivalent' | 'examples'>;
 
-/** One row per effect group with a riven the request asks for; counts every riven's replaced mod. */
-function pickRows(groups: RolledRiven[][], results: RivenShardResult[], request: RivenPickerRequest, replacedCounts: Record<string, number>): RivenRow[] {
-  const byRepresentative = new Map(results.flatMap((shard) => shard.picks).map((pick) => [rivenKey(pick), pick]));
-  const wanted = rowFilter(request);
-  const rows: RivenRow[] = [];
-  for (const members of groups) {
+/** The scored groups with a wanted riven, one row each, best first. */
+function pickRows(groups: RolledRiven[][], scored: ScoredRiven[], wanted: (riven: RolledRiven) => boolean): RivenRow[] {
+  const byRepresentative = new Map(scored.map((pick) => [rivenKey(pick), pick]));
+  return groups.flatMap((members): RivenRow[] => {
     const result = byRepresentative.get(rivenKey(members[0]));
-    // With the build's riven as the only slot, a group given up takes it like any other.
-    const replaces = result?.replaces ?? (request.replaceRiven ? RIVEN_MOD : undefined);
-    if (replaces !== undefined) replacedCounts[replaces] = (lookup(replacedCounts, replaces) ?? 0) + members.length;
     const matching = members.filter(wanted);
-    if (!result || !matching.length) continue;
-    rows.push({ ...result, stats: matching[0].stats, malus: matching[0].malus, equivalent: matching.length, examples: matching.slice(1, 6).map(rivenLabel) });
-  }
-  return rows;
+    if (!result || !matching.length) return [];
+    return [{ ...result, stats: matching[0].stats, malus: matching[0].malus, equivalent: matching.length, examples: matching.slice(1, 6).map(rivenLabel) }];
+  }).sort((a, b) => bestScore(b) - bestScore(a));
 }
+
+/** For every build mod, how many of all rivens replace it: every riven of a group does as its representative. */
+function countReplaced(groups: RolledRiven[][], shards: RivenShardResult[], mods: BuildMod[], replaceRiven: boolean): Record<string, number> {
+  const byRepresentative = new Map(shards.flatMap(({ picks, counted }) => picks.map((pick, i) => [rivenKey(pick), counted[i]])));
+  const counts: Record<string, number> = Object.fromEntries((replaceRiven ? [RIVEN_MOD] : mods.map((mod) => mod.name)).map((name) => [name, 0]));
+  for (const members of groups) {
+    // With the build's riven as the only slot, a group given up takes it like any other.
+    const replaces = byRepresentative.get(rivenKey(members[0])) ?? (replaceRiven ? RIVEN_MOD : undefined);
+    if (replaces !== undefined) counts[replaces] = (lookup(counts, replaces) ?? 0) + members.length;
+  }
+  return counts;
+}
+
+/** A +3 -1 riven: what RivenPickerRequest.largest lists. */
+const isThreePlusOne = (riven: RolledRiven): boolean => riven.stats.length === 3 && riven.malus !== undefined;
 
 /** " on <adapter>" style suffix, empty without an adapter. */
 function adapterSuffix(gpu: NonNullable<RivenPickerRequest['gpu']>, separator: string): string {
@@ -510,9 +557,10 @@ function assumptionsOf(request: RivenPickerRequest, enemyName: string, level: nu
 async function scoreShards(snapshot: Snapshot, { request, groups, workers, signal }: { request: RivenPickerRequest; groups: GroupJob[]; workers: number; signal?: AbortSignal }): Promise<RivenShardResult[]> {
   if (workers === 1) return [rivenShard(snapshot, { kind: 'riven', request, groups, shard: 0 })];
   const floor = SharedFloor.sharedBuffer(workers);
+  const largestFloor = SharedFloor.sharedBuffer(workers);
   // Every worker gets some of each kind of riven: the ones given up are quick, and good ones raise the floor early.
   return runOnPool<RivenShardResult>(request.snapshotPath, Array.from({ length: workers }, (_, shard): RivenShardJob => (
-    { kind: 'riven', request, groups: groups.filter((_group, i) => i % workers === shard), shard, floor })), signal);
+    { kind: 'riven', request, groups: groups.filter((_group, i) => i % workers === shard), shard, floor, largestFloor })), signal);
 }
 
 /** The request checked against the snapshot, with its defaults filled in. */
@@ -546,27 +594,27 @@ export async function rivenPicker(snapshot: Snapshot, request: RivenPickerReques
   }
   const started = performance.now();
   const { weapon, enemy, enemyName, mods, fixed, objective, level, base, job, kills, limit, faction } = pickerSetup(snapshot, request);
-  const rolled = enumerateRivens(snapshot, weapon.name).filter((riven) => request.layouts?.includes(rivenLayout(riven)) ?? true);
-  const rivens = withoutExcluded(requestedRivens(rolled, request), request);
+  const rivens = withoutExcluded(requestedRivens(enumerateRivens(snapshot, weapon.name), request), request);
   const keys = damageKeys(snapshot, weapon.name, faction);
   const groups = effectGroups(rivens, keys);
   const wanted = rowFilter(request);
-  const rolls = request.malusRoll === undefined ? [SMALLEST_ROLL, LARGEST_ROLL] : [request.malusRoll];
   const jobs = groups.map((members): GroupJob => ({
-    riven: members[0], malusRolls: keys.malusCounts(members[0]) ? rolls : [SMALLEST_ROLL], wanted: members.some(wanted),
+    riven: members[0], malusRolls: keys.malusCounts(members[0]) ? [SMALLEST_ROLL, LARGEST_ROLL] : [SMALLEST_ROLL],
+    wanted: members.some(wanted), largest: request.largest !== undefined && members.some(isThreePlusOne),
   }));
 
   const workers = workerCount(snapshot, request, groups.length);
   const shards = await scoreShards(snapshot, { request: job, groups: jobs, workers, signal: request.signal });
 
-  // Every riven of a group shares its representative's result; the counts cover all rivens.
-  const replacedCounts: Record<string, number> = Object.fromEntries((request.replaceRiven ? [RIVEN_MOD] : mods.map((mod) => mod.name)).map((name) => [name, 0]));
-  const rows = pickRows(groups, shards, request, replacedCounts);
-  rows.sort((a, b) => bestScore(b) - bestScore(a));
-  const picks = rows.slice(0, limit).map(({ malusRoll, ...row }): RivenPick => {
+  // Every riven of a group shares its representative's result.
+  const scored = shards.flatMap((shard) => shard.picks);
+  const asPick = ({ malusRoll, ...row }: RivenRow): RivenPick => {
     const spec = perfectRiven(snapshot, weapon, row, malusRoll);
     return { ...row, layout: rivenLayout(row), values: spec.values, lines: rivenEffects(snapshot, weapon, spec).lines };
-  });
+  };
+  const picks = pickRows(groups, scored, wanted).slice(0, limit).map(asPick);
+  const largest = request.largest === undefined ? undefined
+    : pickRows(groups, shards.flatMap((shard) => shard.largest), isThreePlusOne).slice(0, request.largest).map(asPick);
 
   const scaled = scaleTarget(snapshot, { steelPath: request.steelPath, eximus: request.eximus }, enemy, level);
   const baselineScore = makeScorer(snapshot, weapon.name, base, { scaled, objective, attenuation: null, mode: 'steady', kills })([...mods, ...fixed], null);
@@ -584,7 +632,8 @@ export async function rivenPicker(snapshot: Snapshot, request: RivenPickerReques
     workers,
     elapsedMs: Math.round(performance.now() - started + (gpu?.elapsedMs ?? 0)),
     picks,
-    replacedCounts: gpu?.replacedCounts ?? replacedCounts,
+    ...(largest ? { largest } : {}),
+    replacedCounts: gpu?.replacedCounts ?? countReplaced(groups, shards, mods, request.replaceRiven === true),
     assumptions: [...assumptionsOf(request, enemyName, level, rivens.length), ...physicalNote(snapshot, weapon.name), ...exclusionNote(request)],
     ...(gpu ? { device: `GPU${adapterSuffix(gpu, ': ')}` } : {}),
   };

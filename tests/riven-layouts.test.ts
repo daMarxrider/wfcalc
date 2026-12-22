@@ -5,7 +5,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { loadSnapshot } from '../src/data.ts';
-import { bruteForce, planBruteForce, runShard } from '../src/engine/bruteforce.ts';
+import { bruteForce, planBruteForce, runShard, type BruteForceBuild } from '../src/engine/bruteforce.ts';
 import { enumerateRivens, rivenGpuModel, rivenPicker, type RivenPick, type RivenPickerRequest } from '../src/engine/riven-picker.ts';
 import type { RivenSearchResult } from '../src/engine/riven-search.ts';
 import { perfectRiven, RIVEN_ATTRIBUTES, rivenEffects, rivenLayout } from '../src/engine/riven.ts';
@@ -140,7 +140,7 @@ const EARLY_STOP: { label: string; weapon: string; mods: string[] }[] = [
 for (const { label, weapon: name, mods } of EARLY_STOP) {
   void test(`riven picker: the early stop gives the same rows and counts as no early stop: ${label} (${name})`, async () => {
     const asked: RivenPickerRequest = { weapon: name, enemy: 'Bombard', level: 60, mods: mods.map((entry) => ({ name: entry })), limit: 6, workers: 1, ...only(['damage', 'multishot', 'crit-damage', 'fire-rate', 'viral'], ['multishot', 'crit-chance', 'faction-corpus']) };
-    for (const extra of [{}, { replaceRiven: true, swaps: false }]) {
+    for (const extra of [{}, { replaceRiven: true, swaps: false }, { objective: 'dps' as const }]) {
       const pruned = await rivenPicker(real, { ...asked, ...extra });
       const full = await rivenPicker(real, { ...asked, ...extra, prune: false });
       assert.deepEqual(pruned.picks, full.picks);
@@ -225,17 +225,19 @@ void test('riven search: +3 -1 with the negative at its largest roll stays in th
   assert.ok(new Set(rivenSearch.runs.map((run) => run.layout)).size > 1, 'only one layout ran');
 });
 
-void test('riven search: leaving out builds that cannot enter the best ones changes no result', async () => {
+for (const objective of ['ttk', 'mission'] as const) void test(`riven search: leaving out builds that cannot enter the best ones changes no result: ${objective}`, async () => {
   const lines: Record<string, string> = {
     'Split Chamber': '+90% Multishot', 'Point Strike': '+150% Critical Chance', 'Vital Sense': '+120% Critical Damage', Hellfire: '+90% Heat',
     'Infected Clip': '+90% Toxin', 'Speed Trigger': '+60% Fire Rate', 'Fast Hands': '+30% Reload Speed',
   };
   const snap = world(COUNTING, undefined, Object.entries(lines).map(([name, line]) => mod(name, 5, [line])));
-  const result = await bruteForce(snap, { ...searched, riven: 'search', rivenRuns: 3 }) as RivenSearchResult;
-  const all = [await bruteForce(snap, searched)];
-  for (const { stats, malus, values } of result.rivenSearch.runs) all.push(await bruteForce(snap, { ...searched, base: { riven: { stats, malus, values, rank: 8 } } }));
-  const times = all.flatMap(({ builds }) => builds.map((build) => build.timeToKill ?? Infinity)).sort((a, b) => a - b);
-  assert.deepEqual(result.builds.map((build) => build.timeToKill), times.slice(0, 2));
+  const asked = { ...searched, objective, ...(objective === 'mission' ? { missionCount: 10 } : {}) };
+  const scoreOf = (build: BruteForceBuild): number => (objective === 'mission' ? -(build.missionScore ?? 0) : build.timeToKill ?? Infinity);
+  const result = await bruteForce(snap, { ...asked, riven: 'search', rivenRuns: 3, rivenRounds: 1 }) as RivenSearchResult;
+  const all = [await bruteForce(snap, asked)];
+  for (const { stats, malus, values } of result.rivenSearch.runs) all.push(await bruteForce(snap, { ...asked, base: { riven: { stats, malus, values, rank: 8 } } }));
+  const times = all.flatMap(({ builds }) => builds.map(scoreOf)).sort((a, b) => a - b);
+  assert.deepEqual(result.builds.map(scoreOf), times.slice(0, 2));
 });
 
 void test('brute force: keepAbove keeps exactly the builds that reach it, with and without the early stop', () => {
@@ -271,4 +273,62 @@ void test('riven GPU model: the shader check passes single precision and catches
   const size = model.vectors.length / model.candidates.length;
   const isMultishot = (at: number): boolean => at % size < size - 2 && model.candidates[Math.floor(at / size)].startsWith('+multishot');
   assert.ok(driftOf({ ...model, vectors: model.vectors.map((value, at) => (isMultishot(at) ? value * 1.05 : value)) }) > 1e-3);
+});
+
+void test('riven picker: `largest` lists the best +3 -1 rivens with the negative at its largest roll, the same with the early stop', async () => {
+  const asked: RivenPickerRequest = {
+    weapon: 'Hek', enemy: 'Bombard', level: 60, mods: EARLY_STOP[1].mods.map((name) => ({ name })), workers: 1, replaceRiven: true, swaps: false,
+    ...only(['damage', 'multishot', 'crit-damage', 'fire-rate', 'heat'], ['multishot', 'crit-chance', 'status-duration', 'zoom']),
+  };
+  const full = await rivenPicker(real, { ...asked, limit: 1000, largest: 1000, prune: false });
+  assert.ok(full.largest);
+  // Every +3 -1 group, whatever its negative scores at the smallest roll.
+  assert.ok(full.largest.every((pick) => pick.layout === '+3 -1'));
+  assert.equal(full.largest.length, full.picks.filter((pick) => pick.layout === '+3 -1').length);
+  const smallest = new Map(full.picks.map((pick) => [`${pick.stats.join()} ${String(pick.malus)}`, pick]));
+  const hurt = full.largest.filter((pick) => pick.malus === 'crit-chance');
+  assert.ok(hurt.length > 0);
+  for (const pick of hurt) {
+    const best = smallest.get(`${pick.stats.join()} crit-chance`);
+    assert.ok(best && pick.score <= best.score);
+    assert.ok(Math.abs(pick.values['crit-chance'] / best.values['crit-chance'] - 1.1 / 0.9) < 1e-4);
+  }
+  // Long enough to hold rivens far below the three rows.
+  const pruned = await rivenPicker(real, { ...asked, limit: 3, largest: 20 });
+  assert.ok(pruned.givenUp > 0);
+  assert.deepEqual(pruned.largest, full.largest.slice(0, 20));
+  assert.deepEqual(pruned.picks, full.picks.slice(0, 3));
+});
+
+void test('riven search: a second round scores the rivens in the better build and never runs one twice', async () => {
+  const asked = {
+    weapon: 'Hek', enemy: 'Bombard', level: 100, objective: 'dps' as const, kills: 10, pool: 6, limit: 1, simulate: false, workers: 1,
+    riven: 'search' as const, rivenRuns: 1, ...only(['multishot', 'heat', 'corrosive', 'faction-grineer'], ['status-duration']),
+  };
+  const one = await bruteForce(real, { ...asked, rivenRounds: 1 }) as RivenSearchResult;
+  const more = await bruteForce(real, { ...asked, rivenRounds: 3 }) as RivenSearchResult;
+  const { runs } = more.rivenSearch;
+  assert.deepEqual(new Set(one.rivenSearch.runs.map((run) => run.round)), new Set([1]));
+  assert.ok(runs.some((run) => run.round === 2));
+  // The first round is the same; a later one can only add a better build.
+  assert.deepEqual(runs.filter((run) => run.round === 1).map((run) => run.values), one.rivenSearch.runs.map((run) => run.values));
+  assert.ok(more.builds[0].totalDps > one.builds[0].totalDps, 'the second round found nothing better: the test proves nothing');
+  const keys = runs.map((run) => JSON.stringify([run.stats, run.values, run.rivenSlot]));
+  assert.equal(new Set(keys).size, keys.length);
+});
+
+void test('riven search: the second round takes the best new riven of the first round\'s best build, not of the plain winner', async () => {
+  // A melee weapon rolls neither of these negatives: only +2 and +3 rivens.
+  const stats = only(['multishot', 'heat', 'corrosive', 'faction-grineer', 'crit-damage'], ['zoom', 'magazine']);
+  const target = { weapon: 'Orthos Prime', enemy: 'Bombard', level: 100, objective: 'dps' as const, kills: 10, workers: 1, ...stats };
+  const asked = { ...target, pool: 5, limit: 1, simulate: false, riven: 'search' as const, rivenRuns: 1 };
+  const one = await bruteForce(real, { ...asked, rivenRounds: 1 }) as RivenSearchResult;
+  const [winner] = one.builds;
+  const [first] = one.rivenSearch.runs;
+  const { runs } = (await bruteForce(real, { ...asked, rivenRounds: 2 }) as RivenSearchResult).rivenSearch;
+  const { picks } = await rivenPicker(real, {
+    ...target, replaceRiven: true, swaps: false,
+    mods: winner.mods.filter((entry) => !entry.fixed).map(({ name, rank }) => ({ name, rank })), fixed: winner.exilus ? [{ name: winner.exilus.name, rank: winner.exilus.rank }] : [],
+  });
+  assert.deepEqual(runs.find((run) => run.round === 2)?.values, picks.find((pick) => JSON.stringify(pick.values) !== JSON.stringify(first.values))?.values);
 });
