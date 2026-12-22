@@ -7,3 +7,4 @@ export function missionChips(row: MissionRow | null | undefined, noRespawn?: boo
 export function bruteRoute(objective: string, gpuWanted: boolean): { gpu: boolean; note: string | null };
 export function resultScore(result: { objective?: string; builds?: { killsPerMinute?: number; missionScore?: number | null; groupTimeToKill?: number | null; totalDps: number; timeToKill: number | null }[] }): number;
 export function enemyRoomText(entry: { mission?: MissionRow | null }): string | null;
+export function noKillLines(build: { mission?: MissionRow | null; enemies?: { enemy: string; mission?: MissionRow | null }[] }): string[];

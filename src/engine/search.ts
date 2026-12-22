@@ -23,7 +23,7 @@ import { byExactName, currentModName, modsForWeapon } from '../data.ts';
 import { hasRivenSlot, rivenAsMod } from './riven.ts';
 import { InputError } from '../errors.ts';
 import { pricedOnce, secondsAllowed } from './pruning.ts';
-import { killsFor, missionAssumption, missionFrom, missionRow, missionScoreOf, type MissionFields, type MissionRow, type Objective as ObjectiveName } from './mission.ts';
+import { killsFor, missionAssumption, missionFrom, missionRow, missionScoreOf, noScoreReason, type MissionFields, type MissionRow, type Objective as ObjectiveName } from './mission.ts';
 import type { MissionOptions } from './room.ts';
 import { lookup } from '../lookup.ts';
 import { byCodeUnit } from '../sort.ts';
@@ -149,7 +149,7 @@ export interface SearchBuild {
   killsPerMinute: number;
   /** Seconds to clear GROUP_SIZE enemies in range (only for the group objective). */
   groupTimeToKill: number | null;
-  /** The `mission` objective only: the room's result (mean over its layouts) and the score the builds are ranked by (null: never kills). */
+  /** The `mission` objective only: the room's result (mean over its layouts) and the score the builds are ranked by (null: damages nobody). */
   mission?: MissionRow | null;
   missionScore?: number | null;
   critChance: number;
@@ -1042,6 +1042,8 @@ function searchNotes(search: ModSearch, tiers: number, builds: SearchBuild[]): s
     notes.push(`Lower bound: ${names.join(', ')} have lines this calculator does not model.`);
   }
   if (maxForma !== null) notes.push(`At most ${String(maxForma)} Forma assumed.`);
+  const room = builds.at(0)?.mission;
+  if (room && builds.every((build) => build.missionScore === null)) notes.push(noScoreReason(room));
   return notes;
 }
 

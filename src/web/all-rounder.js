@@ -11,6 +11,12 @@
 /** How many arcane sets get an all-rounder brute force each (as many as a single-enemy search tries). */
 export const ARCANE_SET_TRIES = 3;
 
+/**
+ * Added to the aggregate ratio of a mission build without a kill on some enemy of the set, so it never beats one that kills
+ * on all of them: with a kill the ratio is at most best x 8 layouts, and no room comes near 1e8 kills a minute.
+ */
+export const NO_KILL_RATIO = 1e9;
+
 /** The set's aggregate ratio: weighted mean, or the worst (weights then only pick the set). */
 export function aggregateRatio(ratios, weights, aggregate) {
   if (aggregate === 'max') return Math.max(...ratios);
@@ -60,7 +66,8 @@ export function bestSetResult(results, elapsedMs) {
     set: { ...result.set, enemies: result.set.enemies.map((entry, i) => ({ ...entry, best: { ...entry.best, final: finals[i] } })) },
     builds: result.builds.map((build) => {
       const enemies = build.enemies.map((entry, i) => ({ ...entry, ratio: entry.ratio * (finals[i] / result.set.enemies[i].best.final) }));
-      return { ...build, enemies, aggregateRatio: aggregateRatio(enemies.map((entry) => entry.ratio), weights, result.set.aggregate) };
+      const noKill = enemies.some((entry) => entry.mission?.noKill) ? NO_KILL_RATIO : 0;
+      return { ...build, enemies, aggregateRatio: aggregateRatio(enemies.map((entry) => entry.ratio), weights, result.set.aggregate) + noKill };
     }),
   }));
   const score = (result) => result.builds[0]?.aggregateRatio ?? Infinity;
