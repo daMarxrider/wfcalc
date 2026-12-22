@@ -126,14 +126,14 @@ void test('twin-anchored builds are admitted on top of the plain ones: one that 
 
 void test('the best build of the starts from other elements is admitted on top: nothing the others bring is lost (#401)', () => {
   const { context } = exilusContext();
-  const plain = [['P1', 'P2'], ['P3', 'P4'], ['P5', 'P6']];
-  const twin = [['T1', 'T2']];
+  const plain = [['Big A', 'Big B']];
+  const twin = [['Big A', 'Exilus Mod']];
   const before = extensionMods(context, scoreByLength, [['Big A']], { plain, twin });
-  assert.deepEqual(before.toSorted(), ['P1', 'P2', 'P3', 'P4', 'P5', 'P6', 'T1', 'T2']);
+  assert.deepEqual(before, ['Big A', 'Big B', 'Big A', 'Exilus Mod']);
   // It outscores every other build; only the best of its kind is taken.
   assert.deepEqual(extensionMods(context, scoreByLength, [['Big A']], { plain, twin, starts: [['N1', 'N2', 'N3'], ['N4', 'N5']] }), [...before, 'N1', 'N2', 'N3']);
-  // No better than the seeds: it adds nothing.
-  assert.deepEqual(extensionMods(context, scoreByLength, [['Big A']], { plain, twin, starts: [['N1']] }), before);
+  // Better than the seeds but not than a build admitted before it: the walk has a better one already.
+  assert.deepEqual(extensionMods(context, scoreByLength, [['Big A']], { plain, twin, starts: [['N1', 'N2']] }), before);
 });
 
 void test('with one free slot a twin is no anchor (it needs two slots): the plan is made, and a twin in it brings its clean mod (#229)', () => {

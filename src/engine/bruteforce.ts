@@ -717,10 +717,12 @@ export function betterAnchored(context: PlanContext, scoreOf: ModScorer, seeds: 
  * ever, and on top of them the better builds of the twin anchors. Twin builds are ranked apart,
  * so one can never take the place of a build the plain searches would have admitted (the
  * candidate set only grows, #229). The best build of the starts from other elements (`starts`,
- * #401) comes on top in the same way. Only that one: each mod more makes the walk much longer.
+ * #401) comes on top, and only when it beats every build admitted before it: the walk finds those
+ * anyway, so a weaker one would only make it longer (Braton Prime 1.4x, for the same build).
  */
 export function extensionMods(context: PlanContext, scoreOf: ModScorer, seeds: string[][], { plain, twin, starts = [] }: ExtraBuilds): string[] {
-  return [...betterAnchored(context, scoreOf, seeds, plain), ...betterAnchored(context, scoreOf, seeds, twin), ...betterAnchored(context, scoreOf, seeds, starts).slice(0, 1)].flat();
+  const admitted = [...betterAnchored(context, scoreOf, seeds, plain), ...betterAnchored(context, scoreOf, seeds, twin)];
+  return [...admitted, ...betterAnchored(context, scoreOf, [...seeds, ...admitted], starts).slice(0, 1)].flat();
 }
 
 /** The builds that may extend the shortlist, each kind ranked apart (extensionMods). */

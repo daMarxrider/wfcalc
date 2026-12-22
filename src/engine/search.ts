@@ -136,7 +136,7 @@ export interface SearchRequest extends MissionFields {
   /**
    * The starts from other elements (otherElements, #401). Omitted: their builds compete with the rest.
    * 'apart': they come back in the result's `otherStarts`, and `builds` is what the search finds
-   * without them. false: they are not run.
+   * without them. false: they are not run. Nor are they where they do not pay (otherStartsPay).
    */
   otherStarts?: 'apart' | false;
   /** With no mode in `base`: search every attack of the weapon (fireModeChoices) and keep the best. */
@@ -1118,6 +1118,9 @@ function otherStartBuilds(search: ModSearch, current: string[], builds: SearchBu
   return search.alternatives(other).filter((build) => !known.has(modNamesKey(build.mods.map((mod) => mod.name))));
 }
 
+/** Without the simulation the starts from other elements only ever found better mission builds (0 of 26 other searches), for about 20% more evaluations. */
+const otherStartsPay = (request: SearchRequest, objective: Objective): boolean => Boolean(request.simulate) || objective === 'mission';
+
 function searchOnce(snapshot: Snapshot, request: SearchRequest): SearchResult {
   const started = performance.now();
   const setup = searchSetup(snapshot, request);
@@ -1128,7 +1131,7 @@ function searchOnce(snapshot: Snapshot, request: SearchRequest): SearchResult {
   const current = search.bestMods(tiers);
   const own = search.alternatives(current);
   // Last, so nothing before them can depend on them.
-  const others = request.otherStarts === false ? [] : otherStartBuilds(search, current, own);
+  const others = request.otherStarts !== false && otherStartsPay(request, setup.objective) ? otherStartBuilds(search, current, own) : [];
   const apart = request.otherStarts === 'apart';
   const builds = apart ? own : [...own, ...others].sort(compareBuilds(setup.objective));
   // Looked up by the bare mod list, which is not how the cache is keyed (see keyOf).
