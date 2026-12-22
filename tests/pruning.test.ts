@@ -39,22 +39,42 @@ for (const { label, weapon, mods, request } of CASES) {
       assert.equal(pruned.evaluated, full.evaluated);
       assert.ok(pruned.givenUp > 0, 'nothing was given up: the test proves nothing');
       assert.equal(full.givenUp, 0);
+      // Eight shards on one floor: together they keep the same builds, and enough of them that the re-rank
+      // knows builds were left out (bruteForceOnce `complete`), though one shard alone keeps fewer.
+      const floor = SharedFloor.buffer(8);
+      const parts = Array.from({ length: 8 }, (_, shard) => runShard(snapshot, plan, { shard, shards: 8, limit: KEEP, floor }));
+      assert.deepEqual(mergeTop(parts, KEEP), full.top);
+      assert.ok(parts.reduce((sum, part) => sum + part.top.length, 0) >= KEEP);
+      assert.equal(parts.reduce((sum, part) => sum + part.evaluated, 0), full.evaluated);
     });
   }
 }
 
-void test('shards that share a floor keep together what one full walk keeps', () => {
-  const plan = planOf('Hek', SHOTGUN);
-  const shards = 3;
-  const floor = SharedFloor.buffer(shards);
-  const parts = Array.from({ length: shards }, (_, shard) => runShard(snapshot, plan, { shard, shards, limit: KEEP, floor }));
-  assert.deepEqual(mergeTop(parts, KEEP), runShard(snapshot, plan, { limit: KEEP, prune: false }).top);
+void test('pruning keeps the same builds when every build must carry a status', () => {
+  const plan = planOf('Hek', SHOTGUN, { requireStatus: ['viral'] });
+  const pruned = runShard(snapshot, plan, { limit: 3 });
+  assert.deepEqual(pruned.top, runShard(snapshot, plan, { limit: 3, prune: false }).top);
+  assert.ok(pruned.givenUp > 0);
 });
 
-void test('a score that is not one run of kills is never pruned: dps, one kill', () => {
+// Twins of one mod under other names tie to the last digit but for the tie-break, so the cut falls among them.
+void test('builds that tie at the cut are kept or dropped as in the full walk', () => {
+  const twin = { ...snapshot.mods.Serration, name: 'Serration Twin' };
+  const other = { ...snapshot.mods.Serration, name: 'Serration Third' };
+  const tied = { ...snapshot, mods: { ...snapshot.mods, [twin.name]: twin, [other.name]: other } };
+  const plan = { ...planOf('Soma Prime', [...RIFLE.slice(0, 8), twin.name, other.name]) };
+  for (const limit of [1, 2, 3, 4, 5, 6]) {
+    assert.deepEqual(runShard(tied, plan, { limit }).top, runShard(tied, plan, { limit, prune: false }).top);
+  }
+});
+
+void test('a score that is not one run of kills is never pruned: dps, group, one kill, an all-rounder set', () => {
   const givenUp = (request: Partial<BruteForceRequest>, weapon = 'Soma Prime'): number => runShard(snapshot, planOf(weapon, RIFLE.slice(0, 9), request), { limit: 1 }).givenUp;
   assert.equal(givenUp({ objective: 'dps' }), 0);
+  assert.equal(givenUp({ objective: 'group' }), 0);
   assert.equal(givenUp({ kills: 1 }), 0);
+  const best = { ranking: 1, final: 1 };
+  assert.equal(givenUp({ enemies: [{ enemy: 'Bombard', level: 150, best }, { enemy: 'Heavy Gunner', level: 100, best }] }), 0);
 });
 
 void test('a build whose arcane builds up in the fight prices its run twice, so its first run proves nothing', () => {
@@ -101,7 +121,7 @@ void test('the seconds allowed grow as the floor falls, and there is no limit wi
   assert.equal(secondsAllowed('ttk', 10, 0), Infinity);
   assert.equal(secondsAllowed('ttk', 10, -Infinity), Infinity);
   assert.equal(secondsAllowed('ttk', 1, 0.5), Infinity);
-  assert.equal(secondsAllowed('mission', 10, 0.5), Infinity);
+  for (const objective of ['dps', 'group', 'mission'] as const) assert.equal(secondsAllowed(objective, 10, 0.5), Infinity);
 });
 
 void test('the shared floor is the lowest published score, and there is none until every shard has published', () => {
