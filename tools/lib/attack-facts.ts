@@ -63,7 +63,7 @@ const LONGEST_BLADE = 12;
  */
 export function followThroughOf(attack: Attack, entry: Entry | undefined): Pick<AttackFacts, 'followThrough'> {
   const share = Number(entry?.FollowThrough);
-  const blade = attack.ShotType === undefined && !/slide/i.test(attack.AttackName ?? '') && reachOf(attack, entry).range === entry?.MeleeRange;
+  const blade = !/slide/i.test(attack.AttackName ?? '') && reachOf(attack, entry).range === entry?.MeleeRange;
   return share > 0 && Number(entry?.MeleeRange) <= LONGEST_BLADE && blade ? { followThrough: share } : {};
 }
 
