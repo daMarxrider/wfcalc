@@ -24,8 +24,7 @@
  *     own share of the leaves, so the split needs no coordination and is deterministic.
  */
 import { availableParallelism } from 'node:os';
-import { Worker } from 'node:worker_threads';
-import { abortReason, queued, runOnPool, summedProgress, warmExactPool, workerLimits } from './bruteforce-pool.ts';
+import { runOnPool, summedProgress, warmExactPool } from './bruteforce-pool.ts';
 import type { Build, BuildMod } from './build.ts';
 import { COMPRESSION_NOT_AIMING, fireModeChoices, needsAiming, resolveBuild } from './build.ts';
 import { DEFAULT_KILLS, GROUP_SIZE, hitEnemy } from './damage.ts';
@@ -1495,36 +1494,16 @@ interface WorkerRun {
   keepAbove?: number;
 }
 
+/** One shard of the tree walk, as a job of the warm pool. */
+export interface WalkJob { kind: 'walk'; plan: BruteForcePlan; options: Omit<ShardOptions, 'onProgress'> }
+
+/** The tree walk on its own warm threads (#406): a later walk finds the snapshot loaded and its code optimised. */
 function runInWorkers(plan: BruteForcePlan, run: WorkerRun): Promise<ShardResult[]> {
   const { snapshotPath, workers, limit, onProgress, signal, prune, keepAbove } = run;
   const floor = SharedFloor.sharedBuffer(workers);
-  const progress = new Array<number>(workers).fill(0);
-  return Promise.all(Array.from({ length: workers }, (_, shard) => new Promise<ShardResult>((resolve, reject) => {
-    const worker = new Worker(new URL('./bruteforce-worker.ts', import.meta.url), {
-      workerData: { plan, snapshotPath, shard, shards: workers, limit, prune, floor, keepAbove },
-      resourceLimits: workerLimits(workers),
-    });
-    const stop = (): void => {
-      if (signal) reject(abortReason(signal));
-      void worker.terminate();
-    };
-    if (signal?.aborted) stop();
-    else signal?.addEventListener('abort', stop, { once: true });
-    worker.on('exit', () => signal?.removeEventListener('abort', stop));
-    worker.on('message', (message: { type: 'progress'; done: number } | { type: 'done'; result: ShardResult }) => {
-      if (message.type === 'progress') {
-        progress[shard] = message.done;
-        // Every worker walks the whole tree; the search is done when the slowest one is.
-        onProgress?.(progress.reduce((sum, done) => sum + done, 0) / workers);
-      } else {
-        resolve(message.result);
-        // A Node thread exits by itself once its shard is done; a Web Worker (GitHub Pages build) does not.
-        void worker.terminate();
-      }
-    });
-    worker.on('error', reject);
-    worker.on('exit', (code) => { if (code !== 0) reject(new Error(`brute-force worker ${String(shard)} exited with code ${String(code)}`)); });
-  })));
+  const jobs = Array.from({ length: workers }, (_, shard): WalkJob => ({ kind: 'walk', plan, options: { shard, shards: workers, limit, prune, floor, keepAbove } }));
+  // Every worker walks the whole tree, so the search's count is the mean of theirs.
+  return runOnPool<ShardResult>(snapshotPath, jobs, signal, summedProgress(workers, onProgress && ((done) => { onProgress(done / workers); })));
 }
 
 /** Plans, enumerates (in parallel when allowed) and reports the best builds. */
@@ -1722,11 +1701,7 @@ export async function bruteForceOnce(snapshot: Snapshot, request: BruteForceRequ
   const walkTree = async (keep: number, prune: boolean): Promise<ShardResult[]> => (
     workers === 1
       ? [runShard(snapshot, plan, { limit: keep, prune, keepAbove, onProgress: first ? undefined : progress })]
-      : await queued(() => {
-        // Stopped while waiting its turn: no threads to start.
-        request.signal?.throwIfAborted();
-        return runInWorkers(plan, { snapshotPath: request.snapshotPath, workers, limit: keep, prune, keepAbove, onProgress: first ? undefined : progress, signal: request.signal });
-      }));
+      : await runInWorkers(plan, { snapshotPath: request.snapshotPath, workers, limit: keep, prune, keepAbove, onProgress: first ? undefined : progress, signal: request.signal }));
   const walk = async (keep: number): Promise<Kept> => {
     const shards = await walkTree(keep, true);
     if (request.verifyPruning) checkSameKept(mergeTop(shards, keep), mergeTop(await walkTree(keep, false), keep));
