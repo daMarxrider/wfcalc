@@ -179,3 +179,18 @@ void test('Secondary Irradiate reaches the room: hits on 10 Radiation stacks str
   const head = { ...resolveBuild(snapshot, build), hitZone: 'head' as const };
   close(extraSpreadOf(snapshot, head, bombard, 5)[3], extraSpreadOf(snapshot, resolveBuild(snapshot, build), bombard, 5)[3], 1e-6);
 });
+
+void test('Secondary Irradiate does not spread the damage of Galvanized Shot (#389, wiki)', () => {
+  // Hornet Strike +220%, and on kill +40% for each of 3 status types: 3.2 + 1.2 = 4.4 times the base damage, of which 3.2 spread.
+  const at = (onKill: boolean): { hit: number; spread: number } => {
+    const build = resolveBuild(snapshot, {
+      weapon: 'Lex Prime', mods: ['Hornet Strike', 'Heated Charge', 'Jolt', 'Scorch', 'Convulsion', 'Galvanized Shot'],
+      arcanes: [{ name: 'Secondary Irradiate', rank: 5 }], conditions: { statusTypes: 3, onKill },
+    });
+    return { hit: build.damage.projectileTotal, spread: extraSpreadOf(snapshot, build, enemyAt('Charger', 30), 20)[3] };
+  };
+  const [plain, stacked] = [at(false), at(true)];
+  close(stacked.hit / plain.hit, 4.4 / 3.2, 1e-6);
+  assert.ok(plain.spread > 0);
+  close(stacked.spread / plain.spread, 1, 1e-6);
+});

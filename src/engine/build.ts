@@ -303,7 +303,7 @@ export interface ResolvedBuild {
   irradiateShare: number;
   /** Exodia Force's share of the weapon's damage a status event deals to enemies within 6m (50% chance), 0 when none. */
   exodiaForceShare: number;
-  /** The share of the hit's damage left without Condition Overload's bonus (1: none), for Exodia Force in the mission room (#389). */
+  /** The share of the hit's damage left without Condition Overload's bonus (1: none), for Exodia Force and Secondary Irradiate in the mission room (#389). */
   withoutOverload: number;
   /** The modded blast radius over the weapon's (Firestorm, Volatile Quick Return; Primary Compression while aiming): scales the explosion's radius and falloff in the mission room. */
   blastRadiusMultiplier: number;

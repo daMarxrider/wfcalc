@@ -1630,14 +1630,15 @@ function irradiatedHits({ build, hit }: HitContext, pullsPerSecond: number, seco
 
 /**
  * Secondary Irradiate in the room (#389): what each enemy in its radius takes in a fight of `seconds`. The hits count as body
- * hits (wiki: no headshot or weak point multipliers), and at the Radiation stacks halfway through the fight.
+ * hits (wiki: no headshot or weak point multipliers) without per-status damage ("Galvanized Shot does not work on the spread
+ * hit"), and at the Radiation stacks halfway through the fight.
  */
 function irradiatedDamage(context: HitContext, seconds: number): number {
   if (context.build.irradiateShare <= 0) return 0;
   const build: ResolvedBuild = { ...context.build, hitZone: 'body' };
   const body = hitContext(context.snapshot, build, context.scaled, context.options);
   const pulls = sustainedPulls(build);
-  return build.irradiateShare * irradiatedHits(body, pulls, seconds / 2) * shotDamage(body, null).health * pulls * seconds;
+  return build.irradiateShare * irradiatedHits(body, pulls, seconds / 2) * shotDamage(body, null).health * build.withoutOverload * pulls * seconds;
 }
 
 /** The fight's numbers the group estimates build on. */
