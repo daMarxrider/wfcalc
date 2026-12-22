@@ -6,6 +6,7 @@ import type { Build } from '../src/engine/build.ts';
 import { extraSpreadOf, hitEnemy } from '../src/engine/damage.ts';
 import { scaleEnemy } from '../src/engine/enemy.ts';
 import type { ScaledEnemy } from '../src/engine/enemy.ts';
+import { influenceMiss } from '../src/engine/influence.ts';
 import { irradiateRadius } from '../src/engine/room-fight.ts';
 import { missionOptions } from '../src/engine/room.ts';
 import type { FightCurve, MissionResult, RoomSetup } from '../src/engine/room.ts';
@@ -85,10 +86,52 @@ void test('Melee Influence spreads the element\'s damage and its status, faction
   close(bane.arcs / pull.arcs, faction ** 3, 0.01);
 });
 
-void test('Melee Influence needs a direct strike with an elemental status (#389)', () => {
+void test('only Electricity procs start Melee Influence, at 20% each (#389, wiki)', () => {
+  const miss = (build: Build): number => influenceMiss(resolveBuild(snapshot, build));
+  // The wiki's Skana in 1/32 steps of 264: Electricity 156.75 of 734.25; status chance 16% x (1 + 3 x 60%) = 44.8%. Viral does not count.
+  close(miss(influencer('Skana', ['Pressure Point', 'Vicious Frost', 'Virulent Scourge', 'Voltaic Strike'])), 1 - 0.448 * (156.75 / 734.25) * 0.2, 1e-6);
+  // Gas next to Electricity (Heat + Toxin first): 71.25 of 333.75.
+  close(miss(influencer('Skana', ['Volcanic Edge', 'Virulent Scourge', 'Voltaic Strike'])), 1 - 0.448 * (71.25 / 333.75) * 0.2, 1e-6);
+  // A Prova Vandal slam is all Electricity: one forced proc, and one more on 10% of the slams.
+  close(miss(influencer('Prova Vandal', [], { mode: 'Slam Attack' })), 0.8 * (1 - 0.1 * 0.2), 1e-6);
+  assert.equal(miss(influencer('Skana', ['Volcanic Edge', 'Virulent Scourge'])), 1);
+});
+
+void test('Melee Influence does nothing without a source of Electricity procs (#389)', () => {
+  const base = ['Primed Pressure Point', 'Organ Shatter', 'Primed Fury', 'Weeping Wounds', 'Condition Overload', 'Blood Rush'];
+  const lancer = enemyAt('Lancer', 100);
+  const elements = { gas: ['Volcanic Edge', 'Virulent Scourge'], viral: ['Vicious Frost', 'Virulent Scourge'], none: [] };
+  for (const [name, mods] of Object.entries(elements)) for (const simulate of [false, true]) {
+    const build = influencer('Nikana Prime', [...base, ...mods]);
+    assert.deepEqual(room(build, lancer, { count: 50, simulate }).mission, room({ ...build, arcanes: [] }, lancer, { count: 50, simulate }).mission, name);
+  }
+});
+
+void test('Electricity starts Melee Influence and Viral spreads with it (#389)', () => {
+  const mods = ['Primed Pressure Point', 'Vicious Frost', 'Virulent Scourge', 'Voltaic Strike', 'Organ Shatter', 'Primed Fury'];
+  const build = influencer('Nikana Prime', mods);
+  const lancer = enemyAt('Lancer', 100);
+  assert.ok(room(build, lancer, { count: 50 }).mission.killsPerMinute > room({ ...build, arcanes: [] }, lancer, { count: 50 }).mission.killsPerMinute);
+  // At the fight's first moment: both elements' damage x their chance to proc, Viral's twice as large and twice as likely.
+  const resolved = resolveBuild(snapshot, build);
+  const { viral = 0, electricity = 0 } = resolved.damage.perProjectile;
+  assert.ok(resolved.statusChance < 1 && viral > 0 && electricity > 0);
+  const { strike } = defined(room(build, enemyAt('Charger', 30)).curve.pullAt?.(0));
+  close(strike, resolved.statusChance * (viral ** 2 + electricity ** 2) / resolved.damage.projectileTotal * crit(resolved.critChance, resolved.critMultiplier), 0.5);
+});
+
+void test('a slam with a forced Electricity proc starts Melee Influence (#389, wiki: Weapons With Forced Electric Procs)', () => {
+  const slam = influencer('Prova Vandal', ['Primed Pressure Point', 'Organ Shatter'], { mode: 'Slam Attack' });
+  assert.deepEqual(resolveBuild(snapshot, slam).influence, { radius: 20, seconds: 18 });
+  const lancer = enemyAt('Lancer', 100);
+  const kpm = (build: Build, count: number): number => room(build, lancer, { count }).mission.killsPerMinute;
+  assert.equal(kpm(slam, 1), kpm({ ...slam, arcanes: [] }, 1));
+  assert.ok(kpm(slam, 50) > kpm({ ...slam, arcanes: [] }, 50));
+});
+
+void test('Melee Influence needs a strike or a slam, not a glaive, and an elemental status (#389)', () => {
   const mods = ['Voltaic Strike'];
   assert.equal(resolveBuild(snapshot, influencer('Glaive Prime', mods)).influence, null);
-  assert.equal(resolveBuild(snapshot, influencer('Skana', mods, { mode: 'Slam Attack' })).influence, null);
   const lancer = enemyAt('Lancer', 60);
   const physical = influencer('Nikana Prime', ['Primed Pressure Point', 'Organ Shatter', 'Primed Fury', 'Weeping Wounds']);
   assert.deepEqual(room(physical, lancer).mission, room({ ...physical, arcanes: [] }, lancer).mission);

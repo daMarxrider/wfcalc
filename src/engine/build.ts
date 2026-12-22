@@ -2214,10 +2214,11 @@ function residualZoneOf(build: Build, bonus: Bonus): ResolvedBuild['residualZone
   return dps > 0 && type ? { type, dps, seconds: bonus('residualZoneSeconds') } : null;
 }
 
-/** Wiki (Melee Influence): "only triggers from direct melee strikes" and "does not work with Glaive (Weapon Type) weapons": no slam, no throw. */
+/** Wiki (Melee Influence): "only triggers from direct melee strikes" and "does not work with Glaive (Weapon Type) weapons": no throw, no explosion. Slams count (its list "Weapons With Forced Electric Procs"). */
 function influenceOf(r: Resolving, bonus: Bonus): ResolvedBuild['influence'] {
   const radius = bonus('influence');
-  const struck = r.mode?.trigger !== 'AoE' && r.mode?.trigger !== 'Thrown' && !r.weapon.tags?.includes('GLAIVES_STANCE');
+  const slam = r.mode?.name.includes('Slam Attack') ?? false;
+  const struck = (slam || r.mode?.trigger !== 'AoE') && r.mode?.trigger !== 'Thrown' && !r.weapon.tags?.includes('GLAIVES_STANCE');
   return radius > 0 && struck ? { radius, seconds: bonus('influenceSeconds') } : null;
 }
 

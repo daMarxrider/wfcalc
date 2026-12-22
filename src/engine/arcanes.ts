@@ -195,7 +195,7 @@ const CURATED: Record<string, (r: number, context: ArcaneContext) => Effect[]> =
   'Exodia Force': (r) => [effect('exodiaForce', 0.5 * (r + 1), `On Status Effect: 50% chance to deal ${pct(0.5 * (r + 1))} Weapon Damage to enemies within 6m`)],
   // Value = metres around the enemy hit; the 20% chance and what spreads are room-only (damage.ts influencePullOf, #389).
   'Melee Influence': (r) => [
-    effect('influence', 10 + 2 * r, `On an elemental Melee Status Effect: 20% chance for ${String(3 * (r + 1))}s that elemental Melee Status Effects also apply to enemies within ${String(10 + 2 * r)}m (missions only)`),
+    effect('influence', 10 + 2 * r, `On a Melee Electricity Status Effect: 20% chance for ${String(3 * (r + 1))}s that elemental Melee Status Effects also apply to enemies within ${String(10 + 2 * r)}m (missions only)`),
     effect('influenceSeconds', 3 * (r + 1), `Melee Influence lasts ${String(3 * (r + 1))}s and cannot be refreshed`),
   ],
   'Secondary Encumber': (r) => [effect('encumber', 0.04 * (r + 1), `On Status Effect: +${pct(0.04 * (r + 1))} chance for a second random status`)],
