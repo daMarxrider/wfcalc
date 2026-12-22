@@ -213,7 +213,7 @@ Giving up is already near its limit; what is left is the cost of starting each p
 
 ## #351, riven rounds, and the early stop for dps (2026-12-22, this PC)
 
-The riven search now repeats: when its runs find a better build, every riven is scored again in that build and the best ones that have not run yet get a brute force, up to `rivenRounds` (default 3) rounds. Earlier builds stay in the race. Rounds of 8 + 8 runs against one round (what the search did before), 14 threads, one run each, Bombard 150 and ttk unless named. These runs were made before the riven rules of #399, so they still held rivens that cannot exist; none of the winners below is one:
+The riven search now repeats: when its runs find a better build, every riven is scored again in that build and the best ones that have not run yet get a brute force, up to `rivenRounds` rounds. The default is 2, because a third never helped. Earlier builds stay in the race. Rounds of 8 + 8 runs against one round (what the search did before), 14 threads, one run each, Bombard 150 and ttk unless named. These runs were made before the riven rules of #399, so they still held rivens that cannot exist; none of the winners below is one:
 
 | Request | One round | Up to 3 rounds | One round | Up to 3 rounds |
 |---|---|---|---|---|
