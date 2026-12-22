@@ -22,6 +22,7 @@ import { LOWER_IS_BETTER } from '../types.ts';
 import { byExactName, currentModName, modsForWeapon } from '../data.ts';
 import { hasRivenSlot, rivenAsMod } from './riven.ts';
 import { InputError } from '../errors.ts';
+import { pricedOnce, secondsAllowed } from './pruning.ts';
 import { killsFor, missionAssumption, missionFrom, missionRow, missionScoreOf, noScoreReason, type MissionFields, type MissionRow, type Objective as ObjectiveName } from './mission.ts';
 import type { MissionOptions } from './room.ts';
 import { lookup } from '../lookup.ts';
@@ -124,6 +125,8 @@ export interface SearchRequest extends MissionFields {
   limit?: number;
   /** Evaluation budget; roughly 20k evaluations per second. */
   budget?: number;
+  /** Give a build up once it is proven too slow to be taken (evaluateOrder); default true. The builds found are the same either way (tests). */
+  prune?: boolean;
   /** With no mode in `base`: search every attack of the weapon (fireModeChoices) and keep the best. */
   bestMode?: boolean;
 }
@@ -336,8 +339,46 @@ interface Scored { score: number; build: Build; resolved: ResolvedBuild; hit: En
 
 type Fit = ReturnType<typeof fitMods> & { ok: boolean };
 
+/** The best RESTARTS swaps seen: a build that scores under `bar()` cannot be among them. */
+export class BestSwaps {
+  readonly top: { score: number; swap: Swap }[] = [];
+
+  add(score: number, swap: Swap): void {
+    // Every empty slot tries the same additions: one build is one place.
+    if (score <= this.bar() || this.top.some((seen) => seen.swap.slot === swap.slot && seen.swap.name === swap.name)) return;
+    this.top.push({ score, swap });
+    this.top.sort((a, b) => b.score - a.score);
+    if (this.top.length > RESTARTS) this.top.pop();
+  }
+
+  /** -Infinity while there is room for any build. */
+  bar(): number {
+    return this.top.length < RESTARTS ? -Infinity : this.top[RESTARTS - 1].score;
+  }
+}
+
 /** A running best during the local search. */
 interface Best { score: number; names: string[] }
+
+/** `name` put in `slot`: one swap of a local search round. */
+interface Swap { slot: number; name: string }
+
+/** A build one swap away, and the swap that leads back (none when it filled an empty slot). */
+interface Neighbour extends Best { back: Swap[] }
+
+/**
+ * What a round's trials are held against, from a few of them priced ahead of their turn (head
+ * start). `best`: some trial of the round scores at least this. `few`: so many do that a build under
+ * it is not among the restarts' starting points. Both -Infinity when nothing is known yet.
+ */
+interface RoundBar { best: number; few: number }
+
+/**
+ * How far under a trial known to come a build must be before it is skipped. The searches take a new
+ * best only when it is better by 1e-9, so a build skipped a hair under the best could have kept
+ * another from replacing it. More than twice that apart, the known trial replaces either.
+ */
+const HEAD_START_MARGIN = 4e-9;
 
 /** The request checked against the snapshot, with every default filled in. */
 interface SearchSetup {
@@ -481,6 +522,12 @@ class ModSearch {
   /** Where overBudget stops: the whole budget, or less while the restarts run. */
   stopAt: number;
   readonly scoreCache = new Map<string, Scored>();
+  /** Builds given up part-way (evaluateOrder), by the bar each is proven to be under. */
+  readonly under = new Map<string, number>();
+  /** Builds priced ahead of their turn (headStart): counted against the budget when it comes. */
+  readonly uncounted = new Set<string>();
+  /** Only the simulated model's runs of kills can be given up. */
+  readonly prunes: boolean;
   /**
    * Incarnon evolutions are part of the build: the same mods score differently depending on
    * which perks are installed, so the selection is part of the cache key.
@@ -504,6 +551,7 @@ class ModSearch {
       .map((mod) => ({ mod, rank: mod.maxRank }));
     this.twins = drawbackTwins([...setup.pool.values()]);
     this.stopAt = setup.budget;
+    this.prunes = Boolean(request.simulate) && request.prune !== false;
   }
 
   overBudget(): boolean {
@@ -518,29 +566,67 @@ class ModSearch {
     return { attenuation: this.request.attenuation, kills: killsFor(this.setup.objective, this.request.kills, DEFAULT_KILLS), targets: this.setup.objective === 'group' ? GROUP_SIZE : undefined, mission: this.setup.mission };
   }
 
-  evaluateOrder(names: string[], quick = false): number {
+  /**
+   * The score of the mods in this order. A build proven to score under `bar` comes back as -Infinity:
+   * its run of kills is given up once it is too long to reach the bar (pruning.ts), so a caller that
+   * only asks whether a build beats something decides exactly as with the full score. A build asked for
+   * again under a lower bar is priced again but counts once, so the budget stops where it always did.
+   */
+  evaluateOrder(names: string[], quick = false, bar = -Infinity): number {
     // The empty build is scored too: an amp takes no mods, and its result is the build itself.
     if (!names.length && quick) return -1;
     const key = this.keyOf(names);
     const cached = this.scoreCache.get(key);
+    if (this.uncounted.delete(key)) this.evaluated++;
     if (cached) return cached.score;
+    const under = this.under.get(key);
+    if (under !== undefined && under <= bar) return -Infinity;
     const build: Build = {
       ...this.setup.base,
       weapon: this.setup.weapon.name,
       mods: names.map((name) => ({ name })),
       incarnon: this.incarnonSelection.length ? this.incarnonSelection : undefined,
     };
-    this.evaluated++;
+    if (under === undefined) this.evaluated++;
     let scored: Scored;
     try {
       const resolved = resolveBuild(this.snapshot, build);
-      const hit = hitEnemy(this.snapshot, resolved, this.setup.scaled, { ...this.hitOptions(), steadyStatus: this.request.simulate, input: build });
+      const options: HitOptions = { ...this.hitOptions(), steadyStatus: this.request.simulate, input: build };
+      const giveUpSeconds = this.prunes ? secondsAllowed(this.setup.objective, options.kills ?? 1, bar) : Infinity;
+      if (Number.isFinite(giveUpSeconds) && pricedOnce(this.snapshot, build, resolved)) options.giveUpSeconds = giveUpSeconds;
+      const hit = hitEnemy(this.snapshot, resolved, this.setup.scaled, options);
+      if (hit.gaveUp) {
+        this.under.set(key, bar);
+        return -Infinity;
+      }
       scored = { score: hitScore(this.setup.objective, hit), build, resolved, hit };
     } catch {
       return -1;
     }
+    this.under.delete(key);
     this.scoreCache.set(key, scored);
     return scored.score;
+  }
+
+  /**
+   * Prices a few trials of a round of `size` before the rest, so the others are held against a good
+   * one from the start. Only trials the round is sure to reach may set the bar: near the end of the
+   * budget nothing is priced ahead.
+   */
+  headStart(trials: string[][], size: number): RoundBar {
+    if (!this.prunes || this.evaluated + size > this.stopAt) return { best: -Infinity, few: -Infinity };
+    const scores = trials.map((trial) => {
+      const key = this.keyOf(trial);
+      const known = this.scoreCache.get(key);
+      if (known) return known.score;
+      const { evaluated } = this;
+      const counted = this.under.has(key);
+      const score = this.evaluateOrder(trial, true);
+      this.evaluated = evaluated;
+      if (!counted && this.scoreCache.has(key)) this.uncounted.add(key);
+      return score;
+    }).sort((a, b) => b - a);
+    return { best: (scores.at(0) ?? -Infinity) - HEAD_START_MARGIN, few: scores.length >= RESTARTS ? scores[RESTARTS - 1] : -Infinity };
   }
 
   twinsOk(names: string[]): boolean {
@@ -567,29 +653,38 @@ class ModSearch {
     return { ok, ...result };
   }
 
-  /** The candidate that improves most on `floor` when added to `names`, if any. */
-  bestAddition(names: string[], skip: (name: string) => boolean, floor: number, respectBudget: boolean): { name: string | null; score: number } {
+  /** The candidate that improves most on `floor` when added to `names`, if any. `hint`: the one to price first (headStart). */
+  bestAddition(names: string[], skip: (name: string) => boolean, floor: number, { respectBudget, hint = null }: { respectBudget: boolean; hint?: string | null }): { name: string | null; score: number; next: string | null } {
     let best: { name: string | null; score: number } = { name: null, score: floor };
+    // The best addition but the one taken: a good first try for the next slot.
+    let next: string | null = hint;
+    const ahead = hint !== null && !skip(hint) && this.fits([...names, hint]).ok ? [[...names, hint]] : [];
+    const bar = this.headStart(ahead, this.candidates.length).best;
     for (const { mod } of this.candidates) {
       if (skip(mod.name)) continue;
       if (respectBudget && this.overBudget()) break;
       const trial = [...names, mod.name];
       if (!this.fits(trial).ok) continue;
-      const score = this.evaluateOrder(trial, true);
-      if (score > best.score + 1e-9) best = { name: mod.name, score };
+      const score = this.evaluateOrder(trial, true, Math.max(best.score, bar));
+      if (score > best.score + 1e-9) {
+        next = best.name ?? next;
+        best = { name: mod.name, score };
+      }
     }
-    return best;
+    return { ...best, next };
   }
 
   greedyFill(seed: string[]): Best {
     let names = [...seed];
     let score = this.evaluateOrder(names);
+    let hint: string | null = null;
     while (names.length < this.setup.slots && !this.overBudget()) {
       const taken = new Set(names);
-      const best = this.bestAddition(names, (name) => taken.has(name), score, true);
+      const best = this.bestAddition(names, (name) => taken.has(name), score, { respectBudget: true, hint });
       if (!best.name) break;
       names = [...names, best.name];
       score = best.score;
+      hint = best.next;
     }
     return { names, score };
   }
@@ -603,17 +698,19 @@ class ModSearch {
     return this.fits(trial).ok ? trial : null;
   }
 
-  /** Every candidate in `slot`, and the slot emptied: the best of those and `best`. */
-  improveSlot(names: string[], slot: number, best: Best): Best {
+  /** Every candidate in `slot`, and the slot emptied: the best of those and `best`. The swaps' scores go to `round.found`. */
+  improveSlot(names: string[], slot: number, best: Best, round: { bar: RoundBar; found: BestSwaps; restarts: boolean }): Best {
     let result = best;
-    const consider = (trial: string[]): void => {
-      const score = this.evaluateOrder(trial, true);
+    const consider = (trial: string[], swap?: Swap): void => {
+      const best = Math.max(result.score, round.bar.best);
+      const score = this.evaluateOrder(trial, true, round.restarts ? Math.min(best, Math.max(round.bar.few, round.found.bar())) : best);
+      if (swap) round.found.add(score, swap);
       if (score > result.score + 1e-9) result = { score, names: trial };
     };
     for (const { mod } of this.candidates) {
       if (this.overBudget()) break;
       const trial = this.replaced(names, slot, mod.name);
-      if (trial) consider(trial);
+      if (trial) consider(trial, { slot: Math.min(slot, names.length), name: mod.name });
     }
     // Removing a mod is allowed too: sometimes seven mods beat eight.
     if (slot < names.length && !this.overBudget()) {
@@ -623,17 +720,27 @@ class ModSearch {
     return result;
   }
 
-  /** Swaps one mod at a time, keeping the best swap of each round, until none helps. */
-  localSearch(start: Best): Best {
+  /**
+   * Swaps one mod at a time, keeping the best swap of each round, until none helps. `restarts`: the
+   * best few swaps of the last round are wanted too (neighbours), so they get their full score.
+   * `hints`: swaps worth pricing first; later rounds take the best swaps of the one before.
+   */
+  localSearch(start: Best, { restarts = false, hints = [] }: { restarts?: boolean; hints?: Swap[] } = {}): Best {
     let current = start;
+    let ahead = hints;
     let improved = true;
     while (improved && !this.overBudget()) {
       let best = current;
+      const { names } = current;
+      // Only swaps this round tries itself: not on a fixed mod, and valid from here.
+      const trials = ahead.filter(({ slot }) => !this.setup.mustInclude.includes(names[slot] ?? '')).map(({ slot, name }) => this.replaced(names, slot, name)).filter((trial) => trial !== null);
+      const round = { bar: this.headStart(trials, (this.candidates.length + 1) * this.setup.slots), found: new BestSwaps(), restarts };
       for (let slot = 0; slot < this.setup.slots; slot++) {
         // A mod the player already has equipped is not the search's to remove.
         if (this.setup.mustInclude.includes(current.names[slot] ?? '')) continue;
-        best = this.improveSlot(current.names, slot, best);
+        best = this.improveSlot(current.names, slot, best, round);
       }
+      ahead = round.found.top.map(({ swap }) => swap);
       improved = best.names !== current.names;
       current = best;
     }
@@ -642,32 +749,36 @@ class ModSearch {
 
   /** Greedy fill plus local search for the current Incarnon selection. */
   optimizeMods(seed: string[]): string[] {
-    let best = this.localSearch(this.greedyFill(seed));
+    let best = this.localSearch(this.greedyFill(seed), { restarts: true });
     // Time to kill moves in reload-sized steps, so two swaps can win where each alone loses
     // (#200): the local search runs again from the best few builds one swap away.
     // The restarts stop early enough to leave the alternative builds part of the budget.
     this.stopAt = Math.floor(this.setup.budget * RESTART_SHARE);
-    for (const start of this.neighbours(best.names).slice(0, RESTARTS)) {
+    for (const start of this.neighbours(best.names)) {
       if (this.overBudget()) break;
-      const found = this.localSearch(start);
+      const found = this.localSearch(start, { hints: start.back });
       if (found.score > best.score + 1e-9) best = found;
     }
     this.stopAt = this.setup.budget;
     return best.names;
   }
 
-  /** The builds one swap away from `names`, best first. */
-  neighbours(names: string[]): Best[] {
-    const found = new Map<string, Best>();
+  /** The best RESTARTS builds one swap away from `names`, best first. */
+  neighbours(names: string[]): Neighbour[] {
+    const found = new Map<string, Neighbour>();
+    const swaps = new BestSwaps();
     for (let slot = 0; slot < this.setup.slots; slot++) {
       if (this.setup.mustInclude.includes(names[slot] ?? '')) continue;
       for (const { mod } of this.candidates) {
         if (this.overBudget()) break;
         const trial = this.replaced(names, slot, mod.name);
-        if (trial) found.set(modNamesKey(trial), { names: trial, score: this.evaluateOrder(trial, true) });
+        if (!trial) continue;
+        const score = this.evaluateOrder(trial, true, swaps.bar());
+        swaps.add(score, { slot: Math.min(slot, names.length), name: mod.name });
+        found.set(modNamesKey(trial), { names: trial, score, back: slot < names.length ? [{ slot, name: names[slot] }] : [] });
       }
     }
-    return [...found.values()].sort((a, b) => b.score - a.score);
+    return [...found.values()].sort((a, b) => b.score - a.score).slice(0, RESTARTS);
   }
 
   /**
@@ -794,7 +905,7 @@ class ModSearch {
     const seen = new Set(variant);
     let score = this.evaluateOrder(variant, true);
     for (let round = 0; round < 2 && variant.length < this.setup.slots; round++) {
-      const best = this.bestAddition(variant, (name) => seen.has(name) || name === banned, score, false);
+      const best = this.bestAddition(variant, (name) => seen.has(name) || name === banned, score, { respectBudget: false });
       if (!best.name) break;
       variant = [...variant, best.name];
       seen.add(best.name);
@@ -809,6 +920,7 @@ class ModSearch {
    */
   alternatives(current: string[]): SearchBuild[] {
     const builds: SearchBuild[] = [this.buildFrom(current)];
+    if (this.setup.limit <= 1) return builds;
     const leaders = this.candidates
       .map(({ mod }) => ({ name: mod.name, score: this.evaluateOrder([...current.slice(0, this.setup.slots - 1), mod.name], true) }))
       .sort((a, b) => b.score - a.score)
