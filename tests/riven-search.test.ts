@@ -56,17 +56,17 @@ void test('riven search: a riven that adds damage here wins, with its card lines
 });
 
 void test('riven search: at most rivenRuns brute force runs per shortlist, each with a riven the weapon can roll', async () => {
-  const result = await bruteForce(world(), { ...request, riven: 'search', rivenRuns: 2 }) as RivenSearchResult;
+  const result = await bruteForce(world(), { ...request, riven: 'search', rivenRuns: 2, rivenRounds: 1 }) as RivenSearchResult;
   assert.ok(result.rivenSearch.runs.length >= 1 && result.rivenSearch.runs.length <= 4, String(result.rivenSearch.runs.length));
   const rollable = new Set(['damage', 'multishot', 'crit-chance', 'viral', 'zoom', 'recoil']);
   for (const run of result.rivenSearch.runs) for (const id of [...run.stats, ...(run.malus ? [run.malus] : [])]) assert.ok(rollable.has(id), id);
   assert.ok(result.rivenSearch.groups > 0);
 });
 
-void test('riven search: two runs never hold the same positive stats', async () => {
-  const result = await bruteForce(world(), { ...request, riven: 'search', rivenRuns: 8 }) as RivenSearchResult;
+void test('riven search: two runs of a round never hold the same positive stats', async () => {
+  const result = await bruteForce(world(), { ...request, riven: 'search', rivenRuns: 8, rivenRounds: 1 }) as RivenSearchResult;
   // A riven with a base element runs twice (first and last in the order); none of these has one.
-  const keys = result.rivenSearch.runs.map((run) => [...run.stats].sort(byCodeUnit).join(','));
+  const keys = result.rivenSearch.runs.map((run) => `${String(run.round)} ${[...run.stats].sort(byCodeUnit).join(',')}`);
   assert.equal(new Set(keys).size, keys.length, keys.join(' | '));
 });
 

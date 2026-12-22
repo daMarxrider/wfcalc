@@ -490,7 +490,9 @@ enumerated, at most one spliced stat each. The positives are at roll 1.1. The ne
 key is empty: zoom, recoil, ammo, projectile speed, another faction) is harmless and shown at 0.9. No layout is
 dropped on the claim that a bigger bonus is better: +2 and +3 are scored like the others. The riven search also runs
 the best +3 -1 rivens with the negative at 1.1 whatever it does in the plain winner, because a negative that
-hurts there can help in the build that forms around the riven (-Status Duration on Tigris Prime). The best roll of a
+hurts there can help in the build that forms around the riven (-Status Duration on Tigris Prime). When a round of runs
+finds a better build, every riven is scored again in that build and the best new ones run, up to `rivenRounds`
+rounds. The best roll of a
 positive is taken to be 1.1; a magazine riven could do better at a roll inside the range (#351, 3.4), which is
 not searched.
 
@@ -720,6 +722,13 @@ the others. A stat with no drop in this sample is unproven, not proven.
 What is proven is about time, not stats: a run of kills only gets longer. ttk scores at most
 1.0001 × kills / seconds and kpm at most 60 × kills / seconds, so once the kills so far take longer than the
 last build worth keeping allows, the rest of the run cannot matter (`src/engine/pruning.ts`).
+
+dps works the same way: a run of n kills reports `pools × n / seconds`, where `pools` is everything one kill has
+to take (overguard, shield, health), so a longer run is a lower dps. One case is different. A run in which a later
+target never dies reports the rate it hits at instead, and that can be high. A target never dies only when a layer
+takes no damage at all, which could start in the middle of a run when on-kill stacks fall. So a dps run counts as
+below the floor only if the build also kills with none of those stacks (`killsWithoutStacks`); all on-kill values in
+the data are positive, so what kills at none kills at any number. Otherwise the build is priced in full.
 
 ## 15. Hit location (`Enemy_Body_Parts`, `Critical_Hit → Critical Headshots`)
 

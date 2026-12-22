@@ -4,13 +4,19 @@
  *
  * The proof needs no claim about any stat. In a run of kills the score is
  *   ttk: kills / seconds x (1 + at most 1e-4) x (at most 1)     kpm: 60 x kills / seconds x (at most 1)
+ *   dps: pools of the target x kills / seconds x (at most 1)
  * and `seconds` is a sum of kill times, none negative. Once the kills so far (and the time already
  * spent in the current fight) take longer than the floor allows, no later kill can bring the score
  * back. Bounds from "a stat only helps" are NOT used: every bucket tried has a counterexample or no
  * proof (docs/formulas.md section 14, "Which stats only ever help").
+ *
+ * dps has one more case: a run that stops because a later target never dies reports the rate it
+ * hits at, not the pools over the time. See killsWithoutStacks.
  */
 import { arcaneBuildUp, runKillSources } from './arcanes.ts';
-import type { Build, ResolvedBuild } from './build.ts';
+import { resolveBuild, type Build, type ResolvedBuild } from './build.ts';
+import { hitEnemy } from './damage.ts';
+import type { ScaledEnemy } from './enemy.ts';
 import type { Objective } from './mission.ts';
 import type { Snapshot } from '../types.ts';
 
@@ -19,12 +25,30 @@ const ROUNDING = 1 + 1e-9;
 /** The most objectiveValue adds to a time-to-kill score for a harder hit (its one-shot tie-break). */
 const MAX_HIT_NUDGE = 1 + 1e-4;
 
-/** The run seconds past which `kills` kills score below `floor`; Infinity when nothing can be said. */
-export function secondsAllowed(objective: Objective, kills: number, floor: number): number {
+/**
+ * The run seconds past which `kills` kills score below `floor`; Infinity when nothing can be said. dps needs the
+ * target's hit points, every layer (`pools`), and killsWithoutStacks before a given-up run counts as below.
+ */
+export function secondsAllowed(objective: Objective, kills: number, floor: number, pools?: number): number {
   if (floor <= 0 || kills < 2) return Infinity;
   if (objective === 'ttk') return ((kills * MAX_HIT_NUDGE) / floor) * ROUNDING;
   if (objective === 'kpm') return ((60 * kills) / floor) * ROUNDING;
+  if (objective === 'dps' && pools !== undefined) return ((pools * kills) / floor) * ROUNDING;
   return Infinity;
+}
+
+/**
+ * Whether the build kills with none of the stacks its run of kills earns, so that it kills with any
+ * number of them. A target never dies when a layer takes no damage at all. The stacks only add to
+ * bonuses that are above -100% without them (every on-kill value is positive), so a layer that is
+ * damaged at none is damaged at all. Needed for dps before a given-up run counts as below the floor.
+ */
+export function killsWithoutStacks(snapshot: Snapshot, input: Build, resolved: ResolvedBuild, scaled: ScaledEnemy): boolean {
+  const sources = runKillSources(snapshot, input, resolved);
+  // Every fight of the run is at the build that killed the first target.
+  if (!sources.length) return true;
+  const bare = resolveBuild(snapshot, { ...input, sourceStacks: { ...(input.sourceStacks ?? {}), ...Object.fromEntries(sources.map((source) => [source.name, 0])) } });
+  return hitEnemy(snapshot, bare, scaled, { steadyStatus: true, at: Infinity }).timeToKill !== null;
 }
 
 /**

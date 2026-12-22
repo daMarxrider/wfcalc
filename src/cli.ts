@@ -1042,7 +1042,7 @@ async function main(): Promise<void> {
         pool: numeric('pool'),
         maxEvaluations: numeric('max-evals'),
         allCombinations: Boolean(flag(args, 'all-combinations')),
-        ...(args.flags.has('riven-search') ? { riven: 'search' as const, rivenRuns: numeric('riven-runs'), rivenExclude: commaList('riven-exclude'), rivenExcludeMalus: commaList('riven-exclude-malus') } : {}),
+        ...(args.flags.has('riven-search') ? { riven: 'search' as const, rivenRuns: numeric('riven-runs'), rivenRounds: numeric('riven-rounds'), rivenExclude: commaList('riven-exclude'), rivenExcludeMalus: commaList('riven-exclude-malus') } : {}),
         chooseArcane: commaList('arcane').some((name) => name.toLowerCase() === 'auto'),
         bestMode: args.flags.has('best-mode'),
         limit: numeric('top') ?? 5,
@@ -1442,6 +1442,7 @@ buffs, --strength, --incarnon and --arcane are fixed inputs, not searched):
                                riven group (+2, +2 -1, +3, +3 -1; perfect rolls) with that riven fixed; never worse
          --riven-runs N        riven brute force runs per shortlist (default 8; a riven with a base element counts twice):
                                the best +3 -1 with the negative at its largest roll, then the best of every layout
+         --riven-rounds N      at most N rounds (default 3): a better build is searched for rivens again
          --riven-exclude a,b   riven stats left out as positives (ids, e.g. status-duration,zoom)
          --riven-exclude-malus a,b   riven stats left out as the negative
          --pool N              a shortlist of N candidate mods (never fewer than the seed builds' mods); nothing is added past it
