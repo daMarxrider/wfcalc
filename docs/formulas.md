@@ -652,6 +652,31 @@ each drop checked against the simulation.
 
 `tests/steady-monotone.test.ts` pins each fixed case.
 
+**Which stats only ever help (#351).** None is proven, so the brute force prunes nothing on "more of
+this stat is never worse". Measured on the steady estimate (Soma Prime, Hek, Tigris Prime, Nikana Prime,
+Dread vs Bombard 150; 60 random six-mod builds per stat, weapon and objective, one stat raised by
+1-60 points):
+
+| Stat | Largest drop in score | Where |
+|---|---|---|
+| Damage | 7.6% (kpm), 2.5% (dps), none in ttk | Hek, Soma Prime |
+| Multishot | 0.06% (kpm) | Hek |
+| Critical Chance, Critical Damage | 2.3% (dps), 0.09% (dps) | Hek, Tigris Prime |
+| Fire Rate | 6.6% (dps) | Dread |
+| Magazine, Reload Speed | 2.3% (dps), 11.3% (dps) | Soma Prime |
+| Status Chance | 1.4% (ttk) | Hek |
+| Status Duration | 12.5% (kpm) | Soma Prime |
+| Heat, Cold, Toxin, Electricity | 34% (ttk, Heat) | Nikana Prime; each weapon has a case |
+| Impact, Slash | 6.5% (ttk), 16% (kpm) | Hek, Nikana Prime |
+
+Two causes. A stat that kills faster moves the later kills of the run to another phase of the magazine
+cycle, so a reload can land in one more of them. And a new or larger damage type takes status rolls from
+the others. A stat with no drop in this sample is unproven, not proven.
+
+What is proven is about time, not stats: a run of kills only gets longer. ttk scores at most
+1.0001 × kills / seconds and kpm at most 60 × kills / seconds, so once the kills so far take longer than the
+last build worth keeping allows, the rest of the run cannot matter (`src/engine/pruning.ts`).
+
 ## 15. Hit location (`Enemy_Body_Parts`, `Critical_Hit → Critical Headshots`)
 
 ```

@@ -106,6 +106,42 @@ Brute-force threads slow each other down through V8's young generation (16 MB or
 
 CI cannot measure the setting that ships: its runners have 4 vCPUs, where nothing changes.
 
+## #351, first stage: give a run of kills up once it is too slow (2026-12-22, this PC)
+
+The walk ranks a build by a run of 10 kills. For ttk and kpm the score is at most kills / seconds, and the seconds only grow, so the run stops as soon as the kills so far take longer than the last build worth keeping allows (`src/engine/pruning.ts`). That needs no claim about any stat, and the kept builds and their scores stay the same (`tests/pruning.test.ts`; `verifyPruning: true` checks a whole search). The shards share the floor: each publishes its ceil(keep / shards)-th best score, and the lowest of those is a floor for all. GitHub Pages cannot share memory between threads, so there each shard prunes by its own builds, which cuts less.
+
+One walk over a 13 or 14 mod tree, keeping 20, pruned and full in the same process (one run each, 10 processes at once on a busy PC):
+
+| Weapon | Given up | ttk | kpm |
+|---|---|---|---|
+| Hek | 97% | 51.4 s → 7.7 s (6.6x) | 47.2 s → 7.7 s (6.1x) |
+| Soma Prime | 97% | 39.0 s → 7.9 s (4.9x) | 37.0 s → 6.5 s (5.7x) |
+| Tigris Prime | 95% | 21.7 s → 5.3 s (4.1x) | 20.7 s → 4.6 s (4.5x) |
+| Nikana Prime | 95% | 50.2 s → 8.7 s (5.7x) | 47.6 s → 8.3 s (5.7x) |
+| Dread | 95% | 16.7 s → 12.3 s (1.35x) | 15.9 s → 10.3 s (1.55x) |
+
+A whole search is cut deeper, because it keeps 800 of many more builds: Hek vs Bombard 150, ttk, `maxEvaluations: 20_000` (the seed mods push it to 743,672 builds), 8 threads, gave up 99.1% of them and took 106 s, 31 s of it planning. The same search on main (before #374's small nursery) had not finished after 9 minutes and was stopped, so there is no exact ratio. With `pool: 17` (39,689 builds, 87.5% given up) both finished: main 19.0 s, this change 10.3 s, the same five builds with the same numbers. On a tree that small the simulated re-rank, which is unchanged, is a large part of the time.
+
+What does not gain: dps, group and mission objectives, all-rounder sets (their single-enemy searches do), one-kill runs, and builds whose arcane, reload, ammo or timed buffs are settled by a trial run. The planning and the simulated re-rank are unchanged.
+
+### Bounds on whole subtrees: measured, not built
+
+#351 also proposed skipping a subtree when a build with every bucket at the best its free slots allow still scores too low. That is only a bound if more of a stat never hurts, and that fails for every stat tried (docs/formulas.md section 14). Measured all the same, on every leaf of a 17-mod tree (Bombard 150, ttk, on-kill stacks at their cap, 60 sampled subtrees per depth; L at the share of builds a real search keeps):
+
+| Mods chosen | Hek: bound / best leaf, median | Hek: bound below the best leaf | Soma Prime: bound / best leaf, median | Soma Prime: leaves skipped (a perfect bound) |
+|---|---|---|---|---|
+| 1 | 0.88 | 55% | 3.18 | 12% (48%) |
+| 2 | 1.18 | 37% | 2.13 | 17% (83%) |
+| 3 | 1.23 | 40% | 2.13 | 37% (92%) |
+| 4 | 1.01 | 47% | 1.97 | 55% (95%) |
+| 5 | 1.51 | 25% | 2.16 | 67% (95%) |
+
+On Hek it is no bound: it fills one element at a time and misses builds with several. On Soma Prime it was never below, which is a sample and not a proof. What it could still save is only the short leaves the cut above leaves behind.
+
+Two other ceilings for one build were tried on random builds. One fight from a full magazine is no bound: another start in the magazine cycle can kill up to 10.3% faster (Kuva Bramma). A gun that never reloads held on 40,670 random builds, but only with reload buffs forced on and Gas priced without its stack cap. It has no proof, does not cover melee, Incarnon forms, group or mission, and is loose (median 1.45x on Soma Prime, 2.31x on Hek) before any free slot is filled.
+
+Ruling mods out before the walk (points 1.1, 1.2, 1.4) gains nothing either. Mods that do nothing: none on Hek, Soma Prime's and Dread's Primed Firestorm, Dread's Split Flights, Nikana Prime's Killing Blow, all outside the shortlist already. Twins: one pair each on Tigris Prime, Hek, Dread and Nikana Prime, never both in the shortlist. Dominance needs proven stats, and there are none. Dropping even a useless mod can change the kept builds, because a full build holding it can beat the same build with a mod that costs status rolls.
+
 ## Attempts
 
 | Idea | Baseline → result | Verdict | Why |
@@ -116,6 +152,9 @@ CI cannot measure the setting that ships: its runners have 4 vCPUs, where nothin
 | WeakMap memo for `hitProfile` per build (#376) | 5.2 → 5.5 s | dropped | the lookup costs more than the profile |
 | Per-type Map memo in `procRates` (#376) | no change, inside noise | dropped | each closure is asked for few types |
 | Small nursery on 4 threads or fewer (#374) | CI 0.78x (2 MB), 0.91x (8 MB) | dropped | slower on CI; faster only on this PC |
+| Give a run of kills up once too slow (#351) | walks 1.35-6.6x faster | kept | same builds and scores; needs no claim about stats |
+| Subtree bound from the best value per stat (#351) | below the real best on Hek in 25-55% of subtrees | not built | no stat is proven to only help |
+| Rule mods out before the walk (#351) | 0-2 mods a weapon, none in a shortlist | not built | nothing to gain |
 
 ## Open leads (measured, not yet done)
 

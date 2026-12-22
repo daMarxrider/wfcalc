@@ -102,6 +102,8 @@ export interface HitOptions {
    * Only the step simulation and `steadyStatus` use it.
    */
   kills?: number;
+  /** With `steadyStatus` and `kills` > 1: give the run up once it has taken longer than this many seconds (EnemyHit.gaveUp; pruning.ts). */
+  giveUpSeconds?: number;
   /** With `at`: the Cold crit multiplier bonus the settled magazine cycle averages (settledColdBonus), instead of the one the window's stacks give. */
   coldBonus?: number;
   /**
@@ -161,6 +163,8 @@ export function blastFightOf(segments: BlastSegment[], seconds: number, { perPul
 }
 
 export interface EnemyHit {
+  /** The run was given up before its last kill (HitOptions.giveUpSeconds): the hit says nothing but that it is too slow. */
+  gaveUp?: true;
   level: number;
   health: number;
   shield: number;
@@ -461,10 +465,12 @@ function fightRun(snapshot: Snapshot, build: ResolvedBuild, scaled: ScaledEnemy,
   const run = kills > 1 && from ? runKillSources(snapshot, from, build) : [];
   const fight = runFight({ snapshot, build, scaled, options }, from, run);
   let stacks = run.map((source) => source.stacks);
-  const first = fight(stacks, undefined);
   const cycle = magazineCycle(build);
   // A trigger that never reloads fights every kill alike, unless the run earns stacks.
-  if (kills === 1 || first.timeToKill === null || first.timeToKill <= 0 || (!Number.isFinite(cycle) && !run.length)) return first;
+  const oneFight = kills === 1 || (!Number.isFinite(cycle) && !run.length);
+  const allowed = oneFight ? Infinity : options.giveUpSeconds ?? Infinity;
+  const first = fight(stacks, undefined, allowed);
+  if (oneFight || first.timeToKill === null || first.timeToKill <= 0) return first;
   // The next target is shot the moment this one dies: wherever the magazine cycle is then.
   let seconds = first.timeToKill;
   let pulls = first.shotsToKill;
@@ -472,9 +478,10 @@ function fightRun(snapshot: Snapshot, build: ResolvedBuild, scaled: ScaledEnemy,
   let phase = seconds % cycle;
   let last = first.timeToKill;
   for (let kill = 1; kill < kills; kill++) {
+    if (seconds > allowed) return gaveUp(first);
     const left = stacks;
     stacks = run.map((source, i) => nextKillStacks(source, left[i], last));
-    const next = fight(stacks, Number.isFinite(cycle) ? phase : undefined);
+    const next = fight(stacks, Number.isFinite(cycle) ? phase : undefined, allowed - seconds);
     if (next.timeToKill === null) return next;
     seconds += next.timeToKill;
     pulls += next.shotsToKill;
@@ -485,6 +492,9 @@ function fightRun(snapshot: Snapshot, build: ResolvedBuild, scaled: ScaledEnemy,
   return { ...first, timeToKill: seconds / kills, shotsToKill: pulls / kills, killsPerMinute: (60 * kills) / seconds, totalDps: (first.totalDps * first.timeToKill * kills) / seconds, groupTimeToKill: groups === null ? null : groups / kills };
 }
 
+/** A run abandoned before its last kill (HitOptions.giveUpSeconds): it reports no kill. */
+const gaveUp = (hit: EnemyHit): EnemyHit => ({ ...hit, timeToKill: null, killsPerMinute: 0, gaveUp: true });
+
 /**
  * One fight of fightRun at the run sources' stacks it starts with (in `run` order), from the magazine
  * `phase` (undefined: the build's own). A fight longer than a source's timer is priced again at its
@@ -494,7 +504,7 @@ function runFight(
   { snapshot, build, scaled, options }: { snapshot: Snapshot; build: ResolvedBuild; scaled: ScaledEnemy; options: HitOptions },
   from: Build | undefined,
   run: BuildUpSource[],
-): (stacks: number[], phase: number | undefined) => EnemyHit {
+): (stacks: number[], phase: number | undefined, allowed: number) => EnemyHit {
   const builds = new Map<string, ResolvedBuild>([[run.map((source) => source.stacks).join(','), build]]);
   const at = (stacks: number[]): ResolvedBuild => {
     const key = stacks.join(',');
@@ -510,7 +520,7 @@ function runFight(
   // The run's shared steps and fights per stack count (#364); not with `collect`, where the room
   // reads each fight's own record.
   const shared = killsOf(options) > 1 ? new Map<string, { hits: Map<string, EnemyHit>; whole?: EnemyHit; record?: CollectedFight }>() : null;
-  const once = (stacks: number[], phase: number | undefined): EnemyHit => {
+  const once = (stacks: number[], phase: number | undefined, allowed = Infinity): EnemyHit => {
     const resolved = at(stacks);
     const fireTime = magazineFireTime(resolved);
     const start = phase ?? 0;
@@ -527,16 +537,17 @@ function runFight(
       if (mine?.record) options.collect?.push(mine.record);
       return whole;
     }
-    const hit = singleFight({ snapshot, build: phase === undefined ? resolved : { ...resolved, startPhase: phase }, scaled, options, steps: mine ? { limit: fireTime - start, hits: mine.hits } : undefined });
+    const hit = singleFight({ snapshot, build: phase === undefined ? resolved : { ...resolved, startPhase: phase }, scaled, options, allowed, steps: mine ? { limit: fireTime - start, hits: mine.hits } : undefined });
     if (mine && hit.timeToKill !== null && hit.timeToKill > 0 && start + hit.timeToKill <= fireTime) {
       mine.whole = hit;
       mine.record = options.collect?.at(-1);
     }
     return hit;
   };
-  return (stacks, phase) => {
+  return (stacks, phase, allowed) => {
     const recorded = options.collect?.length ?? 0;
-    const hit = once(stacks, phase);
+    // A fight that may be priced again at its mean stacks runs to its end: the second price could be the faster one.
+    const hit = once(stacks, phase, stacks.some((count) => count > 0) ? Infinity : allowed);
     const seconds = hit.timeToKill;
     if (seconds === null || !run.some((source, i) => stacks[i] > 0 && seconds > source.seconds)) return hit;
     // Priced again at the mean stacks: the room keeps only that fight's record.
@@ -725,7 +736,7 @@ function plainRoom(context: HitContext, hit: { kill: Kill; dot: DotEntry[]; tota
 }
 
 /** What a fight is about: the build, the target and the hit options. */
-interface FightInput { snapshot: Snapshot; build: ResolvedBuild; scaled: ScaledEnemy; options: HitOptions; steps?: RunSteps }
+interface FightInput { snapshot: Snapshot; build: ResolvedBuild; scaled: ScaledEnemy; options: HitOptions; steps?: RunSteps; /** The seconds this fight may take before its run is given up (fightRun). */ allowed?: number }
 
 /**
  * The hits the fights of one run share (fightRun). The grid depends on the time alone (#352), so
@@ -758,6 +769,8 @@ class SteadyFight {
   /** Where the state jumps (the DoT delays, Blast's window, and with Heat its strip steps). */
   readonly breaks: number[];
   readonly cycle: number;
+  /** Seconds of a cycle the trigger does not fire. */
+  readonly idle: number;
   t = 0;
   /** Electricity and Gas damage dealt so far (what the group clear spreads), up to `chainAt` seconds, and the rate since. */
   chain = 0;
@@ -797,6 +810,7 @@ class SteadyFight {
     this.breaks = [...heat, 1, 1.5, 1.75].sort((x, y) => x - y);
     this.step = FIRST_STEP;
     this.cycle = magazineCycle(build);
+    this.idle = Math.max(0, build.spoolSeconds) + Math.max(0, build.reloadTime);
   }
 
   /** totalDps is the pools over the kill time, as everywhere else. */
@@ -960,6 +974,14 @@ class SteadyFight {
     }, length, kill);
   }
 
+  /**
+   * The given-up hit when the target, not dead by `t`, has outlasted FightInput.allowed. The settled
+   * rest of run() can end at the last shot before a reload, so only the time past one counts.
+   */
+  tooSlow(): EnemyHit | null {
+    return this.t - this.idle > (this.input.allowed ?? Infinity) ? gaveUp(this.full) : null;
+  }
+
   run(): EnemyHit {
     const { build } = this.input;
     // The grid runs to the kill (#352): skipping whole magazine cycles once settled started the last
@@ -969,7 +991,7 @@ class SteadyFight {
         this.checked = true;
         if (spendLayers({ ...this.pools }, Infinity, this.cycleRates()) === null) break;
       }
-      const done = this.advance();
+      const done = this.advance() ?? this.tooSlow();
       if (done) return done;
     }
     // The rest at the settled rate: the pulls it needs, then the time to fire them with whole reloads.
