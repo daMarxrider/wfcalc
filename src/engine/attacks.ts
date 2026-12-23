@@ -110,6 +110,39 @@ export function pairedRadial(weapon: WeaponData, mode: WeaponMode | null): Weapo
   return radial?.trigger === 'AoE' && radial.falloff ? radial : null;
 }
 
+/** One explosion of an attack: its own damage, crit and status, and how it fades with the distance. */
+export type ExplosionAttack = Pick<WeaponMode, 'name' | 'stats'> & { falloff: NonNullable<WeaponMode['falloff']> };
+
+/**
+ * Every explosion the attack fired sets off, each on its own (#411): the Incarnon form's, the explosions of a direct mode
+ * (Proboscis Cernos has two), or the radial hit of the arsenal's default attack. One without a falloff of its own takes the biggest one's.
+ */
+export function explosionsOf({ weapon, mode, incarnonFormActive }: { weapon: WeaponData; mode: WeaponMode | null; incarnonFormActive: boolean }): ExplosionAttack[] {
+  if (incarnonFormActive) return incarnonExplosions(weapon);
+  const radial = radialOf(weapon, mode) ?? pairedRadial(weapon, mode);
+  const falloff = radial?.falloff;
+  if (!radial || !falloff) return [];
+  const children = mode && mode !== radial ? radialChildren(weapon, mode) : [];
+  return (children.length ? children : [radial]).map(({ name, stats, falloff: own }) => ({ name, stats, falloff: own ?? falloff }));
+}
+
+/** The form's extra hits, with the crit and status of the mode of the same name (Onos: 38% crit, its form 14%), else the form's. */
+function incarnonExplosions(weapon: WeaponData): ExplosionAttack[] {
+  const form = weapon.incarnonForm;
+  if (!form) return [];
+  return (weapon.incarnonFormExtra ?? []).flatMap(({ name, damage, falloff }) => {
+    if (!falloff) return [];
+    const typed = Object.fromEntries(Object.entries(damage).map(([type, value]) => [type.toLowerCase(), value]));
+    return [{ name, falloff, stats: explosionProfile(form, { ...(weapon.modes.find((mode) => mode.name === name)?.stats ?? form), ...Object.fromEntries(DAMAGE_TYPES.map((type) => [type, typed[type] ?? 0])) }) }];
+  });
+}
+
+/** An attack's stats (its rate of fire, magazine and multishot) with an explosion's damage, crit and status. */
+export function explosionProfile(attack: WeaponStats, explosion: WeaponStats): WeaponStats {
+  const { critChance, critMultiplier, statusChance } = explosion;
+  return { ...attack, ...Object.fromEntries(DAMAGE_TYPES.map((type) => [type, lookup(explosion, type) ?? 0])), critChance, critMultiplier, statusChance };
+}
+
 /**
  * A direct mode with its explosion: both damages in one profile.
  * shortcut: crit and status are the damage-weighted average of the two parts, so a shot counts one

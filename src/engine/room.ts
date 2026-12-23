@@ -7,8 +7,8 @@
 import { InputError } from '../errors.ts';
 import { cooldownsAfter, travelPlan } from './movement.ts';
 import type { MovementAbility, TravelStats } from './movement.ts';
-import { aoeShare } from './room-aoe.ts';
-import type { Aoe } from './room-aoe.ts';
+import { hitShare, STATUS_BEFORE_FALLOFF } from './room-aoe.ts';
+import type { Explosion, StatusPull } from './room-aoe.ts';
 import { BuffClock, Burns, cloudLeft, cloudRadius, cloudReaches, landedShare } from './room-burn.ts';
 import type { GasCloud } from './room-burn.ts';
 import type { RateScale } from './rerank.ts';
@@ -229,8 +229,8 @@ export interface RoomSetup {
   spots?: Spot[];
   /** The player walks, dashes or teleports to the targets (`options.move` resolved); absent: stands in the centre. */
   movement?: Movement;
-  /** The explosion of the attack fired (#264): each kill takes `spent x centre x falloff(distance)` off the live enemies within its radius. Absent: no radial hit. */
-  aoe?: Aoe;
+  /** The explosions of the attack fired (#264, #411): every trigger pull at the target also hits the live enemies within their radius of it. Absent: no radial hit. */
+  explosions?: Explosion[];
   /**
    * A chaining beam (#334, Torid's Incarnon form): each kill also hurts the live enemies within `sphere` m of the target
    * (at `edge`, the share without multishot) and each enemy so hit, the target included, starts a chain of up to `links`
@@ -304,8 +304,11 @@ interface Shot { x: number; curve: FightCurve; at: FightAt; need: number | null 
 /** A fight that killed its target in `seconds`; `scale`: the range falloff it was fought at. */
 interface Fought { curve: FightCurve; at: FightAt; seconds: number; scale: number }
 
-/** What Melee Influence spreads off a dead target and the enemies struck with it: the enemies it reached with the strikes each took (a share of its health), and what one strike burns per second, by kind. */
-interface Influenced { hosts: { host: Enemy; strikes: number }[]; rest: number; cloud: number; dot: number; arcs: number; clouds: number }
+/** Enemies with a status put on them by the strikes each took (a share of its health). */
+interface Hosted { host: Enemy; strikes: number }
+
+/** The statuses Melee Influence or an explosion put on the neighbours of a dead target: who has them, and what one strike burns per second from now on, by kind. */
+interface Afflicted { hosts: Hosted[]; rest: number; cloud: number; dot: number; arcs: number; clouds: number }
 
 /** An enemy the swings at the target also hit, and its share of their damage. */
 interface Struck { enemy: Enemy; share: number }
@@ -315,6 +318,9 @@ const SWING_STOPS = [1, 0.75, 0.5, 0.25];
 
 /** Metres an Electricity proc arcs (wiki, Damage/Electricity Damage). */
 const ARC_RADIUS = 3;
+
+/** Metres ten Blast stacks reach when they detonate (wiki, Damage/Blast Damage). */
+const DETONATION_RADIUS = 5;
 
 /** The Gas entry of the curves' `spreadAt` (room-fight.ts SPREADS). */
 const GAS = 1;
@@ -562,10 +568,11 @@ class Layout {
     this.kill(target);
     const struck = this.swing(target, fight);
     const influenced = this.influence(target, fight, struck);
-    this.spread(target, fight, struck, influenced?.hurt);
+    const exploded = this.spread(target, fight, struck, influenced?.hurt);
     this.linger(target, fight);
     this.lastSwing(struck, fight);
-    if (influenced) this.lastInfluence(influenced);
+    if (influenced) this.burnOn(influenced);
+    for (const afflicted of exploded) this.burnOn(afflicted);
     if (this.kills >= ROOM_MAX_KILLS) {
       this.capped = true;
       this.ended = true;
@@ -597,13 +604,16 @@ class Layout {
   /** When a target shot at since `start` dies, its burns from now on included; Infinity past the end of the run. */
   diesAt(target: Enemy, { curve, at }: Shot, scale: number, start: number): number {
     const now = this.t;
+    const alone = curve.timeFor(target.left / Math.max(1e-9, scale), at);
+    const burning = this.burns.burning(target);
     const dead = (t: number): boolean => {
+      // Not burning itself: the curve's answer is the same at every try.
+      if (!burning && target.left > 1e-12) return alone !== null && start + Math.max(alone, this.setup.minSeconds) <= t;
       const left = target.left - this.burns.burned(target, now, t);
       // Burnt to death: no fight time to ask for, even of a curve that never kills.
       const seconds = left <= 1e-12 ? 0 : curve.timeFor(left / Math.max(1e-9, scale), at);
       return seconds !== null && start + Math.max(seconds, this.setup.minSeconds) <= t;
     };
-    const alone = curve.timeFor(target.left / Math.max(1e-9, scale), at);
     let high = Math.min(alone === null ? Infinity : start + Math.max(alone, this.setup.minSeconds), this.burns.runsOut(target, now));
     if (high > ROOM_SECONDS && !dead(ROOM_SECONDS)) return high > ROOM_SECONDS + 1e-9 ? Infinity : high;
     high = Math.min(high, ROOM_SECONDS);
@@ -675,8 +685,8 @@ class Layout {
     this.shoot(target, chosen, falloff);
   }
 
-  /** What the dead target's fight dealt the neighbours in each source's radius; whoever runs out of health dies, spreading nothing. */
-  spread(target: Enemy, fight: Fought, struck: Struck[], already: Enemy[] = []): void {
+  /** What the dead target's fight dealt the neighbours in each source's radius; whoever runs out of health dies, spreading nothing. Returns the statuses its explosions left. */
+  spread(target: Enemy, fight: Fought, struck: Struck[], already: Enemy[] = []): Afflicted[] {
     const { scale } = fight;
     const spread = fight.curve.spreadAt(fight.seconds, fight.at);
     const { radii, shared, fromPlayer, health, gas, swing } = this.setup;
@@ -703,7 +713,7 @@ class Layout {
       from(target, 1);
       if (swing?.statuses[source]) for (const { enemy, share } of struck) from(enemy, share);
     });
-    this.explode(target, hurt);
+    const exploded = this.explode(target, fight, hurt);
     this.chain(target, hurt);
     // Only the hurt can have run out of health; they die in spawn order.
     const dying = [...hurt].filter((enemy) => enemy.left <= 1e-12).sort((a, b) => a.index - b.index);
@@ -711,6 +721,7 @@ class Layout {
       this.kill(enemy, true);
       this.spreadKills++;
     }
+    return exploded;
   }
 
   /** What a neighbour at `distance` took of the `whole` Gas of a fight: from the moment the growing cloud reached it. */
@@ -841,10 +852,10 @@ class Layout {
   /**
    * Melee Influence (#389): while the buff is up, the elemental statuses of every strike on the target also land on the live
    * enemies within its radius, with the element's damage. Pays what has landed by the target's death; the rest burns on
-   * (lastInfluence). The killing strike spreads nothing (wiki: "statuses proc'd from such kills while the buff is active do not spread").
+   * (burnOn). The killing strike spreads nothing (wiki: "statuses proc'd from such kills while the buff is active do not spread").
    * Every enemy a swing hits (#396) can start the buff and spreads its own statuses, at its share of the damage.
    */
-  influence(target: Enemy, { curve, at, seconds, scale }: Fought, struck: Struck[]): (Influenced & { hurt: Enemy[] }) | null {
+  influence(target: Enemy, { curve, at, seconds, scale }: Fought, struck: Struck[]): (Afflicted & { hurt: Enemy[] }) | null {
     const { influence, health, gas } = this.setup;
     const pull = influence ? curve.pullAt?.(seconds, at) : undefined;
     if (!influence || !pull) return null;
@@ -859,9 +870,14 @@ class Layout {
     for (const { enemy, share } of struck) from(enemy, share, enemy.left <= 1e-12 ? pulls - 1 : pulls);
     if (!taken.size) return null;
     const hosts = [...taken].map(([host, strikes]) => ({ host, strikes }));
-    const cloud = cloudRadius(gas ? cloudLeft(gas, seconds).stacks : 1);
-    const { landed, rest } = landedShare(seconds, influence.lasts);
     const hurt = new Set(taken.keys());
+    const cloud = cloudRadius(gas ? cloudLeft(gas, seconds).stacks : 1);
+    return { ...this.afflict(hosts, pull, { seconds, lasts: influence.lasts, cloud }, hurt), hurt: [...hurt] };
+  }
+
+  /** Statuses on the `hosts`, put there evenly over a fight of `seconds`: takes what has landed by its end off everyone they reach, and returns what is left to burn. */
+  afflict(hosts: Hosted[], pull: StatusPull, { seconds, lasts, cloud }: { seconds: number; lasts: number; cloud: number }, hurt: Set<Enemy>): Afflicted {
+    const { landed, rest } = landedShare(seconds, lasts);
     const hit = (enemy: Enemy, amount: number): void => {
       enemy.left -= amount;
       hurt.add(enemy);
@@ -872,7 +888,7 @@ class Layout {
       this.inReach(host, cloud, pull.clouds).forEach((enemy) => { hit(enemy, strikes * landed * pull.clouds); });
     }
     const perSecond = (1 - landed) / rest;
-    return { hosts, hurt: [...hurt], rest, cloud, dot: perSecond * pull.dot, arcs: perSecond * pull.arcs, clouds: perSecond * pull.clouds };
+    return { hosts, rest, cloud, dot: perSecond * pull.dot, arcs: perSecond * pull.arcs, clouds: perSecond * pull.clouds };
   }
 
   /** A host and the live enemies within `radius` of it; none when there is nothing to deal them. */
@@ -880,8 +896,8 @@ class Layout {
     return amount > 0 ? [host, ...this.around(host, radius)] : [];
   }
 
-  /** The statuses Melee Influence put on the survivors run on. */
-  lastInfluence({ hosts, rest, cloud, dot, arcs, clouds }: Influenced): void {
+  /** The statuses on the hosts that survived run on. */
+  burnOn({ hosts, rest, cloud, dot, arcs, clouds }: Afflicted): void {
     const until = this.t + rest;
     for (const { host, strikes } of hosts.filter((entry) => entry.host.alive)) {
       this.burns.add(host, { rate: strikes * dot, until });
@@ -891,23 +907,40 @@ class Layout {
   }
 
   /**
-   * The radial hit (#264): the dead target was the blast centre, so each other live enemy within the explosion's radius loses
-   * `spent x centre x falloff(distance to the target)`, `spent` being the share of its health the fight took off the target.
-   * Neither the range falloff nor the magazine matter here: the target's own distance only decided how long the fight took.
+   * The radial hits (#264, #411): the target was the blast centre of every trigger pull of its fight, so each other live enemy within
+   * an explosion's radius took that many of its blows: the hit times the falloff at its distance, and the statuses it rolled itself.
+   * Neither the target's own health nor the range falloff matter here: they only decided how long the fight took.
    */
-  explode(target: Enemy, hurt: Set<Enemy>): void {
-    const { aoe } = this.setup;
-    if (!aoe || aoe.radius <= 0 || target.left <= 0) return;
-    for (const enemy of this.around(target, aoe.radius)) {
-      const share = aoeShare(aoe, distanceBetween(enemy.spot, target.spot));
-      if (share <= 0) continue;
-      enemy.left -= target.left * share;
-      hurt.add(enemy);
+  explode(target: Enemy, { at, seconds }: Fought, hurt: Set<Enemy>): Afflicted[] {
+    const { explosions, health } = this.setup;
+    if (!explosions || seconds <= 0) return [];
+    const left: Afflicted[] = [];
+    for (const explosion of explosions) {
+      const near = explosion.radius > 0 ? this.around(target, explosion.radius) : [];
+      if (!near.length) continue;
+      const blow = explosion.blowAt(seconds);
+      const pulls = explosion.pulls(seconds, at.phase);
+      const hosts = near.map((host) => {
+        const share = hitShare(explosion, distanceBetween(host.spot, target.spot));
+        host.left -= pulls * blow.hit * share;
+        hurt.add(host);
+        return { host, strikes: (pulls * (STATUS_BEFORE_FALLOFF ? 1 : share)) / health };
+      });
+      if (blow.burst > 0) {
+        for (const { host, strikes } of hosts) for (const enemy of this.around(host, DETONATION_RADIUS)) {
+          enemy.left -= strikes * blow.burst;
+          hurt.add(enemy);
+        }
+      }
+      if (blow.strike + blow.dot + blow.arcs + blow.clouds <= 0) continue;
+      const cloud = cloudRadius(explosion.gas ? cloudLeft(explosion.gas, seconds, true).stacks : 1);
+      left.push(this.afflict(hosts, blow, { seconds, lasts: explosion.lasts, cloud }, hurt));
     }
+    return left;
   }
 
   /**
-   * The chain (#334): like the radial hit, paid in the share of its health the fight took off the target. Each chain
+   * The chain (#334): paid in the share of its health the fight took off the target. Each chain
    * walks from its origin to the nearest live enemy it has not hit yet (ties: the lower spawn number); chains are
    * independent, so one enemy can be hit by several. The target's own share from the others' chains is not counted.
    */

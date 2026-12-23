@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { missionOptions, ROOM_PLAYER, runLayout } from '../src/engine/room.ts';
 import type { FightCurve, KillLog, MissionResult, Movement, RoomSetup, Spot } from '../src/engine/room.ts';
 import type { Aoe } from '../src/engine/room-aoe.ts';
-import { close, defined } from './builders.ts';
+import { blastOf, close, defined } from './builders.ts';
 
 // #264 (part C of #261) with #270's moving player: a walked kill explodes where the target stands, and the neighbours are
 // priced by their distance to the target, not to the player. Sprint 7.5 m/s at 12 m/s^2 (run-up 2.34375 m in 0.625 s).
@@ -23,7 +23,7 @@ const setupOf = (spots: Spot[], aoe: Aoe | undefined, engage = 2.5): RoomSetup =
   options: missionOptions({ count: spots.length, respawn: null, layouts: 1, move: 'on' }),
   curves: [fake(1)], cycle: Infinity, reloadTime: 0, minSeconds: 0.01, falloff: () => 1, reach: engage, radii: [], health: 100, spots,
   movement: { stats: sprint, abilities: [], engage },
-  ...(aoe ? { aoe } : {}),
+  ...(aoe ? { explosions: [blastOf(aoe)] } : {}),
 });
 
 const run = (setup: RoomSetup): { result: MissionResult; kills: KillLog[] } => {
