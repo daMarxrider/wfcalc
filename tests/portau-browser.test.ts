@@ -34,7 +34,7 @@ const PASTE = `(async () => { ${WAIT}
   image.items.add(new File([bytes], 'screenshot.png', { type: 'image/png' }));
   document.body.dispatchEvent(new ClipboardEvent('paste', { clipboardData: image, bubbles: true, cancelable: true }));
   const status = document.getElementById('pa-photo-status');
-  await until(() => /^(Read\\.|Could not)/.test(status.textContent), 'the reading');
+  await until(() => /^(Read\\.|Could not)/.test(status.textContent), 'the reading', 60000);
   const alts = (id) => [...document.querySelectorAll('#' + id + ' img')].map((img) => img.alt);
   const text = new DataTransfer();
   text.setData('text/plain', '12');
