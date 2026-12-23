@@ -735,6 +735,8 @@ trigger pulls the run can take are compared with the pulls the trigger fires in 
    the kill, so a pull's Heat grows with the length of its fight.
 3. *Layers.* A pull's hits land on one layer and its ticks perhaps on another. For any weights w, a pull is
    worth at most max(direct × w) + max(dot × w) and a kill costs sum(pool × w), so their quotient is a minimum.
+   Toxin that bypasses the shields can kill while shields are left, so against such a build the shields
+   weigh nothing (#418): the kill then costs only the Overguard and the health.
 4. *The whole run.* The trigger never stops between kills, so the run fires pullsBy(seconds) pulls. The
    minimum per kill is convex in the fight's length, so the run's mean is at least the minimum at the mean
    length, seconds / kills (Jensen).
