@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { findEnemy, loadSnapshot } from '../src/data.ts';
-import { resolveBuild } from '../src/engine/build.ts';
+import { explosionsOf as attacksOf } from '../src/engine/attacks.ts';
+import { resolveBuild, resolveExplosion } from '../src/engine/build.ts';
 import type { Build } from '../src/engine/build.ts';
 import { hitEnemy } from '../src/engine/damage.ts';
 import { scaleEnemy } from '../src/engine/enemy.ts';
@@ -73,6 +74,16 @@ void test('Latron Prime\'s Incarnon form: 70 Puncture + 70 Heat at 44% x 3.4; an
   const evolved: Build = { ...form, incarnon: ['form', 'EVO2:Riddled Target'] };
   close(firstBlow(evolved).hit, 146 * perPoint, 1e-2);
   close(explosionsOf(evolved)[0].flatShare, 6 / 146, 1e-6);
+});
+
+void test('an explosion forces its own procs only, not the attack\'s as well (#411)', () => {
+  // Mutation: the attack's forced procs on the explosion (Impact and Heat for Afentis Prime, Electricity twice for Grimoire).
+  const forced = (build: Build): string[][] => {
+    const resolved = resolveBuild(snapshot, build);
+    return attacksOf(resolved).map((attack) => resolveExplosion(snapshot, resolved, attack).forcedProcs.map(({ type }) => type));
+  };
+  assert.deepEqual(forced({ weapon: 'Afentis Prime', mode: 'Semi', mods: [] }), [['heat']]);
+  assert.deepEqual(forced({ weapon: 'Grimoire', mode: 'Active Attack', mods: [] }), [['electricity']]);
 });
 
 void test('the explosion\'s Electricity arcs and its Gas makes clouds, for half the damage a tick (#411)', () => {
