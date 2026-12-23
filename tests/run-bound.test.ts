@@ -5,6 +5,7 @@ import { scaleTarget } from '../src/engine/bruteforce.ts';
 import { resolveBuild, type Build } from '../src/engine/build.ts';
 import { fewestRunSeconds, hitEnemy } from '../src/engine/damage.ts';
 import { pricedOnce } from '../src/engine/pruning.ts';
+import { pullsBy } from '../src/engine/dot.ts';
 import { creditedPulls, fewestPulls, type PullCeiling } from '../src/engine/run-bound.ts';
 
 const snapshot = loadSnapshot();
@@ -80,7 +81,7 @@ function modSets(mods: string[]): string[][] {
   return Array.from({ length: 12 }, (_, i) => mods.filter((_mod, k) => (i * 7 + k * (i + 3)) % 5 < 3).slice(0, 8));
 }
 
-interface Run { label: string; seconds: number; least: (limit: number) => number }
+interface Run { label: string; seconds: number; least: (limit: number) => number; givenUp: (limit: number) => boolean }
 
 /** One run of ten kills at the enemy's level with half its health as Overguard on top or not; null when it is not one run, or never kills. */
 function runOf(weapon: string, names: string[], { enemy, level, overguard }: { enemy: string; level: number; overguard: boolean }): Run | null {
@@ -92,7 +93,7 @@ function runOf(weapon: string, names: string[], { enemy, level, overguard }: { e
   const options = { steadyStatus: true, kills: 10, input };
   const { timeToKill } = hitEnemy(snapshot, build, scaled, options);
   if (timeToKill === null) return null;
-  return { label: `${names.join('+')} vs ${enemy}`, seconds: 10 * timeToKill, least: (limit) => fewestRunSeconds(snapshot, build, scaled, { ...options, limit }) };
+  return { label: `${names.join('+')} vs ${enemy}`, seconds: 10 * timeToKill, least: (limit) => fewestRunSeconds(snapshot, build, scaled, { ...options, limit }), givenUp: (limit) => hitEnemy(snapshot, build, scaled, { ...options, giveUpSeconds: limit }).gaveUp === true };
 }
 
 const TARGETS = [
@@ -110,6 +111,15 @@ for (const [weapon, mods] of WEAPONS) {
         const proven = least(share * seconds);
         assert.ok(proven <= seconds, `${label}: takes ${String(seconds)} s, "proven" ${String(proven)} s`);
       }
+    }
+  });
+
+  // After every kill the kills left are checked against the seconds left: a run that just fits must never be given up.
+  void test(`a run that fits its limit is not given up on the way: ${weapon}`, () => {
+    for (const { label, seconds, givenUp } of modSets(mods).flatMap((names) => TARGETS.flatMap((target) => runOf(weapon, names, target) ?? []))) {
+      for (const share of [1 + 1e-9, 1.01, 1.5]) assert.ok(!givenUp(share * seconds), `${label}: takes ${String(seconds)} s, given up at a limit of ${String(share)} times that`);
+      // Far too slow: given up, before or after a kill.
+      assert.ok(givenUp(0.5 * seconds), `${label}: does not fit half of its time`);
     }
   });
 
@@ -193,4 +203,16 @@ void test('nothing is proven for one kill, without a limit, or where more crits 
   assert.equal(least(build, { limit: Infinity }), 0);
   assert.equal(least({ ...build, critMultiplier: 0.5 }, {}), 0);
   assert.equal(least({ ...build, nonCritBonus: 1 }, {}), 0);
+});
+
+void test('no window of the magazine cycle fires more than one that starts with a full magazine', () => {
+  const triggers = [1, 2, 7, 60].flatMap((magazineSize) => [0.3, 2, 5].flatMap((reloadTime) => [0, 0.8].map((spoolSeconds) => ({ magazineSize, reloadTime, spoolSeconds, fireRate: 3, ammo: resolveBuild(snapshot, { weapon: 'Hek', mods: [] }).ammo }))));
+  const steps = Array.from({ length: 20 }, (_, i) => (i + 1) / 20);
+  for (const trigger of triggers) {
+    const cycle = trigger.magazineSize / trigger.fireRate + trigger.reloadTime + trigger.spoolSeconds;
+    for (const phase of steps) for (const share of steps) {
+      const seconds = 3 * share * cycle;
+      assert.ok(pullsBy({ ...trigger, startPhase: phase * cycle }, seconds) <= pullsBy({ ...trigger, startPhase: 0 }, seconds) + 1e-9, JSON.stringify({ ...trigger, phase, seconds }));
+    }
+  }
 });
