@@ -104,7 +104,7 @@ export interface HitOptions {
    * Only the step simulation and `steadyStatus` use it.
    */
   kills?: number;
-  /** With `steadyStatus` and `kills` > 1: give the run up once it has taken longer than this many seconds (EnemyHit.gaveUp; pruning.ts). */
+  /** With `steadyStatus` or `simulate`, and `kills` > 1: give the run up once it has taken longer than this many seconds (EnemyHit.gaveUp; pruning.ts). */
   giveUpSeconds?: number;
   /** With `at`: the Cold crit multiplier bonus the settled magazine cycle averages (settledColdBonus), instead of the one the window's stacks give. */
   coldBonus?: number;
@@ -1630,6 +1630,8 @@ interface Kill {
   fights?: SimFight[];
   /** The room, from the simulated run's traces (HitOptions.mission). */
   mission?: { room: MissionResult; warnings: string[] };
+  /** The simulated run was given up (HitOptions.giveUpSeconds). */
+  gaveUp?: boolean;
 }
 
 /** One kill of a simulated run: its seconds, the damage it spread, and with `trace` the fight's trace. */
@@ -1651,8 +1653,12 @@ function buildUpOf(context: HitContext, input: Build): SimulationOptions['buildU
   return { sources, resolveAt };
 }
 
-/** A run of kills: each next target is shot from the trigger state the last one left. */
-function killRun(context: HitContext, run: SimulationOptions, first: SimulationResult): { seconds: number; pulls: number; done: number; fights: SimFight[] } {
+/**
+ * A run of kills: each next target is shot from the trigger state the last one left. Given up between two kills once
+ * the kills so far have taken longer than HitOptions.giveUpSeconds: the whole run's mean can then only be above that
+ * limit / kills, also when a later kill never comes and the mean is taken over fewer of them.
+ */
+function killRun(context: HitContext, run: SimulationOptions, first: SimulationResult): { seconds: number; pulls: number; done: number; fights: SimFight[]; gaveUp?: boolean } {
   const { snapshot, build, scaled } = context;
   const kills = killsOf(context.options);
   let seconds = first.timeToKill ?? 0;
@@ -1661,7 +1667,9 @@ function killRun(context: HitContext, run: SimulationOptions, first: SimulationR
   const fights: SimFight[] = first.timeToKill === null ? [] : [{ seconds: first.timeToKill, spread: first.spreadDamage, trace: first.trace }];
   let up = run.buildUp;
   let last = first.timeToKill ?? 0;
+  const allowed = context.options.giveUpSeconds ?? Infinity;
   for (let trigger = first.trigger; done > 0 && done < kills; done++) {
+    if (seconds > allowed) return { seconds, pulls, done, fights, gaveUp: true };
     // Stacks the run earns: the last fight's timer took its share, this kill adds one (#357).
     const fought = last;
     if (up?.sources.some((source) => source.gains)) up = { ...up, sources: up.sources.map((source) => (source.gains ? { ...source, stacks: nextKillStacks(source, source.stacks, fought) } : source)) };
@@ -1685,7 +1693,8 @@ function simulatedKill(context: HitContext, steady: Kill): Kill {
     ...(options.mission ? { trace: true } : {}),
   };
   const traced = simulateKill(snapshot, build, scaled, run);
-  const { seconds, pulls, done, fights } = killRun(context, run, traced);
+  const { seconds, pulls, done, fights, gaveUp: late } = killRun(context, run, traced);
+  if (late) return { ...steady, timeToKill: null, simulation: null, gaveUp: true };
   const room = options.mission ? simulatedRoom(context, { run, first: traced, fights }, steady.timeToKill) : undefined;
   const simulation = withoutTrace(traced);
   const stacks = Object.entries(simulation.arcaneStacks ?? {});
@@ -2057,6 +2066,7 @@ function hitOnce(snapshot: Snapshot, input: ResolvedBuild, scaled: ScaledEnemy, 
     bestType: bestTypeOf(shot.breakdown),
     warnings: context.warnings,
     ...(roomed ? { mission: roomed.room } : {}),
+    ...(kill.gaveUp ? { killsPerMinute: 0, gaveUp: true } : {}),
   };
 }
 

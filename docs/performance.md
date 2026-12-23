@@ -273,13 +273,30 @@ A cheaper `resolveBuild` was a lead before this; it takes 0.035 ms per build, so
 
 A small search spends most of its time in the simulated re-rank (77% on Soma Prime and Hek, pool 15, one thread), and the simulator kept every status timer and tick line going on every step. They now stay idle until something is put in them, and a step no longer makes a new array for its DoT, a copy of the debuffs, or clears a map only build-up arcanes use. Same arithmetic.
 
-Twelve strong builds per weapon, runs of 10 kills, old and new code taking turns in one process, median of 14 to 46 rounds:
+Twelve strong builds per weapon, runs of 10 kills, old and new code taking turns in one process, CPU time, median of 14 to 99 rounds (a busy PC: single rounds from 0.5x to 2.2x):
 
 | Soma Prime | Dread | Ignis Wraith | Lanka | Hek | Tigris Prime | Nikana Prime |
 |---|---|---|---|---|---|---|
-| 1.26x | 1.06x | 1.25x | 1.26x | 1.09x | 1.15x | 1.25x |
+| 1.14x | 1.14x | 1.19x | 1.20x | 1.09x | 1.10x | 1.26x |
 
-These times come from a prototype with the same changes. The code as built was compared with main on 4,545 random fights (random weapons, mods, enemies and levels; 1,430 with Overguard, 1,902 with an arcane, 618 in the mission room): every field of every result is identical.
+The first numbers logged here (1.06x to 1.26x) were wall time of a prototype. The code as built was compared with main on 4,545 random fights (random weapons, mods, enemies and levels; 1,430 with Overguard, 1,902 with an arcane, 618 in the mission room): every field of every result is identical.
+
+## #414: a slot order that has already lost is stopped (2026-12-23, this PC)
+
+The simulated re-rank played every slot order of a kept build (2 to 3 on average) through its whole run of 10 kills. For ttk and kpm an order now stops between two kills once its kills so far have taken longer, in simulated seconds, than the best order's whole run: the time only grows, so it cannot win. Each build keeps the same order and score (`tests/pruning.test.ts`).
+
+Whole searches, Corrupted Bombard 150, ttk, `--pool 13 --workers 1`, CPU time, main before #413 against #413 and #414 together, two runs each in opposite order:
+
+| Weapon | Before (both runs) | After (both runs) | |
+|---|---|---|---|
+| Hek | 99.6 s, 134.1 s | 30.3 s, 44.2 s | 3.1x |
+| Dread | 126.2 s, 175.1 s | 59.3 s, 44.4 s | 2.9x |
+| Tigris Prime | 122.2 s, 154.1 s | 51.0 s, 55.5 s | 2.6x |
+| Soma Prime | 111.7 s, 129.1 s | 47.8 s, 67.9 s | 2.1x |
+| Lanka | 78.9 s, 109.5 s | 58.6 s, 72.4 s | 1.4x |
+| Nikana Prime | 82.0 s, 104.1 s | 73.3 s, 93.5 s | 1.1x |
+
+Builds and scores printed were the same in all twelve pairs. These are small searches, where the re-rank is most of the work; a large one gains less, because its walk is unchanged. Not covered: dps, group, mission, one-kill runs, builds with ammo or timed buffs, and the final order of an all-rounder set.
 
 ## Attempts
 
