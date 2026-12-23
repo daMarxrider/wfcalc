@@ -21,7 +21,7 @@ import { BEAM_DECAY_DELAY, BEAM_DECAY_TIME, BEAM_RAMP_TIME, beamStart, simulateK
 import { OVERSPHERE, spawnsOverspheres } from './exalted.ts';
 import { marrowNote } from './marrow.ts';
 import { KnotCurve, knotScales, LinearCurve, NO_PULL, nextPhase, rangeOf, roomOf, swingOf, TraceCurve, type CurveFight, type RoomInput, type TracePoint } from './room-fight.ts';
-import { fewestPulls, type PullCeiling } from './run-bound.ts';
+import { creditedPulls, fewestPulls, type PullCeiling } from './run-bound.ts';
 import { influenceChances } from './influence.ts';
 import { blendRoom, ROOM_SECONDS, type FightCurve, type MissionOptions, type MissionResult, type PullDamage, type RoomSetup } from './room.ts';
 import { activeChain } from './attacks.ts';
@@ -507,7 +507,7 @@ function hopelessRun(snapshot: Snapshot, build: ResolvedBuild, scaled: ScaledEne
 
 /** Whether `kills` kills need more pulls than the trigger fires in `seconds`. The run starts with a full magazine. */
 const runTooLong = (most: PullCeiling, build: ResolvedBuild, kills: number, seconds: number): boolean =>
-  fewestPulls(most, kills, seconds) > pullsBy({ ...build, startPhase: 0 }, seconds);
+  fewestPulls(most, kills, seconds) > creditedPulls(pullsBy({ ...build, startPhase: 0 }, seconds), { fireRate: build.fireRate, kills, seconds });
 
 /**
  * The build with the run's on-kill stacks at their caps, when that is at least as strong as every
