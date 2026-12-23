@@ -11,6 +11,8 @@
  *    force with that riven fixed in one slot and the other slots free, each with an equal share of
  *    the plain one's budget. A riven with a base element runs twice: first and last in the
  *    elemental order. The best build of all runs wins.
+ * 4. When that is a better build than the one the rivens were scored in, steps 2 and 3 repeat in it with the
+ *    rivens that have not run yet, at most `rivenRounds` times in all.
  *
  * There are two shortlists of `rivenRuns` each. What scores best in the plain winner need not be best
  * in the build that forms around the riven, and that goes for the negative's roll too (Tigris Prime:
@@ -24,8 +26,10 @@
  */
 import { bruteForce, bruteForceOnce, makeScorer, scaleTarget, type BruteForceBuild, type BruteForceRequest, type BruteForceResult } from './bruteforce.ts';
 import { exclusionNote, physicalNote, rivenLabel, rivenPicker, type RivenPick, type RivenPickerRequest, type RolledRiven } from './riven-picker.ts';
-import { marginFor } from './rerank.ts';
-import { LARGEST_ROLL, RIVEN_ATTRIBUTES, type RivenSpec } from './riven.ts';
+import { leastEstimate, marginFor, SCORES_ARE_RATES, type RateScale } from './rerank.ts';
+import { missionFrom } from './mission.ts';
+import { noKillBelow, roomRateScale } from './room.ts';
+import { RIVEN_ATTRIBUTES, type RivenSpec } from './riven.ts';
 import { objectiveScore } from './search.ts';
 import { DEFAULT_KILLS } from './damage.ts';
 import type { BuildMod } from './build.ts';
@@ -36,10 +40,12 @@ import { InputError } from '../errors.ts';
 
 /** Brute force runs with a fixed riven per shortlist (default; a riven with a base element counts twice). */
 export const RIVEN_RUNS = 8;
+/** Rounds of scoring the rivens in the best build so far and running the best of them (default). */
+export const RIVEN_ROUNDS = 2;
 /** The plain search's default budget (bruteforce.ts), split over the riven runs. */
 const DEFAULT_BUDGET = 2_000_000;
 
-/** A riven the search tried, and what the plain winner said of it. */
+/** A riven the search tried. */
 export interface RivenRun extends RolledRiven {
   /** "+2", "+2 -1", "+3" or "+3 -1", and every stat's value as its card prints it. */
   layout: string;
@@ -52,15 +58,17 @@ export interface RivenRun extends RolledRiven {
   examples: string[];
   /** The best build's objective score of this run (null: none fits, or none could enter the best builds of the runs before). */
   score: number | null;
+  /** The round that chose it: 1 scores the rivens in the plain winner, each later one in the best build so far. */
+  round: number;
   /** The run's own time. */
   elapsedMs: number;
 }
 
 export interface RivenSearchInfo {
-  /** Effect groups pre-scored (summed over the set's enemies), and the time that took. */
+  /** Effect groups pre-scored (summed over the rounds and the set's enemies), and the time that took. */
   groups: number;
   preScoreMs: number;
-  /** The riven runs, in pre-score order. */
+  /** The riven runs, round by round, each in pre-score order. */
   runs: RivenRun[];
   /** The plain brute force's time. */
   plainMs: number;
@@ -70,7 +78,7 @@ export type RivenBuild = BruteForceBuild & { rivenPick?: RivenCandidate };
 export type RivenSearchResult = Omit<BruteForceResult, 'builds'> & { builds: RivenBuild[]; rivenSearch: RivenSearchInfo };
 
 /** A riven of the shortlist, before its run. */
-type RivenCandidate = Omit<RivenRun, 'score' | 'elapsedMs'>;
+type RivenCandidate = Omit<RivenRun, 'score' | 'round' | 'elapsedMs'>;
 
 type PickerObjective = 'ttk' | 'dps' | 'kpm' | 'group';
 
@@ -108,8 +116,8 @@ const hasBaseElement = (stats: string[]): boolean => stats.some((id) => {
   return element !== undefined && (BASE_ELEMENTS as readonly string[]).includes(element);
 });
 
-/** The picks of every target, merged round-robin; the best negative per set of positives. */
-function shortlist(pickLists: RivenPick[][], runs: number): RivenCandidate[] {
+/** The picks of every target, merged round-robin; the best negative per set of positives that has not run yet. */
+function shortlist(pickLists: RivenPick[][], runs: number, ran: Set<string>): RivenCandidate[] {
   const seen = new Set<string>();
   const chosen: RivenCandidate[] = [];
   const longest = Math.max(0, ...pickLists.map((list) => list.length));
@@ -118,7 +126,7 @@ function shortlist(pickLists: RivenPick[][], runs: number): RivenCandidate[] {
       const pick = list.at(rank);
       if (!pick || chosen.length >= runs) continue;
       const key = [...pick.stats].sort(byCodeUnit).join(',');
-      if (seen.has(key)) continue;
+      if (seen.has(key) || ran.has(runKey(pick))) continue;
       seen.add(key);
       const run = { stats: pick.stats, malus: pick.malus, layout: pick.layout, values: pick.values, lines: pick.lines, equivalent: pick.equivalent, examples: pick.examples };
       chosen.push(run);
@@ -129,7 +137,7 @@ function shortlist(pickLists: RivenPick[][], runs: number): RivenCandidate[] {
 }
 
 /** One riven at one set of values: what tells two runs apart. */
-const runKey = ({ stats, values, rivenSlot }: RivenCandidate): string => `${stats.join(',')} ${JSON.stringify(values)} ${String(rivenSlot)}`;
+const runKey = ({ stats, values, rivenSlot }: Pick<RivenCandidate, 'stats' | 'values' | 'rivenSlot'>): string => `${stats.join(',')} ${JSON.stringify(values)} ${String(rivenSlot)}`;
 
 /** The first list, then the rivens of the second that are not in it. */
 function withoutRepeats(first: RivenCandidate[], second: RivenCandidate[]): RivenCandidate[] {
@@ -143,41 +151,42 @@ function targetsOf(plain: BruteForceResult): Target[] {
   return [{ enemy: plain.enemy, level: plain.level, steelPath: plain.steelPath }];
 }
 
-/** Scores every riven group in the plain winner, on each target, and picks the rivens to run: `chosen` is the `first` list and what the second adds. */
+/** Scores every riven group in the best build so far, on each target, and picks the rivens to run: `chosen` is the `first` list and what the second adds. */
 async function shortlists(
   snapshot: Snapshot, request: BruteForceRequest,
-  { plain, winner, base, runs }: { plain: BruteForceResult; winner: BruteForceBuild; base: BruteForceRequest['base']; runs: number },
+  { plain, winner, base, runs, ran }: { plain: BruteForceResult; winner: RivenBuild; base: BruteForceRequest['base']; runs: number; ran: Set<string> },
 ): Promise<{ groups: number; first: RivenCandidate[]; chosen: RivenCandidate[] }> {
   const { mods, fixed } = winnerMods(winner);
-  const ownRiven = Boolean(request.base?.riven);
+  const hasRiven = Boolean(request.base?.riven ?? winner.rivenPick);
   const lists: { largest: RivenPick[]; any: RivenPick[] }[] = [];
   let groups = 0;
   for (const target of targetsOf(plain)) {
-    const kept = ownRiven ? mods : withoutWeakest(snapshot, request, target, { mods, fixed, base });
+    const kept = hasRiven ? mods : withoutWeakest(snapshot, request, target, { mods, fixed, base });
     const pickerRequest: RivenPickerRequest = {
       weapon: request.weapon, mods: kept, fixed, replaceRiven: true, base: { ...base, riven: undefined },
       enemy: target.enemy, level: target.level, steelPath: target.steelPath, eximus: request.eximus,
-      objective: pickerObjective(request.objective), kills: request.kills, limit: runs * 4, swaps: false,
+      objective: pickerObjective(request.objective), kills: request.kills, swaps: false,
+      // Four layouts and two rolls put the same positives in many rows of `picks`: more rows, so the list still fills up.
+      limit: runs * 16 + 16 * ran.size, largest: runs * 4 + 4 * ran.size,
       rivenExclude: request.rivenExclude, rivenExcludeMalus: request.rivenExcludeMalus,
       workers: request.workers, snapshotPath: request.snapshotPath, signal: request.signal,
     };
-    const largest = await rivenPicker(snapshot, { ...pickerRequest, layouts: ['+3 -1'], malusRoll: LARGEST_ROLL });
-    // Four layouts and two rolls put the same positives in many rows: more rows, so the list still fills up.
-    const any = await rivenPicker(snapshot, { ...pickerRequest, limit: runs * 16 });
-    groups += any.groups;
-    lists.push({ largest: largest.picks, any: any.picks });
+    const picked = await rivenPicker(snapshot, pickerRequest);
+    groups += picked.groups;
+    lists.push({ largest: picked.largest ?? [], any: picked.picks });
   }
-  const first = shortlist(lists.map((list) => list.largest), runs);
-  return { groups, first, chosen: withoutRepeats(first, shortlist(lists.map((list) => list.any), runs)) };
+  const first = shortlist(lists.map((list) => list.largest), runs, ran);
+  return { groups, first, chosen: withoutRepeats(first, shortlist(lists.map((list) => list.any), runs, ran)) };
 }
 
-/** Runs the plain brute force, pre-scores the rivens in its winner, and brute-forces the best of them. */
+/** Runs the plain brute force, then rounds of scoring the rivens in the best build so far and brute-forcing the best of them. */
 export async function rivenSearch(snapshot: Snapshot, request: BruteForceRequest): Promise<RivenSearchResult> {
   const started = performance.now();
   const runs = Math.max(1, Math.floor(request.rivenRuns ?? RIVEN_RUNS));
   const { onProgress } = request;
-  // Two shortlists at most; rivens in both make the search end earlier than announced.
-  const stages = 2 * runs + 1;
+  const rounds = Math.max(1, Math.floor(request.rivenRounds ?? RIVEN_ROUNDS));
+  // Two shortlists a round at most; rivens in both, and a round that finds nothing better, make the search end earlier than announced.
+  const stages = 1 + rounds * 2 * runs;
   const stage = (index: number): BruteForceRequest['onProgress'] => onProgress && ((done, total, phase) => { onProgress(index * total + done, stages * total, phase); });
   const plainRequest: BruteForceRequest = { ...request, riven: undefined, onProgress: stage(0) };
   const plain = await bruteForce(snapshot, plainRequest);
@@ -190,57 +199,100 @@ export async function rivenSearch(snapshot: Snapshot, request: BruteForceRequest
     ...(plain.mode === undefined ? {} : { mode: plain.mode ?? undefined }),
     ...(request.chooseArcane ? { arcanes: winner.arcanes } : {}),
   };
-  const preStarted = performance.now();
-  const { groups, first, chosen } = await shortlists(snapshot, request, { plain, winner, base, runs });
-  const preScoreMs = Math.round(performance.now() - preStarted);
+  const results: RunResult[] = [{ run: null, round: 0, result: plain }];
+  const runOne = rivenRunner(snapshot, request, { plain, base, results, stage });
+  const ran = new Set<string>();
+  let groups = 0;
+  let preScoreMs = 0;
+  let best: RivenBuild = winner;
+  for (let round = 1; round <= rounds; round++) {
+    const preStarted = performance.now();
+    const lists = await shortlists(snapshot, request, { plain, winner: best, base, runs, ran });
+    groups += lists.groups;
+    preScoreMs += performance.now() - preStarted;
+    const share = Math.max(1000, Math.ceil((request.maxEvaluations ?? DEFAULT_BUDGET) / Math.max(1, lists.first.length)));
+    for (const run of lists.chosen) {
+      ran.add(runKey(run));
+      results.push({ run, round, result: await runOne(run, share) });
+    }
+    // Without a better build the next round would score every riven in the same mods again.
+    const [now] = ranked(plain, results);
+    if (scoreOf(plain, now) <= scoreOf(plain, best)) break;
+    best = now;
+  }
+  return merged(plain, results, { groups, preScoreMs: Math.round(preScoreMs), started, excluded: [...physicalNote(snapshot, plain.weapon), ...exclusionNote(request)] });
+}
 
-  const share = Math.max(1000, Math.ceil((request.maxEvaluations ?? DEFAULT_BUDGET) / Math.max(1, first.length)));
+/** A brute force with one riven fixed, on the plain search's attack, arcanes and (all-rounder) per-enemy bests. */
+function rivenRunner(
+  snapshot: Snapshot, request: BruteForceRequest,
+  { plain, base, results, stage }: { plain: BruteForceResult; base: BruteForceRequest['base']; results: RunResult[]; stage: (index: number) => BruteForceRequest['onProgress'] },
+): (run: RivenCandidate, maxEvaluations: number) => Promise<BruteForceResult> {
   // An all-rounder keeps the plain search's per-enemy bests, so every run measures by the same ratios.
   const enemies = plain.set?.enemies.map((entry) => ({ enemy: entry.enemy, level: entry.level, steelPath: entry.steelPath, weight: entry.weight, best: entry.best }));
-  const results: RunResult[] = [{ run: null, result: plain }];
   const bar = new RunBar(request);
-  for (const [index, run] of chosen.entries()) {
+  return (run, maxEvaluations) => {
     const riven: RivenSpec = { stats: run.stats, malus: run.malus, values: run.values, rank: 8 };
     const runRequest: BruteForceRequest = {
       ...request, riven: undefined, bestMode: false, chooseArcane: false,
       base: { ...base, riven, rivenSlot: run.rivenSlot },
-      ...(request.allCombinations || request.pool !== undefined ? {} : { maxEvaluations: share }),
+      ...(request.allCombinations || request.pool !== undefined ? {} : { maxEvaluations }),
       ...(enemies ? { enemies, weights: undefined, aggregate: plain.set?.aggregate } : {}),
-      onProgress: stage(index + 1),
+      onProgress: stage(results.length),
     };
-    results.push({ run, result: enemies ? await bruteForce(snapshot, runRequest) : await bar.run(snapshot, runRequest, results) });
-  }
-  return merged(plain, results, { groups, preScoreMs, started, excluded: [...physicalNote(snapshot, plain.weapon), ...exclusionNote(request)] });
+    return enemies ? bruteForce(snapshot, runRequest) : bar.run(snapshot, runRequest, results);
+  };
 }
 
 /** One brute force of the search: the plain one (run null) or one with a fixed riven. */
-interface RunResult { run: RivenCandidate | null; result: BruteForceResult }
+interface RunResult { run: RivenCandidate | null; round: number; result: BruteForceResult }
+
+/** A build's score as the search ranks it: higher is better (all-rounder: the lowest aggregate ratio). */
+function scoreOf(plain: BruteForceResult, build: BruteForceBuild): number {
+  return plain.set ? -(build.aggregateRatio ?? Infinity) : objectiveScore(build, plain.objective);
+}
+
+/** Every run's builds, best first. Stable: on a tie the plain build (listed first) stays ahead. */
+function ranked(plain: BruteForceResult, results: RunResult[]): RivenBuild[] {
+  return results
+    .flatMap(({ run, result }) => result.builds.map((build): RivenBuild => (run ? { ...build, rivenPick: run } : build)))
+    .sort((a, b) => scoreOf(plain, b) - scoreOf(plain, a));
+}
 
 /** A reported build on the scale of the walk's estimate (bruteforce.ts objectiveValue, up to its tie-breaks). */
 function walkScore(build: BruteForceBuild, objective: BruteForceResult['objective']): number {
+  if (objective === 'mission') return build.missionScore ?? -Infinity;
   if (objective === 'dps') return build.totalDps;
   if (objective === 'kpm') return build.killsPerMinute;
   const seconds = objective === 'group' ? build.groupTimeToKill : build.timeToKill;
   return seconds ? 1 / seconds : -Infinity;
 }
 
+/** The lowest mission score whose rate, taken at its most (roomRateScale), reaches this one. */
+export const roomReaching = (layouts: number) => (rate: number): number => (rate <= 1 ? rate * noKillBelow(layouts) : rate);
+
 /** The estimate a run's builds must reach to matter, raised as the runs find better builds. */
 class RunBar {
   /** The largest simulated / estimate ratio of any run so far. */
   #ratio = 0;
   readonly #limit: number;
-  /** Only a simulated search has a margin; the mission's scores are no rates to compare by one. */
+  /** Only a simulated search has a margin. */
   readonly #applies: boolean;
+  readonly #scale: RateScale;
+  readonly #reaching?: (rate: number) => number;
 
   constructor(request: BruteForceRequest) {
     this.#limit = request.limit ?? 5;
-    this.#applies = request.simulate !== false && request.objective !== 'mission';
+    this.#applies = request.simulate !== false;
+    const mission = missionFrom(request, request.objective);
+    this.#scale = mission ? roomRateScale(mission.layouts) : SCORES_ARE_RATES;
+    this.#reaching = mission ? roomReaching(mission.layouts) : undefined;
   }
 
   /** What an estimate must reach so its simulation could still enter the best `limit` of these runs. */
   #needed(results: RunResult[]): number {
     const scores = results.flatMap(({ result }) => result.builds.map((build) => walkScore(build, result.objective))).sort((a, b) => b - a);
-    return scores.length < this.#limit ? -Infinity : scores[this.#limit - 1] / marginFor(this.#ratio);
+    return scores.length < this.#limit ? -Infinity : leastEstimate(scores[this.#limit - 1], marginFor(this.#ratio), this.#scale, this.#reaching);
   }
 
   async run(snapshot: Snapshot, request: BruteForceRequest, before: RunResult[]): Promise<BruteForceResult> {
@@ -262,16 +314,9 @@ function merged(
   { groups, preScoreMs, started, excluded }: { groups: number; preScoreMs: number; started: number; excluded: string[] },
 ): RivenSearchResult {
   const { objective } = plain;
-  const score = (build: BruteForceBuild | undefined): number => {
-    if (!build) return -Infinity;
-    return plain.set ? -(build.aggregateRatio ?? Infinity) : objectiveScore(build, objective);
-  };
-  const builds: RivenBuild[] = results.flatMap(({ run, result }) => result.builds.map((build) => (run ? { ...build, rivenPick: run } : build)));
-  // Stable: on a tie the plain build (listed first) stays ahead.
-  builds.sort((a, b) => score(b) - score(a));
   const limit = Math.max(1, plain.builds.length);
-  const top = builds.slice(0, limit);
-  const runs: RivenRun[] = results.flatMap(({ run, result }) => (run ? [{ ...run, score: result.builds.length ? score(result.builds[0]) : null, elapsedMs: result.elapsedMs }] : []));
+  const top = ranked(plain, results).slice(0, limit);
+  const runs: RivenRun[] = results.flatMap(({ run, round, result }) => (run ? [{ ...run, round, score: result.builds.length ? scoreOf(plain, result.builds[0]) : null, elapsedMs: result.elapsedMs }] : []));
   const won = top[0]?.rivenPick;
   const wonLabel = won ? rivenLabel(won) : 'no riven (the plain search\'s build)';
   return {
@@ -284,7 +329,7 @@ function merged(
     assumptions: [
       ...plain.assumptions,
       'Riven search: +2, +2 -1, +3 and +3 -1 rivens at rank 8, the positives at the best roll (1.1), the negative at its smallest (0.9) or largest (1.1); drain 16, no polarity',
-      `Riven search: ${String(groups)} riven effect groups scored in the plain winner (the picker's fast estimate${objective === 'mission' ? ', kills per minute for the mission objective' : ''}); ${String(runs.length)} each got a brute force with the riven fixed: the best +3 -1 with the negative at its largest roll, and the best of every layout with it at its better roll in that winner`,
+      `Riven search: ${String(groups)} riven effect groups scored in the plain winner, then in each better build found (the picker's fast estimate${objective === 'mission' ? ', kills per minute for the mission objective' : ''}); ${String(runs.length)} each got a brute force with the riven fixed: the best +3 -1 with the negative at its largest roll, and the best of every layout with it at its better roll in that build`,
       ...(plain.set ? ['Riven search: each enemy\'s ratio is measured against its best build without a riven (the plain search\'s)'] : []),
       ...excluded,
     ],

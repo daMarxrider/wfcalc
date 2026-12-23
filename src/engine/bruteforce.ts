@@ -120,6 +120,8 @@ export interface BruteForceRequest extends MissionFields {
    * first; the best riven groups in its winner each get a brute force with that riven fixed.
    */
   riven?: 'search';
+  /** With `riven: "search"`: at most this many rounds of scoring the rivens in the best build so far (default RIVEN_ROUNDS, 2). */
+  rivenRounds?: number;
   /** With `riven: "search"`: how many brute force runs with a fixed riven per shortlist (default RIVEN_RUNS, 8). */
   rivenRuns?: number;
   /** With `riven: "search"`: stats no riven may carry as a positive, and as its negative (#351 point 5). */

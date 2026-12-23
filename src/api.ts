@@ -193,7 +193,7 @@ function bruteForceRequestFrom(body: JsonBody): BruteForceRequest | NotFound {
     pool: clamp(body.pool, 1, 40),
     maxEvaluations: clamp(body.maxEvaluations, 1, 50_000_000),
     allCombinations: body.allCombinations === true,
-    ...(body.riven === 'search' ? { riven: 'search' as const, rivenRuns: clamp(body.rivenRuns, 1, 64), ...rivenExclusionFrom(body) } : {}),
+    ...(body.riven === 'search' ? { riven: 'search' as const, rivenRuns: clamp(body.rivenRuns, 1, 64), rivenRounds: clamp(body.rivenRounds, 1, 10), ...rivenExclusionFrom(body) } : {}),
     simulate: body.simulate !== false,
     kills: numberOr(body.kills, undefined),
     limit: clamp(body.limit, 1, 1000) ?? 5,
