@@ -332,7 +332,7 @@ function keptInFull(sets: MadeUpOrder[][], keep: number, keepAbove: number): Sco
     const first = scoring.find((order) => order.score === top);
     return first && top >= keepAbove ? [{ mods: first.mods, score: top }] : [];
   });
-  return best.sort(byScore).slice(0, keep);
+  return best.toSorted(byScore).slice(0, keep);
 }
 
 // The block's rule itself, away from the engine: here a minimum can be exact, which real ones are not.
