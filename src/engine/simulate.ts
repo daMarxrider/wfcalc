@@ -55,7 +55,8 @@
 import { DAMAGE_TYPES, type DamageType, type Snapshot } from '../types.ts';
 import type { ResolvedBuild } from './build.ts';
 import { armorDamageReduction, type ScaledEnemy } from './enemy.ts';
-import { atLeastTen, COMBINED_DURATION, COMBINED_PARTS, dotTicks, effectiveArmor, ENCUMBER_TYPES, GAS_CAP, healthModifier, impactHitRatio, MERGED_TICKS, shieldTakes, TICK_COEFFICIENT, TICK_DAMAGE_TYPE, type DotContext } from './dot.ts';
+import { atLeastTen, COMBINED_DURATION, COMBINED_PARTS, dotTicks, effectiveArmor, ENCUMBER_TYPES, GAS_CAP, healthModifier, impactHitRatio, MERGED_TICKS, pullsBy, shieldTakes, TICK_COEFFICIENT, TICK_DAMAGE_TYPE, type DotContext } from './dot.ts';
+import type { PullCeiling } from './run-bound.ts';
 import { profileCrit, hitProfile, type HitProfile } from './hit.ts';
 import { lookup } from '../lookup.ts';
 import { attackTrigger } from './attacks.ts';
@@ -245,6 +246,10 @@ class Window {
   /** What was put `length` steps ago (a fixed delay line). */
   due(step: number): number {
     return this.slots[step % this.slots.length];
+  }
+  /** The steps the window spans. */
+  get length(): number {
+    return this.slots.length;
   }
 }
 
@@ -1119,6 +1124,97 @@ class KillSimulation {
     return this.result();
   }
 
+  /**
+   * The target's state with every status at the most stacks a fight of at most `seconds` can reach, and the procs one
+   * pull causes at that state (left in this step's counters, as `rollProcs` leaves them). A window holds the procs of
+   * that many steps in a row: the most pulls fit when the magazine is full at its start. One step on top, for rounding.
+   */
+  topState(seconds: number): { top: StepState; magnetic: boolean; heat: boolean; gas: boolean } {
+    const { build } = this;
+    const fresh = { ...build, startPhase: 0 };
+    const pullsIn = (steps: number): number => pullsBy(fresh, Math.min(steps * this.dt, seconds) + this.dt);
+    const most = (i: number, perPull: number): number => Math.min(this.stackCaps[i], perPull * pullsIn(this.stackWindows[i].length));
+    // Full beam, and every proc of a combined status on 10 stacks or more (Debilitate).
+    this.ramp = 1;
+    for (const window of this.combinedWindows) window.total = 1000;
+    const roll = (state: StepState): void => { this.resetProcs(); this.rollProcs(state, 1); };
+    const plain: StepState = {
+      immune: false, frozen: false, viral: 0, corrosive: 0, tau: this.stackCaps[I_TAU], heatAlive: 1, strip: 0, armor: 0, armorFactor: 1,
+      viralMultiplier: 1, magneticMultiplier: 1, averageCrit: 1, critOnCrit: 1, pCrit: 1,
+    };
+    // Tau raises the status chance and a crit can force a proc: first the Tau stacks at the most Tau there is, then every proc at those.
+    roll(plain);
+    const tau = most(I_TAU, this.stackProcs[I_TAU]);
+    roll({ ...plain, tau });
+    const procs = Float64Array.from(this.stackProcs);
+    const heat = this.heatProcs > 0;
+    const gas = this.gasProcs > 0;
+    const viral = Math.max(most(I_VIRAL, procs[I_VIRAL]), this.debuffs.viralStacks ?? 0);
+    const corrosive = Math.max(most(I_CORROSIVE, procs[I_CORROSIVE]), this.debuffs.corrosiveStacks ?? 0);
+    const cold = most(I_COLD, procs[I_COLD]);
+    const freezes = !this.boss && cold >= COLD_FREEZE_STACKS - 1e-6;
+    const coldBonus = freezes ? Math.max(COLD_FROZEN_BONUS, coldCritBonus(cold)) : coldCritBonus(cold);
+    const strip = Math.max(...HEAT_RAMP_UP) * (1 - Math.exp(-this.heatProcs * pullsIn(this.heatWindow.length)));
+    const { armor, armorFactor } = this.armorNow(corrosive, strip);
+    const { averageCrit, critOnCrit, critChance } = profileCrit(build, this.hit, Math.max(0, build.critMultiplier + coldBonus), punctureCritBonus(most(I_PUNCTURE, procs[I_PUNCTURE])));
+    const top: StepState = {
+      immune: false, frozen: false, viral, corrosive, tau, heatAlive: 1, strip, armor, armorFactor,
+      viralMultiplier: amplifier(viral), magneticMultiplier: amplifier(most(I_MAGNETIC, procs[I_MAGNETIC])), averageCrit, critOnCrit, pCrit: Math.min(1, critChance),
+    };
+    roll(top);
+    return { top, magnetic: procs[I_MAGNETIC] > 0, heat, gas };
+  }
+
+  /**
+   * The most one trigger pull can deal in a fight of at most `seconds`, for run-bound.ts: this class's own step, priced
+   * with every status at the most stacks it can reach (docs/formulas.md section 14, "A simulated run that cannot be
+   * fast enough"). For a simulation that is never stepped and whose build does not change in the fight: the caller
+   * answers for build-up arcanes and reload buffs. Null where more of a status could deal less (a crit below 1x, a
+   * bonus for not critting) or the pulls are not the trigger's (Peacemaker).
+   */
+  ceiling(seconds: number): PullCeiling | null {
+    const { build, scaled } = this;
+    if (this.peacemaker || this.buildUp.length || build.critMultiplier < 1 || build.nonCritBonus !== 0) return null;
+    const { top, magnetic, heat, gas } = this.topState(seconds);
+    const shot = this.directHit(top);
+    const volley = build.multishot * top.averageCrit * this.faction;
+    const onHealth = top.armorFactor * top.viralMultiplier;
+    // A tick lands through the state of its own step: on health through armour (True damage aside) and Viral, on shields through Magnetic.
+    const tickHealth = (i: number): number => this.tickHealthMod[i] * (this.tickTrue[i] ? 1 : top.armorFactor) * top.viralMultiplier;
+    const tickShield = (i: number): number => this.tickHealthMod[i] * top.magneticMultiplier * this.tickShieldShare[i];
+    const parts = TICKING.map((_type, i) => {
+      const all = this.tickWeight[i] * this.tickSeeds[i] * this.ticks;
+      return { health: all * tickHealth(i), shield: i === T_TOXIN && this.toxinBypass ? 0 : all * tickShield(i) };
+    });
+    const heatShield = this.heatMod * top.magneticMultiplier * shieldTakes(scaled.enemy, 'heat');
+    const blast = this.blastWeight * this.blastSeed * this.blastMod;
+    parts.push({ health: blast * onHealth, shield: blast * top.magneticMultiplier * shieldTakes(scaled.enemy, 'blast') });
+    const heatSeeds = this.heatWeight * this.heatSeed;
+    // The merged ticks add their +1 once while any stack is up, whoever fired.
+    const gasOne = gas ? this.gasOne : 0;
+    const heatOne = heat ? this.heatOne : 0;
+    // Magnetic at the break: at most its cap, of both pools; the Overguard's lands on the shields or the health.
+    const broken = magnetic ? MAGNETIC_BREAK_SHARE * this.stackCaps[I_MAGNETIC] : 0;
+    return {
+      pools: { overguard: scaled.overguard, shield: scaled.shield, health: scaled.health },
+      direct: {
+        overguard: shot.toOverguard * volley,
+        shield: shot.toShield * volley + this.procShield,
+        health: (shot.toHealth + shot.toxinHealth) * volley + this.procHealth,
+        bypass: shot.toxinHealth * volley,
+      },
+      dot: { shield: parts.reduce((sum, part) => sum + part.shield, 0), health: parts.reduce((sum, part) => sum + part.health, 0) },
+      heatPerSecond: { shield: heatSeeds * heatShield, health: heatSeeds * this.heatMod * onHealth },
+      heatSeconds: 0,
+      stepped: {
+        parts,
+        free: { shield: broken * scaled.overguard * tickShield(T_ELECTRICITY), health: broken * (scaled.overguard + scaled.shield) * tickHealth(T_ELECTRICITY) },
+        perSecond: { shield: heatOne * heatShield + gasOne * tickShield(T_GAS), health: heatOne * this.heatMod * onHealth + gasOne * tickHealth(T_GAS) },
+        bypass: this.toxinBypass && this.tickWeight[T_TOXIN] > 0,
+      },
+    };
+  }
+
   /** One point of the room's trace: the pools left at `t` and what the fight has spread by then (the Blast as it would burst now). */
   recordTrace(t: number): void {
     if (!this.trace) return;
@@ -1146,4 +1242,14 @@ class KillSimulation {
 
 export function simulateKill(snapshot: Snapshot, initial: ResolvedBuild, scaled: ScaledEnemy, options: SimulationOptions): SimulationResult {
   return new KillSimulation(snapshot, initial, scaled, options).run();
+}
+
+/**
+ * The most one trigger pull of `build` deals in a simulated fight of at most `seconds`, with the time step the simulation
+ * takes with these options (KillSimulation.ceiling); null when nothing is proven. The options are a fight's; its `buildUp` is left out.
+ */
+export function simulationCeiling(snapshot: Snapshot, build: ResolvedBuild, scaled: ScaledEnemy, options: SimulationOptions & { seconds: number }): { most: PullCeiling; step: number } | null {
+  const probe = new KillSimulation(snapshot, build, scaled, { factionMultiplier: options.factionMultiplier, debuffs: options.debuffs, estimate: options.estimate, step: options.step, maxSeconds: options.maxSeconds });
+  const most = probe.ceiling(options.seconds);
+  return most && { most, step: probe.dt };
 }

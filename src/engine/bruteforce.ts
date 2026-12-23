@@ -1279,7 +1279,7 @@ function makePricer(snapshot: Snapshot, weapon: string, base: Partial<Build>, ta
       if (Number.isFinite(giveUpSeconds) && (once ??= mode === 'simulate' ? simulatedOnce(resolved) : pricedOnce(snapshot, input, resolved))) {
         const hit = hitEnemy(snapshot, resolved, enemy, { ...hitOptions, giveUpSeconds });
         if (!hit.gaveUp) return objectiveValue(hit, objective, tie);
-        // A simulated run is only given up after a kill, and its mean is then taken over its kills.
+        // A simulated run is given up after a kill, its mean taken over its kills, or before its first step only when it kills by the steady estimate too (damage.ts simulatedRunTooLong).
         if (objective !== 'dps' || mode === 'simulate' || killsAtAnyStacks(snapshot, input, resolved, enemy, attenuation)) return null;
       }
       return objectiveValue(hitEnemy(snapshot, resolved, enemy, hitOptions), objective, tie);

@@ -27,6 +27,24 @@ export interface PullCeiling {
   heatPerSecond: { shield: number; health: number };
   /** Heat never counts for less than its own ticks (the settled rate of a very long fight). */
   heatSeconds: number;
+  /** What only the step simulation has (simulate.ts `ceiling`). */
+  stepped?: SteppedCeiling;
+}
+
+/**
+ * The step simulation's additions to a ceiling (docs/formulas.md section 14, "A simulated run that cannot be fast enough").
+ * Its ticks land one by one on the layer that is up then, so each status counts on the layer where it is worth most
+ * (`parts` replace `dot` in a pull's worth; `dot` stays their sum, for the weights). It also deals damage no pull pays for.
+ */
+export interface SteppedCeiling {
+  /** The most one pull's procs of each ticking status deal over all their ticks, Heat aside. */
+  parts: { shield: number; health: number }[];
+  /** Damage in each kill that needs no pull: the Electricity of a Magnetic proc when the Overguard or the shields break. */
+  free: { shield: number; health: number };
+  /** Damage in each second of a fight that needs no pull: the one merged tick of the Heat and of the Gas stacks. */
+  perSecond: { shield: number; health: number };
+  /** Toxin ticks pass the shields though no hit does. */
+  bypass: boolean;
 }
 
 /** A fight ends with up to 0.1% of the summed pools left (damage.ts SteadyFight.advance). */
@@ -76,8 +94,8 @@ function leftUndone(pools: PullCeiling['pools'], weights: { overguard: number; s
  * either way (any weights are), and one formula for every kill of the run, which the average over
  * the run (Jensen) needs.
  */
-export function fewestPulls({ pools, direct, dot, heatPerSecond, heatSeconds }: PullCeiling, kills: number, seconds: number): number {
-  const shields = !(pools.shield > 0 && direct.bypass > 0);
+export function fewestPulls({ pools, direct, dot, heatPerSecond, heatSeconds, stepped }: PullCeiling, kills: number, seconds: number): number {
+  const shields = !(pools.shield > 0 && (direct.bypass > 0 || stepped?.bypass));
   const chain = Math.max(heatSeconds, seconds / kills);
   const ticks = { shield: dot.shield + heatPerSecond.shield * chain, health: dot.health + heatPerSecond.health * chain };
   const weight = (pool: number, damage: number): number => {
@@ -90,9 +108,12 @@ export function fewestPulls({ pools, direct, dot, heatPerSecond, heatSeconds }: 
   // A layer nothing damages: nothing is said.
   if (!Number.isFinite(overguard + shield + health)) return 0;
   const onShield = pools.shield > 0 ? direct.shield * shield + direct.bypass * health : 0;
+  const ticking = stepped ? stepped.parts.reduce((sum, part) => sum + Math.max(part.shield * shield, part.health * health), 0) : Math.max(dot.shield * shield, dot.health * health);
   const worth = Math.max(direct.overguard * overguard, onShield, direct.health * health)
-    + Math.max(dot.shield * shield, dot.health * health) + chain * Math.max(heatPerSecond.shield * shield, heatPerSecond.health * health);
+    + ticking + chain * Math.max(heatPerSecond.shield * shield, heatPerSecond.health * health);
   const cost = pools.overguard * overguard + pools.shield * shield + pools.health * health;
-  const dealt = cost - leftUndone(pools, { overguard, shield, health });
+  // What no pull pays for comes off the cost: with it the fewest pulls of a kill are (cost - free - perSecond x T) / (a + b x T), still convex in T.
+  const unpaid = stepped ? (stepped.free.shield + chain * stepped.perSecond.shield) * shield + (stepped.free.health + chain * stepped.perSecond.health) * health : 0;
+  const dealt = cost - leftUndone(pools, { overguard, shield, health }) - unpaid;
   return worth > 0 && dealt > 0 ? ((1 - ROUNDING) * kills * dealt) / worth : 0;
 }

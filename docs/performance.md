@@ -390,6 +390,28 @@ Whole searches, Corrupted Bombard 150, `--objective dps --pool 12 --workers 1`, 
 
 Builds and scores printed were the same for all six. Another job ran on the PC at the same time; the same search has differed by up to 40% in CPU time between runs that way.
 
+## Simulated re-rank: a slot order that cannot win is not stepped at all (2026-12-23, this PC, counts only)
+
+After #414 the other slot orders of a kept build were still stepped until their seconds ran out: on Hek 398 of the 598 orders of the first 200 builds, 71% of all simulated steps. A minimum for the simulated run, read from the simulator's own step at the most every status can reach (docs/formulas.md section 14, "A simulated run that cannot be fast enough"), drops such an order before its first step.
+
+The simulated re-rank of the first 200 kept builds, Corrupted Bombard 150, `--pool 13`, one thread; origin/main (e815233) against this change, steps of `simulateKill` counted in the same process. Every build came out in the same order with the same score (one digest over all 200) in all nine pairs:
+
+| Search | Steps before | Steps after | | Fights simulated |
+|---|---|---|---|---|
+| Hek, ttk | 15.13 M | 4.40 M | 3.4x | 2,946 → 2,000 |
+| Hek, dps | 15.13 M | 4.40 M | 3.4x | 2,946 → 2,000 |
+| Tigris Prime, ttk | 17.07 M | 4.87 M | 3.5x | 3,019 → 2,000 |
+| Soma Prime, ttk | 17.43 M | 5.07 M | 3.4x | 2,821 → 2,000 |
+| Nikana Prime, ttk | 18.53 M | 6.80 M | 2.7x | 3,731 → 2,152 |
+| Dread, ttk | 32.52 M | 12.35 M | 2.6x | 3,193 → 2,035 |
+| Ignis Wraith, ttk | 9.62 M | 4.60 M | 2.1x | 2,266 → 2,000 |
+| Lanka, kpm | 26.98 M | 15.54 M | 1.7x | 2,876 → 2,313 |
+| Braton Prime with Primary Merciless, Corpus Tech 100, ttk | 9.92 M | 9.42 M | 1.05x | 3,295 → 3,201 |
+
+2,000 fights are the 200 builds' own orders, ten kills each: where that number is reached no other order was stepped. Merciless counts at its 12 stacks from the first kill on, which a run that starts at none is far from, so little is dropped there. The whole Hek search printed the same builds as before. CPU time is not measured yet: to be done with `perf`.
+
+Not covered: the final order of an all-rounder set (its slot orders are valued without a floor), group and mission, one-kill runs, builds with ammo or timed buffs, and builds whose arcane builds up on procs.
+
 ## Attempts
 
 | Idea | Baseline → result | Verdict | Why |

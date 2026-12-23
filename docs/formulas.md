@@ -771,6 +771,53 @@ less), nor against an enemy with damage attenuation. `tests/run-bound.test.ts` c
 Until 2026-12-23 the 0.1% was taken off the weighted cost: a Stug against a level 5 Corrupted Heavy Gunner with
 13,372 Overguard runs two kills in 127.622 s, and 127.639 s were "proven".
 
+**A simulated run that cannot be fast enough.** The final order simulates every slot order of a kept build, and an
+order far behind the build's best was still stepped until its seconds ran out (#414). The same count of pulls drops it
+before its first step, with a ceiling read from the simulation itself (`KillSimulation.ceiling` in `simulate.ts`,
+`stepsTooLong` in `damage.ts`). The simulation steps expected values and draws nothing at random, so this is a claim
+about one fixed computation, with nothing averaged away.
+
+1. *One step.* A step fires `p` pulls and deals `p × multishot × crit × faction × beam ramp × Σ landed × modifiers` on
+   the layer that is up. Every factor that moves is read from the target's state: Viral, Magnetic, Corrosive and the
+   Heat strip, Cold and Puncture (crit), Tau (status chance). Each is a capped sum of the procs of a window of steps.
+   A window of `n` steps in a fight of at most `T` seconds holds at most the pulls a full magazine fires in
+   `min(n × dt, T)` seconds, and the procs of a pull only grow with Tau and with the crit chance (a forced proc on a
+   crit). The ceiling calls the class's own `rollProcs`, `directHit`, `armorNow` and `profileCrit` once, with every
+   state at that most, the beam at full, no Overguard immunity, the target frozen where 10 Cold stacks can be reached
+   and every Debilitate proc on 10 stacks. Each of them only grows with those states when a crit deals at least 1x and
+   there is no bonus for not critting, so no step deals more per pull. The procs of Encumber, Scourge, Cryogenic, the
+   Archon shards and Internal Bleeding are part of `rollProcs`, and Cascadia Empowered's damage per proc lands with the hit.
+2. *Ticks.* A proc comes due once at each of its tick offsets, each time through the state of that step, and Blast
+   lands once. A Heat tick is at most the summed seeds of every Heat proc of the fight so far, each second: a pull's
+   Heat is at most its seed × the seconds of its fight.
+3. *Damage no pull pays for.* While any Heat or Gas stack is up its merged tick adds one unit each second, whoever
+   fired; and when the Overguard or the shields break, Magnetic deals 3% of that pool per stack. Both come off the
+   cost of the kill, at the most they can be (10 Magnetic stacks, every second of the fight).
+4. *Layers.* As for the estimate, with one difference. A step's damage is split over the layers by the share of the step
+   each one lasts, and the ticks of one pull come due in different steps: its Electricity may tick on the shields and
+   its Slash on the health. So each status counts on the layer where its ticks weigh most, a sum of maxima, not one
+   maximum of sums. Toxin ticks pass the shields as Toxin hits do, and the shields then weigh nothing.
+5. *The trigger.* `firing` is the magazine cycle that `pullsBy` counts, and it never stops between kills. A kill at
+   `T` lies inside the step that kills, and the next fight starts from the trigger as the end of that step left it. So
+   `d` kills that take `S` seconds were fired from a trigger that ran at most `S + d × dt` seconds from a full magazine.
+6. *The run.* With the weights fixed, the pulls of a kill of length `T` are at least
+   `(cost − free − perSecond × T) / (a + b × T)`, which is convex and falling in `T`, so `d` kills need at least `d` times
+   the value at their mean length (Jensen). A simulated run is scored by the mean over the kills it finished, which
+   may be fewer than asked for. The run is therefore dropped only if, for every `d` from 1 to `kills`, `d` kills in
+   `d × allowed / kills` seconds need more pulls than the trigger fires in `d × (allowed / kills + dt)`: then the first
+   `d` kills take more than their share of the seconds, whatever `d` the run ends at.
+7. *A fight the simulation does not finish.* When the first fight outlasts the horizon, the hit reports the steady
+   estimate instead. A run is only dropped when that estimate is slower than allowed as well.
+
+Assumed, not proven: on-kill stacks the run earns (Galvanized mods, Merciless) count at their cap, checked at both
+ends as for the estimate (the stacks change nothing but crit, multishot, status chance and the damage of all types
+alike), and taken to grow evenly in between. Nothing is claimed when the build changes inside a fight in any other
+way (arcanes that build up on procs, crits or hits; reload buffs), for Peacemaker, whose pulls and damage ramp with
+the shots fired, nor for a crit multiplier under 1 or a bonus for not critting. `tests/simulated-run-bound.test.ts`
+checks the claim against simulated runs; 3,725 random runs (random weapons, mods, arcanes, 16 enemies with armour,
+shields, Overguard and bosses, levels 1 to 250, 2 to 20 kills) had no run dropped at the seconds it takes, and 68 of
+them were dropped at 99% of those seconds: where statuses add little the minimum is nearly exact.
+
 ## 15. Hit location (`Enemy_Body_Parts`, `Critical_Hit → Critical Headshots`)
 
 ```
