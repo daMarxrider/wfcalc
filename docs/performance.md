@@ -232,6 +232,17 @@ The riven search now repeats: when its runs find a better build, every riven is 
 | Lanka, Corpus Tech | 0.3472 s | same | 29 s | 40 s |
 | Braton Prime, kpm, Ancient Healer | 62.49 /min | same | 39 s | 64 s |
 
+Again on 2026-12-23 with the riven rules of #399 and the fixes #418 and #420, pool 14, 3 threads, two rounds (the best after round one is read from the same run):
+
+| Request | After round 1 | After round 2 | Runs of round 1 / 2 | Whole search |
+|---|---|---|---|---|
+| Orthos Prime, Corpus Tech 100 | 0.2537 s | **0.2226 s** | 28 / 40 s | 130 s |
+| Soma Prime | 1.1727 s | **1.0552 s** | 58 / 26 s | 156 s |
+| Hek, dps | 141,684 | **160,034** | 21 / 27 s | 157 s |
+| Lex Prime | 1.0580 s | same | 39 / 13 s | 197 s |
+| Kuva Bramma | 0.3730 s | same | 18 / 32 s | 89 s |
+| Tigris Prime, Heavy Gunner 100 | 0.3237 s | same | 39 / 40 s | 178 s |
+
 The times of the rounds include the speed-ups below and one for the mission that is a change of its own. A second round found a better build in 3 of 14 requests. A third ran only for those three and never helped. The price is 17 to 64% more time on ttk and kpm requests that gain nothing.
 
 What did not work:
