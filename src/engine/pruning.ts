@@ -42,6 +42,9 @@ export function pricedOnce(snapshot: Snapshot, input: Build, resolved: ResolvedB
   return building.every((source) => earned.has(source.name));
 }
 
+/** pricedOnce for the step simulation: it plays arcane build-up and reload buffs inside the fight, so only ammo and timed buffs price more than one run. */
+export const simulatedOnce = (resolved: ResolvedBuild): boolean => !resolved.timedBuff && !resolved.ammo.buffs.length;
+
 /**
  * The floor the shards of one walk share: a proven lower bound on the `keep`-th best score of the
  * whole tree. Each of n shards publishes the score of its ceil(keep / n)-th best build. If every
