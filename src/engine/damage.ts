@@ -448,7 +448,11 @@ function ammoWarning(ammo: ResolvedBuild['ammo'], cost: number, uptimes: number[
  * the sustained rate.
  */
 function fightLengthHit(snapshot: Snapshot, build: ResolvedBuild, scaled: ScaledEnemy, options: HitOptions): EnemyHit {
-  if (options.mission === undefined || options.collect !== undefined) return hopelessRun(snapshot, build, scaled, options) ?? fightRun(snapshot, build, scaled, options);
+  if (options.mission === undefined || options.collect !== undefined) {
+    const ceiling = runCeiling(snapshot, build, scaled, options);
+    if (ceiling && runTooLong(ceiling.most, build, killsOf(options), options.giveUpSeconds ?? Infinity)) return gaveUp(ceiling.hit);
+    return fightRun(snapshot, build, scaled, options, ceiling?.most);
+  }
   // The room's curves come from the fights of the run itself, which `collect` hands over.
   const collect: CollectedFight[] = [];
   const hit = fightRun(snapshot, build, scaled, { ...options, collect });
@@ -462,9 +466,10 @@ const killsOf = (options: HitOptions): number => Math.min(MAX_KILLS, Math.max(1,
 /**
  * The run of kills of fightLengthHit. On-kill stacks the run earns (runKillSources, #357): each
  * kill starts with what the last one left plus its own stack; inside a fight one is lost per
- * timer, priced at the fight's mean stacks.
+ * timer, priced at the fight's mean stacks. With the run's ceiling (`most`) it is given up as soon as
+ * the kills left are proven not to fit in the seconds left (docs/formulas.md, section 14).
  */
-function fightRun(snapshot: Snapshot, build: ResolvedBuild, scaled: ScaledEnemy, options: HitOptions): EnemyHit {
+function fightRun(snapshot: Snapshot, build: ResolvedBuild, scaled: ScaledEnemy, options: HitOptions, most?: PullCeiling): EnemyHit {
   const kills = killsOf(options);
   const from = options.runFrom ?? options.input;
   const run = kills > 1 && from ? runKillSources(snapshot, from, build) : [];
@@ -483,7 +488,7 @@ function fightRun(snapshot: Snapshot, build: ResolvedBuild, scaled: ScaledEnemy,
   let phase = seconds % cycle;
   let last = first.timeToKill;
   for (let kill = 1; kill < kills; kill++) {
-    if (seconds > allowed) return gaveUp(first);
+    if (seconds > allowed || (most && runTooLong(most, build, kills - kill, allowed - seconds))) return gaveUp(first);
     const left = stacks;
     stacks = run.map((source, i) => nextKillStacks(source, left[i], last));
     const next = fight(stacks, Number.isFinite(cycle) ? phase : undefined, allowed - seconds);
@@ -497,16 +502,16 @@ function fightRun(snapshot: Snapshot, build: ResolvedBuild, scaled: ScaledEnemy,
   return { ...first, timeToKill: seconds / kills, shotsToKill: pulls / kills, killsPerMinute: (60 * kills) / seconds, totalDps: (first.totalDps * first.timeToKill * kills) / seconds, groupTimeToKill: groups === null ? null : groups / kills };
 }
 
-/** The given-up hit when the run is proven to take longer than HitOptions.giveUpSeconds before any fight is priced (#407); null when it has to be tried. */
-function hopelessRun(snapshot: Snapshot, build: ResolvedBuild, scaled: ScaledEnemy, options: HitOptions): EnemyHit | null {
-  const kills = killsOf(options);
+/** The most a pull of the run can deal (pullCeiling), to prove a run too slow for HitOptions.giveUpSeconds (#407); null without such a limit, or where nothing is proven. */
+function runCeiling(snapshot: Snapshot, build: ResolvedBuild, scaled: ScaledEnemy, options: HitOptions): { most: PullCeiling; hit: EnemyHit } | null {
   const allowed = options.giveUpSeconds ?? Infinity;
-  if (kills === 1 || !Number.isFinite(allowed)) return null;
-  const ceiling = pullCeiling({ snapshot, build, scaled, options }, allowed);
-  return ceiling && runTooLong(ceiling.most, build, kills, allowed) ? gaveUp(ceiling.hit) : null;
+  return killsOf(options) === 1 || !Number.isFinite(allowed) ? null : pullCeiling({ snapshot, build, scaled, options }, allowed);
 }
 
-/** Whether `kills` kills need more pulls than the trigger fires in `seconds`. The run starts with a full magazine. */
+/**
+ * Whether `kills` kills need more pulls than the trigger fires in `seconds`. A full magazine is the best start: no
+ * other point of the magazine cycle fires more in the same time, so it also holds for the rest of a run.
+ */
 const runTooLong = (most: PullCeiling, build: ResolvedBuild, kills: number, seconds: number): boolean =>
   fewestPulls(most, kills, seconds) > creditedPulls(pullsBy({ ...build, startPhase: 0 }, seconds), { fireRate: build.fireRate, kills, seconds });
 

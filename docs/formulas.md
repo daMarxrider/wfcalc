@@ -766,6 +766,11 @@ trigger pulls the run can take are compared with the pulls the trigger fires in 
    as a root is off by up to a millionth of its step, so the run is credited with that little more than the pulls
    it fired (`creditedPulls`).
 
+6. *The rest of a run.* The same holds after every kill: the kills left need their fewest pulls, and the seconds left
+   fire at most what they would with a full magazine, the best point of the cycle to start from. A run is given up
+   as soon as the rest cannot fit. The idea is early abandoning with a bound on the part not computed yet
+   (Rakthanmanon et al. 2012, "Searching and mining trillions of time series subsequences", section 4.1.4).
+
 Nothing is claimed for a build with a crit multiplier under 1 or a bonus for not critting (more crits could deal
 less), nor against an enemy with damage attenuation. `tests/run-bound.test.ts` checks the claim against real runs.
 Until 2026-12-23 the 0.1% was taken off the weighted cost: a Stug against a level 5 Corrupted Heavy Gunner with

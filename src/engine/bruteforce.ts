@@ -1454,6 +1454,8 @@ function leafScorer(snapshot: Snapshot, plan: BruteForcePlan) {
       const score = scoreOf(order, plan.exilus, floor);
       orders++;
       if (!best || score > best.score) best = { mods: order, score };
+      // Only the set's best order is kept, so the next one has to beat it as well.
+      if (floor) floor.score = Math.max(floor.score, best.score);
     }
     return { best, orders };
   };
