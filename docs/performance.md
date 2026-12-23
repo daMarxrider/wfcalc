@@ -269,6 +269,18 @@ Quality gate on GitHub (20 requests, quick search and brute force, 4 vCPUs): all
 
 A cheaper `resolveBuild` was a lead before this; it takes 0.035 ms per build, so it was never the cost.
 
+## Simulator: statuses a build never causes cost nothing (2026-12-23, this PC)
+
+A small search spends most of its time in the simulated re-rank (77% on Soma Prime and Hek, pool 15, one thread), and the simulator kept every status timer and tick line going on every step. They now stay idle until something is put in them, and a step no longer makes a new array for its DoT, a copy of the debuffs, or clears a map only build-up arcanes use. Same arithmetic.
+
+Twelve strong builds per weapon, runs of 10 kills, old and new code taking turns in one process, median of 14 to 46 rounds:
+
+| Soma Prime | Dread | Ignis Wraith | Lanka | Hek | Tigris Prime | Nikana Prime |
+|---|---|---|---|---|---|---|
+| 1.26x | 1.06x | 1.25x | 1.26x | 1.09x | 1.15x | 1.25x |
+
+These times come from a prototype with the same changes. The code as built was compared with main on 4,545 random fights (random weapons, mods, enemies and levels; 1,430 with Overguard, 1,902 with an arcane, 618 in the mission room): every field of every result is identical.
+
 ## Attempts
 
 | Idea | Baseline → result | Verdict | Why |
@@ -284,6 +296,9 @@ A cheaper `resolveBuild` was a lead before this; it takes 0.035 ms per build, so
 | All riven layouts in one shortlist of 8 (#351) | Tigris Prime 0.5487 → 0.8111 s | dropped | better rivens were pushed out; two lists now |
 | One walk over mods x rivens (#351) | 1,500-4,000 CPU hours projected | not built | too many pairs, even with 96-97% given up |
 | Rule mods out before the walk (#351) | 0-2 mods a weapon, none in a shortlist | not built | nothing to gain |
+| Kill-time root: bisect after 3 tries without a bracket (2026-12-23) | roots left unsolved after 16 tries 131 → 23 on 1,680 random builds, 3% fewer tries | not built | of the 58 changed builds simulated, 29 came closer to the simulation and 29 moved away |
+| Kill-time root: modAB instead of Illinois (2026-12-23) | 3.96 against 4.00 tries on average | dropped | no gain; needed up to 40 tries on roots without a bracket |
+| Coarse time steps for the simulated re-rank (2026-12-23) | median error 0.02-0.2% at 4x, but up to 4.0%; up to 13.6% at 8x | not built | where the kill falls near a reload the time jumps, so no small margin is safe |
 
 ## Open leads (measured, not yet done)
 
