@@ -17,7 +17,7 @@ import { arcaneProcRates, atLeastTen, computeDot, firingStretches, GAS_CAP, proc
 import { automaticAttenuation, resolveAttenuation, type AttenuationProfile, type ResolvedAttenuation } from './attenuation.ts';
 import { hitProfile, type HitProfile } from './hit.ts';
 import { AMMO_EFFICIENCY_CAP, ammoBuffUptime, expectedAmmoCost } from './ammo.ts';
-import { BEAM_DECAY_DELAY, BEAM_DECAY_TIME, BEAM_RAMP_TIME, beamStart, simulateKill, type SimulationOptions, type SimulationResult } from './simulate.ts';
+import { BEAM_DECAY_DELAY, BEAM_DECAY_TIME, BEAM_RAMP_TIME, beamStart, simulateKill, simulationCeiling, type SimulationOptions, type SimulationResult } from './simulate.ts';
 import { OVERSPHERE, spawnsOverspheres } from './exalted.ts';
 import { marrowNote } from './marrow.ts';
 import { gasCloudOf, KnotCurve, knotScales, LinearCurve, NO_PULL, nextPhase, rangeOf, roomOf, statusSeconds, swingOf, TraceCurve, type CurveFight, type RoomInput, type TracePoint } from './room-fight.ts';
@@ -1738,14 +1738,80 @@ function killRun(context: HitContext, run: SimulationOptions, first: SimulationR
   return { seconds, pulls, done, fights };
 }
 
-/** The step simulation of the fight, replacing the steady kill where it found one. */
-function simulatedKill(context: HitContext, steady: Kill): Kill {
-  const { snapshot, build, scaled, options, warnings } = context;
-  const run = {
-    factionMultiplier: context.factionMultiplier, debuffs: context.debuffs, estimate: steady.timeToKill,
+/** The options every fight of a simulated run is stepped with. */
+function simulationOf(context: HitContext, estimate: number | null): SimulationOptions {
+  const { options } = context;
+  return {
+    factionMultiplier: context.factionMultiplier, debuffs: context.debuffs, estimate,
     buildUp: options.input ? buildUpOf(context, options.input) : undefined,
     ...(options.mission ? { trace: true } : {}),
   };
+}
+
+/**
+ * Whether no simulated run of the build can score as if it took `allowed` seconds or less, proven before any of it
+ * is stepped (docs/formulas.md section 14, "A simulated run that cannot be fast enough"). A run's mean is taken over
+ * the kills it finished, so for every `done` the first `done` kills must not fit in their share of the seconds: they
+ * need more pulls (run-bound.ts, at the simulation's own ceiling) than the trigger fires by then.
+ *
+ * Nothing is claimed when the build changes inside a fight other than by the run's on-kill stacks (arcanes that build
+ * up, reload buffs), nor about a fight the simulation never finishes: simulatedRunTooLong answers for that one.
+ */
+function stepsTooLong(context: HitContext, run: SimulationOptions, allowed: number): boolean {
+  const { snapshot, build, scaled, options } = context;
+  const kills = killsOf(options);
+  if (kills === 1 || !Number.isFinite(allowed)) return false;
+  const earned = options.input ? runKillSources(snapshot, options.input, build) : [];
+  if (run.buildUp && (build.reloadBuffSeconds.length || run.buildUp.sources.length !== earned.length)) return false;
+  const top = atFullStacks(snapshot, build, options.input, earned);
+  const ceiling = top && simulationCeiling(snapshot, top, scaled, { ...run, seconds: allowed });
+  if (!ceiling) return false;
+  const fresh = { ...top, startPhase: 0 };
+  const each = allowed / kills;
+  // The trigger runs on to the end of the step that kills: up to one step more than the fight's seconds, each kill.
+  for (let done = 1; done <= kills; done++) {
+    if (fewestPulls(ceiling.most, done, done * each) <= pullsBy(fresh, done * (each + ceiling.step))) return false;
+  }
+  return true;
+}
+
+/**
+ * Whether the simulated run can be given up before its first step (HitOptions.giveUpSeconds). When the simulation
+ * does not finish the first fight the steady estimate stands in for it (simulatedKill), so that has to be too slow as well.
+ */
+function simulatedRunTooLong(context: HitContext, steady: Kill, run: SimulationOptions): boolean {
+  const allowed = context.options.giveUpSeconds ?? Infinity;
+  if (steady.timeToKill === null || steady.timeToKill * killsOf(context.options) <= allowed) return false;
+  return stepsTooLong(context, run, allowed);
+}
+
+/**
+ * The fewest seconds the simulated run of `hitEnemy` can take, as far as that is proven before stepping it, at most
+ * `limit`: 0 when nothing is. For a build the simulation prices in one run (pruning.ts simulatedOnce); tests and measurements.
+ */
+export function fewestSimulatedRunSeconds(snapshot: Snapshot, build: ResolvedBuild, scaled: ScaledEnemy, options: HitOptions & { limit: number }): number {
+  const { limit } = options;
+  if (!Number.isFinite(limit) || limit <= 0) return 0;
+  const plain: HitOptions = { ...options, simulate: false, steadyStatus: false, giveUpSeconds: undefined, mission: undefined };
+  const context = hitContext(snapshot, build, scaled, plain);
+  const run = simulationOf(context, hitOnce(snapshot, build, scaled, plain).timeToKill);
+  if (stepsTooLong(context, run, limit)) return limit;
+  // As fewestRunSeconds: a longer run needs fewer pulls and has more.
+  let low = 0;
+  let high = limit;
+  for (let i = 0; i < 24; i++) {
+    const middle = (low + high) / 2;
+    if (stepsTooLong(context, run, middle)) low = middle;
+    else high = middle;
+  }
+  return low;
+}
+
+/** The step simulation of the fight, replacing the steady kill where it found one. */
+function simulatedKill(context: HitContext, steady: Kill): Kill {
+  const { snapshot, build, scaled, options, warnings } = context;
+  const run = simulationOf(context, steady.timeToKill);
+  if (simulatedRunTooLong(context, steady, run)) return { ...steady, timeToKill: null, simulation: null, gaveUp: true };
   const traced = simulateKill(snapshot, build, scaled, run);
   const { seconds, pulls, done, fights, gaveUp: late } = killRun(context, run, traced);
   if (late) return { ...steady, timeToKill: null, simulation: null, gaveUp: true };
