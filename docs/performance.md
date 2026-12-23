@@ -410,7 +410,20 @@ The simulated re-rank of the first 200 kept builds, Corrupted Bombard 150, `--po
 
 2,000 fights are the 200 builds' own orders, ten kills each: where that number is reached no other order was stepped. Merciless counts at its 12 stacks from the first kill on, which a run that starts at none is far from, so little is dropped there. The whole Hek search printed the same builds as before. CPU time is not measured yet: to be done with `perf`.
 
-Not covered: the final order of an all-rounder set (its slot orders are valued without a floor), group and mission, one-kill runs, builds with ammo or timed buffs, and builds whose arcane builds up on procs.
+Not covered: group and mission, one-kill runs, builds with ammo or timed buffs, and builds whose arcane builds up on procs.
+
+## All-rounder final order: a slot order that cannot beat the build's best is given up (2026-12-23, this PC, counts only)
+
+The final order of an all-rounder search (`setRows`) valued every slot order of every kept build on every enemy, with no floor: #416 and the bound above only reached single-enemy searches. A slot order's values are read only if it wins, and it wins only with a set score above the best order's so far. So every order after the first is valued as the walk values a build (`setValuesAbove`, the `RatioBudget` of #412): each enemy gets the least value the order still needs, a run that is given up proves the order below the best, and the enemies left are not valued. A tie is never given up (the budget has 1e-9 of headroom), so "a tie keeps the first order" holds as before. The first order, and every order of a mission set (a room without a kill is not scored by its ratio), are valued whole as before.
+
+Simulated steps of the final order, 40 kept builds, three enemies (Corrupted Bombard, Corpus Tech, Ancient Healer, level 150), 10 kills, counted with `set-steps.ts` in copies of the tree before and after; the rows (mods and values) had the same digest both times:
+
+| Weapon | Steps before | after | fewer | Fights |
+|---|---|---|---|---|
+| Hek | 10.25 M | 4.19 M | 2.4x | 3,540 → 1,838 |
+| Soma Prime | 9.94 M | 3.56 M | 2.8x | 2,760 → 1,476 |
+
+Without the bound of the section above (only giving up between kills) the saving would be smaller: both act here. `tests/set-rows-order.test.ts` compares the rows with every order valued whole.
 
 ## Attempts
 
