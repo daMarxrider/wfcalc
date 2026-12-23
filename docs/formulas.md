@@ -490,7 +490,9 @@ enumerated, at most one spliced stat each. The positives are at roll 1.1. The ne
 key is empty: zoom, recoil, ammo, projectile speed, another faction) is harmless and shown at 0.9. No layout is
 dropped on the claim that a bigger bonus is better: +2 and +3 are scored like the others. The riven search also runs
 the best +3 -1 rivens with the negative at 1.1 whatever it does in the plain winner, because a negative that
-hurts there can help in the build that forms around the riven (-Status Duration on Tigris Prime). The best roll of a
+hurts there can help in the build that forms around the riven (-Status Duration on Tigris Prime). When a round of runs
+finds a better build, every riven is scored again in that build and the best new ones run, up to `rivenRounds`
+rounds. The best roll of a
 positive is taken to be 1.1; a magazine riven could do better at a roll inside the range (#351, 3.4), which is
 not searched.
 
@@ -721,6 +723,14 @@ What is proven is about time, not stats: a run of kills only gets longer. ttk sc
 1.0001 × kills / seconds and kpm at most 60 × kills / seconds, so once the kills so far take longer than the
 last build worth keeping allows, the rest of the run cannot matter (`src/engine/pruning.ts`).
 
+dps works the same way: a run of n kills reports `pools × n / seconds`, where `pools` is everything one kill has
+to take (overguard, shield, health), so a longer run is a lower dps. One case is different: a run with a target that
+never dies reports the rate it hits at instead, and that can be high. A target never dies only when a layer takes no
+damage at all, which could also start in the middle of a run when on-kill stacks fall. So an estimated dps run counts
+as below the floor only if the build also kills with none of those stacks (`killsAtAnyStacks`); all on-kill values in
+the data are positive, so what kills at none kills at any number. Otherwise the build is priced in full. A simulated
+run is given up only after a kill, and its mean is taken over the kills it made, so it needs no such check.
+
 **A run that cannot be fast enough (#407).** Which stat helps does not matter here: this is about one
 build and the statuses it causes itself. Before the first fight of a run of kills is priced, the fewest
 trigger pulls the run can take are compared with the pulls the trigger fires in the seconds allowed
@@ -734,16 +744,24 @@ trigger pulls the run can take are compared with the pulls the trigger fires in 
 2. *Ticks.* A proc is counted with all its ticks, on whichever layer they do most. Heat stacks tick until
    the kill, so a pull's Heat grows with the length of its fight.
 3. *Layers.* A pull's hits land on one layer and its ticks perhaps on another. For any weights w, a pull is
-   worth at most max(direct × w) + max(dot × w) and a kill costs sum(pool × w), so their quotient is a minimum.
+   worth at most max(direct × w) + max(dot × w) + T × max(heat × w) and a kill costs sum(pool × w), so their
+   quotient is a minimum. Heat has a maximum of its own: a proc can tick on the shields first and its Heat on the
+   health later, which one maximum over dot + heat × T does not cover.
    Toxin that bypasses the shields can kill while shields are left, so against such a build the shields
    weigh nothing (#418): the kill then costs only the Overguard and the health.
-4. *The whole run.* The trigger never stops between kills, so the run fires pullsBy(seconds) pulls. The
-   minimum per kill is convex in the fight's length, so the run's mean is at least the minimum at the mean
-   length, seconds / kills (Jensen).
+4. *The whole run.* The trigger never stops between kills, so the run fires pullsBy(seconds) pulls. With the
+   weights fixed the minimum per kill is cost / (a + b × T), convex in the fight's length T, so the run's mean is
+   at least the minimum at the mean length, seconds / kills (Jensen).
+5. *Where a fight ends.* A fight ends once the pools left sum to 0.1% of their total. That is 0.1% of the summed
+   pools, not of the weighted cost: with 15 times the health as Overguard it is 1.5% of the health. The minimum
+   takes the most that can be left off the cost, layer by layer from the health back (`leftUndone`). A kill found
+   as a root is off by up to a millionth of its step, so the run is credited with that little more than the pulls
+   it fired (`creditedPulls`).
 
-A fight ends with up to 0.1% of the pools left, which the minimum allows for. Nothing is claimed for a build
-with a crit multiplier under 1 or a bonus for not critting (more crits could deal less), nor against an enemy
-with damage attenuation. `tests/run-bound.test.ts` checks the claim against real runs.
+Nothing is claimed for a build with a crit multiplier under 1 or a bonus for not critting (more crits could deal
+less), nor against an enemy with damage attenuation. `tests/run-bound.test.ts` checks the claim against real runs.
+Until 2026-12-23 the 0.1% was taken off the weighted cost: a Stug against a level 5 Corrupted Heavy Gunner with
+13,372 Overguard runs two kills in 127.622 s, and 127.639 s were "proven".
 
 ## 15. Hit location (`Enemy_Body_Parts`, `Critical_Hit → Critical Headshots`)
 
