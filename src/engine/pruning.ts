@@ -13,6 +13,8 @@
  *
  * dps has one more case: a build that never kills reports the rate it hits at, not the pools over
  * the time. See killsAtAnyStacks.
+ *
+ * An all-rounder set is one such run per enemy: enemy-set.ts RatioBudget turns the set's floor into one for each.
  */
 import { arcaneBuildUp, runKillSources } from './arcanes.ts';
 import { resolveBuild, type Build, type ResolvedBuild } from './build.ts';

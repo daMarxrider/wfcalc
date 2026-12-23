@@ -32,7 +32,7 @@ import { DEFAULT_KILLS, GROUP_SIZE, hitEnemy } from './damage.ts';
 import type { SimulationResult } from './simulate.ts';
 import { poolsOf, scaleEnemy, type ScaledEnemy } from './enemy.ts';
 import { ARCANE_SET_TRIES, arcaneCandidates, bestSetResult } from '../web/all-rounder.js';
-import { enemyLabel, planSet, setRatio, setRatios, setScore, type Aggregate, type EnemyBest, type EnemyEntry, type PlanEnemy, type PlanSet, type SetTarget } from './enemy-set.ts';
+import { EnemyOrder, enemyLabel, planSet, RatioBudget, setRatio, setRatios, setScore, type Aggregate, type EnemyBest, type EnemyEntry, type PlanEnemy, type PlanSet, type SetTarget } from './enemy-set.ts';
 import type { AttenuationProfile } from './attenuation.ts';
 import { DAMAGE_TARGETS, drawbackTwins, factionModsAssumption, fitMods, isDrawback, objectiveScore, pickFireMode, rankArcaneSets, search, searchableMods } from './search.ts';
 import { InputError } from '../errors.ts';
@@ -1198,49 +1198,92 @@ function objectiveValue(hit: ReturnType<typeof hitEnemy>, objective: Objective, 
 
 /** Score of one mod list: higher is better for either objective. Invalid builds score -Infinity, and so does one given up as proven below `floor`. */
 export function makeScorer(snapshot: Snapshot, weapon: string, base: Partial<Build>, target: ScorerTarget): (mods: BuildMod[], exilus: BuildMod | null, floor?: ScoreFloor) => number {
-  const { set } = target;
-  const valuesOf = makeValuer(snapshot, weapon, base, { ...target, enemies: set ? set.targets.map((on) => on.scaled) : [target.scaled] });
+  const { set, scaled } = target;
+  const pricerOf = makePricer(snapshot, weapon, base, target);
+  const order = new EnemyOrder(set?.targets.length ?? 1);
   return (mods, exilus, floor) => {
-    // A set's score mixes its enemies: no single run proves anything about it.
-    const values = valuesOf(mods, exilus, set ? undefined : floor);
-    if (!values) return -Infinity;
-    return set ? setScore(values, set.targets, set.aggregate, set.noKillBelow) : values[0];
+    try {
+      const priceOn = pricerOf(mods, exilus);
+      if (!priceOn) return -Infinity;
+      if (set) return setScoreAbove(priceOn, set, order, floor);
+      const value = priceOn(scaled, floor?.score);
+      if (value !== null) return value;
+      if (floor) floor.givenUp++;
+      return -Infinity;
+    } catch {
+      return -Infinity;
+    }
   };
 }
 
+/** A build's score on the set (enemy-set.ts setScore); -Infinity, with the enemies left unpriced, once it is proven below `floor` or fails on one of them. */
+function setScoreAbove(priceOn: BuildPricer, set: SetTargets, order: EnemyOrder, floor?: ScoreFloor): number {
+  const { targets, aggregate, noKillBelow } = set;
+  if (!floor) return setScore(targets.map(({ scaled }) => priceOn(scaled) ?? -Infinity), targets, aggregate, noKillBelow);
+  const budget = new RatioBudget(targets, aggregate, floor.score);
+  const values = new Array<number>(targets.length);
+  for (const i of order.next()) {
+    const least = budget.least(i);
+    const started = performance.now();
+    const value = least === null ? null : priceOn(targets[i].scaled, least);
+    // One enemy it never kills fails the whole set.
+    if (value !== null && value <= 0) return -Infinity;
+    // A run given up is known to score below the least value it needed.
+    if (least !== null) order.learn(i, budget.spend(i, value ?? least), performance.now() - started);
+    if (value === null) {
+      floor.givenUp++;
+      return -Infinity;
+    }
+    values[i] = value;
+  }
+  return setScore(values, targets, aggregate, noKillBelow);
+}
+
 /** A mod list's objective value on each of the given enemies, `tie` applied; null for an invalid build. */
-type ModValuer = (mods: BuildMod[], exilus: BuildMod | null, floor?: ScoreFloor) => number[] | null;
+type ModValuer = (mods: BuildMod[], exilus: BuildMod | null) => number[] | null;
 
 /** The score a build must reach to matter, and how many were given up below it. */
 export interface ScoreFloor { score: number; givenUp: number }
 
+/** One build's objective value on an enemy, `tie` applied; null when the run was given up as proven below `least`. */
+type BuildPricer = (enemy: ScaledEnemy, least?: number) => number | null;
+
 function makeValuer(snapshot: Snapshot, weapon: string, base: Partial<Build>, target: Omit<ScorerTarget, 'scaled' | 'set'> & { enemies: ScaledEnemy[] }): ModValuer {
-  const { objective, attenuation, mode = 'plain', requireStatus = [], kills = 1, enemies, mission } = target;
-  if (objective === 'mission' && !mission) throw new Error('the mission objective is scored without its room options');
-  const options = { attenuation, steadyStatus: mode === 'steady', simulate: mode === 'simulate', kills, targets: objective === 'group' ? GROUP_SIZE : undefined, mission };
-  return (mods, exilus, floor) => {
+  const pricerOf = makePricer(snapshot, weapon, base, target);
+  return (mods, exilus) => {
     try {
-      const input = { ...base, weapon, mods: exilus ? [...mods, exilus] : mods };
-      const resolved = resolveBuild(snapshot, input);
-      if (requireStatus.some((type) => !isPositive(resolved.damage.perProjectile[type] ?? 0))) return null;
-      const tie = 1 - 1e-9 * tiePenalty(snapshot, mods);
-      // Arcane stacks build up in the fight, as the reported build and /api/calc do (#143): the
-      // simulated final order step by step, the ranking at the stacks halfway through the kill.
-      const hitOptions = mode === 'plain' ? options : { ...options, input };
-      const giveUpSeconds = floor && mode !== 'plain' ? secondsAllowed(objective, kills, floor.score, poolsOf(enemies[0])) : Infinity;
-      if (floor && Number.isFinite(giveUpSeconds) && (mode === 'simulate' ? simulatedOnce(resolved) : pricedOnce(snapshot, input, resolved))) {
-        const hit = hitEnemy(snapshot, resolved, enemies[0], { ...hitOptions, giveUpSeconds });
-        if (!hit.gaveUp) return [objectiveValue(hit, objective, tie)];
-        // A simulated run is only given up after a kill, and its mean is then taken over its kills.
-        if (objective !== 'dps' || mode === 'simulate' || killsAtAnyStacks(snapshot, input, resolved, enemies[0], attenuation)) {
-          floor.givenUp++;
-          return [-Infinity];
-        }
-      }
-      return enemies.map((enemy) => objectiveValue(hitEnemy(snapshot, resolved, enemy, hitOptions), objective, tie));
+      const priceOn = pricerOf(mods, exilus);
+      return priceOn && target.enemies.map((enemy) => priceOn(enemy) ?? -Infinity);
     } catch {
       return null;
     }
+  };
+}
+
+/** Resolves a mod list once, to be priced on any enemy; null when it lacks a required status. An invalid build throws. */
+function makePricer(snapshot: Snapshot, weapon: string, base: Partial<Build>, target: Omit<ScorerTarget, 'scaled' | 'set'>): (mods: BuildMod[], exilus: BuildMod | null) => BuildPricer | null {
+  const { objective, attenuation, mode = 'plain', requireStatus = [], kills = 1, mission } = target;
+  if (objective === 'mission' && !mission) throw new Error('the mission objective is scored without its room options');
+  const options = { attenuation, steadyStatus: mode === 'steady', simulate: mode === 'simulate', kills, targets: objective === 'group' ? GROUP_SIZE : undefined, mission };
+  return (mods, exilus) => {
+    const input = { ...base, weapon, mods: exilus ? [...mods, exilus] : mods };
+    const resolved = resolveBuild(snapshot, input);
+    if (requireStatus.some((type) => !isPositive(resolved.damage.perProjectile[type] ?? 0))) return null;
+    const tie = 1 - 1e-9 * tiePenalty(snapshot, mods);
+    // Arcane stacks build up in the fight, as the reported build and /api/calc do (#143): the
+    // simulated final order step by step, the ranking at the stacks halfway through the kill.
+    const hitOptions = mode === 'plain' ? options : { ...options, input };
+    let once: boolean | undefined;
+    return (enemy, least = 0) => {
+      const giveUpSeconds = mode === 'plain' ? Infinity : secondsAllowed(objective, kills, least, poolsOf(enemy));
+      if (Number.isFinite(giveUpSeconds) && (once ??= mode === 'simulate' ? simulatedOnce(resolved) : pricedOnce(snapshot, input, resolved))) {
+        const hit = hitEnemy(snapshot, resolved, enemy, { ...hitOptions, giveUpSeconds });
+        if (!hit.gaveUp) return objectiveValue(hit, objective, tie);
+        // A simulated run is only given up after a kill, and its mean is then taken over its kills.
+        if (objective !== 'dps' || mode === 'simulate' || killsAtAnyStacks(snapshot, input, resolved, enemy, attenuation)) return null;
+      }
+      return objectiveValue(hitEnemy(snapshot, resolved, enemy, hitOptions), objective, tie);
+    };
   };
 }
 
@@ -1258,6 +1301,36 @@ export function keepTop(top: ScoredCombination[], candidate: ScoredCombination, 
   if (top.length > limit) top.pop();
 }
 
+/** The best builds one shard has seen, and the floor it prunes by (pruning.ts): shared with the other shards, or its own last build kept. */
+class KeptBuilds {
+  readonly top: ScoredCombination[] = [];
+  readonly #limit: number;
+  readonly #shared: SharedFloor;
+  readonly #floor: ScoreFloor | undefined;
+
+  constructor({ shard = 0, limit = 5, floor, prune }: Pick<ShardOptions, 'shard' | 'limit' | 'floor' | 'prune'>) {
+    this.#limit = limit;
+    this.#shared = new SharedFloor(floor ?? SharedFloor.buffer(1), floor ? shard : 0, limit);
+    this.#floor = prune === false ? undefined : { score: 0, givenUp: 0 };
+  }
+
+  add(candidate: ScoredCombination): void {
+    keepTop(this.top, candidate, this.#limit);
+    const { rank } = this.#shared;
+    if (this.#floor && this.top.length >= rank) this.#shared.publish(this.top[rank - 1].score);
+  }
+
+  /** What the next build must reach, `atLeast` included; undefined without pruning. */
+  floorNow(atLeast = 0): ScoreFloor | undefined {
+    if (this.#floor) this.#floor.score = Math.max(this.#shared.value(), atLeast);
+    return this.#floor;
+  }
+
+  get givenUp(): number {
+    return this.#floor?.givenUp ?? 0;
+  }
+}
+
 /**
  * Walks the combination tree and scores this shard's share of the leaves.
  *
@@ -1267,16 +1340,9 @@ export function keepTop(top: ScoredCombination[], candidate: ScoredCombination, 
  * fits (a seven-mod build is the answer when nothing else fits the capacity).
  */
 export function runShard(snapshot: Snapshot, plan: BruteForcePlan, options: ShardOptions = {}): ShardResult {
-  const { shard = 0, shards = 1, limit = 5, keepAbove = -Infinity, onProgress } = options;
+  const { shard = 0, shards = 1, keepAbove = -Infinity, onProgress } = options;
   const { mods, clashes, fits, scoreSet, twinsOk } = leafScorer(snapshot, plan);
-  const top: ScoredCombination[] = [];
-  // Alone, a shard's floor is the last build it keeps itself.
-  const shared = new SharedFloor(options.floor ?? SharedFloor.buffer(1), options.floor ? shard : 0, limit);
-  const floor: ScoreFloor | undefined = options.prune === false ? undefined : { score: 0, givenUp: 0 };
-  const keep = (candidate: ScoredCombination): void => {
-    keepTop(top, candidate, limit);
-    if (floor && top.length >= shared.rank) shared.publish(top[shared.rank - 1].score);
-  };
+  const kept = new KeptBuilds(options);
 
   let leaf = 0;
   let evaluated = 0;
@@ -1293,10 +1359,9 @@ export function runShard(snapshot: Snapshot, plan: BruteForcePlan, options: Shar
     const current = leaf++;
     if (current % shards !== shard) return;
     if (!twinsOk(chosen)) return;
-    if (floor) floor.score = Math.max(shared.value(), keepAbove);
-    const { best, orders } = scoreSet(chosen, floor);
+    const { best, orders } = scoreSet(chosen, kept.floorNow(keepAbove));
     evaluated += orders;
-    if (best && Number.isFinite(best.score) && best.score >= keepAbove) keep(best);
+    if (best && Number.isFinite(best.score) && best.score >= keepAbove) kept.add(best);
   };
 
   const walk = (chosen: number[], start: number): void => {
@@ -1327,7 +1392,7 @@ export function runShard(snapshot: Snapshot, plan: BruteForcePlan, options: Shar
   };
   walk([], 0);
   onProgress?.(covered);
-  return { top, evaluated, givenUp: floor?.givenUp ?? 0, combinations: leaf };
+  return { top: kept.top, evaluated, givenUp: kept.givenUp, combinations: leaf };
 }
 
 /**
@@ -1486,7 +1551,7 @@ function describe(snapshot: Snapshot, plan: BruteForcePlan, target: { scaled: Sc
   };
 }
 
-export function mergeTop(results: ShardResult[], limit: number): ScoredCombination[] {
+export function mergeTop(results: Pick<ShardResult, 'top'>[], limit: number): ScoredCombination[] {
   return results.flatMap((result) => result.top).sort(byScore).slice(0, limit);
 }
 
@@ -1785,23 +1850,26 @@ export async function bruteForceFromCombinations(
   checkCombinations(plan, usable);
   // About 35 µs a build: below a few thousand combinations a thread's start-up costs more than it saves.
   const workers = workersCanLoad(snapshot, request) ? Math.max(1, Math.min(request.workers ?? availableParallelism(), 64, Math.ceil(usable.length / 1500))) : 1;
-  let first: { evaluated: number }[] | undefined;
+  let first: ScoredList[] | undefined;
   const { onProgress } = request;
+  const scoreList = async (keep: number, prune: boolean, progress?: (done: number) => void): Promise<ScoredList[]> => (workers === 1
+    ? [scoreCombinations(snapshot, plan, progress ? counted(usable, progress) : usable, keep, { prune })]
+    : await scoreInWorkers(plan, { snapshotPath: request.snapshotPath, workers, limit: keep, prune, signal: request.signal }, usable, progress));
   const walk = async (keep: number): Promise<Kept> => {
     // Only the first walk reports: a re-rank walk that goes on repeats the same builds.
     const progress = first || !onProgress ? undefined : (done: number) => { onProgress(Math.min(done, usable.length), usable.length); };
-    const parts = workers === 1
-      ? [scoreCombinations(snapshot, plan, progress ? counted(usable, progress) : usable, keep)]
-      : await scoreInWorkers(plan, { snapshotPath: request.snapshotPath, workers, limit: keep, signal: request.signal }, usable, progress);
+    const parts = await scoreList(keep, true, progress);
+    if (request.verifyPruning) checkSameKept(mergeTop(parts, keep), mergeTop(await scoreList(keep, false), keep));
     progress?.(usable.length);
     first ??= parts;
-    return { top: mergeTop(parts.map((part) => ({ ...part, givenUp: 0, combinations: 0 })), keep), complete: parts.reduce((sum, part) => sum + part.top.length, 0) < keep };
+    return { top: mergeTop(parts, keep), complete: parts.reduce((sum, part) => sum + part.top.length, 0) < keep };
   };
   const { ranked, ordered, rows, unproven } = await rerankedOrder(snapshot, plan, request, { pool, limit, walk });
   const { result } = report(snapshot, plan, ranked, {
     limit, workers, started, ordered, rows, combinations: gpu.combinations,
     evaluated: (first ?? []).reduce((sum, part) => sum + part.evaluated, 0),
   });
+  result.givenUp = (first ?? []).reduce((sum, part) => sum + part.givenUp, 0);
   if (unproven) result.notes.push(unproven);
   result.device = gpu.adapter ? `GPU: ${gpu.adapter}` : 'GPU';
   result.notes.unshift(gpuNote(plan, gpu, { sent: combinations.length, scored: usable.length }));
@@ -1843,31 +1911,36 @@ export function* counted(combinations: string[][], onProgress: (done: number) =>
   }
 }
 
-/** Scores a list of combinations (candidate names) exactly; infeasible ones are skipped. */
-export function scoreCombinations(snapshot: Snapshot, plan: BruteForcePlan, combinations: Iterable<string[]>, limit: number): { top: ScoredCombination[]; evaluated: number } {
+/** What scoring a list of combinations found (ShardResult's fields, with no tree to count). */
+type ScoredList = Omit<ShardResult, 'combinations'>;
+
+/** Scores a list of combinations (candidate names) exactly; infeasible ones are skipped. `options` are runShard's: the shard only names its place on the shared floor, the list is its share already. */
+export function scoreCombinations(snapshot: Snapshot, plan: BruteForcePlan, combinations: Iterable<string[]>, limit: number, options: Pick<ShardOptions, 'shard' | 'floor' | 'prune'> = {}): ScoredList {
   const index = new Map(plan.candidates.map((name, i) => [name, i]));
   const { clashes, fits, scoreSet, twinsOk } = leafScorer(snapshot, plan);
-  const top: ScoredCombination[] = [];
+  const kept = new KeptBuilds({ ...options, limit });
   let evaluated = 0;
   for (const names of combinations) {
     const picked = names.map((name) => candidateIndex(index, name)).sort((a, b) => a - b);
     if (picked.some((i) => picked.some((j) => clashes[i].has(j))) || !twinsOk(picked) || !fits(picked)) continue;
-    const { best, orders } = scoreSet(picked);
+    const { best, orders } = scoreSet(picked, kept.floorNow());
     evaluated += orders;
-    if (best && Number.isFinite(best.score)) top.push(best);
+    if (best && Number.isFinite(best.score)) kept.add(best);
   }
-  top.sort(byScore);
-  return { top: top.slice(0, limit), evaluated };
+  return { top: kept.top, evaluated, givenUp: kept.givenUp };
 }
 
 export { runOnPool, warmExactPool };
 
-/** scoreCombinations split across warm worker threads, one slice of the list each. */
+/**
+ * scoreCombinations split across warm worker threads. The list comes best first, so it is dealt out in turns: every
+ * thread meets good builds early, and the floor they share is high from the start.
+ */
 function scoreInWorkers(plan: BruteForcePlan, run: WorkerRun, combinations: string[][], onProgress?: (done: number) => void) {
-  const { snapshotPath, workers, limit, signal } = run;
-  const size = Math.ceil(combinations.length / workers);
-  return runOnPool<{ top: ScoredCombination[]; evaluated: number }>(snapshotPath, Array.from({ length: workers }, (_, shard) => (
-    { kind: 'combinations', plan, limit, combinations: combinations.slice(shard * size, (shard + 1) * size) })), signal, summedProgress(workers, onProgress));
+  const { snapshotPath, workers, limit, signal, prune } = run;
+  const floor = SharedFloor.sharedBuffer(workers);
+  return runOnPool<ScoredList>(snapshotPath, Array.from({ length: workers }, (_, shard) => (
+    { kind: 'combinations', plan, limit, shard, floor, prune, combinations: combinations.filter((_names, i) => i % workers === shard) })), signal, summedProgress(workers, onProgress));
 }
 
 /**

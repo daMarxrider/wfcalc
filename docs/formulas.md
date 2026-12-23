@@ -731,6 +731,14 @@ as below the floor only if the build also kills with none of those stacks (`kill
 the data are positive, so what kills at none kills at any number. Otherwise the build is priced in full. A simulated
 run is given up only after a kill, and its mean is taken over the kills it made, so it needs no such check.
 
+An all-rounder set scores 1 / the combined ratio, each enemy's ratio being its best score / the build's. No ratio
+is negative, so the enemies priced so far already limit the score, for the weighted mean and for the worst enemy
+(`RatioBudget` in `src/engine/enemy-set.ts`). A build is given up once they alone use up what the last build worth
+keeping allows, and each enemy's own run of kills gets the seconds that are left. On group and mission objectives, and
+on one kill, only whole enemies are skipped. No assumption is made about an enemy not priced yet: a build can beat an
+enemy's best, so its ratio there can be below 1. That also makes the order of the enemies free. The search starts with
+the one whose ratio grows fastest per millisecond.
+
 **A run that cannot be fast enough (#407).** Which stat helps does not matter here: this is about one
 build and the statuses it causes itself. Before the first fight of a run of kills is priced, the fewest
 trigger pulls the run can take are compared with the pulls the trigger fires in the seconds allowed

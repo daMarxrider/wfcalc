@@ -138,7 +138,7 @@ One walk over a 13 or 14 mod tree, keeping 20, pruned and full in the same proce
 
 A whole search is cut deeper, because it keeps 800 of many more builds: Hek vs Bombard 150, ttk, `maxEvaluations: 20_000` (the seed mods push it to 743,672 builds), 8 threads, gave up 99.1% of them and took 106 s, 31 s of it planning. The same search on main (before #374's small nursery) had not finished after 9 minutes and was stopped, so there is no exact ratio. With `pool: 17` (39,689 builds, 87.5% given up) both finished: main 19.0 s, this change 10.3 s, the same five builds with the same numbers. On a tree that small the simulated re-rank, which is unchanged, is a large part of the time.
 
-What does not gain: group and mission objectives (dps does since #417, below), all-rounder sets (their single-enemy searches do), one-kill runs, and builds whose arcane, reload, ammo or timed buffs are settled by a trial run. The planning and the simulated re-rank are unchanged.
+What does not gain: group and mission objectives (dps does since #417 and all-rounder sets since #408, below), one-kill runs, and builds whose arcane, reload, ammo or timed buffs are settled by a trial run. The planning and the simulated re-rank are unchanged.
 
 ### Bounds on whole subtrees: measured, not built
 
@@ -291,6 +291,21 @@ What is left: 86% of a search's time goes to runs that are given up, after 0.5-0
 The gate's 20 requests planned before #371 and now (`maxEvaluations: 200_000`): the first shortlist is 20 mods in both, but the added mods went from 48 to 79 and the leaves from 8.3 M to 16.9 M. The steady ranking now credits Galvanized mods with the stacks a run earns, so 32 of them are in the first 20s instead of 11. Of the 79 added mods, 30 were added before too, 11 were in the old first 20 and got pushed out, and 38 are new.
 
 The added mods matter: 15 of the 20 winners use at least one (25 of the 79, 5 of them among the 11 pushed out). The other 54 are in no winner. In particular Frail Momentum, Overkill, Atomic Fallout and Sensate Rounds were added 6 or 7 times each and never won.
+
+## #408: early stop for all-rounder sets and for the exact pass (2026-12-23, this PC)
+
+An all-rounder set prices a build on one enemy after the other and stops once the ratios so far use up what the last build worth keeping allows; each enemy's own run of kills gets the seconds that are left (docs/formulas.md section 14). The enemy whose ratio grows fastest per millisecond comes first. The exact pass after a GPU search now uses the shared floor too, and deals its list out in turns, so every thread meets good builds early.
+
+Steady estimate with 10 kills, ttk, weighted mean, level 150, 4 enemies for the sets. One run each, alone on the PC. The parent commit is fdf6c9e. Builds, scores and counts were identical wherever both runs finished:
+
+| Measured | before | #408 |
+|---|---|---|
+| Hek, set, 28 threads, whole search (enemies' bests given) | 129.3 s | 52.9 s (2.4x) |
+| Hek, set, the walk alone (109,440 builds, 96.4% given up) | 113.6 s | 38.6 s (2.9x) |
+| Soma Prime, set, 28 threads, whole search | stopped at 150 s, not finished | 62.0 s |
+| Hek, exact pass over 20,000 combinations, 14 threads, with the re-rank | 11.4 s | 7.4 s (1.5x) |
+
+Not measured yet: other weapons in the exact pass, the exact pass over a set, and group and mission sets, where only whole enemies are skipped.
 
 ## #407: a hopeless run is given up before its first fight (2026-12-22, this PC)
 
