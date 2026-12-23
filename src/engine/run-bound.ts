@@ -31,8 +31,16 @@ const LEFT_AT_KILL = 1e-3;
 /** Headroom for rounding, far above it. */
 const ROUNDING = 1e-6;
 
-/** The fewest pulls a run of `kills` kills takes when it lasts `seconds`. */
+/**
+ * The fewest pulls a run of `kills` kills takes when it lasts `seconds`.
+ *
+ * Toxin that bypasses the shields can take the health while shields are left, and such a kill pays
+ * for no shields. The weights are then 0 on the shield layer: that is a valid minimum for a kill
+ * either way (any weights are), and one formula for every kill of the run, which the average over
+ * the run (Jensen) needs.
+ */
 export function fewestPulls({ pools, direct, dot, heatPerSecond, heatSeconds }: PullCeiling, kills: number, seconds: number): number {
+  const shields = !(pools.shield > 0 && direct.bypass > 0);
   const chain = Math.max(heatSeconds, seconds / kills);
   const ticks = { shield: dot.shield + heatPerSecond.shield * chain, health: dot.health + heatPerSecond.health * chain };
   const weight = (pool: number, damage: number): number => {
@@ -40,9 +48,9 @@ export function fewestPulls({ pools, direct, dot, heatPerSecond, heatSeconds }: 
     return damage > 0 ? 1 / damage : Infinity;
   };
   const overguard = weight(pools.overguard, direct.overguard);
-  const shield = weight(pools.shield, direct.shield + ticks.shield);
+  const shield = shields ? weight(pools.shield, direct.shield + ticks.shield) : 0;
   const health = weight(pools.health, direct.health + ticks.health);
-  // A layer nothing damages: bypassing Toxin may still kill through the shields, so say nothing.
+  // A layer nothing damages: nothing is said.
   if (!Number.isFinite(overguard + shield + health)) return 0;
   const onShield = pools.shield > 0 ? direct.shield * shield + direct.bypass * health : 0;
   const worth = Math.max(direct.overguard * overguard, onShield, direct.health * health) + Math.max(ticks.shield * shield, ticks.health * health);

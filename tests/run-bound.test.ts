@@ -30,9 +30,11 @@ void test('a pull can hit one layer and tick on another: both count', () => {
 
 void test('bypassing Toxin counts on health while the shields are up', () => {
   const toxin = { ...nothing, pools: { overguard: 0, shield: 1e6, health: 100 }, direct: { overguard: 0, shield: 1, health: 10, bypass: 10 } };
-  assert.ok(fewestPulls(toxin, 1, 60) <= 1e6);
-  // A layer nothing damages says nothing: the Toxin may kill past it.
-  assert.equal(fewestPulls({ ...toxin, direct: { ...toxin.direct, shield: 0 } }, 1, 60), 0);
+  // The Toxin can kill past the shields, so they cost nothing: the health over the Toxin of one pull.
+  about(fewestPulls(toxin, 1, 60), 10);
+  about(fewestPulls({ ...toxin, direct: { ...toxin.direct, shield: 0 } }, 1, 60), 10);
+  // Without it the shields have to go first.
+  about(fewestPulls({ ...toxin, direct: { ...toxin.direct, bypass: 0 } }, 1, 60), 1e6 + 10);
 });
 
 void test('Heat ticks longer in a longer fight, so a longer run needs fewer pulls', () => {
@@ -91,6 +93,28 @@ for (const [weapon, mods] of WEAPONS) {
     assert.ok(proven > runs.length / 2, `${String(proven)} of ${String(runs.length)}`);
   });
 }
+
+// Shields worth as much as the health, and Toxin that walks past them: the kill pays for no shields.
+// The bound once charged for them and "proved" 122 s for a run of 10.4 s (Torid, first entry).
+const PAST_SHIELDS: [string, string[], { enemy: string; level: number }][] = [
+  ['Torid', ['Infected Clip', 'Serration', 'Split Chamber', 'Malignant Force', 'Vital Sense', 'Hunter Munitions', 'Galvanized Aptitude'], { enemy: 'Vapos Elite Crewman', level: 60 }],
+  ['Torid', ['Infected Clip', 'Serration', 'Split Chamber', 'Malignant Force', 'Vital Sense', 'Hunter Munitions', 'Galvanized Aptitude'], { enemy: 'Vapos Tech', level: 100 }],
+  ['Soma Prime', ['Infected Clip', 'Serration', 'Split Chamber', 'Malignant Force'], { enemy: 'Elite Crewman', level: 100 }],
+  ['Dread', ['Infected Clip', 'Serration', 'Split Chamber', 'Point Strike', 'Vital Sense'], { enemy: 'Elite Crewman', level: 150 }],
+];
+
+void test('a kill by Toxin that bypasses the shields is not charged for the shields', () => {
+  for (const [weapon, mods, target] of PAST_SHIELDS) {
+    const run = runOf(weapon, mods, { ...target, overguard: false });
+    assert.ok(run, `${weapon} vs ${target.enemy}: no run`);
+    for (const share of [1 + 1e-9, 1.5, 20]) {
+      const proven = run.least(share * run.seconds);
+      assert.ok(proven <= run.seconds, `${run.label}: takes ${String(run.seconds)} s, "proven" ${String(proven)} s`);
+    }
+    // Still a bound worth having: a run four times faster is refused.
+    assert.ok(run.least(run.seconds / 4) >= run.seconds / 4, `${run.label}: nothing proven`);
+  }
+});
 
 void test('nothing is proven for one kill, without a limit, or where more crits can deal less', () => {
   const input: Build = { weapon: 'Soma Prime', mods: [{ name: 'Serration' }] };
