@@ -972,6 +972,7 @@ function scoreState(params, A, B, order, plain, killSpacing, out = {}) {
  * Where a step cut at `end` seconds kills exactly at its end (damage.ts killRoot, #352): the root of
  * end - lasts(end), lasts being how long the pools last at the rates of the step cut there.
  * Fixed-point steps until the root is bracketed, then Illinois regula falsi, to a millionth of the step.
+ * A try that would take longer than the step halves the bracket; with no exact time, its upper end (#420).
  */
 function killIn(lasts, length, kill) {
   let low = 0;
@@ -980,9 +981,8 @@ function killIn(lasts, length, kill) {
   let highF = length - kill;
   let end = kill;
   let side = 0;
-  let found = kill;
-  for (let k = 0; k < 16; k++) {
-    found = lasts(end);
+  for (let k = 0; k < 16 && high - low > 1e-6 * length; k++) {
+    const found = lasts(end);
     const f = end - found;
     if (Math.abs(f) <= 1e-6 * length) return found;
     if (f > 0) {
@@ -995,10 +995,10 @@ function killIn(lasts, length, kill) {
       side = -1;
     }
     if (Number.isNaN(lowF)) end = found;
-    else if (Number.isFinite(lowF)) end = (low * highF - high * lowF) / (highF - lowF);
+    else if (lowF > -length) end = (low * highF - high * lowF) / (highF - lowF);
     else end = (low + high) / 2;
   }
-  return found;
+  return high;
 }
 
 /**
@@ -1575,7 +1575,6 @@ fn scoreState(order: array<u32, 4>, len: u32, plain: bool, killSpacing: f32) -> 
   var rootLow = 0.0;
   var rootLowF = 0.0;
   var hasLow = false;
-  var lowEndless = false;
   var rootHigh = 0.0;
   var rootHighF = 0.0;
   var side = 0;
@@ -1594,23 +1593,25 @@ fn scoreState(order: array<u32, 4>, len: u32, plain: bool, killSpacing: f32) -> 
     if (rooting) {
       kPools = pools;
       var found = spendLayers(1e30, kRates);
-      let endless = found < 0.0;
-      if (endless) { found = 1e30; }
+      if (found < 0.0) { found = 1e30; }
       let end = next - t;
       let f = end - found;
       shrinks++;
-      if (abs(f) <= 1e-6 * rootLength || shrinks >= 16u) { return finish(t + found); }
+      if (abs(f) <= 1e-6 * rootLength) { return finish(t + found); }
       if (f > 0.0) {
         rootHigh = end; rootHighF = f;
         if (side > 0) { rootLowF /= 2.0; }
         side = 1;
       } else {
-        rootLow = end; rootLowF = f; hasLow = true; lowEndless = endless;
+        rootLow = end; rootLowF = f; hasLow = true;
         if (side < 0) { rootHighF /= 2.0; }
         side = -1;
       }
+      // No exact time: the upper end, by which the target is dead (#420).
+      if (shrinks >= 16u || rootHigh - rootLow <= 1e-6 * rootLength) { return finish(t + rootHigh); }
       var nextEnd = found;
-      if (hasLow && lowEndless) { nextEnd = (rootLow + rootHigh) / 2.0; }
+      // A try during a reload only says "later": halve the bracket (JS killIn, #420).
+      if (hasLow && rootLowF <= -rootLength) { nextEnd = (rootLow + rootHigh) / 2.0; }
       else if (hasLow) { nextEnd = (rootLow * rootHighF - rootHigh * rootLowF) / (rootHighF - rootLowF); }
       next = t + nextEnd;
       continue;

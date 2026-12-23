@@ -1216,8 +1216,11 @@ class SteadyFight {
  * Where a step cut at `e` seconds kills exactly at its end: the root of e - lasts(e), where
  * lasts(e) is how long the pools last at the rates of the step cut at e (positive when that step
  * kills inside it). Fixed-point steps (e = lasts(e)) until the root is bracketed, then Illinois
- * regula falsi; to a millionth of the step, at most 16 tries. Mirrored in gpu-search.js (killIn,
- * and flattened in the shader). Returns the kill time of the last try.
+ * regula falsi; to a millionth of the step, at most 16 tries. While the gun reloads, the pulls so
+ * far would need almost forever: such a try only says "later" and the bracket is halved, because
+ * interpolating against it stalls (#420). Where the time jumps past the root, or the tries run out,
+ * the kill is the bracket's upper end, by which the target is dead. Mirrored in gpu-search.js
+ * (killIn, and flattened in the shader).
  */
 export function killRoot(lasts: (end: number) => number, length: number, kill: number): number {
   let low = 0;
@@ -1226,9 +1229,8 @@ export function killRoot(lasts: (end: number) => number, length: number, kill: n
   let highF = length - kill;
   let end = kill;
   let side = 0;
-  let found = kill;
-  for (let k = 0; k < 16; k++) {
-    found = lasts(end);
+  for (let k = 0; k < 16 && high - low > 1e-6 * length; k++) {
+    const found = lasts(end);
     const f = end - found;
     if (Math.abs(f) <= 1e-6 * length) return found;
     if (f > 0) {
@@ -1241,10 +1243,11 @@ export function killRoot(lasts: (end: number) => number, length: number, kill: n
       side = -1;
     }
     if (Number.isNaN(lowF)) end = found;
-    else if (Number.isFinite(lowF)) end = (low * highF - high * lowF) / (highF - lowF);
+    else if (lowF > -length) end = (low * highF - high * lowF) / (highF - lowF);
     else end = (low + high) / 2;
   }
-  return found;
+  lasts(high);
+  return high;
 }
 
 /** The Electricity and Gas damage per second (what spreads to a group) of a hit's DoT, at a beam's share of full damage. */

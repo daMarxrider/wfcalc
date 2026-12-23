@@ -116,6 +116,32 @@ void test('a kill by Toxin that bypasses the shields is not charged for the shie
   }
 });
 
+// One shot, then a reload (#420): the kill time once came out before the shots had dealt the damage,
+// so more health could die sooner, and the bound refused runs the estimate called faster.
+const RELOADER = ['Thermite Rounds', 'High Voltage', 'Stormbringer', 'Magnetic Capacity', 'Radiated Reload'];
+
+void test('a kill that needs another shot after a reload is not timed before it', () => {
+  for (let level = 150; level <= 230; level += 2) {
+    const run = runOf('Tonkor', RELOADER, { enemy: 'Flossy Sawgaw', level, overguard: false });
+    assert.ok(run, `level ${String(level)}: no run`);
+    const proven = run.least(1.5 * run.seconds);
+    assert.ok(proven <= run.seconds, `level ${String(level)}: takes ${String(run.seconds)} s, "proven" ${String(proven)} s`);
+  }
+});
+
+void test('more health never dies sooner, reloads included', () => {
+  const input: Build = { weapon: 'Tonkor', mods: RELOADER.map((name) => ({ name })) };
+  const build = resolveBuild(snapshot, input);
+  const scaled = scaleTarget(snapshot, {}, snapshot.enemies['Flossy Sawgaw'], 187);
+  let last = 0;
+  for (let share = 0.2; share < 2.5; share += 0.01) {
+    const target = { ...scaled, health: share * scaled.health, pools: scaled.pools.map((pool) => (pool.category === 'health' ? { ...pool, amount: share * pool.amount } : pool)) };
+    const seconds = hitEnemy(snapshot, build, target, { steadyStatus: true, input }).timeToKill ?? Infinity;
+    assert.ok(seconds >= last * (1 - 1e-5), `${share.toFixed(2)} of the health: ${String(seconds)} s, less took ${String(last)} s`);
+    last = seconds;
+  }
+});
+
 void test('nothing is proven for one kill, without a limit, or where more crits can deal less', () => {
   const input: Build = { weapon: 'Soma Prime', mods: [{ name: 'Serration' }] };
   const build = resolveBuild(snapshot, input);
