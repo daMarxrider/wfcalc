@@ -744,16 +744,24 @@ trigger pulls the run can take are compared with the pulls the trigger fires in 
 2. *Ticks.* A proc is counted with all its ticks, on whichever layer they do most. Heat stacks tick until
    the kill, so a pull's Heat grows with the length of its fight.
 3. *Layers.* A pull's hits land on one layer and its ticks perhaps on another. For any weights w, a pull is
-   worth at most max(direct × w) + max(dot × w) and a kill costs sum(pool × w), so their quotient is a minimum.
+   worth at most max(direct × w) + max(dot × w) + T × max(heat × w) and a kill costs sum(pool × w), so their
+   quotient is a minimum. Heat has a maximum of its own: a proc can tick on the shields first and its Heat on the
+   health later, which one maximum over dot + heat × T does not cover.
    Toxin that bypasses the shields can kill while shields are left, so against such a build the shields
    weigh nothing (#418): the kill then costs only the Overguard and the health.
-4. *The whole run.* The trigger never stops between kills, so the run fires pullsBy(seconds) pulls. The
-   minimum per kill is convex in the fight's length, so the run's mean is at least the minimum at the mean
-   length, seconds / kills (Jensen).
+4. *The whole run.* The trigger never stops between kills, so the run fires pullsBy(seconds) pulls. With the
+   weights fixed the minimum per kill is cost / (a + b × T), convex in the fight's length T, so the run's mean is
+   at least the minimum at the mean length, seconds / kills (Jensen).
+5. *Where a fight ends.* A fight ends once the pools left sum to 0.1% of their total. That is 0.1% of the summed
+   pools, not of the weighted cost: with 15 times the health as Overguard it is 1.5% of the health. The minimum
+   takes the most that can be left off the cost, layer by layer from the health back (`leftUndone`). A kill found
+   as a root is off by up to a millionth of its step, so the run is credited with that little more than the pulls
+   it fired (`creditedPulls`).
 
-A fight ends with up to 0.1% of the pools left, which the minimum allows for. Nothing is claimed for a build
-with a crit multiplier under 1 or a bonus for not critting (more crits could deal less), nor against an enemy
-with damage attenuation. `tests/run-bound.test.ts` checks the claim against real runs.
+Nothing is claimed for a build with a crit multiplier under 1 or a bonus for not critting (more crits could deal
+less), nor against an enemy with damage attenuation. `tests/run-bound.test.ts` checks the claim against real runs.
+Until 2026-12-23 the 0.1% was taken off the weighted cost: a Stug against a level 5 Corrupted Heavy Gunner with
+13,372 Overguard runs two kills in 127.622 s, and 127.639 s were "proven".
 
 ## 15. Hit location (`Enemy_Body_Parts`, `Critical_Hit → Critical Headshots`)
 
