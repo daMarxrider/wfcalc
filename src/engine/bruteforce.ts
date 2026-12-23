@@ -28,7 +28,7 @@ import { Worker } from 'node:worker_threads';
 import { abortReason, queued, runOnPool, summedProgress, warmExactPool, workerLimits } from './bruteforce-pool.ts';
 import type { Build, BuildMod } from './build.ts';
 import { COMPRESSION_NOT_AIMING, fireModeChoices, needsAiming, resolveBuild } from './build.ts';
-import { DEFAULT_KILLS, GROUP_SIZE, hitEnemy } from './damage.ts';
+import { DEFAULT_KILLS, fewestRunSeconds, GROUP_SIZE, hitEnemy } from './damage.ts';
 import type { SimulationResult } from './simulate.ts';
 import { poolsOf, scaleEnemy, type ScaledEnemy } from './enemy.ts';
 import { ARCANE_SET_TRIES, arcaneCandidates, bestSetResult } from '../web/all-rounder.js';
@@ -220,13 +220,15 @@ export interface ShardOptions {
   prune?: boolean;
   /** Builds with a lower estimate are not kept (BruteForceRequest.keepAbove). */
   keepAbove?: number;
+  /** Sets collected before they are scored best first (runShard); 0 scores each set as the walk meets it. The kept builds are the same for any value. */
+  block?: number;
 }
 
 export interface ShardResult {
   top: ScoredCombination[];
   /** Builds scored, the ones given up included. */
   evaluated: number;
-  /** Of those, the builds given up part-way: proven too slow to be kept. */
+  /** Of those, the builds given up part-way or never priced: proven too slow to be kept. */
   givenUp: number;
   combinations: number;
 }
@@ -1203,10 +1205,10 @@ export function makeScorer(snapshot: Snapshot, weapon: string, base: Partial<Bui
   const order = new EnemyOrder(set?.targets.length ?? 1);
   return (mods, exilus, floor) => {
     try {
-      const priceOn = pricerOf(mods, exilus);
-      if (!priceOn) return -Infinity;
-      if (set) return setScoreAbove(priceOn, set, order, floor);
-      const value = priceOn(scaled, floor?.score);
+      const build = pricerOf(mods, exilus);
+      if (!build) return -Infinity;
+      if (set) return setScoreAbove(build.on, set, order, floor);
+      const value = build.on(scaled, floor?.score);
       if (value !== null) return value;
       if (floor) floor.givenUp++;
       return -Infinity;
@@ -1248,12 +1250,19 @@ export interface ScoreFloor { score: number; givenUp: number }
 /** One build's objective value on an enemy, `tie` applied; null when the run was given up as proven below `least`. */
 type BuildPricer = (enemy: ScaledEnemy, least?: number) => number | null;
 
+/** A mod list resolved once, to be priced on any enemy. */
+interface PricedBuild {
+  on: BuildPricer;
+  /** The fewest seconds its run of kills on the enemy can take, at most `limit`; 0 where `on` would not give the run up for being longer. */
+  fewestSeconds: (enemy: ScaledEnemy, limit: number) => number;
+}
+
 function makeValuer(snapshot: Snapshot, weapon: string, base: Partial<Build>, target: Omit<ScorerTarget, 'scaled' | 'set'> & { enemies: ScaledEnemy[] }): ModValuer {
   const pricerOf = makePricer(snapshot, weapon, base, target);
   return (mods, exilus) => {
     try {
-      const priceOn = pricerOf(mods, exilus);
-      return priceOn && target.enemies.map((enemy) => priceOn(enemy) ?? -Infinity);
+      const build = pricerOf(mods, exilus);
+      return build && target.enemies.map((enemy) => build.on(enemy) ?? -Infinity);
     } catch {
       return null;
     }
@@ -1261,7 +1270,7 @@ function makeValuer(snapshot: Snapshot, weapon: string, base: Partial<Build>, ta
 }
 
 /** Resolves a mod list once, to be priced on any enemy; null when it lacks a required status. An invalid build throws. */
-function makePricer(snapshot: Snapshot, weapon: string, base: Partial<Build>, target: Omit<ScorerTarget, 'scaled' | 'set'>): (mods: BuildMod[], exilus: BuildMod | null) => BuildPricer | null {
+function makePricer(snapshot: Snapshot, weapon: string, base: Partial<Build>, target: Omit<ScorerTarget, 'scaled' | 'set'>): (mods: BuildMod[], exilus: BuildMod | null) => PricedBuild | null {
   const { objective, attenuation, mode = 'plain', requireStatus = [], kills = 1, mission } = target;
   if (objective === 'mission' && !mission) throw new Error('the mission objective is scored without its room options');
   const options = { attenuation, steadyStatus: mode === 'steady', simulate: mode === 'simulate', kills, targets: objective === 'group' ? GROUP_SIZE : undefined, mission };
@@ -1274,9 +1283,10 @@ function makePricer(snapshot: Snapshot, weapon: string, base: Partial<Build>, ta
     // simulated final order step by step, the ranking at the stacks halfway through the kill.
     const hitOptions = mode === 'plain' ? options : { ...options, input };
     let once: boolean | undefined;
-    return (enemy, least = 0) => {
+    const scoredByFirstRun = (): boolean => (once ??= mode === 'simulate' ? simulatedOnce(resolved) : pricedOnce(snapshot, input, resolved));
+    const on: BuildPricer = (enemy, least = 0) => {
       const giveUpSeconds = mode === 'plain' ? Infinity : secondsAllowed(objective, kills, least, poolsOf(enemy));
-      if (Number.isFinite(giveUpSeconds) && (once ??= mode === 'simulate' ? simulatedOnce(resolved) : pricedOnce(snapshot, input, resolved))) {
+      if (Number.isFinite(giveUpSeconds) && scoredByFirstRun()) {
         const hit = hitEnemy(snapshot, resolved, enemy, { ...hitOptions, giveUpSeconds });
         if (!hit.gaveUp) return objectiveValue(hit, objective, tie);
         // A simulated run is only given up after a kill, and its mean is then taken over its kills.
@@ -1284,7 +1294,49 @@ function makePricer(snapshot: Snapshot, weapon: string, base: Partial<Build>, ta
       }
       return objectiveValue(hitEnemy(snapshot, resolved, enemy, hitOptions), objective, tie);
     };
+    // The same conditions as in `on`: a steady run that is the build's score, and for dps a build that kills.
+    const fewestSeconds: PricedBuild['fewestSeconds'] = (enemy, limit) => {
+      if (mode !== 'steady' || mission || !Number.isFinite(secondsAllowed(objective, kills, 1, poolsOf(enemy))) || !scoredByFirstRun()) return 0;
+      const seconds = fewestRunSeconds(snapshot, resolved, enemy, { ...hitOptions, limit });
+      return seconds > 0 && objective === 'dps' && !killsAtAnyStacks(snapshot, input, resolved, enemy, attenuation) ? 0 : seconds;
+    };
+    return { on, fewestSeconds };
   };
+}
+
+/** What makeRunBound's function says of one mod list: the fewest seconds its run of kills can take, 0 when nothing is proven, null when the list never scores. */
+type RunBound = (mods: BuildMod[], exilus: BuildMod | null, limit: number) => number | null;
+
+/** A scorer's run bound (makeRunBound): a mod list's proven fewest run seconds, and the run seconds a score of `floor` allows. */
+export interface RunBounds { fewestSeconds: RunBound; secondsAllowed: (floor: number) => number }
+
+/**
+ * The proven fewest seconds (at most `limit`) of the run of kills makeScorer scores a mod list by, and the run seconds
+ * a score of `floor` allows; null where the score is not one such run (an all-rounder set, mission, group, one kill, no
+ * status build-up). A list whose run takes longer than `secondsAllowed` is one the scorer returns -Infinity for at that floor.
+ */
+export function makeRunBound(snapshot: Snapshot, weapon: string, base: Partial<Build>, target: ScorerTarget): RunBounds | null {
+  const { scaled, objective, kills = 1 } = target;
+  const allowed = (floor: number): number => secondsAllowed(objective, kills, floor, poolsOf(scaled));
+  if (target.set || target.mode !== 'steady' || target.mission || !Number.isFinite(allowed(1))) return null;
+  const pricerOf = makePricer(snapshot, weapon, base, target);
+  const fewestSeconds: RunBound = (mods, exilus, limit) => {
+    let build: PricedBuild | null;
+    try {
+      build = pricerOf(mods, exilus);
+    } catch {
+      // An invalid build: the scorer returns -Infinity for it as well.
+      return null;
+    }
+    if (!build) return null;
+    try {
+      return build.fewestSeconds(scaled, limit);
+    } catch {
+      // Nothing proven: the scorer decides, as for any build without a bound.
+      return 0;
+    }
+  };
+  return { fewestSeconds, secondsAllowed: allowed };
 }
 
 /** Adds a build to a best-first list of at most `limit`, in `byScore` order, so ties do not depend on the order builds arrive in. */
@@ -1302,7 +1354,7 @@ export function keepTop(top: ScoredCombination[], candidate: ScoredCombination, 
 }
 
 /** The best builds one shard has seen, and the floor it prunes by (pruning.ts): shared with the other shards, or its own last build kept. */
-class KeptBuilds {
+export class KeptBuilds {
   readonly top: ScoredCombination[] = [];
   readonly #limit: number;
   readonly #shared: SharedFloor;
@@ -1314,7 +1366,10 @@ class KeptBuilds {
     this.#floor = prune === false ? undefined : { score: 0, givenUp: 0 };
   }
 
-  add(candidate: ScoredCombination): void {
+  /** Keeps a build. `instead`: the slot order of the same set kept so far, which it replaces (a set is kept once). */
+  add(candidate: ScoredCombination, instead?: ScoredCombination): void {
+    const at = instead ? this.top.indexOf(instead) : -1;
+    if (at >= 0) this.top.splice(at, 1);
     keepTop(this.top, candidate, this.#limit);
     const { rank } = this.#shared;
     if (this.#floor && this.top.length >= rank) this.#shared.publish(this.top[rank - 1].score);
@@ -1331,6 +1386,76 @@ class KeptBuilds {
   }
 }
 
+/** Sets of one best-first block (ShardOptions.block): some 15 MB of sets and bounds a shard, whatever the size of the tree. */
+const BEST_FIRST_BLOCK = 65536;
+/** The longest run a bound is asked for while there is no floor yet. fewestRunSeconds is exact to limit / 2^24: 1 ms here. */
+const LONGEST_RUN = 16384;
+/** A slot order (its place among its set's orders) of a set of the block, and its proven fewest run seconds; 0 when nothing is proven. */
+interface BoundOrder { set: number; order: number; seconds: number }
+
+/** What pricing a block takes from its walk: the scorer and its run bound, the slot orders of a set, the builds kept and the bar (ShardOptions.keepAbove). */
+export interface BlockWalk {
+  ordersOf: (chosen: number[]) => BuildMod[][];
+  scoreOf: ReturnType<typeof makeScorer>;
+  exilus: BuildMod | null;
+  bound: RunBounds;
+  kept: KeptBuilds;
+  keepAbove: number;
+}
+
+/**
+ * Prices the slot orders of a block of sets best first (runShard): every order gets its proven fewest run seconds, and
+ * they are priced in that order until one's minimum is past what the floor allows. Every later one is too slow as well.
+ * Kept as scoreSet keeps them: a set by its best slot order, the first of equals, and an order has to beat its set's
+ * best so far. Returns the orders counted and how many of them were never priced; `report` gets the share done.
+ */
+export function priceBlock({ ordersOf, scoreOf, exilus, bound, kept, keepAbove }: BlockWalk, sets: number[][], report: (share: number) => void): { orders: number; unpriced: number } {
+  // Best first only runs with pruning, so there is a floor.
+  const floorNow = (): ScoreFloor => kept.floorNow(keepAbove) ?? { score: 0, givenUp: 0 };
+  // No order needs a minimum past what the floor allows now: the floor only rises.
+  const limit = Math.min(bound.secondsAllowed(floorNow().score), LONGEST_RUN);
+  const proven: BoundOrder[] = [];
+  const unproven: BoundOrder[] = [];
+  let orders = 0;
+  for (const [set, chosen] of sets.entries()) {
+    for (const [order, slots] of ordersOf(chosen).entries()) {
+      orders++;
+      const seconds = bound.fewestSeconds(slots, exilus, limit);
+      // null: the order never scores.
+      if (seconds !== null) (seconds > 0 ? proven : unproven).push({ set, order, seconds });
+    }
+    // The bounds are the first half of the block's work, the pricing the second (a guess: it depends on the tree).
+    if (set % 4096 === 4095) report(set / sets.length / 2);
+  }
+  proven.sort((a, b) => a.seconds - b.seconds || a.set - b.set || a.order - b.order);
+
+  const best = new Map<number, { build: ScoredCombination; order: number }>();
+  let unpriced = 0;
+  let done = 0;
+  const price = ({ set, order, seconds }: BoundOrder): void => {
+    if (++done % 256 === 0) report(0.5 + done / (proven.length + unproven.length) / 2);
+    const floor = floorNow();
+    const own = best.get(set);
+    if (own) floor.score = Math.max(floor.score, own.build.score);
+    // Proven slower than the set's best order: never priced (a minimum of 0 is below any time allowed).
+    if (seconds >= bound.secondsAllowed(floor.score)) { unpriced++; return; }
+    const slots = ordersOf(sets[set])[order];
+    const score = scoreOf(slots, exilus, floor);
+    if (!Number.isFinite(score) || score < keepAbove) return;
+    if (own && (score < own.build.score || (score === own.build.score && order > own.order))) return;
+    const build = { mods: slots, score };
+    kept.add(build, own?.build);
+    best.set(set, { build, order });
+  };
+  // A run takes at least its proven minimum, and one longer than the floor allows scores below the floor.
+  let at = 0;
+  while (at < proven.length && proven[at].seconds < bound.secondsAllowed(floorNow().score)) price(proven[at++]);
+  unpriced += proven.length - at;
+  // An order nothing is proven for is priced last, when the floor gives its run up soonest.
+  for (const entry of unproven) price(entry);
+  return { orders, unpriced };
+}
+
 /**
  * Walks the combination tree and scores this shard's share of the leaves.
  *
@@ -1338,11 +1463,18 @@ class KeptBuilds {
  * candidate; an infeasible child is pruned with its whole subtree, which is sound because adding
  * a mod never lowers drain or Forma. A node is a leaf when it is full, or when no later candidate
  * fits (a seven-mod build is the answer when nothing else fits the capacity).
+ *
+ * Best first (docs/formulas.md section 14, "Best first"): where a run has a proven fewest seconds
+ * (leafScorer `runBound`), the leaves are collected in blocks and the slot orders of a block are priced in
+ * order of that minimum. Once an order's minimum is past what the floor allows, so is every later one's:
+ * the rest of the block is never priced. The order only changes how soon the floor rises, never what is kept.
  */
 export function runShard(snapshot: Snapshot, plan: BruteForcePlan, options: ShardOptions = {}): ShardResult {
-  const { shard = 0, shards = 1, keepAbove = -Infinity, onProgress } = options;
-  const { mods, clashes, fits, scoreSet, twinsOk } = leafScorer(snapshot, plan);
+  const { shard = 0, shards = 1, keepAbove = -Infinity, onProgress, block = BEST_FIRST_BLOCK } = options;
+  const { mods, clashes, fits, scoreSet, twinsOk, ordersOf, scoreOf, runBound } = leafScorer(snapshot, plan);
   const kept = new KeptBuilds(options);
+  // Best first needs a floor to stop at: without pruning there is none.
+  const bestFirst = options.prune !== false && block > 0 ? runBound : null;
 
   let leaf = 0;
   let evaluated = 0;
@@ -1353,15 +1485,35 @@ export function runShard(snapshot: Snapshot, plan: BruteForcePlan, options: Shar
   let steps = 0;
   const advance = (amount: number): void => {
     covered += amount;
-    if (onProgress && ++steps % 4096 === 0) onProgress(covered);
+    // Best first reports from scoreBlock: the walk only collects, far ahead of the scoring.
+    if (onProgress && !bestFirst && ++steps % 4096 === 0) onProgress(covered);
   };
+  const waiting: number[][] = [];
   const visit = (chosen: number[]): void => {
     const current = leaf++;
     if (current % shards !== shard) return;
     if (!twinsOk(chosen)) return;
+    if (bestFirst) {
+      if (waiting.push(chosen) >= block) scoreBlock(bestFirst);
+      return;
+    }
     const { best, orders } = scoreSet(chosen, kept.floorNow(keepAbove));
     evaluated += orders;
     if (best && Number.isFinite(best.score) && best.score >= keepAbove) kept.add(best);
+  };
+
+  // Orders never priced: their fewest seconds were past what the floor, or their set's best order, allowed.
+  let unpriced = 0;
+  // Progress up to the last block priced. A block's share is what the walk covered while collecting it.
+  let reported = 0;
+  const scoreBlock = (bound: RunBounds): void => {
+    const span = covered - reported;
+    const counts = priceBlock({ ordersOf, scoreOf, exilus: plan.exilus, bound, kept, keepAbove }, waiting, (share) => { onProgress?.(reported + span * share); });
+    evaluated += counts.orders;
+    unpriced += counts.unpriced;
+    waiting.length = 0;
+    reported = covered;
+    onProgress?.(reported);
   };
 
   const walk = (chosen: number[], start: number): void => {
@@ -1391,8 +1543,9 @@ export function runShard(snapshot: Snapshot, plan: BruteForcePlan, options: Shar
     return false;
   };
   walk([], 0);
+  if (bestFirst && waiting.length) scoreBlock(bestFirst);
   onProgress?.(covered);
-  return { top: kept.top, evaluated, givenUp: kept.givenUp, combinations: leaf };
+  return { top: kept.top, evaluated, givenUp: kept.givenUp + unpriced, combinations: leaf };
 }
 
 /**
@@ -1414,7 +1567,9 @@ function leafScorer(snapshot: Snapshot, plan: BruteForcePlan) {
   const enemy = snapshot.enemies[plan.enemy];
   const scaled = scaleTarget(snapshot, plan, enemy, plan.level);
   const set = setTargets(snapshot, plan, 'ranking');
-  const scoreOf = makeScorer(snapshot, weapon.name, plan.base, { scaled, objective: plan.objective, attenuation: plan.attenuation, mode: plan.simulate ? 'steady' : 'plain', requireStatus: plan.requireStatus, kills: plan.kills, mission: plan.mission ?? undefined, set });
+  const target: ScorerTarget = { scaled, objective: plan.objective, attenuation: plan.attenuation, mode: plan.simulate ? 'steady' : 'plain', requireStatus: plan.requireStatus, kills: plan.kills, mission: plan.mission ?? undefined, set };
+  const scoreOf = makeScorer(snapshot, weapon.name, plan.base, target);
+  const runBound = makeRunBound(snapshot, weapon.name, plan.base, target);
   const innate = innateElements(weapon, plan.base);
   const exilusDrain = exilusCost(snapshot, weapon, plan.exilus, plan.maxForma).drain;
 
@@ -1455,11 +1610,11 @@ function leafScorer(snapshot: Snapshot, plan: BruteForcePlan) {
     return fit.drain <= capacity && fit.formaNeeded <= plan.maxForma;
   };
 
+  const ordersOf = (chosen: number[]): BuildMod[][] => elementalOrders([...plan.fixed, ...chosen.map((i) => ({ name: plan.candidates[i] }))], elementOf, innate, tauRoleOf);
   const scoreSet = (chosen: number[], floor?: ScoreFloor): { best: ScoredCombination | null; orders: number } => {
-    const set: BuildMod[] = [...plan.fixed, ...chosen.map((i) => ({ name: plan.candidates[i] }))];
     let best: ScoredCombination | null = null;
     let orders = 0;
-    for (const order of elementalOrders(set, elementOf, innate, tauRoleOf)) {
+    for (const order of ordersOf(chosen)) {
       const score = scoreOf(order, plan.exilus, floor);
       orders++;
       if (!best || score > best.score) best = { mods: order, score };
@@ -1470,7 +1625,7 @@ function leafScorer(snapshot: Snapshot, plan: BruteForcePlan) {
   };
   const requires = twinRequirements(snapshot, plan);
   const twinsOk = (chosen: number[]): boolean => chosen.every((i) => requires[i] < 0 || chosen.includes(requires[i]));
-  return { mods, clashes, fits, scoreSet, twinsOk };
+  return { mods, clashes, fits, scoreSet, twinsOk, ordersOf, scoreOf, runBound };
 }
 
 /** How the combination and the riven sit in the slots, and what the Exilus mod adds. */

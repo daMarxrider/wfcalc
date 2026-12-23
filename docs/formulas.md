@@ -770,6 +770,28 @@ trigger pulls the run can take are compared with the pulls the trigger fires in 
    fire at most what they would with a full magazine, the best point of the cycle to start from. A run is given up
    as soon as the rest cannot fit. The idea is early abandoning with a bound on the part not computed yet
    (Rakthanmanon et al. 2012, "Searching and mining trillions of time series subsequences", section 4.1.4).
+7. *Best first.* The same minimum also orders the walk. The time at which the fewest pulls needed and the pulls
+   fired meet is a proven minimum for the run's seconds (`fewestRunSeconds`). The walk collects up to 65,536 sets
+   of mods (`BEST_FIRST_BLOCK` in `bruteforce.ts`), gives every slot order of each set its minimum (one hit, the
+   one the ceiling costs), sorts the orders by it and prices them in that order (`priceBlock`). A run longer than
+   the floor allows scores below the floor (`secondsAllowed`), so once an order's minimum reaches what the floor
+   allows, that order and every later one of the block are below the floor, and none of them is priced. An order
+   also has to beat the best order of its own set; one whose minimum rules that out is not priced either. Orders
+   nothing is proven for are priced after those.
+   The order of pricing cannot change what is kept. An order is only dropped when its score is proven below the
+   floor or below another order of its set. The floor is never above the score of the last build kept at the
+   end. A set is in the list once, by its best order, and of equal orders by the first in the set's own sequence,
+   whichever was priced first. Equal scores of different sets are ordered by the mods' names, not by arrival
+   (`byScore`). So the block size, the number of shards and thread timing change how much is priced and never the
+   result; `block: 0` is the walk in tree order, and `tests/best-first.test.ts` compares the two.
+   The minimum is asked for runs of up to the seconds the floor allows when the block starts (16,384 s while
+   there is no floor): a run proven longer than that needs no closer number, and the floor only rises.
+   The idea is the optimal multi-step search of Seidl and Kriegel 1998 ("Optimal multi-step k-nearest neighbor
+   search"): with a cheap lower bound and an expensive exact value, take the candidates in order of the bound and
+   stop when the bound passes the k-th best exact value. Blocks keep the memory fixed (some 15 MB a thread); a
+   tree larger than one block starts each later block with the floor of the blocks before it.
+   Not used where there is no such minimum: without pruning, all-rounder sets, the group and mission objectives,
+   one kill, and searches without the status build-up. They walk in tree order.
 
 Nothing is claimed for a build with a crit multiplier under 1 or a bonus for not critting (more crits could deal
 less), nor against an enemy with damage attenuation. `tests/run-bound.test.ts` checks the claim against real runs.
