@@ -30,7 +30,7 @@ import type { Build, BuildMod } from './build.ts';
 import { COMPRESSION_NOT_AIMING, fireModeChoices, needsAiming, resolveBuild } from './build.ts';
 import { DEFAULT_KILLS, GROUP_SIZE, hitEnemy } from './damage.ts';
 import type { SimulationResult } from './simulate.ts';
-import { scaleEnemy, type ScaledEnemy } from './enemy.ts';
+import { poolsOf, scaleEnemy, type ScaledEnemy } from './enemy.ts';
 import { ARCANE_SET_TRIES, arcaneCandidates, bestSetResult } from '../web/all-rounder.js';
 import { enemyLabel, planSet, setRatio, setRatios, setScore, type Aggregate, type EnemyBest, type EnemyEntry, type PlanEnemy, type PlanSet, type SetTarget } from './enemy-set.ts';
 import type { AttenuationProfile } from './attenuation.ts';
@@ -47,7 +47,7 @@ import { simulateUntilSafe, unprovenNote, type Kept } from './rerank.ts';
 import { isPositive } from '../numbers.ts';
 import { killsFor, missionAssumption, missionFieldsOf, missionFrom, missionRow, missionScoreOf, missionSettings, noScoreReason, swingAssumption, type MissionFields, type MissionRow, type Objective } from './mission.ts';
 import { noKillBelow, ROOM_SECONDS, roomRateScale, type MissionOptions } from './room.ts';
-import { pricedOnce, secondsAllowed, simulatedOnce, SharedFloor } from './pruning.ts';
+import { killsAtAnyStacks, pricedOnce, secondsAllowed, simulatedOnce, SharedFloor } from './pruning.ts';
 
 /** The eight standard mod slots. */
 const STANDARD_SLOTS = 8;
@@ -1225,11 +1225,15 @@ function makeValuer(snapshot: Snapshot, weapon: string, base: Partial<Build>, ta
       // Arcane stacks build up in the fight, as the reported build and /api/calc do (#143): the
       // simulated final order step by step, the ranking at the stacks halfway through the kill.
       const hitOptions = mode === 'plain' ? options : { ...options, input };
-      const giveUpSeconds = floor && mode !== 'plain' ? secondsAllowed(objective, kills, floor.score) : Infinity;
+      const giveUpSeconds = floor && mode !== 'plain' ? secondsAllowed(objective, kills, floor.score, poolsOf(enemies[0])) : Infinity;
       if (floor && Number.isFinite(giveUpSeconds) && (mode === 'simulate' ? simulatedOnce(resolved) : pricedOnce(snapshot, input, resolved))) {
         const hit = hitEnemy(snapshot, resolved, enemies[0], { ...hitOptions, giveUpSeconds });
-        if (hit.gaveUp) floor.givenUp++;
-        return [objectiveValue(hit, objective, tie)];
+        if (!hit.gaveUp) return [objectiveValue(hit, objective, tie)];
+        // A simulated run is only given up after a kill, and its mean is then taken over its kills.
+        if (objective !== 'dps' || mode === 'simulate' || killsAtAnyStacks(snapshot, input, resolved, enemies[0], attenuation)) {
+          floor.givenUp++;
+          return [-Infinity];
+        }
       }
       return enemies.map((enemy) => objectiveValue(hitEnemy(snapshot, resolved, enemy, hitOptions), objective, tie));
     } catch {

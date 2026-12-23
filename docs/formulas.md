@@ -721,6 +721,14 @@ What is proven is about time, not stats: a run of kills only gets longer. ttk sc
 1.0001 × kills / seconds and kpm at most 60 × kills / seconds, so once the kills so far take longer than the
 last build worth keeping allows, the rest of the run cannot matter (`src/engine/pruning.ts`).
 
+dps works the same way: a run of n kills reports `pools × n / seconds`, where `pools` is everything one kill has
+to take (overguard, shield, health), so a longer run is a lower dps. One case is different: a run with a target that
+never dies reports the rate it hits at instead, and that can be high. A target never dies only when a layer takes no
+damage at all, which could also start in the middle of a run when on-kill stacks fall. So an estimated dps run counts
+as below the floor only if the build also kills with none of those stacks (`killsAtAnyStacks`); all on-kill values in
+the data are positive, so what kills at none kills at any number. Otherwise the build is priced in full. A simulated
+run is given up only after a kill, and its mean is taken over the kills it made, so it needs no such check.
+
 **A run that cannot be fast enough (#407).** Which stat helps does not matter here: this is about one
 build and the statuses it causes itself. Before the first fight of a run of kills is priced, the fewest
 trigger pulls the run can take are compared with the pulls the trigger fires in the seconds allowed
