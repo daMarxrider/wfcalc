@@ -298,6 +298,23 @@ Whole searches, Corrupted Bombard 150, ttk, `--pool 13 --workers 1`, CPU time, m
 
 Builds and scores printed were the same in all twelve pairs. These are small searches, where the re-rank is most of the work; a large one gains less, because its walk is unchanged. Not covered: dps, group, mission, one-kill runs, builds with ammo or timed buffs, and the final order of an all-rounder set.
 
+## #411: an explosion's own hit in the mission room (2026-12-23, this PC, preliminary)
+
+CPU time of one mission evaluation (build and room, 8 layouts of 60 s, steady estimate), old and new taking turns, median of 23 rounds over 4 element sets x Lancer 130 and Crewman 100. Measured on a busy PC; to be repeated with `perf`.
+
+| Weapon | Before | After | | Kills |
+|---|---|---|---|---|
+| Kuva Bramma | 4.20 ms | 6.29 ms | 1.50x | 1.39x |
+| Kuva Zarr | 2.80 ms | 4.46 ms | 1.60x | 1.23x |
+| Stahlta, alt-fire | 1.51 ms | 2.12 ms | 1.40x | 2.00x |
+| Afentis Prime | 1.69 ms | 2.17 ms | 1.29x | 1.31x |
+| Acceltra | 3.62 ms | 5.59 ms | 1.54x | 1.02x |
+| Latron Prime, Incarnon form | 2.62 ms | 3.76 ms | 1.44x | 1.12x |
+| Braton Prime, Incarnon form | 2.28 ms | 3.25 ms | 1.43x | 1.03x |
+| Soma Prime, Braton Prime, Rubico Prime (no explosion) | | | 0.80-0.99x | 1.00x |
+
+Weapons with an explosion cost about 1.5x: neighbours now burn, and every burning enemy that dies is an event. Pricing the explosion itself was about 3% of a profile. The burns got cheaper on the way (room-burn.ts, `diesAt`), which is what the weapons without an explosion gain.
+
 ## Attempts
 
 | Idea | Baseline → result | Verdict | Why |
