@@ -5,13 +5,16 @@
  *
  * A pull deals at most `direct` damage on the layer its hits land on and at most `dot` on the layer
  * its ticks land on, which need not be the same one. With any weights w on the layers, a pull is
- * then worth at most max(direct x w) + max(dot x w), and a kill costs sum(pool x w): the quotient is
- * a valid minimum for every w. The weights here make a layer's direct and dot damage worth 1 together,
- * which is exact for a single layer.
+ * then worth at most max(direct x w) + max(dot x w) + seconds x max(heat x w), and a kill costs
+ * sum(pool x w): the quotient is a valid minimum for every w. The weights here make a layer's direct
+ * and dot damage worth 1 together, which is exact for a single layer.
  *
- * Heat stacks tick until the kill, so a pull's Heat grows with the length T of its fight. The
- * minimum pulls(T) = cost / (a + b x T) is convex in T, so the average over a run's kills is at
- * least pulls(average T) (Jensen), and the average T is the run's seconds / kills.
+ * Heat stacks tick until the kill, so a pull's Heat grows with the length T of its fight. With the
+ * weights fixed, the minimum pulls(T) = cost / (a + b x T) is convex in T, so the average over a
+ * run's kills is at least pulls(average T) (Jensen), and the average T is the run's seconds / kills.
+ * Heat has a maximum of its own for that: one maximum over dot + heat x T is a maximum of two lines
+ * in T, its inverse is not convex, and a proc that ticks on the shields first and on the health
+ * later can be worth more than either line (docs/formulas.md, section 14).
  */
 export interface PullCeiling {
   /** The pools of one kill. */
@@ -26,10 +29,44 @@ export interface PullCeiling {
   heatSeconds: number;
 }
 
-/** A fight ends with up to 0.1% of the pools left (damage.ts SteadyFight.advance). */
+/** A fight ends with up to 0.1% of the summed pools left (damage.ts SteadyFight.advance). */
 const LEFT_AT_KILL = 1e-3;
 /** Headroom for rounding, far above it. */
 const ROUNDING = 1e-6;
+/** The longest step of a fight that has run for `seconds` (damage.ts SteadyFight.stepEnd: LONGEST_STEP, or an eighth of the time). */
+const longestStep = (seconds: number): number => Math.max(0.5, seconds / 8);
+/**
+ * A kill found as a root is off by up to a millionth of its step (damage.ts killRoot), and the step's
+ * damage is booked over the time found: at most 2 x that x the fire rate in pulls that were not fired,
+ * and as much of a tick again for each pull whose ticks the kill cuts. Four to be sure.
+ */
+const KILL_STEP = 4e-6;
+
+/**
+ * The most pulls a run of `kills` kills in `seconds` can be credited with, when its trigger fired
+ * `fired` of them at up to `fireRate` a second: the kills' steps may book that little more
+ * (KILL_STEP; docs/formulas.md, section 14).
+ */
+export function creditedPulls(fired: number, { fireRate, kills, seconds }: { fireRate: number; kills: number; seconds: number }): number {
+  return fired + kills * KILL_STEP * fireRate * longestStep(seconds);
+}
+
+/**
+ * The most a kill can leave undone, in weighted damage: the fight ends once the pools left sum to
+ * LEFT_AT_KILL of their total, wherever they are. The layers empty in order, so what is left is the
+ * last layers: the health first, then the shields, then the Overguard (with Toxin past the shields
+ * the health can be part gone while shields are left; the shields then weigh nothing).
+ */
+function leftUndone(pools: PullCeiling['pools'], weights: { overguard: number; shield: number; health: number }): number {
+  let left = LEFT_AT_KILL * (pools.overguard + pools.shield + pools.health);
+  let undone = 0;
+  for (const layer of ['health', 'shield', 'overguard'] as const) {
+    const part = Math.min(left, pools[layer]);
+    undone += part * weights[layer];
+    left -= part;
+  }
+  return undone;
+}
 
 /**
  * The fewest pulls a run of `kills` kills takes when it lasts `seconds`.
@@ -53,7 +90,9 @@ export function fewestPulls({ pools, direct, dot, heatPerSecond, heatSeconds }: 
   // A layer nothing damages: nothing is said.
   if (!Number.isFinite(overguard + shield + health)) return 0;
   const onShield = pools.shield > 0 ? direct.shield * shield + direct.bypass * health : 0;
-  const worth = Math.max(direct.overguard * overguard, onShield, direct.health * health) + Math.max(ticks.shield * shield, ticks.health * health);
+  const worth = Math.max(direct.overguard * overguard, onShield, direct.health * health)
+    + Math.max(dot.shield * shield, dot.health * health) + chain * Math.max(heatPerSecond.shield * shield, heatPerSecond.health * health);
   const cost = pools.overguard * overguard + pools.shield * shield + pools.health * health;
-  return worth > 0 ? ((1 - LEFT_AT_KILL - ROUNDING) * kills * cost) / worth : 0;
+  const dealt = cost - leftUndone(pools, { overguard, shield, health });
+  return worth > 0 && dealt > 0 ? ((1 - ROUNDING) * kills * dealt) / worth : 0;
 }

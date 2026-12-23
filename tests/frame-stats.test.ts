@@ -255,7 +255,7 @@ const snapOf = (...mods: ReturnType<typeof mod>[]) => fakeSnapshot([weapon({ imp
 /** The resolved build without the fields that name the mod (they differ by design). */
 const damageOf = (mods: ReturnType<typeof mod>[], name: string, extra: Partial<Build> = {}) => {
   const resolved = resolveBuild(snapOf(...mods), { weapon: 'Test Weapon', mods: [name], quantize: false, ...extra });
-  return Object.fromEntries(Object.entries(resolved).filter(([key]) => key !== 'frameStats')) as Omit<typeof resolved, 'frameStats'>;
+  return Object.fromEntries(Object.entries(resolved).filter(([key]) => key !== 'frameStats' && key !== 'from')) as Omit<typeof resolved, 'frameStats' | 'from'>;
 };
 
 void test('a weapon mod with a Sprint Speed line parses it, and the weapon maths does not see it', () => {

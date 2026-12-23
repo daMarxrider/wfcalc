@@ -10,12 +10,18 @@ export interface Burning { index: number; left: number }
 /** Damage over time on one enemy: `rate` is the share of its health lost per second. A burn with a `host` ends when that host dies (Electricity arcs; a Gas cloud has none). */
 export interface Burn { rate: number; until: number; host?: Burning }
 
+const NO_BURNS: readonly Burn[] = [];
+
 /** Every burn in the room. All of them have started: a burn is added at the moment it begins. */
 export class Burns<T extends Burning> {
   private readonly on = new Map<T, Burn[]>();
 
   get any(): boolean {
     return this.on.size > 0;
+  }
+
+  burning(enemy: T): boolean {
+    return this.on.has(enemy);
   }
 
   add(enemy: T, burn: Burn): void {
@@ -34,12 +40,16 @@ export class Burns<T extends Burning> {
 
   /** Share of its health `enemy` loses to burns from `from` to `to`. */
   burned(enemy: T, from: number, to: number): number {
-    return (this.on.get(enemy) ?? []).reduce((sum, burn) => sum + burn.rate * Math.max(0, Math.min(to, burn.until) - from), 0);
+    let sum = 0;
+    for (const burn of this.on.get(enemy) ?? NO_BURNS) sum += burn.rate * Math.max(0, Math.min(to, burn.until) - from);
+    return sum;
   }
 
   /** When the burns alone kill `enemy`; Infinity when they end first. */
   runsOut(enemy: T, now: number): number {
-    const burns = [...(this.on.get(enemy) ?? [])].sort((a, b) => a.until - b.until);
+    // Most burns end long before they kill: no need to order them for that (the margin covers rounding).
+    if (this.burned(enemy, now, Infinity) < enemy.left * (1 - 1e-9)) return Infinity;
+    const burns = [...(this.on.get(enemy) ?? NO_BURNS)].sort((a, b) => a.until - b.until);
     let rate = burns.reduce((sum, burn) => sum + burn.rate, 0);
     let { left } = enemy;
     let t = now;
@@ -71,8 +81,8 @@ export class Burns<T extends Burning> {
 
   private keep(wanted: (burn: Burn) => boolean): void {
     for (const [enemy, burns] of this.on) {
+      if (burns.every(wanted)) continue;
       const kept = burns.filter(wanted);
-      if (kept.length === burns.length) continue;
       if (kept.length) this.on.set(enemy, kept);
       else this.on.delete(enemy);
     }

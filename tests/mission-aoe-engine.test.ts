@@ -3,8 +3,8 @@ import assert from 'node:assert/strict';
 import { missionOptions, ROOM_PLAYER, runLayout } from '../src/engine/room.ts';
 import type { FightCurve, KillLog, MissionResult, RoomSetup, Spot } from '../src/engine/room.ts';
 import type { Aoe } from '../src/engine/room-aoe.ts';
-import { aoeShare } from '../src/engine/room-aoe.ts';
-import { close, defined } from './builders.ts';
+import { hitShare } from '../src/engine/room-aoe.ts';
+import { blastOf, close, defined } from './builders.ts';
 
 // #264 (part C of #261): the radial hit in the room loop. Fake linear curves (one enemy's worth of damage in 1 s) and hand-placed
 // enemies, so every kill time is the hand-worked health left of the enemy: with a linear curve a target with `left` health
@@ -20,7 +20,7 @@ const zarr: Aoe = { centre: 0.9, radius: 7, falloff: { start: 0, end: 7, reducti
 const setupOf = (spots: Spot[], aoe: Aoe | undefined, over: Partial<RoomSetup> = {}): RoomSetup => ({
   options: missionOptions({ count: spots.length, respawn: null, layouts: 1, move: 'off' }),
   curves: [fake(1)], cycle: Infinity, reloadTime: 0, minSeconds: 0.01, falloff: () => 1, reach: Infinity, radii: [], health: 100, spots,
-  ...(aoe ? { aoe } : {}),
+  ...(aoe ? { explosions: [blastOf(aoe)] } : {}),
   ...over,
 });
 
@@ -87,11 +87,11 @@ void test('the explosion takes the target\'s health left, not a whole kill: a wo
   close(kills[2].at, 1.75);
 });
 
-void test('the range falloff of the target does not scale the explosion: only the fight lasts longer (#264)', () => {
-  // The target stands where the weapon deals half damage (falloff 0.5): its fight needs x = 1 / 0.5 = 2 s, and it spent 1 health.
-  // The neighbour 3 m from it loses 1 x 0.9 x 0.7 = 0.63, not 0.315: left 0.37, which at half damage takes 0.74 s.
-  // Mutation: the explosion multiplied by the target's range falloff (the neighbour would keep 0.685 and need 1.37 s).
-  const { kills } = run(setupOf([east(5), { x: 58, y: 50 }], zarr, { falloff: () => 0.5 }));
+void test('the range falloff of the target does not scale the explosion: the fight lasts longer, so it explodes more often (#264, #411)', () => {
+  // The target stands where the weapon deals half damage (falloff 0.5): its fight needs x = 1 / 0.5 = 2 s, so 2 s of explosions.
+  // 0.45 of an enemy a second at the centre: the neighbour 3 m from it loses 2 x 0.45 x 0.7 = 0.63, left 0.37, which at half damage takes 0.74 s.
+  // Mutations: the explosion multiplied by the target's range falloff (0.685 left, 1.37 s), or paid by the target's health instead of the fight's length (the same).
+  const { kills } = run(setupOf([east(5), { x: 58, y: 50 }], { ...zarr, centre: 0.45 }, { falloff: () => 0.5 }));
   close(kills[0].at, 2);
   close(kills[1].at, 2 + 0.74);
 });
@@ -128,10 +128,12 @@ void test('no explosion in the setup: the run is the one it always was (#264)', 
   assert.deepEqual(empty.kills, without.kills);
 });
 
-void test('aoeShare: the centre share at the centre, linear to the falloff end, 0 past the radius (#264)', () => {
-  // 0.9 x (1 - 0.7 x d/7) for d in 0..7. Mutation: falloff end read as the radius of a different unit, or a share past the radius.
-  close(aoeShare(zarr, 0), 0.9);
-  close(aoeShare(zarr, 3), 0.9 * (1 - 0.7 * (3 / 7)));
-  close(aoeShare(zarr, 7), 0.9 * 0.3);
-  assert.equal(aoeShare(zarr, 7.0001), 0);
+void test('hitShare: full at the centre, linear to the falloff end, 0 past the radius; the flat share ignores the falloff (#264, #411)', () => {
+  // 1 - 0.7 x d/7 for d in 0..7. With a flat share of 0.4: 0.4 + 0.6 x 0.3 at the edge. Mutations: a share past the radius, the flat share left out.
+  const share = (distance: number, flatShare = 0): number => hitShare({ ...zarr, flatShare }, distance);
+  close(share(0), 1);
+  close(share(3), 1 - 0.7 * (3 / 7));
+  close(share(7), 0.3);
+  close(share(7, 0.4), 0.4 + 0.6 * 0.3);
+  assert.equal(share(7.0001, 0.4), 0);
 });

@@ -5,7 +5,7 @@ import { scaleTarget } from '../src/engine/bruteforce.ts';
 import { resolveBuild, type Build } from '../src/engine/build.ts';
 import { fewestRunSeconds, hitEnemy } from '../src/engine/damage.ts';
 import { pricedOnce } from '../src/engine/pruning.ts';
-import { fewestPulls, type PullCeiling } from '../src/engine/run-bound.ts';
+import { creditedPulls, fewestPulls, type PullCeiling } from '../src/engine/run-bound.ts';
 
 const snapshot = loadSnapshot();
 
@@ -29,12 +29,38 @@ void test('a pull can hit one layer and tick on another: both count', () => {
 });
 
 void test('bypassing Toxin counts on health while the shields are up', () => {
-  const toxin = { ...nothing, pools: { overguard: 0, shield: 1e6, health: 100 }, direct: { overguard: 0, shield: 1, health: 10, bypass: 10 } };
-  // The Toxin can kill past the shields, so they cost nothing: the health over the Toxin of one pull.
-  about(fewestPulls(toxin, 1, 60), 10);
-  about(fewestPulls({ ...toxin, direct: { ...toxin.direct, shield: 0 } }, 1, 60), 10);
+  const toxin = { ...nothing, pools: { overguard: 0, shield: 1000, health: 100 }, direct: { overguard: 0, shield: 1, health: 10, bypass: 10 } };
+  // The Toxin can kill past the shields, so they cost nothing: the health over the Toxin of one pull,
+  // less what a fight may leave (0.1% of the 1100 summed pools, all of it health).
+  about(fewestPulls(toxin, 1, 60), (100 - 1.1) / 10);
+  about(fewestPulls({ ...toxin, direct: { ...toxin.direct, shield: 0 } }, 1, 60), (100 - 1.1) / 10);
   // Without it the shields have to go first.
-  about(fewestPulls({ ...toxin, direct: { ...toxin.direct, bypass: 0 } }, 1, 60), 1e6 + 10);
+  about(fewestPulls({ ...toxin, direct: { ...toxin.direct, bypass: 0 } }, 1, 60), 1000 + (100 - 1.1) / 10);
+});
+
+void test('a fight ends with 0.1% of the summed pools left, which can be much of a small layer', () => {
+  // 1000 Overguard at 100 a pull, 10 health at 0.1 a pull: 10 + 100 pulls. The fight ends at 1.01 pools left,
+  // all of it health: 10.1 pulls less, not 0.1% of the 110.
+  const small = { ...nothing, pools: { overguard: 1000, shield: 0, health: 10 }, direct: { ...nothing.direct, overguard: 100, health: 0.1 } };
+  const pulls = fewestPulls(small, 1, 60);
+  assert.ok(pulls <= 110 - 10.1, `${String(pulls)} pulls: more than a fight that ends at 0.1% of the summed pools needs`);
+  assert.ok(pulls > 99);
+  // Health below 0.1% of the pools: the fight ends with all of it left, and with part of the shields.
+  const tiny = { ...nothing, pools: { overguard: 0, shield: 10_000, health: 4 }, direct: { ...nothing.direct, shield: 100, health: 1 } };
+  assert.ok(fewestPulls(tiny, 1, 60) <= (10_000 - (10.004 - 4)) / 100);
+});
+
+void test('a proc can tick on the shields first and on the health later: its ticks and its Heat count apart', () => {
+  // One pull: its proc takes the 60 shields in 6 ticks, its Heat then takes the 600 health at 10 a second, dead at 66 s.
+  const one = { ...nothing, pools: { overguard: 0, shield: 60, health: 600 }, dot: { shield: 60, health: 0 }, heatPerSecond: { shield: 0, health: 10 } };
+  assert.ok(fewestPulls(one, 1, 66) <= 1, `${String(fewestPulls(one, 1, 66))} pulls, and one pull does it`);
+});
+
+void test('a run is credited with a little more than the pulls it fired, for the step that kills', () => {
+  const credited = creditedPulls(100, { fireRate: 10, kills: 10, seconds: 40 });
+  assert.ok(credited > 100 && credited < 100.01);
+  // The longest step grows with the run: an eighth of its seconds.
+  assert.ok(creditedPulls(100, { fireRate: 10, kills: 10, seconds: 4000 }) > credited);
 });
 
 void test('Heat ticks longer in a longer fight, so a longer run needs fewer pulls', () => {
@@ -127,6 +153,20 @@ void test('a kill that needs another shot after a reload is not timed before it'
     const proven = run.least(1.5 * run.seconds);
     assert.ok(proven <= run.seconds, `level ${String(level)}: takes ${String(run.seconds)} s, "proven" ${String(proven)} s`);
   }
+});
+
+void test('a fight that ends with health left is not charged for it (Stug vs Overguard 15 times the health)', () => {
+  // The fight ends at 0.1% of the summed pools: 14 of the 893 health here, 0.16% of the pulls, which the 0.1% taken
+  // off the weighted cost did not cover: 127.639 s were "proven" for a run of 127.622 s.
+  const input: Build = { weapon: 'Stug', mods: [] };
+  const build = resolveBuild(snapshot, input);
+  const scaled = scaleTarget(snapshot, { overguard: 13372.498711460326 }, snapshot.enemies['Corrupted Heavy Gunner'], 5);
+  const options = { steadyStatus: true, kills: 2, input };
+  const { timeToKill } = hitEnemy(snapshot, build, scaled, options);
+  assert.ok(timeToKill !== null);
+  const proven = fewestRunSeconds(snapshot, build, scaled, { ...options, limit: 6 * timeToKill });
+  assert.ok(proven <= 2 * timeToKill, `takes ${String(2 * timeToKill)} s, "proven" ${String(proven)} s`);
+  assert.ok(proven > 1.9 * timeToKill, 'still a bound worth having');
 });
 
 void test('more health never dies sooner, reloads included', () => {

@@ -16,6 +16,7 @@ import { cloudRadius } from './room-burn.ts';
 import type { GasCloud } from './room-burn.ts';
 import { movementAbilitiesOf } from './movement.ts';
 import { aoeOf } from './room-aoe.ts';
+import type { Explosion } from './room-aoe.ts';
 import { findWarframe } from '../data.ts';
 import type { Snapshot } from '../types.ts';
 
@@ -62,7 +63,7 @@ function radiusOf(spread: SpreadSource, build: ResolvedBuild, gasProcs: number):
 const pullsOfKill = (build: ResolvedBuild) => (seconds: number): number => (seconds > 0 ? Math.max(1, pullsBy(build, seconds)) : 0);
 
 /** The Gas this build puts on a target (#389), for the cloud's growth and what it leaves behind; undefined without Gas procs. */
-function gasCloudOf(build: ResolvedBuild, procs: number): GasCloud | undefined {
+export function gasCloudOf(build: ResolvedBuild, procs: number): GasCloud | undefined {
   if (procs <= 0) return undefined;
   const duration = 1 + Math.max(-0.9, build.statusDurationBonus);
   return { procs, perPull: procs / sustainedPulls(build), pulls: pullsOfKill(build), seconds: GAS_SECONDS * duration, ticks: dotTicks(duration) };
@@ -336,6 +337,8 @@ export interface RoomInput {
   cycle: number;
   /** Radii instead of SPREADS' (tests). */
   radii?: number[];
+  /** The attack's explosions, priced (damage.ts explosionsIn). */
+  explosions?: Explosion[];
   /** Leave the radial hit out of the room (tests, #264). */
   noAoe?: boolean;
   /** The snapshot, for the frame's movement abilities (#270); without it a moving room has none. */
@@ -375,7 +378,7 @@ export function roomSetupOf(input: RoomInput, movement?: Movement): RoomSetup {
   const { options, curves, build, health, cycle } = input;
   const range = rangeOf(build);
   const radii = input.radii ?? SPREADS.map((spread) => radiusOf(spread, build, input.gasProcs));
-  const aoe = input.noAoe ? null : aoeOf(build);
+  const explosions = input.noAoe ? undefined : input.explosions;
   const chain = input.noAoe ? null : chainOf(build);
   const gas = input.radii ? undefined : gasCloudOf(build, input.gasProcs);
   const influence = input.radii || !build.influence ? undefined
@@ -386,7 +389,7 @@ export function roomSetupOf(input: RoomInput, movement?: Movement): RoomSetup {
     falloff: range.falloff, reach: range.reach, radii, shared: SPREADS.map((spread) => spread.shared === true), fromPlayer: SPREADS.map((spread) => spread.fromPlayer === true), health,
     ...(movement ? { movement } : {}),
     // Absent without a radial hit: the setup of a weapon with none is the setup it always was.
-    ...(aoe ? { aoe } : {}),
+    ...(explosions?.length ? { explosions } : {}),
     ...(chain ? { chain } : {}),
     ...(gas ? { gas } : {}),
     ...(influence ? { influence } : {}),
@@ -410,7 +413,7 @@ export function chainOf(build: ResolvedBuild): RoomChain | null {
 }
 
 /** How long a status stays on its target: Slash, Heat, Toxin, Electricity and Gas alike. */
-const statusSeconds = (build: ResolvedBuild): number => GAS_SECONDS * (1 + Math.max(-0.9, build.statusDurationBonus));
+export const statusSeconds = (build: ResolvedBuild): number => GAS_SECONDS * (1 + Math.max(-0.9, build.statusDurationBonus));
 
 /** The swing of the attack fired (#396), null for one that is none or whose reach is unknown. A spectral Incarnon form's explosion is no part of it (aoeOf). */
 export function swingOf(build: ResolvedBuild): RoomSwing | null {

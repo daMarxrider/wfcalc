@@ -752,16 +752,24 @@ trigger pulls the run can take are compared with the pulls the trigger fires in 
 2. *Ticks.* A proc is counted with all its ticks, on whichever layer they do most. Heat stacks tick until
    the kill, so a pull's Heat grows with the length of its fight.
 3. *Layers.* A pull's hits land on one layer and its ticks perhaps on another. For any weights w, a pull is
-   worth at most max(direct × w) + max(dot × w) and a kill costs sum(pool × w), so their quotient is a minimum.
+   worth at most max(direct × w) + max(dot × w) + T × max(heat × w) and a kill costs sum(pool × w), so their
+   quotient is a minimum. Heat has a maximum of its own: a proc can tick on the shields first and its Heat on the
+   health later, which one maximum over dot + heat × T does not cover.
    Toxin that bypasses the shields can kill while shields are left, so against such a build the shields
    weigh nothing (#418): the kill then costs only the Overguard and the health.
-4. *The whole run.* The trigger never stops between kills, so the run fires pullsBy(seconds) pulls. The
-   minimum per kill is convex in the fight's length, so the run's mean is at least the minimum at the mean
-   length, seconds / kills (Jensen).
+4. *The whole run.* The trigger never stops between kills, so the run fires pullsBy(seconds) pulls. With the
+   weights fixed the minimum per kill is cost / (a + b × T), convex in the fight's length T, so the run's mean is
+   at least the minimum at the mean length, seconds / kills (Jensen).
+5. *Where a fight ends.* A fight ends once the pools left sum to 0.1% of their total. That is 0.1% of the summed
+   pools, not of the weighted cost: with 15 times the health as Overguard it is 1.5% of the health. The minimum
+   takes the most that can be left off the cost, layer by layer from the health back (`leftUndone`). A kill found
+   as a root is off by up to a millionth of its step, so the run is credited with that little more than the pulls
+   it fired (`creditedPulls`).
 
-A fight ends with up to 0.1% of the pools left, which the minimum allows for. Nothing is claimed for a build
-with a crit multiplier under 1 or a bonus for not critting (more crits could deal less), nor against an enemy
-with damage attenuation. `tests/run-bound.test.ts` checks the claim against real runs.
+Nothing is claimed for a build with a crit multiplier under 1 or a bonus for not critting (more crits could deal
+less), nor against an enemy with damage attenuation. `tests/run-bound.test.ts` checks the claim against real runs.
+Until 2026-12-23 the 0.1% was taken off the weighted cost: a Stug against a level 5 Corrupted Heavy Gunner with
+13,372 Overguard runs two kills in 127.622 s, and 127.639 s were "proven".
 
 ## 15. Hit location (`Enemy_Body_Parts`, `Critical_Hit → Critical Headshots`)
 
@@ -1061,18 +1069,40 @@ Example (tests/room-swing.test.ts): follow-through 0.5, three enemies in the hal
 
 Measured (Lancer, 50 enemies, 480 rooms of 10 melee weapons x 4 elements x 4 levels x 3 counts): kills per minute median x1.09, at most x1.54, none lower.
 
-### Room AoE (#264, part C)
+### Room AoE (#264, part C; #411)
 
-The aimed target is the blast centre. When it dies, every other live enemy within the explosion's radius loses `spent x centre x falloff(distance)`, `distance` being its distance to the **target** (not to the player), `spent` the share of its health the fight took off the target (1 for a fresh one) and `centre` the radial hit's share of the whole hit at the centre. The range falloff of the target (its distance to the player) only decides how long its fight takes; it does not scale the explosion. Enemies the explosion kills are spread kills (counted, respawned) and explode nothing themselves, as for the spread sources; a neighbour hit by both loses both and dies once. The standing and the moving loop both do it (a walked kill explodes where the target stands). Nothing changes for a weapon with no radial hit: its `RoomSetup` has no `aoe`.
+The aimed target is the blast centre. Every other live enemy within an explosion's radius takes the explosion's **own hit** (#411), once per trigger pull of the target's fight; it is paid when the target dies. Until #411 it lost a share of the merged bullet and explosion hit, and no more than the health the target had.
 
-- **Which explosion** (`room-aoe.ts`): the attack fired decides. A swing has no slam and a glaive's swing no throw explosion; the throw's explosion mode is the whole hit (`centre` 1). Kuva Zarr, whose arsenal block sums its explosion: 673 of 723. A gun whose explosion the arsenal block lists apart (`pairedRadial`: Acceltra 44 / (35 + 44), Opticor 400 / 1400, Trumna, Zhuge Prime, Staticor) gets explosion / (impact + explosion). An Incarnon form has its own: `incarnonFormExtra` with `1 - incarnonFormDirectShare` (Braton Prime: 3 m, half the hit); Torid's form has none: its sphere and chain are in "Room chain" below.
+**Rules, with their source**:
+
+- https://wiki.warframe.com/w/Damage/Calculation: "If the attack has an AoE component to it, then you can treat any direct hits as having two separate instances of damage: direct hit and the AoE hit." "There are some bonuses that only affect direct hit and not AoE such as Condition Overload (Mechanic)."
+- https://wiki.warframe.com/w/Area_of_Effect: "The explosion has a 1x headshot multiplier and cannot trigger headshot conditions." "If one AoE hits multiple enemies, each enemy gets their own status roll to determine if they will receive a status effect from the attack and which status effect they will receive."
+- https://wiki.warframe.com/w/Damage_Falloff, bugs: "Condition Overload's damage bonus ignores damage falloff when it is additive to other +% Damage sources. Also applicable to variants (e.g., Galvanized Aptitude)." "Incarnon Genesis Base Damage increases from evolutions ignore damage falloff." The first never reaches a neighbour here, as the bonus is not on the explosion; the second does.
+- https://wiki.warframe.com/w/Damage/Blast_Damage: a stack deals 30% to its holder; at ten all stacks detonate for 300% each within 5 m, without falloff.
+
+**The model**, the same for the steady estimate and the simulation:
+
+- **Own profile** (`resolveExplosion`): the build is resolved again with the explosion's damage types, crit and status in place of the attack's, the same mods, fire rate, magazine and multishot; a body hit, no Condition Overload, and only the forced procs the explosion itself has. A weapon with several explosions has several hits, each with its radius.
+- **Damage**: a neighbour `d` metres from the **target** loses `pulls x hit x (flat + (1 - flat) x falloff(d))`. `pulls` are the trigger pulls of the fight, at least 1. `flat` is the share from an evolution's flat base damage. The hit counts in full even when the target needed less of it to die. The target's own range falloff does not scale the explosion; it makes the fight longer, so there are more explosions.
+- **Debuffs**: `hit` is priced (`blowOf`) for a neighbour in the state the explosion's own statuses (Viral, Corrosive, Magnetic, Heat strip, Cold, Puncture) have put it in halfway through the fight. It is computed at fight lengths 1.1x apart and interpolated (within 1.3% of a 1.02x grid on 60 rooms; the price jumps where Heat strips armour).
+- **Damage over time**: each neighbour has the explosion's own procs. Slash, Heat and Toxin burn it, Electricity arcs from it to all within 3 m, Gas makes a cloud around it, Blast pays its stack at once and its detonations to the others within 5 m. What has landed by the target's death is paid at once, the rest burns on. Statuses do not land while Overguard is up.
+- **No double counting**: the target's own spread (Electricity, Gas, Blast) is that of the target's statuses only, and Melee Influence is a swing's. Enemies the explosion kills are spread kills (counted, respawned) and spread and explode nothing.
+- A weapon without an explosion has no `RoomSetup.explosions`, and its room is the same to the bit.
+
+**Assumptions**:
+
+- A status ticks for the damage **before falloff**: at the edge as hard as at the centre. No source says. `STATUS_BEFORE_FALLOFF` (room-aoe.ts) switches it. With the other setting the median attack loses 0.1-0.5% kills per minute (253 attacks with an explosion against Lancer 130, Crewman 100 and Charger 100); the largest loss is 23% (Corinth Prime's air burst, whose falloff takes 90% at the edge).
+- Flat base damage of an evolution is added in full to the explosion. The wiki says so for Vectis ("Direct hit, orb embed, and orb AoE explosion damage are all affected by EVO2's base damage increase", https://wiki.warframe.com/w/Vectis_Incarnon_Genesis); taken for every form.
+- The target stands in the centre, and every pull hits it.
+
+- **Which explosion** (`room-aoe.ts`): the attack fired decides (`explosionsOf`). The shares below are those of `aoeOf`, which now only tell a swing's blade part from its explosion. A swing has no slam and a glaive's swing no throw explosion; the throw's explosion mode is the whole hit (`centre` 1). Kuva Zarr, whose arsenal block sums its explosion: 673 of 723. A gun whose explosion the arsenal block lists apart (`pairedRadial`: Acceltra 44 / (35 + 44), Opticor 400 / 1400, Trumna, Zhuge Prime, Staticor) gets explosion / (impact + explosion). An Incarnon form has its own: `incarnonFormExtra` with `1 - incarnonFormDirectShare` (Braton Prime: 3 m, half the hit); Torid's form has none: its sphere and chain are in "Room chain" below.
 - **Radius** = the mode's `falloff.end` x `blastRadiusMultiplier`, and the falloff start and end are scaled with it. Wiki, Firestorm: "Due to the range increase, this mod lessens the damage falloff from the epicenter of the explosion" (https://wiki.warframe.com/w/Firestorm). The multiplier is `1 + Σ blast radius` times Primary Compression's 0.2 while aiming. Firestorm +24% and Primed Firestorm +44% (https://wiki.warframe.com/w/Primed_Firestorm; Update 32 cut it from 66%). Volatile Quick Return: "+3 Blast Radius", metres, since hotfix 29.5.3 (it was +100%; https://wiki.warframe.com/w/Volatile_Quick_Return): flat radius is added in its own pool (`blastRadiusFlat`) and read as `3 / end` of the fired attack's radius, so the Glaive Prime throw explosion goes from 4.8 m to 7.8 m. Primary Compression: "On aim: x0.2 explosion radius" (https://wiki.warframe.com/w/Primary_Compression); its table rows are filtered by form: the Incarnon form uses its own row (Braton "Incarnon Form + AoE", 100%), a plain attack never uses it, and Torid's "Incarnon Form + AoE" row is 0% (Doesn't Work), so the form gets no damage bonus. Outside the room this changes `shotDamage` with Primary Compression (rank 5, aiming) for 16 primaries, all matching the wiki table: Braton (x3.4), Burston (x2.6), Gorgon (x5.0), Latron and Strun (x4.2) families, plain attack, fall from the form's bonus to x1 (they have no explosion row for the plain attack); Torid's Incarnon form falls from x3.4 to x1 (it took its Toxin Cloud row); Miter's Incarnon form rises from x1.16 to x3.4 (its own "Incarnon Form + AoE" row instead of "Charged Shot").
-- **Not modelled**: statuses and procs of the explosion on the neighbours (only damage); self-damage and stagger; Primary Compression leaving some radii alone (Torid's Toxin Cloud, Alternox's pulse, Ambassador: the wiki's notes; all take the 0.2 here); Firestorm having no effect on Komorex, Shedu and Trumna's primary fire (wiki); the explosion's line of sight and the enemies' size; Primary Compression's and Firestorm's effect on a weapon's second explosion (Zarr's cluster bombs).
+- **Not modelled**: the aimed target still takes bullet and explosion as one merged hit (part B of #411); debuffs an explosion left on a neighbour when its own turn comes (every fight starts fresh); what the neighbours' arcs, clouds and detonations do to the target; weapons whose arsenal block has no explosion although another mode does (Lenz by default: pick "Charged Shot"); self-damage and stagger; Primary Compression leaving some radii alone (Torid's Toxin Cloud, Alternox's pulse, Ambassador: the wiki's notes; all take the 0.2 here); Firestorm having no effect on Komorex, Shedu and Trumna's primary fire (wiki); the explosion's line of sight and the enemies' size; Primary Compression's and Firestorm's effect on a weapon's second explosion (Zarr's cluster bombs).
 - **GPU**: untouched; `mission` is still refused there.
 
 ### Room chain (#334)
 
-Torid's Incarnon beam (wiki Torid Incarnon Genesis, https://wiki.warframe.com/w/Torid_Incarnon_Genesis): "a 2.3 meter damage radius from the point of impact", then "chaining to up to 5 nearby enemies within 7 meters of each other, with each chain doing 75% of the previous chain's damage", and "the beam will chain independently to 5 additional enemies starting from each target hit by the initial damage radius". When the aimed target dies, paid like the radial hit in `spent` (the share of its health the fight took off it):
+Torid's Incarnon beam (wiki Torid Incarnon Genesis, https://wiki.warframe.com/w/Torid_Incarnon_Genesis): "a 2.3 meter damage radius from the point of impact", then "chaining to up to 5 nearby enemies within 7 meters of each other, with each chain doing 75% of the previous chain's damage", and "the beam will chain independently to 5 additional enemies starting from each target hit by the initial damage radius". When the aimed target dies, paid in `spent` (the share of its health the fight took off it):
 
 - **Sphere**: every live enemy within `2.3 x blastRadiusMultiplier` m of the target loses `spent x edge`. The wiki: the radius benefits from Firestorm, and "the spherical damage radius does not benefit from Multishot", so `edge = 1 / multishot`.
 - **Chains**: the target and each enemy in the sphere start a chain. Hop k goes to the nearest live enemy within 7 m of the previous link that this chain has not hit (ties: the lower spawn number) and takes `spent x origin x 0.75^k`, `origin` being 1 for the target and `edge` for a sphere enemy. Chains are independent, so one enemy can be hit by several. The 7 m does not grow with beam length or blast radius (wiki Continuous Weapon: "The range of chain beams are not affected by Beam Length bonuses").
