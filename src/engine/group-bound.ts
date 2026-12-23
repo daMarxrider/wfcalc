@@ -19,7 +19,7 @@ import { healthModifier, pullsBy, shieldTakes } from './dot.ts';
 import { hitProfile } from './hit.ts';
 import { overloadMultiplies } from './overload.ts';
 import { isBatteryWeapon, NEXT_SHOT, shellReload } from './traits.ts';
-import { fewestPulls, type PullCeiling } from './run-bound.ts';
+import { creditedPulls, fewestPulls, type PullCeiling } from './run-bound.ts';
 import { automaticAttenuation, resolveAttenuation, type AttenuationProfile } from './attenuation.ts';
 import { caseCeiling, DOTS, type CaseTarget, type Scalars } from './group-bound-case.ts';
 import { COMBINED_ADDS, elementBit, isRead, mirrorOf, P, POOL_INDEX, POOLS, READ_BUT_INERT, tableValue, typeIndex, type Forced, type Mirror, type MirrorContext } from './group-bound-mirror.ts';
@@ -72,7 +72,8 @@ interface Frame extends CaseTarget {
   suffixLow: Float64Array[];
   /** The pools some candidate touches: the others keep the sums of the chosen mods. */
   touched: number[];
-  suffix: { elements: number; opaque: boolean; lock: boolean; forced: Forced[]; marks: number; gladiator: number; vigilante: number }[];
+  /** `perMod`: the most base elements one of them adds (1 for every mod of the game; a riven can have two). */
+  suffix: { elements: number; perMod: number; opaque: boolean; lock: boolean; forced: Forced[]; marks: number; gladiator: number; vigilante: number }[];
   pairings: Map<number, Pairing[]>;
   /** Buffers one node's work is done in. */
   work: { pools: Float64Array; lows: Float64Array; amounts: Float64Array; least: Float64Array; typed: Float64Array; floor: Float64Array; forced: Forced[] };
@@ -153,11 +154,9 @@ export function uncovered(snapshot: Snapshot, plan: GroupBoundPlan, scaled: Scal
 
 export interface GroupBoundOptions {
   /**
-   * Count the pulls the trigger really fires in the allowed seconds, reloads included, as #407 does
-   * (damage.ts runTooLong). That is only a proof while every fight ends where its pulls have dealt
-   * the damage, and the step that kills does not guarantee it (damage.ts killRoot returns its last
-   * try; docs/group-bound.md, "The step that kills"). Default false: the pulls of a trigger that
-   * never reloads, which no fight can credit more than.
+   * Default true: the pulls the trigger really fires in the allowed seconds, reloads included, as #407
+   * counts them (damage.ts runTooLong). False: the pulls of a trigger that never reloads, which is
+   * looser and needs nothing of the magazine and the reload (docs/group-bound.md, "The pulls a run has").
    */
   exactKills?: boolean;
 }
@@ -165,7 +164,7 @@ export interface GroupBoundOptions {
 /** The ceiling for one plan against one target, or null when the plan is not covered. */
 export function makeGroupBound(snapshot: Snapshot, plan: GroupBoundPlan, scaled: ScaledEnemy, options: GroupBoundOptions = {}): GroupBound | null {
   if (uncovered(snapshot, plan, scaled) !== null) return null;
-  const frame = { ...frameOf(snapshot, plan, scaled), exactKills: options.exactKills === true };
+  const frame = { ...frameOf(snapshot, plan, scaled), exactKills: options.exactKills !== false };
   return {
     // Too slow when every case is: the first that is not ends the search.
     tooSlow: (chosen, start, free, allowed) => eachCase(frame, { chosen, start, free, allowed }, (most, available) => fewestPulls(most, frame.kills, allowed) > available) === true,
@@ -208,7 +207,8 @@ function frameOf(snapshot: Snapshot, plan: GroupBoundPlan, scaled: ScaledEnemy):
     combined: COMBINED_ADDS.map((type) => lookup(stats, type) ?? 0),
     elemental: BASE_ELEMENTS.map((element) => lookup(stats, element) ?? 0),
     flat: { critChance: flatOf('critChanceFlat', 0), critDamage: flatOf('critDamageFlat', 0), statusChance: flatOf('statusChanceFlat', 0), fireRateMult: flatOf('fireRateMult', 1) },
-    critBase: quantizeCritBase(stats.critMultiplier),
+    // build.ts critMultiplierOf: the base is rounded unless the build turns the rounding off.
+    critBase: plan.base.quantize === false ? stats.critMultiplier : quantizeCritBase(stats.critMultiplier),
     comboSteps: Math.max(0, resolved.comboMultiplier - 1),
     multishotFloor: resolved.weapon.trigger === 'Held' ? 0 : Math.min(1, stats.multishot),
     statusTypesGiven: given === undefined ? null : Math.max(1, Number(given)),
@@ -285,6 +285,7 @@ function suffixTables(mirrors: Mirror[]): Pick<Frame, 'topPlain' | 'topPerType' 
     suffixLow.push(Float64Array.from(POOLS, (_pool, pool) => rest.reduce((sum, mirror) => sum + Math.min(0, mirror.low[pool]), 0)));
     suffix.push({
       elements: rest.reduce((mask, mirror) => mask | mirror.elementMask, 0),
+      perMod: rest.reduce((most, mirror) => Math.max(most, bits(mirror.elementMask)), 1),
       opaque: rest.some((mirror) => mirror.opaque !== null),
       lock: rest.some((mirror) => mirror.lock),
       forced: rest.flatMap((mirror) => mirror.forced),
@@ -407,7 +408,7 @@ function sumPools(frame: Frame, node: Node, own: Own, free: number): void {
 function statusTypesAtMost(frame: Frame, own: Own, rest: Frame['suffix'][number] | null, free: number): number {
   if (frame.statusTypesGiven !== null) return frame.statusTypesGiven;
   const addable = rest ? rest.elements & ~own.elements & ~frame.innateMask : 0;
-  const elemental = Math.ceil((bits(own.elements | frame.innateMask) + Math.min(free, bits(addable))) / 2);
+  const elemental = Math.ceil((bits(own.elements | frame.innateMask) + Math.min(free * (rest?.perMod ?? 1), bits(addable))) / 2);
   let marks = own.marks | (rest ? rest.marks : 0);
   frame.combined.forEach((amount, index) => { if (amount > 0 || frame.base[P[`element:${COMBINED_ADDS[index]}`]] > 0) marks |= 1 << index; });
   for (const proc of frame.baseForced) marks |= 1 << (COMBINED_ADDS.length + proc.type);
@@ -417,13 +418,14 @@ function statusTypesAtMost(frame: Frame, own: Own, rest: Frame['suffix'][number]
 /** build.ts moddedDamage, chancesOf, critMultiplierOf and firingOf, each at the pools' largest sums; null when the reload has no answer. */
 function scalarsOf(frame: Frame, own: Own, node: Node, free: number): Scalars | null {
   const { stats, flat, work } = frame;
-  const { pools } = work;
+  const { pools, lows } = work;
   const rest = frame.suffix[node.start];
   const unlocked = Math.max(0.05, stats.fireRate * (1 + pools[P.fireRate]) * flat.fireRateMult);
   let fireRate = unlocked;
   if (own.lock) fireRate = stats.fireRate;
   else if (free > 0 && rest.lock) fireRate = Math.max(unlocked, stats.fireRate);
-  if (1 + pools[P.reloadSpeed] <= 0) return null;
+  // At -100% reload speed or below the reload time is no longer a time (dot.ts pullsBy takes it as 0): no build of the node may get there.
+  if (1 + pools[P.reloadSpeed] <= 0 || 1 + lows[P.reloadSpeed] <= 0) return null;
   const delay = stats.reloadDelay ?? 0;
   const firing = {
     fireRate,
@@ -449,8 +451,9 @@ function scalarsOf(frame: Frame, own: Own, node: Node, free: number): Scalars | 
     tierBonus: frame.vigilante[own.vigilante + (free > 0 ? Math.min(free, rest.vigilante) : 0)],
     punctureCap: 5 + Math.ceil(Math.max(0, pools[P.punctureStacks]) - 1e-9),
     forced: work.forced,
-    // A trigger that never reloads fires the most a fight can be credited with, whatever its steps do.
-    available: frame.exactKills ? pullsBy(firing, node.allowed) : fireRate * node.allowed,
+    // The pulls the fastest trigger of the node fires in the seconds allowed, reloads counted (pullsBy only grows with the
+    // fire rate and the magazine and only falls with the reload); `noReload`: as if it never reloaded.
+    available: creditedPulls(frame.exactKills ? pullsBy(firing, node.allowed) : fireRate * node.allowed, { fireRate, kills: frame.kills, seconds: node.allowed }),
     windows: new Map(),
     pools,
   };
@@ -495,7 +498,7 @@ function eachCase(frame: Frame, node: Node, visit: (most: PullCeiling, available
   });
   const addable = free > 0 ? frame.suffix[node.start].elements & ~own.elements : 0;
   for (let extra = addable; ; extra = (extra - 1) & addable) {
-    if (bits(extra) <= free && !paired(own.elements | extra)) return false;
+    if (bits(extra) <= free * frame.suffix[node.start].perMod && !paired(own.elements | extra)) return false;
     if (extra === 0) return true;
   }
 }

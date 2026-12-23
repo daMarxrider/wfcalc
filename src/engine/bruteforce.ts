@@ -221,11 +221,12 @@ export interface ShardOptions {
   keepAbove?: number;
   /**
    * Skip sets and whole branches a ceiling proves too slow before any build is resolved
-   * (group-bound.ts); default true. 'exact' counts the trigger's pulls with its reloads, as the
-   * bound on one build does (#407): tighter, and proven only when kills are exact
-   * (GroupBoundOptions.exactKills). The kept builds are the same either way.
+   * (group-bound.ts, docs/group-bound.md); default true. The ceiling counts the trigger's pulls with
+   * its reloads, as the bound on one build does (#407); 'no-reload' counts them as if the trigger
+   * never reloaded, which is looser ('exact' is the default by its old name). The kept builds are the
+   * same either way.
    */
-  groupBound?: boolean | 'exact';
+  groupBound?: boolean | 'exact' | 'no-reload';
 }
 
 export interface ShardResult {
@@ -1276,7 +1277,7 @@ export function runShard(snapshot: Snapshot, plan: BruteForcePlan, options: Shar
   const { mods, clashes, fits, scoreSet, twinsOk } = leafScorer(snapshot, plan);
   const orderCount = orderCounter(snapshot, plan);
   const top: ScoredCombination[] = [];
-  const ceiling = options.prune === false || options.groupBound === false ? null : groupBoundOf(snapshot, plan, options.groupBound === 'exact');
+  const ceiling = options.prune === false || options.groupBound === false ? null : groupBoundOf(snapshot, plan, options.groupBound !== 'no-reload');
   let skippedSets = 0;
   let skippedBranches = 0;
   // Alone, a shard's floor is the last build it keeps itself.

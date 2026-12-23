@@ -94,6 +94,9 @@ const partOf = (most: PullCeiling, part: (typeof PARTS)[number]): number => {
   return most.direct[part as 'health'];
 };
 
+/** Not used by the assertions: the closest any case came to a slot order's own ceiling, for reading a failure. */
+const worstCover = { margin: Infinity };
+
 /** How many slot orders of the set have a ceiling of their own (#407) that some case of the set's ceiling covers number by number; fails on one that none covers. */
 function coveredOrders(plan: BruteForcePlan, scaled: ScaledEnemy, bound: GroupBound, { chosen, allowed }: { chosen: number[]; allowed: number }): number {
   const cases = bound.cases(chosen, plan.candidates.length, 0, allowed);
@@ -105,6 +108,7 @@ function coveredOrders(plan: BruteForcePlan, scaled: ScaledEnemy, bound: GroupBo
     if (!own) continue;
     const pulls = pullsBy({ ...resolved, startPhase: 0 }, allowed);
     const covering = cases.some((one) => one.available >= pulls * (1 - 1e-9) && PARTS.every((part) => partOf(one.most, part) >= partOf(own.most, part) * (1 - 1e-9)));
+    worstCover.margin = Math.min(worstCover.margin, ...cases.map((one) => Math.min(...PARTS.map((part) => (partOf(own.most, part) > 0 ? partOf(one.most, part) / partOf(own.most, part) : Infinity)))));
     assert.ok(covering, `${plan.weapon} vs ${plan.enemy} [${input.mods.map((mod) => (typeof mod === 'string' ? mod : mod.name)).join(' > ')}]: no case covers ${JSON.stringify({ ...own.most, pulls })}; cases ${JSON.stringify(cases)}`);
     compared++;
   }
@@ -119,15 +123,15 @@ WEAPONS.forEach(([weapon, mods], index) => {
       const scaled = scaleTarget(snapshot, plan, snapshot.enemies[plan.enemy], plan.level);
       assert.equal(uncovered(snapshot, plan, scaled), null);
       const bound = makeGroupBound(snapshot, plan, scaled);
-      const exact = makeGroupBound(snapshot, plan, scaled, { exactKills: true });
-      assert.ok(bound && exact);
+      const noReload = makeGroupBound(snapshot, plan, scaled, { exactKills: false });
+      assert.ok(bound && noReload);
       let compared = 0;
       const tree = walkTree(plan, scaled, (node, best) => {
         const claim = claimOf(bound, node, 30 * best);
         assert.ok(claim <= best * (1 + 1e-9), `[${node.chosen.map((i) => plan.candidates[i]).join(', ')}] with ${String(node.free)} free: the ceiling says more than ${String(claim)} s, a build below takes ${String(best)} s`);
         // Counting the reloads the ceiling is tighter, never looser.
-        assert.ok(claimOf(exact, node, 30 * best) >= claim * (1 - 1e-6));
-        if (node.free === 0) compared += coveredOrders(plan, scaled, exact, { chosen: node.chosen, allowed: 1.5 * best });
+        assert.ok(claimOf(noReload, node, 30 * best) <= claim * (1 + 1e-6));
+        if (node.free === 0) compared += coveredOrders(plan, scaled, bound, { chosen: node.chosen, allowed: 1.5 * best });
         return claim > 0;
       });
       assert.ok(tree.claims > tree.nodes / 2, `only ${String(tree.claims)} of ${String(tree.nodes)} nodes got a claim: the test proves little`);
@@ -141,7 +145,7 @@ for (const [weapon, mods] of WEAPONS) {
     void test(`the walk keeps the same builds, scores and counts with the ceiling: ${weapon}, ${objective}`, () => {
       const plan = planOf(weapon, mods, { objective });
       const without = runShard(snapshot, plan, { limit: 10, groupBound: false });
-      for (const groupBound of [true, 'exact'] as const) {
+      for (const groupBound of [true, 'no-reload'] as const) {
         const withIt = runShard(snapshot, plan, { limit: 10, groupBound });
         assert.deepEqual(withIt.top, without.top);
         assert.deepEqual([withIt.evaluated, withIt.givenUp, withIt.combinations], [without.evaluated, without.givenUp, without.combinations]);
@@ -188,18 +192,21 @@ void test('every pool key build.ts reads is one the ceiling knows of', () => {
   assert.deepEqual([...read].sort(byCodeUnit), [...KEYS_READ].sort(byCodeUnit));
 });
 
-void test('a kill credited with pulls that were not fired stays under the ceiling (Tonkor: the step that kills)', () => {
-  // docs/group-bound.md, "The step that kills": this run takes 32.28 s by the estimate, and the pulls fired by then cannot deal its damage.
+void test('a run that needs another shot after a reload stays under the ceiling, reloads counted (Tonkor, #420)', () => {
+  // This run takes 32.28 s by the estimate. Before #420 the kill was timed 2 pulls in when it needed 2.23,
+  // and the ceiling that counts the reloads said more than 32.35 s.
   const plan = planOf('Tonkor', ['Thermite Rounds', 'Magnetic Capacity', 'High Voltage', 'Stormbringer', 'Radiated Reload'], { enemy: 'Flossy Sawgaw', level: 187 });
   const scaled = scaleTarget(snapshot, plan, snapshot.enemies[plan.enemy], plan.level);
   const chosen = [0, 1, 2, 3, 4];
   const best = Math.min(...ordersOf(plan, scaled, chosen).map((order) => order.seconds ?? Infinity));
-  const proven = makeGroupBound(snapshot, plan, scaled);
-  assert.ok(proven);
-  assert.ok(claimOf(proven, { chosen, start: 5, free: 0 }, 30 * best) <= best);
+  for (const exactKills of [true, false]) {
+    const proven = makeGroupBound(snapshot, plan, scaled, { exactKills });
+    assert.ok(proven);
+    assert.ok(claimOf(proven, { chosen, start: 5, free: 0 }, 30 * best) <= best);
+  }
 });
 
-void test('a fight never ends before its pulls have dealt the damage (Tonkor: 2.23 pulls needed, 2 fired)', { todo: 'damage.ts killRoot returns its last try when 16 tries do not find the root (docs/group-bound.md)' }, () => {
+void test('a fight never ends before its pulls have dealt the damage (Tonkor: 2.23 pulls needed)', () => {
   const input: Build = { weapon: 'Tonkor', mods: ['Thermite Rounds', 'High Voltage', 'Stormbringer', 'Magnetic Capacity', 'Radiated Reload'].map((name) => ({ name })) };
   const resolved = resolveBuild(snapshot, input);
   const scaled = scaleTarget(snapshot, {}, snapshot.enemies['Flossy Sawgaw'], 187);
@@ -207,4 +214,76 @@ void test('a fight never ends before its pulls have dealt the damage (Tonkor: 2.
   assert.ok(hit.timeToKill !== null);
   // No statuses to speak of here: the pulls fired by the kill, at the settled damage of one pull, have to cover the health.
   assert.ok(pullsBy(resolved, hit.timeToKill) * hit.damagePerShotHealth >= 0.99 * scaled.health, `${String(pullsBy(resolved, hit.timeToKill))} pulls of ${String(hit.damagePerShotHealth)} against ${String(scaled.health)} health`);
+});
+
+void test('the pulls fired by any time only grow with the fire rate and the magazine and only fall with the reload', () => {
+  // docs/group-bound.md, "The pulls a run has": the ceiling takes each at its best and has to get the most pulls for it.
+  let state = 12345;
+  const random = (): number => {
+    state = (Math.imul(state, 1103515245) + 12345) & 0x7fffffff;
+    return state / 0x7fffffff;
+  };
+  for (let i = 0; i < 4000; i++) {
+    const firing = { fireRate: 0.05 + 20 * random() * random(), magazineSize: 1 + Math.floor(200 * random() * random()), reloadTime: 6 * random(), ammo: { efficiency: 0, multipliers: [], buffs: [], cost: random() < 0.2 ? 0.25 + 0.75 * random() : 1 }, spoolSeconds: 0, startPhase: 0 };
+    const better = { ...firing, fireRate: firing.fireRate * (1 + random()), magazineSize: firing.magazineSize + Math.floor(3 * random()), reloadTime: firing.reloadTime * random() };
+    for (const seconds of [0.01, 0.3, 1, 2.5, 7, 19, 60, 333].map((each) => each * (0.5 + random()))) {
+      assert.ok(pullsBy(better, seconds) >= pullsBy(firing, seconds) * (1 - 1e-12), `${JSON.stringify(better)} fires fewer pulls in ${String(seconds)} s than ${JSON.stringify(firing)}`);
+    }
+  }
+});
+
+void test('with the rounding off, the ceiling takes the crit multiplier as the build has it (Boltor: 1.8, rounded 1.7973)', () => {
+  const mods = ['Serration', 'Point Strike', 'Vital Sense', 'Split Chamber', 'Hunter Munitions'];
+  const ceilingOf = (base: Partial<Build>): number => {
+    const plan = planOf('Boltor', mods, { base });
+    const scaled = scaleTarget(snapshot, plan, snapshot.enemies[plan.enemy], plan.level);
+    assert.equal(uncovered(snapshot, plan, scaled), null);
+    const bound = makeGroupBound(snapshot, plan, scaled);
+    assert.ok(bound);
+    // Every order of the set is covered, number by number.
+    assert.ok(coveredOrders(plan, scaled, bound, { chosen: [0, 1, 2, 3, 4], allowed: 100 }) > 0);
+    const cases = bound.cases([0, 1, 2, 3, 4], mods.length, 0, 100);
+    assert.ok(cases);
+    return Math.max(...cases.map((one) => one.most.direct.health));
+  };
+  // The ceiling rounds no damage type either way (it adds half a step), so the crit multiplier is all that differs.
+  assert.ok(ceilingOf({ quantize: false }) > ceilingOf({}) * 1.0005, 'the unrounded 1.8 has to count, not the rounded 1.7973');
+});
+
+/** The snapshot with mods no game data has, for what only a riven could do. */
+function withMods(mods: { name: string; like: string; effects: { target: string; value: number; element?: string; raw: string }[] }[]): typeof snapshot {
+  const added = Object.fromEntries(mods.map(({ name, like, effects }) => [name, { ...snapshot.mods[like], id: name, name, set: undefined, effects: effects.map((effect) => ({ op: 'add', ...effect })) }]));
+  return { ...snapshot, mods: { ...snapshot.mods, ...added } } as typeof snapshot;
+}
+
+void test('a mod with two base elements: every pairing it can make is a case of its own', () => {
+  const two = withMods([{ name: 'Test Two Elements', like: 'Hellfire', effects: [{ target: 'element', element: 'heat', value: 0.6, raw: '+60% Heat' }, { target: 'element', element: 'cold', value: 0.6, raw: '+60% Cold' }] }]);
+  const fixed = planBruteForce(two, { weapon: 'Soma Prime', enemy: 'Bombard', level: 150, pool: 8, maxEvaluations: 1 });
+  const plan: BruteForcePlan = { ...fixed, exilus: null, freeSlots: 2, candidates: ['Serration', 'Infected Clip', 'Test Two Elements'] };
+  const scaled = scaleTarget(two, plan, two.enemies[plan.enemy], plan.level);
+  const bound = makeGroupBound(two, plan, scaled);
+  assert.ok(bound);
+  const cases = bound.cases([0], 1, 1, 10);
+  assert.ok(cases);
+  // The free slot can add Toxin, or Heat and Cold at once. Every subset of the three of up to two elements is a case
+  // (seven: the test mod's own pair, Blast, is one of the three pairs), where one element a slot would give four.
+  assert.equal(cases.length, 7);
+  // And the claim holds against the real builds.
+  const input: Build = { weapon: 'Soma Prime', mods: [{ name: 'Serration' }, { name: 'Test Two Elements' }] };
+  const hit = hitEnemy(two, resolveBuild(two, input), scaled, { attenuation: plan.attenuation, steadyStatus: true, kills: plan.kills, input });
+  assert.ok(hit.timeToKill !== null);
+  assert.equal(bound.tooSlow([0], 1, 1, hit.timeToKill * plan.kills), false);
+});
+
+void test('a node whose builds can reach -100% reload speed is never refused', () => {
+  // dot.ts pullsBy takes a reload time below 0 as 0: such a build reloads faster than the ceiling's best reload.
+  const slow = withMods([{ name: 'Test Slow Reload', like: 'Tainted Mag', effects: [{ target: 'reloadSpeed', value: -1.2, raw: '-120% Reload Speed' }] }]);
+  const fixed = planBruteForce(slow, { weapon: 'Soma Prime', enemy: 'Bombard', level: 150, pool: 8, maxEvaluations: 1 });
+  const plan: BruteForcePlan = { ...fixed, exilus: null, candidates: ['Serration', 'Split Chamber', 'Test Slow Reload'] };
+  const bound = makeGroupBound(slow, plan, scaleTarget(slow, plan, slow.enemies[plan.enemy], plan.level));
+  assert.ok(bound);
+  assert.ok(bound.cases([0, 1], 3, 0, 1e-3), 'a set without it has a ceiling');
+  assert.equal(bound.cases([0, 2], 3, 0, 1e-3), null);
+  assert.equal(bound.cases([0], 1, 2, 1e-3), null);
+  assert.equal(bound.tooSlow([0], 1, 2, 1e-3), false);
 });
