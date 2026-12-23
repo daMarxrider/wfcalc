@@ -22,17 +22,18 @@ import { isBatteryWeapon, NEXT_SHOT, shellReload } from './traits.ts';
 import { creditedPulls, fewestPulls, type PullCeiling } from './run-bound.ts';
 import { automaticAttenuation, resolveAttenuation, type AttenuationProfile } from './attenuation.ts';
 import { caseCeiling, DOTS, type CaseTarget, type Scalars } from './group-bound-case.ts';
-import { COMBINED_ADDS, elementBit, isRead, mirrorOf, P, POOL_INDEX, POOLS, READ_BUT_INERT, tableValue, typeIndex, type Forced, type Mirror, type MirrorContext } from './group-bound-mirror.ts';
+import { COMBINED_ADDS, elementBit, isRead, mirrorOf, P, POOL_INDEX, POOLS, READ_BUT_INERT, tableValue, typeIndex, virtualMirror, virtualMod, type Forced, type Mirror, type MirrorContext, type VirtualMod } from './group-bound-mirror.ts';
+import { hasRivenSlot, rivenEffects } from './riven.ts';
 import { BASE_ELEMENTS, DAMAGE_TYPES, ELEMENT_COMBINATIONS, PHYSICAL_TYPES, type BaseElement, type DamageType, type Snapshot } from '../types.ts';
 import { lookup } from '../lookup.ts';
 
-export { KEYS_READ } from './group-bound-mirror.ts';
+export { KEYS_READ, virtualMod, type VirtualMod } from './group-bound-mirror.ts';
 
 /** Base pools a covered plan may carry as constants (from the weapon's own traits). */
 const BASE_CONSTANTS = new Set(['critChanceFlat', 'critDamageFlat', 'statusChanceFlat', 'fireRateMult', 'overguardDamage', 'overguardDamageMult', 'weakPointCritChance', 'weakPointDamage',
   'weakPointOverride', 'headshotMultiplier', 'headshotMultiplierMult', 'bodyshotMultiplier', 'ammoEfficiency', 'physicalMod:impact', 'physicalMod:puncture', 'physicalMod:slash']);
-/** What `Build` fields a covered plan's base may set. */
-const BASE_FIELDS = new Set(['weapon', 'mods', 'comboHits', 'conditions', 'stackMode', 'hit', 'headshot', 'quantize', 'extraStatusTypes', 'sourceStacks', 'debuffs', 'elementBonus', 'mode', 'aoeDistance', 'frame', 'abilityStrength']);
+/** What `Build` fields a covered plan's base may set. The riven is followed as a mod of every build (rivenOf). */
+const BASE_FIELDS = new Set(['riven', 'rivenSlot', 'weapon', 'mods', 'comboHits', 'conditions', 'stackMode', 'hit', 'headshot', 'quantize', 'extraStatusTypes', 'sourceStacks', 'debuffs', 'elementBonus', 'mode', 'aoeDistance', 'frame', 'abilityStrength']);
 const MAX_SLOTS = 12;
 
 /** What a covered plan fixes for every build of its walk. */
@@ -101,8 +102,27 @@ export interface GroupBoundPlan {
   fixed: BuildMod[];
   exilus: BuildMod | null;
   candidates: string[];
+  /** Candidates that are not mods of the snapshot, by the name `candidates` has them under (the stats of a riven, group-bound-riven.ts). */
+  virtual?: Record<string, VirtualMod>;
   kills: number;
   attenuation?: string | AttenuationProfile | null;
+}
+
+/** The plan's base without its riven: the weapon without mods is resolved from this, and the riven counts as a mod. */
+function bareBase(base: Partial<Build>): Partial<Build> {
+  const { riven: _riven, rivenSlot: _slot, ...bare } = base;
+  return bare;
+}
+
+/**
+ * The base's riven as a mod every build of the walk carries; null without one. build.ts addRivenSource
+ * gives it the mods' place among the sources, wherever `rivenSlot` puts it: its effects go into the
+ * same pools as a mod's and its elements pair in slot order, which every case's orders include.
+ */
+function rivenOf(snapshot: Snapshot, plan: GroupBoundPlan): VirtualMod | null {
+  const weapon = lookup(snapshot.weapons, plan.weapon);
+  if (!plan.base.riven || !weapon || !hasRivenSlot(weapon)) return null;
+  return { mod: virtualMod('Riven', rivenEffects(snapshot, weapon, plan.base.riven).effects) };
 }
 
 /** What the weapon without mods may not have, each with the reason given for it: the ceiling does not follow these. */
@@ -142,12 +162,14 @@ export function uncovered(snapshot: Snapshot, plan: GroupBoundPlan, scaled: Scal
   if (early) return early;
   let resolved: ResolvedBuild;
   try {
-    resolved = resolveCounted(snapshot, { ...plan.base, weapon: plan.weapon, mods: [] });
+    resolved = resolveCounted(snapshot, { ...bareBase(plan.base), weapon: plan.weapon, mods: [] });
   } catch {
     return 'the base does not resolve';
   }
   const rule = BASE_RULES.find(([, holds]) => Boolean(holds(resolved)));
   if (rule) return rule[0];
+  // An element only the mods' place in the hierarchy can hold (build.ts combineElements), from something that is not a mod.
+  if (Object.values(resolved.elementBonuses).some((amount) => amount !== 0)) return 'an element bonus outside the mods';
   const key = Object.keys(resolved.bonusTotals).find((name) => !POOL_INDEX.has(name) && !BASE_CONSTANTS.has(name) && isRead(name) && !READ_BUT_INERT.has(name));
   return key === undefined ? null : `the weapon's own ${key}`;
 }
@@ -177,15 +199,21 @@ export function makeGroupBound(snapshot: Snapshot, plan: GroupBoundPlan, scaled:
 }
 
 function frameOf(snapshot: Snapshot, plan: GroupBoundPlan, scaled: ScaledEnemy): Omit<Frame, 'exactKills'> {
-  const resolved = resolveCounted(snapshot, { ...plan.base, weapon: plan.weapon, mods: [] });
+  const resolved = resolveCounted(snapshot, { ...bareBase(plan.base), weapon: plan.weapon, mods: [] });
   const stats = resolved.baseStats;
   const always = [...plan.fixed, ...(plan.exilus ? [plan.exilus] : [])];
+  const virtual = plan.virtual ?? {};
   const context: MirrorContext = {
-    snapshot, resolved, pieces: setPieces(snapshot, [...always.map((mod) => mod.name), ...plan.candidates]), faction: (scaled.enemy.faction ?? '').toLowerCase(),
+    snapshot, resolved, pieces: setPieces(snapshot, [...always.map((mod) => mod.name), ...plan.candidates.filter((name) => !lookup(virtual, name))]), faction: (scaled.enemy.faction ?? '').toLowerCase(),
     overloadTarget: overloadMultiplies(resolved.weapon.name, resolved.mode?.name ?? null, false) ? 'directDamage' : 'baseDamage',
   };
-  const mirrors = plan.candidates.map((name) => mirrorOf(context, snapshot.mods[name], undefined));
+  const mirrors = plan.candidates.map((name) => {
+    const stat = lookup(virtual, name);
+    return stat ? virtualMirror(context, stat) : mirrorOf(context, snapshot.mods[name], undefined);
+  });
   const alwaysMirrors = always.map((mod) => mirrorOf(context, snapshot.mods[mod.name], mod.rank));
+  const riven = rivenOf(snapshot, plan);
+  if (riven) alwaysMirrors.push(virtualMirror(context, riven));
   const base = new Float64Array(POOLS.length);
   for (const [key, value] of Object.entries(resolved.bonusTotals)) {
     const pool = POOL_INDEX.get(key);
@@ -426,6 +454,8 @@ function scalarsOf(frame: Frame, own: Own, node: Node, free: number): Scalars | 
   else if (free > 0 && rest.lock) fireRate = Math.max(unlocked, stats.fireRate);
   // At -100% reload speed or below the reload time is no longer a time (dot.ts pullsBy takes it as 0): no build of the node may get there.
   if (1 + pools[P.reloadSpeed] <= 0 || 1 + lows[P.reloadSpeed] <= 0) return null;
+  // A faction factor below 0 would make the ticks, which take it twice, positive again: no build of the node may get there.
+  if (1 + lows[P.faction] < 0) return null;
   const delay = stats.reloadDelay ?? 0;
   const firing = {
     fireRate,

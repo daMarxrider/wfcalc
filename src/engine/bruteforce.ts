@@ -137,6 +137,11 @@ export interface BruteForceRequest extends MissionFields {
    * and simulated. For a search that already holds builds from other runs (riven-search.ts); default: all.
    */
   keepAbove?: number;
+  /**
+   * false: walk without the group ceiling (group-bound.ts), which refuses sets and branches of the tree before any
+   * of their builds is resolved. The kept builds are the same either way; this is for measuring it. Default true.
+   */
+  groupBound?: boolean;
   /** How many builds to return. */
   limit?: number;
   /**
@@ -1639,15 +1644,16 @@ interface WorkerRun {
   signal?: AbortSignal;
   prune?: boolean;
   keepAbove?: number;
+  groupBound?: boolean;
 }
 
 function runInWorkers(plan: BruteForcePlan, run: WorkerRun): Promise<ShardResult[]> {
-  const { snapshotPath, workers, limit, onProgress, signal, prune, keepAbove } = run;
+  const { snapshotPath, workers, limit, onProgress, signal, prune, keepAbove, groupBound } = run;
   const floor = SharedFloor.sharedBuffer(workers);
   const progress = new Array<number>(workers).fill(0);
   return Promise.all(Array.from({ length: workers }, (_, shard) => new Promise<ShardResult>((resolve, reject) => {
     const worker = new Worker(new URL('./bruteforce-worker.ts', import.meta.url), {
-      workerData: { plan, snapshotPath, shard, shards: workers, limit, prune, floor, keepAbove },
+      workerData: { plan, snapshotPath, shard, shards: workers, limit, prune, floor, keepAbove, groupBound },
       resourceLimits: workerLimits(workers),
     });
     const stop = (): void => {
@@ -1860,18 +1866,18 @@ export async function bruteForceOnce(snapshot: Snapshot, request: BruteForceRequ
   const limit = request.limit ?? 5;
   // Small trees are not worth a thread start-up each.
   const workers = !workersCanLoad(snapshot, request) || plan.plannedCombinations < 2000 ? 1 : Math.max(1, Math.min(request.workers ?? availableParallelism(), 64));
-  const { onProgress, keepAbove } = request;
+  const { onProgress, keepAbove, groupBound } = request;
   const progress = onProgress && ((done: number) => { onProgress(Math.min(done, plan.plannedCombinations), plan.plannedCombinations); });
   const pool = rerankPool(plan, request, limit);
   let first: ShardResult[] | undefined;
   // Walks the tree keeping this many by estimate; the first walk's counts are the search's.
   const walkTree = async (keep: number, prune: boolean): Promise<ShardResult[]> => (
     workers === 1
-      ? [runShard(snapshot, plan, { limit: keep, prune, keepAbove, onProgress: first ? undefined : progress })]
+      ? [runShard(snapshot, plan, { limit: keep, prune, keepAbove, groupBound, onProgress: first ? undefined : progress })]
       : await queued(() => {
         // Stopped while waiting its turn: no threads to start.
         request.signal?.throwIfAborted();
-        return runInWorkers(plan, { snapshotPath: request.snapshotPath, workers, limit: keep, prune, keepAbove, onProgress: first ? undefined : progress, signal: request.signal });
+        return runInWorkers(plan, { snapshotPath: request.snapshotPath, workers, limit: keep, prune, keepAbove, groupBound, onProgress: first ? undefined : progress, signal: request.signal });
       }));
   const walk = async (keep: number): Promise<Kept> => {
     const shards = await walkTree(keep, true);

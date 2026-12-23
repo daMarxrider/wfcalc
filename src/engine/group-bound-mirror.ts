@@ -113,6 +113,43 @@ export function mirrorOf(context: MirrorContext, mod: ModData, rank: number | un
   return mirror;
 }
 
+/**
+ * A mod that is not in the snapshot: a riven, or one stat of a riven (group-bound-riven.ts). `least`
+ * holds the same effects at the lowest values they can have, when a value is only known as a range
+ * (a roll); without it the values of `mod` are exact.
+ */
+export interface VirtualMod { mod: ModData; least?: ModData }
+
+/** Effects as a mod of their own: no rank, no set, no drain; nothing but its name and effects is read here. */
+export function virtualMod(name: string, effects: Effect[]): ModData {
+  return {
+    id: name, name, category: 'Riven Mod', classes: [], polarity: null, rarity: 'Riven', baseDrain: 0, maxRank: 0, description: '', effects, cardImage: null, partial: false,
+    outOfScopeLines: [], incompatible: [], set: null, upgradeTypes: [], isAugment: false, isRiven: true, conclave: false,
+  };
+}
+
+/**
+ * The mirror of a virtual mod. With a range, each pool gets the larger of the two values as its most
+ * and the smaller as its least: an effect is linear in its value, so every value in between lies
+ * between them. The two ends must add the same elements and procs.
+ */
+export function virtualMirror(context: MirrorContext, { mod, least }: VirtualMod): Mirror {
+  const most = mirrorOf(context, mod, undefined);
+  if (!least) return most;
+  const low = mirrorOf(context, least, undefined);
+  most.opaque ??= low.opaque;
+  if (most.elements.join() !== low.elements.join() || most.forced.length || low.forced.length || most.lock !== low.lock) most.opaque ??= `${mod.name}: its two ends differ in kind`;
+  for (let pool = 0; pool < POOLS.length; pool++) {
+    const plain = Math.max(most.plain[pool], low.plain[pool]);
+    most.low[pool] = Math.min(most.low[pool], low.low[pool]);
+    most.plain[pool] = plain;
+    most.perType[pool] = Math.max(most.perType[pool], low.perType[pool]);
+    if ((most.plain[pool] !== 0 || most.low[pool] !== 0 || most.perType[pool] !== 0) && !most.touched.includes(pool)) most.touched.push(pool);
+  }
+  most.marks |= low.marks;
+  return most;
+}
+
 const isOverload = (effect: Effect): boolean => Boolean(effect.perStatusType) || Boolean(effect.overloadBucket);
 
 /** build.ts scaledEffectValue without the rank and the stacks: the combo steps, a bow's double, the direct share of an overload bonus. */
@@ -142,7 +179,13 @@ function addEffect(mirror: Mirror, effect: Effect, routed: Routed, { value, ampl
       mirror.plain[P[routed.element]] += value * amplified;
       mirror.low[P[routed.element]] += value;
       return null;
-    default: return addToPool(mirror, effect, routed.pool, { value, amplified });
+    default: {
+      const least = mirror.low[routed.pool];
+      const why = addToPool(mirror, effect, routed.pool, { value, amplified });
+      // Counted towards the most only: the least stays what it was.
+      if (routed.mostOnly) mirror.low[routed.pool] = Math.min(least, mirror.low[routed.pool]);
+      return why;
+    }
   }
 }
 
@@ -173,7 +216,7 @@ function addPerType(mirror: Mirror, pool: number, most: number): string | null {
 }
 
 /** Where an effect goes: a followed pool, an element of the hierarchy, a guaranteed proc, the fire rate lock; nowhere a run's time reads (inert); or somewhere that is not followed (opaque). */
-type Routed = { kind: 'pool'; pool: number } | { kind: 'element'; element: BaseElement } | { kind: 'forced'; type: DamageType } | { kind: 'lock' | 'inert' | 'opaque' };
+type Routed = { kind: 'pool'; pool: number; mostOnly?: boolean } | { kind: 'element'; element: BaseElement } | { kind: 'forced'; type: DamageType } | { kind: 'lock' | 'inert' | 'opaque' };
 const INERT: Routed = { kind: 'inert' };
 const OPAQUE: Routed = { kind: 'opaque' };
 
@@ -190,7 +233,18 @@ function routeOf(context: MirrorContext, effect: Effect): Routed {
   if (fixed) return fixed;
   if (effect.op !== 'add') return effect.op === 'flat' && !isRead(`${effect.target}Flat`) ? INERT : OPAQUE;
   if (isOverload(effect) && (effect.target === 'directDamage' || effect.target === 'baseDamage')) return { kind: 'pool', pool: P[context.overloadTarget] };
+  // build.ts keeps a faction effect under the name it has and damage.ts factionMultiplierOf reads the target's own name and "all".
+  if (effect.target === 'factionDamage' && effect.faction && !effect.perStatusType) return routeFaction(effect, effect.faction === context.faction || (effect.faction as string) === 'all');
   return routeAdded(effect);
+}
+
+/**
+ * An effect on the damage against one faction. Against any other target it does nothing. A malus
+ * (only a riven has one) is followed like a bonus; a conditional one is not.
+ */
+function routeFaction(effect: Effect, own: boolean): Routed {
+  if (!own) return INERT;
+  return effect.value < 0 && effect.condition ? OPAQUE : { kind: 'pool', pool: P.faction };
 }
 
 /** routeOf for a plain additive effect. */
@@ -202,8 +256,8 @@ function routeAdded(effect: Effect): Routed {
   // Flat base damage is added before the pools multiply it.
   if (effect.flat && target === 'baseDamage') return OPAQUE;
   if (target === 'forcedProc' && element) return { kind: 'forced', type: element };
-  // A faction bonus is counted for the target whatever faction it names: at most too much.
-  if (target === 'factionDamage' && effect.faction) return effect.value >= 0 ? { kind: 'pool', pool: P.faction } : OPAQUE;
+  // A faction effect per status type (routeOf sends the others to routeFaction).
+  if (target === 'factionDamage' && effect.faction) return effect.value >= 0 ? { kind: 'pool', pool: P.faction, mostOnly: true } : OPAQUE;
   const pool = POOL_INDEX.get(target);
   if (pool !== undefined && pool <= P.punctureStacks && target !== 'faction') return { kind: 'pool', pool };
   return isRead(target) && !READ_BUT_INERT.has(target) ? OPAQUE : INERT;

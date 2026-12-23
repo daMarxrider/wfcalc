@@ -9,6 +9,8 @@ import { pullsBy } from '../src/engine/dot.ts';
 import type { ScaledEnemy } from '../src/engine/enemy.ts';
 import { elementalOrders, innateElements, modElement, tauRoles } from '../src/engine/element-orders.ts';
 import { KEYS_READ, makeGroupBound, uncovered, type GroupBound } from '../src/engine/group-bound.ts';
+import { makeRivenBound } from '../src/engine/group-bound-riven.ts';
+import { perfectRiven, rivenLayout, rollableStats, type RivenSpec } from '../src/engine/riven.ts';
 import { pricedOnce } from '../src/engine/pruning.ts';
 import type { PullCeiling } from '../src/engine/run-bound.ts';
 import { byCodeUnit } from '../src/sort.ts';
@@ -286,4 +288,181 @@ void test('a node whose builds can reach -100% reload speed is never refused', (
   assert.equal(bound.cases([0, 2], 3, 0, 1e-3), null);
   assert.equal(bound.cases([0], 1, 2, 1e-3), null);
   assert.equal(bound.tooSlow([0], 1, 2, 1e-3), false);
+});
+
+/** A riven with its positives at the largest roll and its negative at `roll`, as the riven search fixes it in a run. */
+const rivenOf = (weapon: string, stats: string[], malus?: string, roll = 1.1): RivenSpec => perfectRiven(snapshot, snapshot.weapons[weapon], { stats, malus }, roll);
+
+/** Rivens with what no mod has: a negative that slows the kill, crit damage below 1x, two base elements, a faction malus, a slower trigger. */
+const RIVEN_TREES: { weapon: string; mods: string[]; riven: RivenSpec; rivenSlot?: number; target: Partial<BruteForceRequest> }[] = [
+  { weapon: 'Soma Prime', mods: RIFLE.slice(0, 8), riven: rivenOf('Soma Prime', ['damage', 'multishot', 'heat'], 'status-duration'), target: TARGETS[0] },
+  { weapon: 'Hek', mods: SHOTGUN.slice(0, 8), riven: rivenOf('Hek', ['heat', 'cold'], 'crit-damage'), rivenSlot: 0, target: TARGETS[1] },
+  { weapon: 'Tigris Prime', mods: SHOTGUN.slice(2, 10), riven: rivenOf('Tigris Prime', ['toxin', 'status-chance', 'slash'], 'faction-grineer', 0.9), rivenSlot: 2, target: TARGETS[0] },
+  { weapon: 'Dread', mods: RIFLE.slice(2, 10), riven: { stats: ['crit-chance', 'electricity', 'puncture'], malus: 'fire-rate', roll: 0.97, rank: 5 }, target: TARGETS[2] },
+  { weapon: 'Nikana Prime', mods: MELEE.slice(0, 8), riven: rivenOf('Nikana Prime', ['damage', 'crit-damage'], 'fire-rate'), target: TARGETS[1] },
+];
+
+for (const { weapon, mods, riven, rivenSlot, target } of RIVEN_TREES) {
+  const label = `${weapon}, ${rivenLayout(riven)} ${riven.stats.join(' ')}${riven.malus ? ` -${riven.malus}` : ''}`;
+  void test(`a riven in the base is a mod of every build: no node's ceiling says more than its fastest build takes (${label})`, () => {
+    const plan = planOf(weapon, mods, { ...target, base: { riven, rivenSlot } });
+    const scaled = scaleTarget(snapshot, plan, snapshot.enemies[plan.enemy], plan.level);
+    assert.equal(uncovered(snapshot, plan, scaled), null);
+    const bound = makeGroupBound(snapshot, plan, scaled);
+    assert.ok(bound);
+    const tree = walkTree(plan, scaled, (node, best) => {
+      const claim = claimOf(bound, node, 30 * best);
+      assert.ok(claim <= best * (1 + 1e-9), `[${node.chosen.map((i) => plan.candidates[i]).join(', ')}] with ${String(node.free)} free: the ceiling says more than ${String(claim)} s, a build below takes ${String(best)} s`);
+      return claim > 0;
+    });
+    assert.ok(tree.claims > tree.nodes / 2, `only ${String(tree.claims)} of ${String(tree.nodes)} nodes got a claim: the test proves little`);
+  });
+
+  void test(`a walk with a riven keeps the same builds, scores and counts with the ceiling, with and without a bar (${label})`, () => {
+    const plan = { ...planOf(weapon, mods, { ...target, base: { riven, rivenSlot } }), freeSlots: 4 };
+    const free = runShard(snapshot, plan, { limit: 5, groupBound: false });
+    assert.ok(free.top.length > 0);
+    // A run of the riven search only keeps builds that reach the best of the runs before it (riven-search.ts RunBar).
+    for (const keepAbove of [undefined, free.top[0].score * 0.9, free.top[0].score * 1.2]) {
+      const without = runShard(snapshot, plan, { limit: 5, groupBound: false, keepAbove });
+      const withIt = runShard(snapshot, plan, { limit: 5, groupBound: true, keepAbove });
+      assert.deepEqual(withIt.top, without.top);
+      assert.deepEqual([withIt.evaluated, withIt.combinations], [without.evaluated, without.combinations]);
+      if (keepAbove !== undefined) assert.ok((withIt.skippedSets ?? 0) + (withIt.skippedBranches ?? 0) > 0, `bar ${String(keepAbove)}: the ceiling refused nothing, the test proves nothing`);
+    }
+  });
+}
+
+void test('a riven stat the ceiling does not follow leaves every node without an answer', () => {
+  for (const stat of ['ammo-efficiency', 'weakpoint-damage', 'weakpoint-crit']) {
+    const plan = planOf('Soma Prime', RIFLE.slice(0, 6), { base: { riven: rivenOf('Soma Prime', ['damage', 'multishot', stat]) } });
+    const bound = makeGroupBound(snapshot, plan, scaleTarget(snapshot, plan, snapshot.enemies[plan.enemy], plan.level));
+    assert.ok(bound, 'the plan itself is covered');
+    assert.equal(bound.cases([0, 1], 6, 0, 1e-3), null, stat);
+    assert.equal(bound.tooSlow([0], 1, 3, 1e-3), false, stat);
+  }
+});
+
+void test('a faction malus on a riven counts against its own faction and does nothing against another', () => {
+  // Bombard is Grineer. All three rivens are +2 -1, so their positives have the same values.
+  const healthOf = (malus: string): number => {
+    const plan = planOf('Soma Prime', RIFLE.slice(0, 6), { base: { riven: rivenOf('Soma Prime', ['damage', 'multishot'], malus) } });
+    const bound = makeGroupBound(snapshot, plan, scaleTarget(snapshot, plan, snapshot.enemies[plan.enemy], plan.level));
+    const cases = bound?.cases([0, 1, 2], 6, 0, 100);
+    assert.ok(cases?.length);
+    return Math.max(...cases.map((one) => one.most.direct.health));
+  };
+  const none = healthOf('zoom');
+  assert.equal(healthOf('faction-corpus'), none);
+  assert.ok(healthOf('faction-grineer') < none * 0.9);
+});
+
+/** The fastest run of the build with any of these rivens, in every slot and at both ends of the negative's roll (and its middle). */
+function fastestWith(weapon: string, mods: string[], scaled: ScaledEnemy, rivens: Pick<RivenSpec, 'stats' | 'malus'>[], kills: number): number {
+  let best = Infinity;
+  for (const riven of rivens) {
+    for (const roll of riven.malus ? [0.9, 1, 1.1] : [1]) {
+      const spec = perfectRiven(snapshot, snapshot.weapons[weapon], riven, roll);
+      for (let rivenSlot = 0; rivenSlot <= mods.length; rivenSlot++) {
+        const input: Build = { weapon, riven: spec, rivenSlot, mods: mods.map((name) => ({ name })) };
+        const hit = hitEnemy(snapshot, resolveBuild(snapshot, input), scaled, { attenuation: null, steadyStatus: true, kills, input });
+        if (hit.timeToKill !== null) best = Math.min(best, hit.timeToKill * kills);
+      }
+    }
+  }
+  return best;
+}
+
+void test('the ceiling over rivens: no group of rivens is called slower than its fastest riven is', () => {
+  const weapon = 'Soma Prime';
+  const mods = ['Serration', 'Split Chamber', 'Point Strike', 'Vital Sense', 'Primed Cryo Rounds', 'Infected Clip', 'Hunter Munitions'];
+  const kills = 10;
+  const scaled = scaleTarget(snapshot, {}, snapshot.enemies.Bombard, 150);
+  const bound = makeRivenBound(snapshot, { weapon, base: {}, mods: mods.map((name) => ({ name })), kills, attenuation: null }, scaled);
+  assert.ok(bound);
+  const { positives, negatives } = rollableStats(snapshot, snapshot.weapons[weapon]);
+  // The groups go by the ceiling's own order of the positives.
+  const ids = bound.order;
+  assert.deepEqual([...ids].sort(byCodeUnit), positives.map((attribute) => attribute.id).sort(byCodeUnit));
+  const spliced = new Set(positives.filter((attribute) => attribute.spliced).map((attribute) => attribute.id));
+  const rollable = (stats: string[]): boolean => stats.filter((id) => spliced.has(id)).length <= 1;
+  const claimed = (slow: (allowed: number) => boolean, top: number): number => {
+    if (!slow(1e-7)) return 0;
+    let low = 1e-7;
+    let high = top;
+    for (let i = 0; i < 40; i++) {
+      const middle = Math.sqrt(low * high);
+      if (slow(middle)) low = middle;
+      else high = middle;
+    }
+    return low;
+  };
+  let claims = 0;
+  // Whole groups: a first positive and every riven that goes on from it (+2 and +2 -1), two positives and every third (+3), with every negative.
+  const groups: { layout: string; stats: string[] }[] = [
+    { layout: '+2', stats: ['damage'] }, { layout: '+2', stats: ['crit-damage'] }, { layout: '+2', stats: ['heat'] }, { layout: '+2 -1', stats: ['fire-rate'] },
+    { layout: '+2 -1', stats: ['multishot', 'toxin'] }, { layout: '+3', stats: ['damage', 'multishot'] }, { layout: '+3', stats: ['cold', 'electricity'] }, { layout: '+3', stats: ['status-chance', 'slash'] },
+  ];
+  for (const { layout, stats } of groups) {
+    const size = Number(layout[1]);
+    stats.sort((a, b) => ids.indexOf(a) - ids.indexOf(b));
+    const last = ids.indexOf(stats.at(-1) ?? '');
+    const rest = ids.slice(last + 1);
+    const positiveSets = size === stats.length ? [stats] : rest.map((id) => [...stats, id]).filter(rollable);
+    const rivens = positiveSets.flatMap((set) => (layout.endsWith('-1') ? negatives.filter((malus) => !set.includes(malus.id)).map((malus) => ({ stats: set, malus: malus.id })) : [{ stats: set }]));
+    assert.ok(rivens.length > 0);
+    const best = fastestWith(weapon, mods, scaled, rivens, kills);
+    const claim = claimed((allowed) => bound.allTooSlow(layout, stats, allowed), 30 * best);
+    assert.ok(claim <= best * (1 + 1e-9), `${layout} from ${stats.join(' + ')}: the ceiling says more than ${String(claim)} s, the fastest of ${String(rivens.length)} rivens takes ${String(best)} s`);
+    if (claim > 0) claims++;
+  }
+  // Single rivens: the negative anywhere in its roll.
+  const singles: Pick<RivenSpec, 'stats' | 'malus'>[] = [
+    { stats: ['damage', 'multishot', 'heat'], malus: 'status-duration' }, { stats: ['crit-chance', 'crit-damage'], malus: 'damage' }, { stats: ['heat', 'cold', 'toxin'], malus: 'crit-damage' },
+    { stats: ['fire-rate', 'magazine'], malus: 'reload' }, { stats: ['status-chance', 'viral', 'slash'], malus: 'faction-grineer' }, { stats: ['multishot', 'electricity'] },
+  ];
+  for (const riven of singles) {
+    const best = fastestWith(weapon, mods, scaled, [riven], kills);
+    const claim = claimed((allowed) => bound.tooSlow(riven, allowed), 30 * best);
+    assert.ok(claim <= best * (1 + 1e-9), `${riven.stats.join(' + ')} - ${String(riven.malus)}: the ceiling says more than ${String(claim)} s, the riven takes ${String(best)} s`);
+    if (claim > 0) claims++;
+  }
+  assert.ok(claims >= 12, `only ${String(claims)} of 14 questions got a claim`);
+  // A stat the ceiling does not follow: no answer for the riven, nor for a group that can hold it.
+  assert.equal(bound.tooSlow({ stats: ['damage', 'ammo-efficiency'] }, 1e-7), false);
+  assert.equal(bound.allTooSlow('+2', ['ammo-efficiency'], 1e-7), false);
+  assert.equal(ids.indexOf('ammo-efficiency') < ids.indexOf('damage'), true, 'the stats that are not followed come first, so the groups after them have an answer');
+});
+
+void test('the ceiling over rivens with any roll of the positives covers a riven rolled in between', () => {
+  const weapon = 'Hek';
+  const mods = ['Primed Point Blank', "Hell's Chamber", 'Primed Ravage', 'Toxic Barrage', 'Frigid Blast', 'Scattering Inferno'];
+  const kills = 10;
+  const scaled = scaleTarget(snapshot, {}, snapshot.enemies['Elite Crewman'], 100);
+  const plan = { weapon, base: {}, mods: mods.map((name) => ({ name })), kills, attenuation: null };
+  const largest = makeRivenBound(snapshot, plan, scaled);
+  const any = makeRivenBound(snapshot, { ...plan, anyRoll: true }, scaled);
+  assert.ok(largest && any);
+  for (const riven of [{ stats: ['damage', 'multishot', 'crit-chance'], malus: 'fire-rate' }, { stats: ['magazine', 'reload'], malus: 'multishot' }, { stats: ['heat', 'status-chance', 'status-duration'], malus: 'crit-damage' }]) {
+    let best = Infinity;
+    for (const roll of [0.9, 0.95, 1, 1.07, 1.1]) {
+      for (let rivenSlot = 0; rivenSlot <= mods.length; rivenSlot++) {
+        const input: Build = { weapon, riven: { ...riven, roll, rank: 8 }, rivenSlot, mods: plan.mods };
+        const hit = hitEnemy(snapshot, resolveBuild(snapshot, input), scaled, { attenuation: null, steadyStatus: true, kills, input });
+        if (hit.timeToKill !== null) best = Math.min(best, hit.timeToKill * kills);
+      }
+    }
+    assert.ok(Number.isFinite(best));
+    assert.equal(any.tooSlow(riven, best), false, `${riven.stats.join(' + ')}: refused at the ${String(best)} s one of its rolls takes`);
+    // A lower roll of a positive can only make the ceiling of the largest roll too high, never the other way round.
+    assert.ok(!any.tooSlow(riven, best * 0.5) || largest.tooSlow(riven, best * 0.5));
+  }
+});
+
+void test('build.ts tells a riven from a mod only where the proof says it does', () => {
+  // docs/group-bound.md, "A riven is a mod of the node": each of these places is outside the covered plans or the same
+  // for both. A new one has to be read against that section before this count is changed.
+  const places = (file: string): string[] => [...readFileSync(new URL(`../src/engine/${file}`, import.meta.url), 'utf8').matchAll(/kind [!=]== '(riven|mod)'/g)].map((match) => match[0]);
+  assert.deepEqual(places('build.ts'), ["kind === 'riven'", "kind === 'mod'", "kind === 'riven'", "kind !== 'mod'", "kind !== 'riven'"]);
+  assert.deepEqual(places('arcanes.ts'), ["kind === 'mod'", "kind === 'mod'"]);
 });

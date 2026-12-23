@@ -1,13 +1,17 @@
 # A ceiling for every build below a node of the walk (#351)
 
-`src/engine/group-bound.ts`, `group-bound-case.ts`, `group-bound-mirror.ts`. This is the proof the
-code cites. It generalises the bound on one build (#407, `run-bound.ts`, `damage.ts` `pullCeiling`,
+`src/engine/group-bound.ts`, `group-bound-case.ts`, `group-bound-mirror.ts`, `group-bound-riven.ts`.
+This is the proof the code cites. It generalises the bound on one build (#407, `run-bound.ts`, `damage.ts` `pullCeiling`,
 `docs/formulas.md` section 14) to all builds below a node of the brute force's walk.
 
 Status in one paragraph. The claim is proven for the steady estimate as it is in this branch, under
 the assumptions of section 2, with the open points listed in section 10. Writing the proof found six
 gaps. One was a real counterexample in the bound on one build too (section 6.3). All six are closed
 in the code and have a test. The random attack of section 10 found no violation after that.
+
+Rivens (section 13, 2026-12-23): a riven in the base is now covered, as one more mod of every node.
+That is what a run of the riven search walks, and there the ceiling pays: section 13.8. The same
+ceiling over whole groups of rivens holds too, but refuses too little to be worth using (13.9).
 
 ## 1. The claim
 
@@ -33,7 +37,8 @@ scores below the floor (`pruning.ts`), so no completion can be kept.
 1. **The model is the steady estimate.** The claim is about `damage.ts` `fightLengthHit` /
    `fightRun` / `SteadyFight`, not about the game and not about the step simulation.
 2. **The plan is covered.** `uncovered()` returns null. It refuses: a base that sets a field outside
-   `BASE_FIELDS` (arcanes, buffs, a riven, shards, a heavy attack, an Incarnon choice...), one kill,
+   `BASE_FIELDS` (arcanes, buffs, shards, a heavy attack, an Incarnon choice...; a riven is covered
+   since section 13), an element bonus that does not come from a mod, one kill,
    exalted and battery weapons, Coda Motovore, Venato Prime and the "next shot" weapons, damage
    attenuation, an Incarnon form, a shell-by-shell reload, any conditional effect, timed, ammo or
    reload buff of the weapon itself, arcane procs, Tau damage, a thrown attack, a reload shorter than
@@ -451,8 +456,16 @@ riven) would add two. Gap 5, fixed with `perMod`: the most base elements one can
 
 ### 7.12 Faction
 
-`1 + bonus`. A faction mod is counted whatever faction it names: at most too much. A negative one is
-opaque.
+Bounds `damage.ts` `factionMultiplierOf`: `1 + bonus against the target's faction + bonus against
+"all"`. `build.ts` keeps a faction effect under the name it carries (`routeAdd`), and the two names
+are all that is read, so an effect that names another faction does nothing against this target and
+is left out, bonus or malus (`routeFaction`). Until section 13 a bonus was counted whatever faction
+it named, which was valid and looser, and a malus was opaque.
+
+The factor enters the direct damage once and a tick twice (the seed and the tick, 7.9). Both rise
+with it while it is at least 0. A malus can take it below 0 in principle (a riven card typed in with
+a value past x0), and a negative factor squared is positive: no answer when the least a completion
+can have, `1 + lows[faction]`, is below 0 (`scalarsOf`). Only a riven has a faction malus.
 
 ### 7.13 Element pairings and slot orders (`pairingsOf`, `eachCase`)
 
@@ -541,6 +554,8 @@ The same trigger and the longest duration give the window pulls of 7.7.
 | 4 | Crit base rounded although the build turns rounding off (7.5) | Not in the data (the half step of 7.2 is larger) | `frameOf` `critBase` | `group-bound.test.ts`: "with the rounding off..." |
 | 5 | One base element a free slot (7.11, 7.13) | Only with a two-element riven among the candidates | `perMod` | "a mod with two base elements..." |
 | 6 | Reload speed at -100% or below (8.2) | Only with a riven | no answer | "a node whose builds can reach -100% reload speed..." |
+| 7 | A faction factor below 0 squares to a positive tick (7.12). Found when the riven's faction malus was followed. | Only with a riven card typed in past x0; no rolled riven gets there | no answer | "a faction malus on a riven..." covers the routing, not the guard |
+| 8 | An element bonus that is not from a mod sits in the mods' place of the hierarchy, and a case without a mod of that element left it out (7.13) | No weapon of the snapshot (567 covered, none has one) | not covered: "an element bonus outside the mods" | none: nothing in the data reaches it |
 
 The counterexample of yesterday's 'exact' variant (Tonkor vs Flossy Sawgaw 187, 32.277 s against a
 claim of 32.359 s) was `killRoot` returning a time at which the pulls had not dealt the damage. #420
@@ -673,3 +688,319 @@ A tighter ceiling would.
    make it matter there, because a riven search prices the same tree for many rivens. That step
    needs gaps 5 and 6 closed, which they now are, and section 7 read again for negative riven stats
    (a riven malus on a pool the ceiling follows only as a bonus).
+
+   *Done, section 13.* A riven run's walk takes about a third less CPU with it, a run in which no
+   build reaches the bar a tenth, and the kept builds are the same. A whole riven search gains
+   about 5% in a rough count, because those walks are 15 to 30% of it. The picker, the largest
+   part, is not helped (13.9).
+
+## 13. Rivens
+
+Added 2026-12-23. Code: `group-bound.ts` `rivenOf`, `bareBase`; `group-bound-mirror.ts` `virtualMod`,
+`virtualMirror`, `routeFaction`; `group-bound-riven.ts`. Scripts, logs and profiles: the notes folder
+named in the hand-over, `riven/`.
+
+### 13.1 What is claimed
+
+**(a) A riven in the base.** The claim of section 1 holds for a plan whose base carries a riven
+(`base.riven`, any `base.rivenSlot`): the riven counts as one more mod of every node. This is the
+walk of a run of the riven search (`riven-search.ts` `rivenRunner`), which fixes one riven and lets
+the brute force choose the mods around it.
+
+**(b) The riven as the unknown** (`makeRivenBound`). The build's mods are fixed. If
+`tooSlow(riven, allowed)` is true, the build with that riven in any slot, its negative at any roll
+between the smallest and the largest (0.9 to 1.1), its positives at the largest roll (with `anyRoll`:
+at any roll too), has a steady-estimate run of more than `allowed` seconds. If
+`allTooSlow(layout, stats, allowed)` is true, the same holds for every riven of that layout whose
+positives are `stats` followed by stats that come later in `order`, with any negative.
+
+Both return false whenever they cannot say, as before.
+
+### 13.2 A riven is a mod of the node
+
+`build.ts` `addRivenSource` turns the riven into one source of kind `riven` whose effects are
+`rivenEffects(snapshot, weapon, build.riven).effects`: plain additive effects with no condition, no
+set and no rank of their own (the riven's rank and roll are already in the values). `rivenOf` calls
+the same function and hands the effects to `mirrorOf` as a mod without rank or set, so a stat that
+cannot roll on the weapon is dropped on both sides alike, and the value is the same number.
+
+`build.ts` tells a `riven` source from a `mod` source in four places (and `arcanes.ts` in two, for
+on-kill stacks, which a riven does not have):
+
+| Place | What differs | Why it does not matter here |
+|---|---|---|
+| `spectralIgnores` | a riven's damage does not count on a melee Incarnon form's projectiles | an Incarnon form is not covered |
+| `motovoreFactor` | Coda Motovore multiplies the physical bonuses of mods, not of a riven | Coda Motovore is not covered |
+| `heavyFactor` | a melee riven's crit chance counts twice on a heavy attack | a heavy attack is not covered (`BASE_FIELDS`) |
+| `notePhysicalMod` | none: a riven's physical bonus counts as a mod's for Tau | and Tau is not covered |
+
+No other file of `src/engine` reads the kind of a riven source for a run's time (`gpu-model.ts`
+reads it for Tau).
+`tests/group-bound.test.ts` ("build.ts tells a riven from a mod only where the proof says it does")
+fails when a place is added. It cannot tell whether the new place matters: that needs this section
+read again.
+
+**The weapon without mods.** `frameOf` and `uncovered` resolve the base without its riven
+(`bareBase`). With the riven left in, its bonuses would be in the weapon's own pools and counted
+again by its mirror.
+
+**Its place among the elements.** `rivenSlot` puts the source between the mod sources, or behind the
+weapon's traits, arcanes and Incarnon perks when it is not given (`gatherSources`). `combineElements`
+takes the base elements of all sources in source order and the weapon's own after them. So the
+riven's elements stand somewhere in the order of the mods' elements, wherever the slot is, provided
+no source between the mods and the riven carries a base element. Arcanes and Incarnon perks are not
+covered. A weapon trait could: `uncovered` now refuses a base whose resolve without mods has an
+element bonus ("an element bonus outside the mods", gap 8). No weapon of the snapshot has one.
+`eachCase` visits every order of the node's elements (7.13), so the riven's slot is one of them.
+
+### 13.3 Section 7 and 8 read again for negative sums
+
+A riven is the only thing that puts a large malus on most pools. The lemmas of sections 7 and 8 say
+"rising in the pool". That has to hold for every sum a completion can have, also below -100%, and it
+does because `build.ts` and the ceiling floor each number the same way:
+
+| Riven stat | Pool | `build.ts` | The ceiling | Lemma |
+|---|---|---|---|---|
+| Damage (-108% on a Soma Prime, -144% on a Stug) | `baseDamage` | `max(0, 1 + pool)` | the same (`seedBonus`) | 7.2, 7.9 |
+| Multishot | `multishot` | `max(floor, base x (1 + pool))` | the same | 7.3 |
+| Critical Chance (-118% on a Nikana Prime) | `critChance` | `max(0, base x (1 + pool) + flat)` | the same | 7.4 |
+| Critical Damage (-78% on a Soma Prime) | `critDamage` | `max(0, base x (1 + pool) + flat)`; can be below 1x | the same, and `perTier = max(0, ...)` | 7.4, 7.5 |
+| Status Chance | `statusChance` | `max(0, ...)` | the same | 7.6 |
+| Status Duration | `statusDuration` | `1 + max(-0.9, pool)` | the same | 7.7, 7.9, 4.3 |
+| Fire Rate | `fireRate` | `max(0.05, ...)` | the same | 8.2 |
+| Magazine | `magazine` | `max(1, round(...))` | the same | 8.2 |
+| Reload Speed | `reloadSpeed` | no floor | no answer at -100% or below (gap 6) | 8.2 |
+| Impact, Puncture, Slash | the type's own | `max(0, base x (1 + pool))` | the same; the least for the shares | 7.2, 7.6 |
+| Damage to a faction | `faction` | `1 + pool`, no floor | `max(0, 1 + pool)`, no answer below 0 (gap 7) | 7.12 |
+| Heat, Cold, Electricity, Toxin | the element | positive only (`noMalus`) | a negative one is opaque | 7.13 |
+| Blast ... Viral, Status Damage | their pools | positive only (spliced) | as a mod's | 7.2, 7.9 |
+| Ammo Maximum, Zoom, Recoil, Projectile Speed, Punch Through | none that a run's time reads | | inert | assumption 5 |
+| Weak Point Damage, Weak Point Critical Chance, Ammo Efficiency | read by `build.ts`, not followed | | opaque: no answer | assumption 3 |
+
+Three points that are easy to get wrong:
+
+- **Crit damage below 1x.** The bound on one build (#407) says nothing for such a build, because
+  more crits then deal less. The group ceiling takes `perTier = max(0, multiplier - 1)`: its average
+  is at least 1 and the build's at most 1 (7.4). So a riven with -Critical Damage is covered here,
+  and the walk gains most on exactly those runs (13.8).
+- **Nothing is assumed about the estimate itself.** A shorter status duration can make the real run
+  faster (Heat strips the armour sooner, `docs/performance.md`). The ceiling does not say "more
+  duration is faster". It says each of its own numbers (window pulls, ticks a proc, the +1 of a
+  merged tick) rises with the duration, and takes the strip at its cap whatever the duration (7.8).
+- **The four inert stats.** `riven-picker.ts` `NEUTRAL_TARGETS` already treats them as doing nothing
+  to damage, and `KEYS_READ` (assumption 5) says `build.ts` never reads them.
+
+### 13.4 Two and three base elements
+
+A riven can carry up to three base elements. The mirror lists all of them (`elements`), the node's
+element set holds all of them, and `eachCase` visits every order of the set, so every pairing the
+riven's slot can cause is a case (7.13). For the status-type count the riven is in the node's own
+mods, where every element is counted; `perMod` (gap 5) is for a candidate with two elements and is
+not needed for the riven of (a).
+
+In a real build the elements of one riven stand next to each other. The ceiling also visits orders
+that separate them, which no build has. That is only looser, and it can be much looser: Hek with
++Cold +Electricity takes 218 s in the sample of 13.9 and the ceiling proves 19 s, because an order
+that pairs each of the two with another mod's element is far stronger. Not fixed: such rivens are
+rare among the runs.
+
+### 13.5 A value that is only known as a range
+
+`virtualMirror` takes a stat at its two ends. An effect's value is linear in the roll and enters
+exactly one pool (or one element), so for any roll the pool's sum lies between the sums at the two
+ends. `plain` gets the larger end and `low` the smaller. Section 7.1 only needs
+`low <= real sum <= plain` for the node's own mods and `max(0, plain)` for a free slot, so the proof
+is unchanged: it is the same argument that already covers a conditional effect anywhere between no
+stacks and its cap. Unlike a conditional effect the value does not change during the run, which is
+why a range is also allowed on the pools conditional effects are not followed on (fire rate,
+magazine, reload, duration, a damage type): the trigger of the run is one trigger.
+
+The two ends must add the same elements and no guaranteed proc, or the stat is opaque.
+
+### 13.6 The riven's stats as the candidates (claim b)
+
+`layoutBound` builds an ordinary group ceiling: the build's mods are the fixed mods, and the
+candidates are one virtual mod per positive stat and, for a layout with a negative, one per negative
+stat (its two ends: the smallest and the largest roll). A riven is then the completion that takes its
+stats. This is valid because a mirror is additive over effects: the mirror of a riven is the sum of
+the mirrors of its stats, and a build with the riven has the same pool sums and elements as the
+"build" with one virtual mod per stat. The proof of sections 3 to 8 never uses that a candidate is
+one card.
+
+- A stat's value depends on the layout (`rivenWeights`), so each of the four layouts has a ceiling of
+  its own, with the values `perfectRiven` gives, read as `riven-picker.ts` `damageKeys` reads them.
+- `tooSlow(riven)` is the node with all the riven's stats and no free slot.
+- `allTooSlow(layout, stats)` is the node with `stats` chosen, the positives after the last of them
+  and all negatives as candidates, and as many free slots as the layout has stats left. Its
+  completions are more than the rivens of the group (two negatives, a negative that is also a
+  positive, two spliced stats). More completions only make the answer rarer.
+- A candidate that is not followed leaves every node that can still take it without an answer
+  (assumption 3). So the positives are ordered with the stats that are not followed first (`order`):
+  a group that starts after them has an answer.
+
+### 13.7 What reading it again found
+
+Gaps 7 and 8 of the table in section 9. Neither is reachable with a riven the game can roll, and
+both are closed. The first version of the faction rule kept "a bonus counts whatever faction it
+names" and added the malus on top; the least sum for the guard of gap 7 was then too high whenever a
+build held a bonus against another faction. Now a faction effect counts for its own faction only,
+which is exact.
+
+### 13.8 Checks, and what the ceiling does in a riven run
+
+All numbers of 2026-12-23, this branch, final code. The scripts are in the notes folder, `riven/scripts`.
+
+**The attack with a riven in the base** (`attack-riven-walk.ts`, the attack of 11.1 with a random
+riven in every plan: 2 or 3 positives, a negative in three of four, values from `perfectRiven` or
+rolled at a random roll and rank, in a random slot). Every node of every tree is asked at 1, 1 +
+1e-6, 1.0005, 1.003, 1.02, 1.2 and 3 times the fastest run below it, in both variants.
+
+| Runs | Trees (covered) | Nodes | Builds priced | Violations, exact / no-reload | Closest claim / true |
+|---|---:|---:|---:|---|---:|
+| Random, any weapon (3) | 181 (164) | 13,014 | 8,463 | 0 / 0 | 0.9949 |
+| Random, 27 common weapons (3) | 177 (172) | 18,348 | 11,589 | 0 / 0 | 0.9979 |
+| Reload, magazine, fire rate as the negative (3) | 216 (170) | 17,454 | 10,704 | 0 / 0 | 0.9921 |
+| Crit chance, crit damage, damage, multishot as the negative (3) | 200 (163) | 16,469 | 10,760 | 0 / 0 | 0.9926 |
+| Two and three base elements, slots first to last (3) | 181 (153) | 14,541 | 9,009 | 0 / 0 | 0.9992 |
+| Status duration and chance as the negative (3) | 120 (99) | 9,972 | 5,990 | 0 / 0 | 0.9948 |
+| Faction bonus and malus (3) | 144 (118) | 12,625 | 7,659 | 0 / 0 | 0.9965 |
+| Physical bonus and malus (3) | 141 (113) | 11,770 | 7,106 | 0 / 0 | 0.9897 |
+| Spliced stats (3) | 142 (113) | 9,856 | 6,498 | 0 / 0 | 0.9946 |
+| **All (27 runs of 55 s CPU)** | **1,502 (1,265)** | **124,049** | **77,778** | **0 / 0** | **0.9992** |
+
+1,398 rivens, 1,056 with a negative, 161 with two or more base elements, 704 rolled, 136 below rank
+8; 236 weapons, 506 enemies, 329 mods, all 60 riven stats. The trees that are not covered are the
+weapons of assumption 2 (exalted 104, a conditional effect outside the mods 60, battery 36...), not
+the riven.
+
+**The attack on the ceiling over rivens** (`attack-riven-group.ts`: random builds of 3 to 7 mods, a
+riven or a whole group of rivens against the fastest real run of any riven of the group, in three
+slots, at both ends of the negative's roll, and with `anyRoll` at three rolls of the whole riven).
+
+| Runs | Builds (covered) | Questions: one riven / groups | Answered "too slow" at some bar | Rivens priced | Fights | Violations | Closest |
+|---|---:|---|---:|---:|---:|---:|---:|
+| Random, any weapon (3) | 48 (35) | 107 / 94 | 187 | 8,260 | 75,489 | 0 | 0.9876 |
+| Random, 17 common weapons (3) | 48 (40) | 133 / 99 | 212 | 9,636 | 113,364 | 0 | 0.9828 |
+| **All (6 runs of 55 s CPU)** | **96 (75)** | **240 / 193** | **399** | **17,896** | **188,853** | **0** | **0.9876** |
+
+34 of the covered builds were asked with `anyRoll`. 49 weapons, 68 enemies, all 60 riven stats.
+
+**The kept builds of a riven run** (`walk-compare.ts`: `runShard` with a riven fixed in the base,
+ceiling off and on, without a bar and with the bar a run of the riven search has, 15% behind the
+best build known; pool 11, 5 kept, Bombard 150, ttk, 10 rivens a weapon).
+
+| Weapon | Kept, bar | Walks | Sets | Orders | Refused at the leaf | Refused branches | Different results | CPU off -> on (rough) |
+|---|---|---:|---:|---:|---:|---:|---:|---|
+| Hek | 5, none and 15% behind | 20 | 109,192 | 271,228 | 24,733 | 43,111 | 0 | 52.9 -> 25.3 s |
+| Soma Prime | 5, none and 15% behind | 20 | 178,464 | 356,834 | 30,594 | 63,347 | 0 | 59.1 -> 18.2 s |
+| Hek | 200, the search's own bar | 10 | 54,596 | 135,614 | 14,694 | 22,792 | 0 | 33.8 -> 24.0 s |
+| Soma Prime | 200, the search's own bar | 10 | 89,232 | 178,417 | 21,226 | 34,596 | 0 | 36.3 -> 20.7 s |
+
+"Different" compares the kept builds, their scores and the counts of sets and orders. The last two
+rows are what a run of the riven search really walks: it keeps 200 builds for the re-rank and its bar
+is the plain search's fifth-best simulated score over the re-rank's margin of 1.2 (`RunBar`), which
+is further away than 15%. The CPU figures are one process each, off, on, on, off, not a benchmark.
+
+Where it gains: a run in which no build reaches the bar is over in a tenth of the time (Soma Prime,
++Status Chance +Status Duration +Magazine -Damage to Grineer: 1.62 -> 0.10 s; 2.34 -> 0.86 s on
+Hek), and so is a riven with -Critical Damage (Hek 7.60 -> 2.24 s, Soma Prime 9.67 -> 0.49 s),
+where the bound on one build has nothing to say. Where it does not: a riven close to the best one
+(2.30 -> 2.26 s for the Hek's best riven), and a riven with a stat that is not followed (Ammo
+Efficiency: nothing refused).
+
+**A whole riven search** (`search-compare.ts`: `riven: 'search'`, pool 11, 3 threads, ceiling off
+and on).
+
+| Weapon | Riven runs | Sets | Orders | Best build | Same builds, runs, scores, counts | CPU off -> on (rough) |
+|---|---:|---:|---:|---|---|---|
+| Hek | 17 | 55,902 | 148,472 | 0.8222 s, +Damage +Multishot +Corrosive -Status Duration | yes | 132.9 -> 126.7 s |
+| Soma Prime | 29 | 273,554 | 590,345 | 1.0552 s, +Damage +Multishot +Heat -Status Duration | yes | 290.8 -> 272.1 s |
+
+The whole search gains about 5% in this rough count, because the walks of the riven runs are a small
+part of it (13.9). The number to trust is tomorrow's benchmark (`bench-riven.sh` in the notes folder).
+
+`tests/group-bound.test.ts` keeps a small version of each: five trees with a riven (a negative that
+slows the kill, crit damage below 1x, two base elements, a faction malus, a rolled riven at rank 5,
+melee), their walks with and without a bar, the stats that are not followed, the faction rule, eight
+groups and six single rivens against their fastest riven, and a riven rolled between its ends.
+
+**One count differs.** A build that never kills is not "given up" by the walk: it is scored, with
+no kill. The ceiling refuses it like any other slow build, and a refused set counts as given up. So
+with a riven that makes builds harmless (-Damage), `givenUp` is higher with the ceiling (Hek, +Toxin
++Electricity +Status Chance -Damage: 8,565 against 8,919 of 8,984 orders). The kept builds, their
+scores and the counts of sets and orders are the same. This is point 5 of section 10 with a case
+that shows it.
+
+### 13.9 Where the time of a riven search goes
+
+One thread, pool 11, Bombard 150, ttk, 10 kills, 5 builds (`prof-search.ts`, `prof-read.ts`; the
+profiles are in the notes folder). Shares are of the samples of the main thread.
+
+| | Hek | Soma Prime |
+|---|---:|---:|
+| Sets / orders of the whole search | 55,902 / 148,472 | 273,554 / 590,345 |
+| Rivens pre-scored by the picker (two rounds) | 47,554 | 59,098 |
+| Riven runs (of them without a build above the bar) | 17 | 29 (17) |
+| Picker (`rivenPicker`: `placedScore`, mostly fights of runs given up midway) | 40% | 29% |
+| Walks of all runs (`runShard`) | 18% | 29% |
+| Simulation of the kept builds | 18% | 17% |
+| Garbage collection | 14% | 13% |
+
+With the riven covered the walks fall to 15% (Hek) and 24% (Soma Prime) of a profile taken the same
+way. So the ceiling of this section works on a quarter of the search at most, and takes a third off
+that quarter.
+
+**The picker is the largest single part, and the ceiling over rivens does not help it.** Asked for
+every riven the picker scores, without acting on the answer (`picker-shadow.ts`):
+
+| | Hek | Soma Prime |
+|---|---:|---:|
+| Rivens (groups of the picker) in one round | 23,777 | 29,549 |
+| Below their bar, so a refusal was possible | 98% | 98% |
+| Refused by the ceiling | 3,170 (13%) | 565 (2%) |
+| Share of the picker's CPU those cost | 8% | 0.3% |
+| Wrong refusals | 0 | 0 |
+
+The reason is how loose it is against a bar that is close. For a sample of rivens, proven seconds
+over true seconds (`picker-slack.ts`): the bound on one build 0.35 (Hek) and 0.20 (Soma Prime) in
+the median, the ceiling over rivens 0.26 and 0.18. The picker's bar is the 128th best riven, which
+is 1.5 times the best riven's time on the Hek and 1.4 times on the Soma Prime. A proof that reaches
+a third of the true time refuses a riven only when it is three times slower than the bar. A group of
+rivens is looser still, since it takes the best of every stat that is left.
+
+So `makeRivenBound` is not wired into the picker. It is kept, with its tests, because the claim
+holds and a tighter ceiling for one build would make it useful.
+
+**What would help there** is a tighter bound on one build, since 68% (Hek) and 36% (Soma Prime) of
+the picker's orders are already refused by it before a fight, and the rest of the picker's time is
+fights of runs that are given up midway. Two things were tried as prototypes, neither is in the
+engine and neither is proven here:
+
+- *Fights by length.* In a run of S seconds over K kills, the i-th shortest fight lasts at most
+  S / (K - i + 1), so its status windows are at most that long, and the pulls each kill needs can be
+  bounded with windows of that length and summed. Sampled, it never exceeded the truth and proves a
+  median of 0.41 (Hek) and 0.43 (Soma Prime) of the true seconds, twice the present bound on the Soma
+  Prime. In the picker (`picker-proto.ts`) it refuses 47,320 of 81,229 orders on the Soma Prime where
+  the present bound refuses 28,925, and 90,751 of 130,269 against 88,484 on the Hek. As written its
+  question costs as much as the fights it saves (Soma Prime: 11.0 s of 34.9 s of scoring saved, 16.5
+  s spent; with three groups of kills 7.8 s saved, 5.3 s spent). It needs a proof and a cheaper
+  question before it is worth anything.
+- *The picker's bar by sets of positives.* The riven search takes one riven per set of positives
+  (`shortlist`), so the bar could be the eighth best set, not the 128th best riven. With that bar
+  the picker's scoring fell from 19.8 to 15.4 s on the Hek and from 57.5 to 55.5 s on the Soma Prime
+  in one rough count, with the same eight sets of positives at the top. Whether the second eight
+  (`largest` 32) and the rows the browser's picker shows allow it has not been checked.
+
+### 13.10 What is not proven
+
+Everything of section 10 still applies. On top of it:
+
+1. **"A riven is a mod" is read, not derived** (13.2). The test pins where `build.ts` tells the two
+   apart; it does not understand a new place.
+2. **The riven's rank and roll are taken from `rivenEffects`.** A change there changes both sides
+   alike, but a change to how `build.ts` applies a riven source (`addRivenSource`, `plainSource`)
+   needs 13.2 read again.
+3. **Gap 7's guard and gap 8's refusal have no test that reaches them**: no data does.
+4. **The ceiling over rivens is not used by the picker** (13.9), so only its tests and its attack
+   exercise it. It is proven by the same argument as (a), but code that nothing calls rots.
+5. **The attacks sample.** As in 11.1.
