@@ -764,7 +764,7 @@ trigger pulls the run can take are compared with the pulls the trigger fires in 
    pools, not of the weighted cost: with 15 times the health as Overguard it is 1.5% of the health. The minimum
    takes the most that can be left off the cost, layer by layer from the health back (`leftUndone`). A kill found
    as a root is off by up to a millionth of its step, so the run is credited with that little more than the pulls
-   it fired (`creditedPulls`).
+   it fired (`creditedPulls`). The full argument: `docs/group-bound.md`, "The step that kills".
 
 Nothing is claimed for a build with a crit multiplier under 1 or a bonus for not critting (more crits could deal
 less), nor against an enemy with damage attenuation. `tests/run-bound.test.ts` checks the claim against real runs.

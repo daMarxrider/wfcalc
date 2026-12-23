@@ -14,7 +14,7 @@
  * run's kills is at least pulls(average T) (Jensen), and the average T is the run's seconds / kills.
  * Heat has a maximum of its own for that: one maximum over dot + heat x T is a maximum of two lines
  * in T, its inverse is not convex, and a proc that ticks on the shields first and on the health
- * later can be worth more than either line (docs/formulas.md, section 14).
+ * later can be worth more than either line (docs/group-bound.md, "Layers").
  */
 export interface PullCeiling {
   /** The pools of one kill. */
@@ -45,7 +45,7 @@ const KILL_STEP = 4e-6;
 /**
  * The most pulls a run of `kills` kills in `seconds` can be credited with, when its trigger fired
  * `fired` of them at up to `fireRate` a second: the kills' steps may book that little more
- * (KILL_STEP; docs/formulas.md, section 14).
+ * (KILL_STEP; docs/group-bound.md, "The step that kills").
  */
 export function creditedPulls(fired: number, { fireRate, kills, seconds }: { fireRate: number; kills: number; seconds: number }): number {
   return fired + kills * KILL_STEP * fireRate * longestStep(seconds);

@@ -48,6 +48,7 @@ import { isPositive } from '../numbers.ts';
 import { killsFor, missionAssumption, missionFieldsOf, missionFrom, missionRow, missionScoreOf, missionSettings, noScoreReason, swingAssumption, type MissionFields, type MissionRow, type Objective } from './mission.ts';
 import { noKillBelow, ROOM_SECONDS, roomRateScale, type MissionOptions } from './room.ts';
 import { killsAtAnyStacks, pricedOnce, secondsAllowed, simulatedOnce, SharedFloor } from './pruning.ts';
+import { makeGroupBound, type GroupBound } from './group-bound.ts';
 
 /** The eight standard mod slots. */
 const STANDARD_SLOTS = 8;
@@ -220,6 +221,14 @@ export interface ShardOptions {
   prune?: boolean;
   /** Builds with a lower estimate are not kept (BruteForceRequest.keepAbove). */
   keepAbove?: number;
+  /**
+   * Skip sets and whole branches a ceiling proves too slow before any build is resolved
+   * (group-bound.ts, docs/group-bound.md); default true. The ceiling counts the trigger's pulls with
+   * its reloads, as the bound on one build does (#407); 'no-reload' counts them as if the trigger
+   * never reloaded, which is looser ('exact' is the default by its old name). The kept builds are the
+   * same either way.
+   */
+  groupBound?: boolean | 'exact' | 'no-reload';
 }
 
 export interface ShardResult {
@@ -229,6 +238,9 @@ export interface ShardResult {
   /** Of those, the builds given up part-way: proven too slow to be kept. */
   givenUp: number;
   combinations: number;
+  /** Of the given-up builds' sets: those the ceiling refused before any build was resolved, and the branches it refused whole (group-bound.ts). */
+  skippedSets?: number;
+  skippedBranches?: number;
 }
 
 export interface BruteForceBuild {
@@ -1343,6 +1355,10 @@ export function runShard(snapshot: Snapshot, plan: BruteForcePlan, options: Shar
   const { shard = 0, shards = 1, keepAbove = -Infinity, onProgress } = options;
   const { mods, clashes, fits, scoreSet, twinsOk } = leafScorer(snapshot, plan);
   const kept = new KeptBuilds(options);
+  const orderCount = orderCounter(snapshot, plan);
+  const ceiling = options.prune === false || options.groupBound === false ? null : groupBoundOf(snapshot, plan, options.groupBound !== 'no-reload');
+  let skippedSets = 0;
+  let skippedBranches = 0;
 
   let leaf = 0;
   let evaluated = 0;
@@ -1355,7 +1371,27 @@ export function runShard(snapshot: Snapshot, plan: BruteForcePlan, options: Shar
     covered += amount;
     if (onProgress && ++steps % 4096 === 0) onProgress(covered);
   };
-  const visit = (chosen: number[]): void => {
+  // The seconds a run may take at the floor as it stands (makeValuer's limit).
+  const allowedNow = (): number => {
+    const floor = kept.floorNow(keepAbove);
+    return floor ? secondsAllowed(plan.objective, plan.kills, floor.score) : Infinity;
+  };
+  // A set that is not scored: counted as the scored one would be, so the shards and the totals stay the same.
+  const count = (chosen: number[]): void => {
+    const current = leaf++;
+    if (current % shards !== shard || !twinsOk(chosen)) return;
+    const orders = orderCount(chosen);
+    evaluated += orders;
+    const floor = kept.floorNow(keepAbove);
+    if (floor) floor.givenUp += orders;
+  };
+  const visit = (chosen: number[], skip: boolean): void => {
+    if (skip) { count(chosen); return; }
+    if (ceiling && leaf % shards === shard && twinsOk(chosen) && ceiling.tooSlow(chosen, mods.length, 0, allowedNow())) {
+      skippedSets++;
+      count(chosen);
+      return;
+    }
     const current = leaf++;
     if (current % shards !== shard) return;
     if (!twinsOk(chosen)) return;
@@ -1364,9 +1400,15 @@ export function runShard(snapshot: Snapshot, plan: BruteForcePlan, options: Shar
     if (best && Number.isFinite(best.score) && best.score >= keepAbove) kept.add(best);
   };
 
-  const walk = (chosen: number[], start: number): void => {
+  const walk = (chosen: number[], start: number, skipped = false): void => {
     if (chosen.length === size) advance(1);
-    if (chosen.length === plan.freeSlots) { visit(chosen); return; }
+    if (chosen.length === plan.freeSlots) { visit(chosen, skipped); return; }
+    let skip = skipped;
+    // A branch none of whose sets can reach the floor: walked for its counts only.
+    if (!skip && ceiling && chosen.length >= size - GROUP_BOUND_DEPTH && chosen.length > 0 && ceiling.tooSlow(chosen, start, plan.freeSlots - chosen.length, allowedNow())) {
+      skip = true;
+      skippedBranches++;
+    }
     let extended = false;
     for (let i = start; i < mods.length; i++) {
       const pruned = (): void => { advance(binomial(mods.length - i - 1, size - chosen.length - 1)); };
@@ -1374,11 +1416,11 @@ export function runShard(snapshot: Snapshot, plan: BruteForcePlan, options: Shar
       const next = [...chosen, i];
       if (!fits(next)) { pruned(); continue; }
       extended = true;
-      walk(next, i + 1);
+      walk(next, i + 1, skip);
     }
     // Nothing more fits after this set: it is a leaf in its own right. A set that could have
     // grown is not, since a fuller set with the same mods is scored on its own branch.
-    if (!extended && !canGrow(chosen)) visit(chosen);
+    if (!extended && !canGrow(chosen)) visit(chosen, skip);
   };
   // True when some candidate (earlier ones included) could still be added: then a superset
   // exists on another branch, and this smaller set does not need scoring.
@@ -1392,7 +1434,40 @@ export function runShard(snapshot: Snapshot, plan: BruteForcePlan, options: Shar
   };
   walk([], 0);
   onProgress?.(covered);
-  return { top: kept.top, evaluated, givenUp: kept.givenUp, combinations: leaf };
+  return { top: kept.top, evaluated, givenUp: kept.givenUp, combinations: leaf, skippedSets, skippedBranches };
+}
+
+/**
+ * How many slot orders a set is scored in (leafScorer's scoreSet), without scoring any: for the
+ * sets the ceiling refuses, which count as the scored ones would. The orders depend on the elements
+ * and Tau roles of the set's mods alone, so each distinct list of them is worked out once.
+ */
+function orderCounter(snapshot: Snapshot, plan: BruteForcePlan): (chosen: number[]) => number {
+  const weapon = snapshot.weapons[plan.weapon];
+  const innate = innateElements(weapon, plan.base);
+  const elementOf = (name: string): BaseElement | null => modElement(snapshot.mods[name]);
+  const tauRoleOf = tauRoles(snapshot, weapon, plan.base);
+  const counts = new Map<string, number>();
+  return (chosen) => {
+    const set: BuildMod[] = [...plan.fixed, ...chosen.map((i) => ({ name: plan.candidates[i] }))];
+    const key = set.map((mod) => `${elementOf(mod.name) ?? ''}/${tauRoleOf(mod.name) ?? ''}`).join(',');
+    let known = counts.get(key);
+    if (known === undefined) {
+      known = elementalOrders(set, elementOf, innate, tauRoleOf).length;
+      counts.set(key, known);
+    }
+    return known;
+  };
+}
+
+/** Free slots below which a branch is tried against the ceiling: higher up it almost never holds, and its cases cost more. */
+const GROUP_BOUND_DEPTH = 3;
+
+/** The ceiling of group-bound.ts for a walk whose score is one run of kills against one enemy; null for any other. */
+function groupBoundOf(snapshot: Snapshot, plan: BruteForcePlan, exactKills: boolean): GroupBound | null {
+  // A required status drops builds without a run: the counts of the given-up builds would differ.
+  if (!plan.simulate || plan.set || plan.mission || plan.requireStatus.length || (plan.objective !== 'ttk' && plan.objective !== 'kpm')) return null;
+  return makeGroupBound(snapshot, plan, scaleTarget(snapshot, plan, snapshot.enemies[plan.enemy], plan.level), { exactKills });
 }
 
 /**
@@ -1409,7 +1484,7 @@ export function twinRequirements(snapshot: Snapshot, plan: BruteForcePlan): numb
 }
 
 /** What scoring one set of candidates (by index) needs: its feasibility and its best elemental order. */
-function leafScorer(snapshot: Snapshot, plan: BruteForcePlan) {
+export function leafScorer(snapshot: Snapshot, plan: BruteForcePlan) {
   const weapon = snapshot.weapons[plan.weapon];
   const enemy = snapshot.enemies[plan.enemy];
   const scaled = scaleTarget(snapshot, plan, enemy, plan.level);

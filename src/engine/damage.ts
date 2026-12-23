@@ -549,7 +549,7 @@ const sameProcs = (a: ResolvedBuild, b: ResolvedBuild): boolean =>
  * Cold and Tau raise crit chance, crit damage and status chance. Null where that is not so (a crit
  * below 1x, a bonus for not critting) or not shown (damage attenuation).
  */
-function pullCeiling(input: FightInput, allowed: number): { most: PullCeiling; hit: EnemyHit } | null {
+export function pullCeiling(input: FightInput, allowed: number): { most: PullCeiling; hit: EnemyHit } | null {
   const { snapshot, scaled, options } = input;
   const profile = options.attenuation === undefined ? automaticAttenuation(scaled.enemy) : options.attenuation;
   if (resolveAttenuation(profile, scaled.health)) return null;
@@ -580,7 +580,7 @@ function pullCeiling(input: FightInput, allowed: number): { most: PullCeiling; h
 }
 
 /** Seconds of fight past which the statuses' windows are taken whole (withStatusCaps). */
-const WHOLE_WINDOWS = 8;
+export const WHOLE_WINDOWS = 8;
 
 /**
  * The build with every status its procs cause at the most stacks a run of at most `allowed` seconds
