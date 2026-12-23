@@ -1,11 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { loadSnapshot } from '../src/data.ts';
-import { bruteForce, bruteForceFromCombinations, makeScorer, mergeTop, planBruteForce, runShard, scaleTarget, scoreCombinations, type BruteForcePlan, type BruteForceRequest } from '../src/engine/bruteforce.ts';
+import { bruteForce, bruteForceFromCombinations, makeScorer, mergeTop, orderSimulated, planBruteForce, runShard, scaleTarget, scoreCombinations, slotOrdersOf, type BruteForcePlan, type BruteForceRequest } from '../src/engine/bruteforce.ts';
 import { resolveBuild, type Build } from '../src/engine/build.ts';
 import { hitEnemy } from '../src/engine/damage.ts';
 import { EnemyOrder, planSet, RatioBudget, setScore, type EnemyEntry } from '../src/engine/enemy-set.ts';
-import { killsWithoutStacks, pricedOnce, secondsAllowed, SharedFloor } from '../src/engine/pruning.ts';
+import { killsAtAnyStacks, pricedOnce, secondsAllowed, SharedFloor, simulatedOnce } from '../src/engine/pruning.ts';
 
 const snapshot = loadSnapshot();
 const KEEP = 10;
@@ -85,16 +85,18 @@ void test('a build whose arcane builds up in the fight prices its run twice, so 
   assert.equal(once({ arcanes: ['Primary Merciless'], conditions: { onKill: 5 } }), true);
 });
 
-void test('dps: a build that only kills with its on-kill stacks is not cut, because a later target may never die', () => {
+void test('dps: a build that may not kill reports the rate it hits at, so giving its run up proves nothing', () => {
   const scaled = scaleTarget(snapshot, {}, snapshot.enemies.Bombard, 100);
   const kills = (base: Partial<Build>): boolean => {
     const input: Build = { weapon: 'Soma Prime', mods: [{ name: 'Point Strike' }], ...base };
-    return killsWithoutStacks(snapshot, input, resolveBuild(snapshot, input), scaled);
+    return killsAtAnyStacks(snapshot, input, resolveBuild(snapshot, input), scaled);
   };
   // -150% Damage leaves nothing, until Merciless adds +30% a stack.
   const riven = { stats: ['crit-chance', 'zoom'], malus: 'damage', values: { 'crit-chance': 10, zoom: 10, damage: -150 }, rank: 8 };
   const stacks = { arcanes: ['Primary Merciless'], conditions: { onKill: 12 } };
+  assert.equal(kills({}), true);
   assert.equal(kills(stacks), true);
+  assert.equal(kills({ riven }), false);
   assert.equal(kills({ ...stacks, riven }), false);
 });
 
@@ -126,6 +128,62 @@ void test('a run is given up only when its full time is past the limit', () => {
   assert.ok(gaveUp > 0);
 });
 
+void test('a simulated run is given up only when its full time is past the limit', () => {
+  let gaveUp = 0;
+  for (const [weapon, names, arcanes] of [['Soma Prime', RIFLE.slice(0, 8), []], ['Dread', RIFLE.slice(3, 11), []], ['Hek', SHOTGUN.slice(0, 8), []], ['Braton Prime', RIFLE.slice(0, 8), ['Primary Merciless']]] as const) {
+    const input: Build = { weapon, mods: names.map((name) => ({ name })), arcanes: [...arcanes] };
+    const resolved = resolveBuild(snapshot, input);
+    assert.ok(simulatedOnce(resolved));
+    const scaled = scaleTarget(snapshot, {}, snapshot.enemies.Bombard, 100);
+    const options = { simulate: true, kills: 10, input };
+    const whole = hitEnemy(snapshot, resolved, scaled, options);
+    assert.ok(whole.timeToKill !== null);
+    for (const share of [0.01, 0.5, 0.8, 1.001, 3]) {
+      const cut = hitEnemy(snapshot, resolved, scaled, { ...options, giveUpSeconds: share * whole.timeToKill * 10 });
+      if (cut.gaveUp) {
+        gaveUp++;
+        assert.ok(share < 1, `${weapon}: given up at ${String(share)} of its time`);
+        assert.equal(cut.timeToKill, null);
+        assert.equal(cut.killsPerMinute, 0);
+      } else {
+        assert.deepEqual(cut, whole);
+      }
+    }
+  }
+  assert.ok(gaveUp >= 8, `only ${String(gaveUp)} runs were given up`);
+});
+
+/** Three base elements pair in more than one way, so these builds have several slot orders. */
+const RIFLE_ORDERS = [
+  ['Galvanized Chamber', 'Serration', 'Split Chamber', 'Vital Sense', 'Point Strike', 'Primed Cryo Rounds', 'Infected Clip', 'Hellfire'],
+  ['Galvanized Chamber', 'Galvanized Aptitude', 'Serration', 'Split Chamber', 'Malignant Force', 'Primed Cryo Rounds', 'Stormbringer', 'Hellfire'],
+];
+const SHOTGUN_ORDERS = [
+  ['Galvanized Hell', 'Primed Point Blank', "Hell's Chamber", 'Primed Ravage', 'Toxic Barrage', 'Frigid Blast', 'Primed Charged Shell', 'Scattering Inferno'],
+  ['Galvanized Savvy', 'Primed Point Blank', "Hell's Chamber", 'Shotgun Barrage', 'Toxic Barrage', 'Frigid Blast', 'Scattering Inferno'],
+];
+const MELEE_ORDERS = [
+  ['Primed Pressure Point', 'Condition Overload', 'Blood Rush', 'Organ Shatter', 'Primed Fury', 'Virulent Scourge', 'Vicious Frost', 'Volcanic Edge'],
+  ['Primed Pressure Point', 'Weeping Wounds', 'Galvanized Steel', 'Primed Fury', 'Virulent Scourge', 'Vicious Frost', 'Volcanic Edge'],
+];
+const ORDERS = new Map([[RIFLE, RIFLE_ORDERS], [SHOTGUN, SHOTGUN_ORDERS], [MELEE, MELEE_ORDERS]]);
+
+for (const { label, weapon, mods, request } of CASES) {
+  for (const objective of ['ttk', 'kpm', 'dps'] as const) {
+    void test(`giving slower slot orders up keeps the best order and its score: ${label} (${weapon}), ${objective}`, () => {
+      const plan = planOf(weapon, mods, { ...request, objective, level: 80 });
+      const top = (ORDERS.get(mods) ?? []).map((names) => ({ mods: names.map((name) => ({ name })), score: 0 }));
+      const scaled = scaleTarget(snapshot, plan, snapshot.enemies[plan.enemy], plan.level);
+      const score = makeScorer(snapshot, plan.weapon, plan.base, { scaled, objective, attenuation: plan.attenuation, mode: 'simulate', kills: plan.kills });
+      const ordersOf = slotOrdersOf(snapshot, plan);
+      // Every order simulated to its end; the first of the best ones wins.
+      const whole = top.map((build) => ordersOf(build.mods).map((order) => ({ mods: order, score: score(order, null) })).sort((a, b) => b.score - a.score)[0]);
+      assert.ok(top.length > 0 && top.every((build) => ordersOf(build.mods).length > 1), 'a build has no second order: the test proves nothing');
+      assert.deepEqual(orderSimulated(snapshot, plan, top), whole);
+    });
+  }
+}
+
 void test('the seconds allowed grow as the floor falls, and there is no limit without a floor or a run', () => {
   assert.ok(Math.abs(secondsAllowed('ttk', 10, 0.5) / 20 - 1) < 1.01e-4);
   assert.ok(Math.abs(secondsAllowed('kpm', 10, 60) / 10 - 1) < 1e-8);
@@ -133,8 +191,8 @@ void test('the seconds allowed grow as the floor falls, and there is no limit wi
   assert.equal(secondsAllowed('ttk', 10, -Infinity), Infinity);
   assert.equal(secondsAllowed('ttk', 1, 0.5), Infinity);
   assert.ok(Math.abs(secondsAllowed('dps', 10, 500, 1000) / 20 - 1) < 1e-8);
-  for (const objective of ['group', 'mission'] as const) assert.equal(secondsAllowed(objective, 10, 0.5, 1000), Infinity);
   assert.equal(secondsAllowed('dps', 10, 500), Infinity); // unknown target
+  for (const objective of ['group', 'mission'] as const) assert.equal(secondsAllowed(objective, 10, 0.5, 1000), Infinity);
 });
 
 void test('the shared floor is the lowest published score, and there is none until every shard has published', () => {

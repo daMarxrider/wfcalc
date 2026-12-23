@@ -47,7 +47,7 @@ import { simulateUntilSafe, unprovenNote, type Kept } from './rerank.ts';
 import { isPositive } from '../numbers.ts';
 import { killsFor, missionAssumption, missionFieldsOf, missionFrom, missionRow, missionScoreOf, missionSettings, noScoreReason, swingAssumption, type MissionFields, type MissionRow, type Objective } from './mission.ts';
 import { noKillBelow, ROOM_SECONDS, roomRateScale, type MissionOptions } from './room.ts';
-import { killsWithoutStacks, pricedOnce, secondsAllowed, SharedFloor } from './pruning.ts';
+import { killsAtAnyStacks, pricedOnce, secondsAllowed, simulatedOnce, SharedFloor } from './pruning.ts';
 
 /** The eight standard mod slots. */
 const STANDARD_SLOTS = 8;
@@ -1275,11 +1275,12 @@ function makePricer(snapshot: Snapshot, weapon: string, base: Partial<Build>, ta
     const hitOptions = mode === 'plain' ? options : { ...options, input };
     let once: boolean | undefined;
     return (enemy, least = 0) => {
-      const giveUpSeconds = mode === 'steady' ? secondsAllowed(objective, kills, least, poolsOf(enemy)) : Infinity;
-      if (Number.isFinite(giveUpSeconds) && (once ??= pricedOnce(snapshot, input, resolved))) {
+      const giveUpSeconds = mode === 'plain' ? Infinity : secondsAllowed(objective, kills, least, poolsOf(enemy));
+      if (Number.isFinite(giveUpSeconds) && (once ??= mode === 'simulate' ? simulatedOnce(resolved) : pricedOnce(snapshot, input, resolved))) {
         const hit = hitEnemy(snapshot, resolved, enemy, { ...hitOptions, giveUpSeconds });
         if (!hit.gaveUp) return objectiveValue(hit, objective, tie);
-        if (objective !== 'dps' || killsWithoutStacks(snapshot, input, resolved, enemy)) return null;
+        // A simulated run is only given up after a kill, and its mean is then taken over its kills.
+        if (objective !== 'dps' || mode === 'simulate' || killsAtAnyStacks(snapshot, input, resolved, enemy, attenuation)) return null;
       }
       return objectiveValue(hitEnemy(snapshot, resolved, enemy, hitOptions), objective, tie);
     };
@@ -2003,18 +2004,18 @@ function resultSet(set: PlanSet, targets: SetTargets): BruteForceResult['set'] {
  * on Cedo Prime against a Corpus Tech it took Cold + Electricity (Magnetic, 0.68 s) over Toxin +
  * Cold (Viral, 0.40 s). The final pass tries them all again.
  */
-function slotOrdersOf(snapshot: Snapshot, plan: BruteForcePlan): (mods: BuildMod[]) => BuildMod[][] {
+export function slotOrdersOf(snapshot: Snapshot, plan: BruteForcePlan): (mods: BuildMod[]) => BuildMod[][] {
   const innate = innateElements(snapshot.weapons[plan.weapon], plan.base);
   const elementOf = (name: string): BaseElement | null => modElement(snapshot.mods[name]);
   const tauRoleOf = tauRoles(snapshot, snapshot.weapons[plan.weapon], plan.base);
   return (mods) => elementalOrders(mods, elementOf, innate, tauRoleOf);
 }
 
-/** The order the score likes best; a tie keeps the first, the build's own. */
-function bestOrder(orders: BuildMod[][], score: (mods: BuildMod[]) => number): ScoredCombination {
-  let best: ScoredCombination = { mods: orders[0], score: score(orders[0]) };
+/** The order the score likes best; a tie keeps the first, the build's own. `score` may give an order up once it is proven below `best`. */
+function bestOrder(orders: BuildMod[][], score: (mods: BuildMod[], best: number) => number): ScoredCombination {
+  let best: ScoredCombination = { mods: orders[0], score: score(orders[0], -Infinity) };
   for (const mods of orders.slice(1)) {
-    const candidate = score(mods);
+    const candidate = score(mods, best.score);
     if (candidate > best.score) best = { mods, score: candidate };
   }
   return best;
@@ -2076,7 +2077,7 @@ export function orderSimulated(snapshot: Snapshot, plan: BruteForcePlan, ranked:
   const simulated = makeScorer(snapshot, plan.weapon, plan.base, { scaled, objective: plan.objective, attenuation: plan.attenuation, mode: 'simulate', requireStatus: plan.requireStatus, kills: plan.kills, mission: plan.mission ?? undefined });
   const ordersOf = slotOrdersOf(snapshot, plan);
   return ranked.map((winner, i) => {
-    const best = bestOrder(ordersOf(winner.mods), (mods) => simulated(mods, plan.exilus));
+    const best = bestOrder(ordersOf(winner.mods), (mods, score) => simulated(mods, plan.exilus, { score, givenUp: 0 }));
     onProgress?.(i + 1);
     return best;
   });

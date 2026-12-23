@@ -724,11 +724,12 @@ What is proven is about time, not stats: a run of kills only gets longer. ttk sc
 last build worth keeping allows, the rest of the run cannot matter (`src/engine/pruning.ts`).
 
 dps works the same way: a run of n kills reports `pools × n / seconds`, where `pools` is everything one kill has
-to take (overguard, shield, health), so a longer run is a lower dps. One case is different. A run in which a later
-target never dies reports the rate it hits at instead, and that can be high. A target never dies only when a layer
-takes no damage at all, which could start in the middle of a run when on-kill stacks fall. So a dps run counts as
-below the floor only if the build also kills with none of those stacks (`killsWithoutStacks`); all on-kill values in
-the data are positive, so what kills at none kills at any number. Otherwise the build is priced in full.
+to take (overguard, shield, health), so a longer run is a lower dps. One case is different: a run with a target that
+never dies reports the rate it hits at instead, and that can be high. A target never dies only when a layer takes no
+damage at all, which could also start in the middle of a run when on-kill stacks fall. So an estimated dps run counts
+as below the floor only if the build also kills with none of those stacks (`killsAtAnyStacks`); all on-kill values in
+the data are positive, so what kills at none kills at any number. Otherwise the build is priced in full. A simulated
+run is given up only after a kill, and its mean is taken over the kills it made, so it needs no such check.
 
 An all-rounder set scores 1 / the combined ratio, each enemy's ratio being its best score / the build's. No ratio
 is negative, so the enemies priced so far already limit the score, for the weighted mean and for the worst enemy
@@ -737,6 +738,30 @@ keeping allows, and each enemy's own run of kills gets the seconds that are left
 on one kill, only whole enemies are skipped. No assumption is made about an enemy not priced yet: a build can beat an
 enemy's best, so its ratio there can be below 1. That also makes the order of the enemies free. The search starts with
 the one whose ratio grows fastest per millisecond.
+
+**A run that cannot be fast enough (#407).** Which stat helps does not matter here: this is about one
+build and the statuses it causes itself. Before the first fight of a run of kills is priced, the fewest
+trigger pulls the run can take are compared with the pulls the trigger fires in the seconds allowed
+(`src/engine/run-bound.ts`, `pullCeiling` in `damage.ts`).
+
+1. *The most a pull can deal.* The steady estimate prices every step from the same build at some number of
+   Viral, Magnetic, Corrosive, Puncture, Cold, Tau and Heat stacks. Each only adds damage and has a cap: its
+   own, and the procs of the most pulls that fit in its window. The hit with all of them at that cap is at
+   least any step's hit. On-kill stacks count at their cap, if they change nothing but crit, multishot,
+   status chance and the damage of all types alike.
+2. *Ticks.* A proc is counted with all its ticks, on whichever layer they do most. Heat stacks tick until
+   the kill, so a pull's Heat grows with the length of its fight.
+3. *Layers.* A pull's hits land on one layer and its ticks perhaps on another. For any weights w, a pull is
+   worth at most max(direct × w) + max(dot × w) and a kill costs sum(pool × w), so their quotient is a minimum.
+   Toxin that bypasses the shields can kill while shields are left, so against such a build the shields
+   weigh nothing (#418): the kill then costs only the Overguard and the health.
+4. *The whole run.* The trigger never stops between kills, so the run fires pullsBy(seconds) pulls. The
+   minimum per kill is convex in the fight's length, so the run's mean is at least the minimum at the mean
+   length, seconds / kills (Jensen).
+
+A fight ends with up to 0.1% of the pools left, which the minimum allows for. Nothing is claimed for a build
+with a crit multiplier under 1 or a bonus for not critting (more crits could deal less), nor against an enemy
+with damage attenuation. `tests/run-bound.test.ts` checks the claim against real runs.
 
 ## 15. Hit location (`Enemy_Body_Parts`, `Critical_Hit → Critical Headshots`)
 

@@ -7,17 +7,18 @@
  *   dps: pools of the target x kills / seconds x (at most 1)
  * and `seconds` is a sum of kill times, none negative. Once the kills so far (and the time already
  * spent in the current fight) take longer than the floor allows, no later kill can bring the score
- * back. Bounds from "a stat only helps" are NOT used: every bucket tried has a counterexample or no
+ * back. hitEnemy also gives a run up before its first fight when it cannot be fast enough (run-bound.ts).
+ * Bounds from "a stat only helps" are NOT used: every bucket tried has a counterexample or no
  * proof (docs/formulas.md section 14, "Which stats only ever help").
  *
- * dps has one more case: a run that stops because a later target never dies reports the rate it
- * hits at, not the pools over the time. See killsWithoutStacks.
+ * dps has one more case: a build that never kills reports the rate it hits at, not the pools over
+ * the time. See killsAtAnyStacks.
  *
  * An all-rounder set is one such run per enemy: enemy-set.ts RatioBudget turns the set's floor into one for each.
  */
 import { arcaneBuildUp, runKillSources } from './arcanes.ts';
 import { resolveBuild, type Build, type ResolvedBuild } from './build.ts';
-import { hitEnemy } from './damage.ts';
+import { hitEnemy, type HitOptions } from './damage.ts';
 import type { ScaledEnemy } from './enemy.ts';
 import type { Objective } from './mission.ts';
 import type { Snapshot } from '../types.ts';
@@ -29,7 +30,7 @@ const MAX_HIT_NUDGE = 1 + 1e-4;
 
 /**
  * The run seconds past which `kills` kills score below `floor`; Infinity when nothing can be said. dps needs the
- * target's hit points, every layer (`pools`), and killsWithoutStacks before a given-up run counts as below.
+ * target's hit points, every layer (`pools`), and killsAtAnyStacks before an estimated run that was given up counts as below.
  */
 export function secondsAllowed(objective: Objective, kills: number, floor: number, pools?: number): number {
   if (floor <= 0 || kills < 2) return Infinity;
@@ -40,17 +41,15 @@ export function secondsAllowed(objective: Objective, kills: number, floor: numbe
 }
 
 /**
- * Whether the build kills with none of the stacks its run of kills earns, so that it kills with any
- * number of them. A target never dies when a layer takes no damage at all. The stacks only add to
- * bonuses that are above -100% without them (every on-kill value is positive), so a layer that is
- * damaged at none is damaged at all. Needed for dps before a given-up run counts as below the floor.
+ * Whether every fight of the build's estimated run ends in a kill, whatever on-kill stacks it has by then. A target
+ * never dies when a layer takes no damage at all. The stacks only add to bonuses that are above -100% without them
+ * (every on-kill value is positive), so a layer that is damaged at none is damaged at any. Asked for a run without
+ * stacks too: one given up before its first fight (run-bound.ts) has not shown that it kills.
  */
-export function killsWithoutStacks(snapshot: Snapshot, input: Build, resolved: ResolvedBuild, scaled: ScaledEnemy): boolean {
+export function killsAtAnyStacks(snapshot: Snapshot, input: Build, resolved: ResolvedBuild, scaled: ScaledEnemy, attenuation?: HitOptions['attenuation']): boolean {
   const sources = runKillSources(snapshot, input, resolved);
-  // Every fight of the run is at the build that killed the first target.
-  if (!sources.length) return true;
-  const bare = resolveBuild(snapshot, { ...input, sourceStacks: { ...(input.sourceStacks ?? {}), ...Object.fromEntries(sources.map((source) => [source.name, 0])) } });
-  return hitEnemy(snapshot, bare, scaled, { steadyStatus: true, at: Infinity }).timeToKill !== null;
+  const bare = sources.length ? resolveBuild(snapshot, { ...input, sourceStacks: { ...(input.sourceStacks ?? {}), ...Object.fromEntries(sources.map((source) => [source.name, 0])) } }) : resolved;
+  return hitEnemy(snapshot, bare, scaled, { attenuation, steadyStatus: true, at: Infinity }).timeToKill !== null;
 }
 
 /**
@@ -66,6 +65,9 @@ export function pricedOnce(snapshot: Snapshot, input: Build, resolved: ResolvedB
   const earned = new Set(runKillSources(snapshot, input, resolved).map((source) => source.name));
   return building.every((source) => earned.has(source.name));
 }
+
+/** pricedOnce for the step simulation: it plays arcane build-up and reload buffs inside the fight, so only ammo and timed buffs price more than one run. */
+export const simulatedOnce = (resolved: ResolvedBuild): boolean => !resolved.timedBuff && !resolved.ammo.buffs.length;
 
 /**
  * The floor the shards of one walk share: a proven lower bound on the `keep`-th best score of the

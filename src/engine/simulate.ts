@@ -190,20 +190,29 @@ export interface SimulationResult {
   trace?: TracePoint[];
 }
 
-/** Discrete ticks: an amount put at a step comes due again at every tick offset after it. */
+/**
+ * Discrete ticks: an amount put at a step comes due again at every tick offset after it. A line nothing
+ * was put in yet is all zeros and skips its work: most builds never cause most statuses.
+ */
 class TickLine {
   private readonly slots: Float64Array;
   private readonly offsets: number[];
+  private used = false;
   constructor(offsets: number[]) {
     this.offsets = offsets;
     this.slots = new Float64Array(Math.max(...offsets) + 1);
   }
   put(step: number, amount: number): void {
+    if (!this.used && amount === 0) return;
+    this.used = true;
     this.slots[step % this.slots.length] = amount;
   }
   due(step: number): number {
+    if (!this.used) return 0;
+    const { slots, offsets } = this;
+    const now = step % slots.length;
     let sum = 0;
-    for (const offset of this.offsets) if (step >= offset) sum += this.slots[(step - offset) % this.slots.length];
+    for (const offset of offsets) if (step >= offset) sum += slots[now >= offset ? now - offset : now - offset + slots.length];
     return sum;
   }
 }
@@ -211,15 +220,18 @@ class TickLine {
 /** Where a damage type's procs go: its stacking status, its ticks, Heat, Blast. */
 interface ProcTarget { type: string; stack: number; tick: number; heat: boolean; blast: boolean }
 
-/** A sliding window of per-step amounts with a running total, so each step costs O(1). */
+/** A sliding window of per-step amounts with a running total, so each step costs O(1); idle until the first amount, as TickLine. */
 class Window {
   private readonly slots: Float64Array;
+  private used = false;
   total = 0;
   constructor(length: number) {
     this.slots = new Float64Array(Math.max(1, length));
   }
   /** Puts `amount` in the step's slot, dropping what fell out of the window. */
   put(step: number, amount: number): void {
+    if (!this.used && amount === 0) return;
+    this.used = true;
     const index = step % this.slots.length;
     this.total += amount - this.slots[index];
     this.slots[index] = amount;
@@ -328,6 +340,8 @@ class KillSimulation {
   readonly healthClass: string;
   readonly faction: number;
   readonly debuffs: DotContext;
+  /** `debuffs` with this step's Corrosive stacks (armorNow). */
+  readonly armorDebuffs: DotContext;
   readonly hasArmor: boolean;
   readonly hasShieldPool: boolean;
   readonly toxinBypass: boolean;
@@ -389,6 +403,8 @@ class KillSimulation {
   readonly heatSeedWindow: Window;
   readonly stackProcs: Float64Array;
   readonly tickWeight: Float64Array;
+  /** This step's DoT by source (dotHit), used up within the step. */
+  readonly dotDealt = new Float64Array(TICKING.length + 2);
   readonly boss: boolean;
   /** Cold's freeze: until when the target is frozen (null: not frozen). */
   frozenUntil: number | null = null;
@@ -480,6 +496,7 @@ class KillSimulation {
     this.healthClass = scaled.enemy.healthClass;
     this.faction = options.factionMultiplier;
     this.debuffs = options.debuffs;
+    this.armorDebuffs = { ...options.debuffs };
     this.hasArmor = scaled.pools.some((pool) => pool.category === 'armor') && scaled.armor > 0;
     this.hasShieldPool = scaled.pools.some((pool) => pool.category === 'shield');
     this.toxinBypass = scaled.enemy.toxinBypassesShields;
@@ -677,7 +694,8 @@ class KillSimulation {
 
   armorNow(corrosive: number, strip: number): { armor: number; armorFactor: number } {
     if (!this.hasArmor) return { armor: 0, armorFactor: 1 };
-    const armor = effectiveArmor(this.scaled.armor, { ...this.debuffs, corrosiveStacks: corrosive }) * (1 - strip);
+    this.armorDebuffs.corrosiveStacks = corrosive;
+    const armor = effectiveArmor(this.scaled.armor, this.armorDebuffs) * (1 - strip);
     return { armor, armorFactor: 1 - armorDamageReduction(armor) };
   }
 
@@ -750,7 +768,7 @@ class KillSimulation {
 
   resetProcs(): void {
     this.stackProcs.fill(0);
-    this.statusProcs.clear();
+    if (this.buildUp.length) this.statusProcs.clear();
     this.tickWeight.fill(0);
     this.gasProcs = 0;
     this.heatProcs = 0;
@@ -804,6 +822,7 @@ class KillSimulation {
 
   /** Debilitate: the share of combined procs landing on 10+ stacks adds one of its base statuses. */
   debilitateProcs(state: StepState, pellets: number, statusChance: number): void {
+    if (!this.combined.length) return;
     this.combinedProcs.fill(0);
     if (state.immune) return;
     this.combined.forEach((type, c) => {
@@ -893,7 +912,8 @@ class KillSimulation {
 
   /** Damage over time this step, through the current target state (per second x dt). */
   dotHit(state: StepState): DotHit {
-    const dot: DotHit = { health: 0, shield: 0, toxin: 0, dealt: new Float64Array(TICKING.length + 2) };
+    const dot: DotHit = { health: 0, shield: 0, toxin: 0, dealt: this.dotDealt };
+    dot.dealt.fill(0);
     const gasStacks = this.gasWindow.total;
     for (let i = 0; i < TICKING.length; i++) {
       const rate = this.tickRate(i, gasStacks);
