@@ -10,7 +10,7 @@
  * protect more, a vulnerability makes it protect less) — see docs/formulas.md.
  */
 import { DAMAGE_TYPES, type DamageType, type Snapshot, type WeaponChain } from '../types.ts';
-import { radialOf, resolveBuild, statsForMode, type Build, type ResolvedBuild } from './build.ts';
+import { radialOf, resolveBuild, resolveExplosion, statsForMode, type Build, type ResolvedBuild } from './build.ts';
 import { arcaneBuildUp, buildUpStacksAt, runKillSources, type BuildUpSource } from './arcanes.ts';
 import { armorDamageReduction, type ScaledEnemy } from './enemy.ts';
 import { arcaneProcRates, atLeastTen, computeDot, firingStretches, GAS_CAP, procRates, pullsBy, pullsIntegral, shieldTakes, sustainedPulls, effectiveArmor, TICK_DAMAGE_TYPE, viralMultiplier, type DotContext, type DotEntry } from './dot.ts';
@@ -20,11 +20,12 @@ import { AMMO_EFFICIENCY_CAP, ammoBuffUptime, expectedAmmoCost } from './ammo.ts
 import { BEAM_DECAY_DELAY, BEAM_DECAY_TIME, BEAM_RAMP_TIME, beamStart, simulateKill, type SimulationOptions, type SimulationResult } from './simulate.ts';
 import { OVERSPHERE, spawnsOverspheres } from './exalted.ts';
 import { marrowNote } from './marrow.ts';
-import { KnotCurve, knotScales, LinearCurve, NO_PULL, nextPhase, rangeOf, roomOf, swingOf, TraceCurve, type CurveFight, type RoomInput, type TracePoint } from './room-fight.ts';
+import { gasCloudOf, KnotCurve, knotScales, LinearCurve, NO_PULL, nextPhase, rangeOf, roomOf, statusSeconds, swingOf, TraceCurve, type CurveFight, type RoomInput, type TracePoint } from './room-fight.ts';
 import { fewestPulls, type PullCeiling } from './run-bound.ts';
 import { influenceChances } from './influence.ts';
 import { blendRoom, ROOM_SECONDS, type FightCurve, type MissionOptions, type MissionResult, type PullDamage, type RoomSetup } from './room.ts';
-import { activeChain } from './attacks.ts';
+import { activeChain, explosionsOf } from './attacks.ts';
+import { blowCurve, type Blow, type Explosion } from './room-aoe.ts';
 import { lookup } from '../lookup.ts';
 import { exceeds, isPositive } from '../numbers.ts';
 
@@ -847,11 +848,56 @@ function pullsOf(snapshot: Snapshot, build: ResolvedBuild, scaled: ScaledEnemy):
   return wanted ? (seconds: number) => pullDamageOf(snapshot, build, scaled, seconds) : undefined;
 }
 
+/**
+ * One trigger pull of an explosion on a neighbour at its centre (#411), in the neighbour's state halfway through a fight of
+ * `seconds`: the state the explosion's own statuses (Viral, Corrosive, Magnetic, Heat...) have put it in, as pullDamageOf does
+ * for a swing. `input` is the explosion as a build of its own (resolveExplosion), so nothing here is the bullet's.
+ */
+function blowOf(snapshot: Snapshot, input: ResolvedBuild, { scaled, attenuation }: { scaled: ScaledEnemy; attenuation: HitOptions['attenuation'] }, seconds: number): Blow {
+  const options: HitOptions = { steadyStatus: true, at: seconds / 2 };
+  const { build, overguardBuild } = steadyBuilds(input, scaled, options);
+  const context = hitContext(snapshot, build, scaled, options);
+  const { debuffs, factionMultiplier } = context;
+  const pulls = sustainedPulls(build);
+  const cap = resolveAttenuation(attenuation === undefined ? automaticAttenuation(scaled.enemy) : attenuation, scaled.health);
+  const capped = (perShot: number): number => (cap ? (cappedDirect(cap, build, pulls, { dps: perShot * pulls, perShot }) * (1 - cap.flatDr)) / pulls : perShot);
+  const whole = shotDamage(context, overguardBuild);
+  const shot = { ...whole, overguard: capped(whole.overguard), shield: capped(whole.shield), health: capped(whole.health) };
+  const hit = hitWorth(shot, scaled);
+  // Statuses do not land on Overguard: only the pulls after it bring any.
+  const pastOverguard = scaled.overguard > 0 ? Math.max(0, 1 - (scaled.overguard / Math.max(1e-9, shot.overguard)) * hit) : 1;
+  const landing = cap ? pastOverguard * (1 - cap.flatDr) * (1 - cap.statusDr) : pastOverguard;
+  const dot = computeDot(snapshot, build, { scaled, context: debuffs, factionMultiplier });
+  const perPull = (...types: DamageType[]): number => (landing * dot.filter((entry) => types.includes(entry.type)).reduce((sum, entry) => sum + entry.dps, 0)) / pulls;
+  // A stack hurts its holder for 30%; ten at once also deal 300% each to everyone else within 5 m (blastPendingOf).
+  const blast = perPull('blast');
+  const fuse = 1.5 * (1 + Math.max(-0.9, build.statusDurationBonus));
+  const stacks = blast > 0 ? ((dot.find((entry) => entry.type === 'blast')?.procsPerSecond ?? 0) / pulls) * Math.max(1, pullsBy(build, seconds) - pullsBy(build, Math.max(0, seconds - fuse))) : 0;
+  const reach = atLeastTen(stacks);
+  return { hit, burst: reach > 1e-4 ? 10 * blast * reach : 0, strike: blast, dot: perPull('slash', 'heat', 'toxin'), arcs: perPull('electricity'), clouds: perPull('gas') };
+}
+
+/** The explosions of the attack fired as the room plays them (#411), for the steady estimate and the simulation alike. */
+function explosionsIn(snapshot: Snapshot, build: ResolvedBuild, scaled: ScaledEnemy, attenuation: HitOptions['attenuation']): Explosion[] {
+  const scale = build.blastRadiusMultiplier;
+  return explosionsOf(build).map((attack) => {
+    const own = resolveExplosion(snapshot, build, attack);
+    const { start, end, reduction } = attack.falloff;
+    const { magazineSize, fireRate, reloadTime, ammo, spoolSeconds } = own;
+    const gas = procRates(own, sustainedPulls(own), hitProfile(own, scaled.enemy.faction).critChance)('gas');
+    return {
+      radius: end * scale, falloff: { start: start * scale, end: end * scale, reduction }, flatShare: own.flatShare,
+      pulls: (seconds, startPhase) => Math.max(1, pullsBy({ magazineSize, fireRate, reloadTime, ammo, spoolSeconds, startPhase }, seconds)), lasts: statusSeconds(own), gas: gasCloudOf(own, gas.natural + gas.forced),
+      blowAt: blowCurve((seconds) => blowOf(snapshot, own, { scaled, attenuation }, seconds), 1 / Math.max(0.01, own.fireRate)),
+    };
+  });
+}
+
 /** The room of these curves, with the test hooks of the hit options. */
-function priceRoom(options: HitOptions, input: Omit<RoomInput, 'options' | 'radii' | 'noAoe'>): { room: MissionResult; warnings: string[] } {
+function priceRoom(options: HitOptions, scaled: ScaledEnemy, input: Omit<RoomInput, 'options' | 'radii' | 'noAoe' | 'health' | 'explosions'> & { snapshot: Snapshot }): { room: MissionResult; warnings: string[] } {
   if (!options.mission) throw new Error('priceRoom without room options');
   options.missionHook?.curves?.(input.curves);
-  return roomOf({ ...input, options: options.mission, radii: options.missionHook?.radii, noAoe: options.missionHook?.noAoe }, options.missionHook?.setup);
+  return roomOf({ ...input, health: scaled.health, explosions: explosionsIn(input.snapshot, input.build, scaled, options.attenuation), options: options.mission, radii: options.missionHook?.radii, noAoe: options.missionHook?.noAoe }, options.missionHook?.setup);
 }
 
 /** What a steady room needs besides the fights: the build, the target, the hit options and the hit of the run. */
@@ -892,7 +938,7 @@ function steadyRoom(input: SteadyRoomInput, collected: CollectedFight[]): { room
     });
     curves = [new KnotCurve(knots, cycle)];
   }
-  return priceRoom(options, { curves, build, snapshot, health: scaled.health, gasProcs: gasProcsOf(hit.dot), cycle });
+  return priceRoom(options, scaled, { curves, build, snapshot, gasProcs: gasProcsOf(hit.dot), cycle });
 }
 
 /** The curves of a simulated run of kills: the first fight (which may not kill) and the ones after it. */
@@ -930,7 +976,7 @@ function simulatedRoom(context: HitContext, shot: { run: SimulationOptions; firs
     });
     curves = [new KnotCurve(knots, cycle)];
   }
-  return priceRoom(options, { curves, build, snapshot, health: scaled.health, gasProcs: gasProcsOf(hitDot(context)), cycle });
+  return priceRoom(options, scaled, { curves, build, snapshot, gasProcs: gasProcsOf(hitDot(context)), cycle });
 }
 
 /** The room of a plain hit (no statuses over time): a target needs `x` kill times, and the spread of the settled fight grows in proportion. */
@@ -944,7 +990,7 @@ function plainRoom(context: HitContext, hit: { kill: Kill; dot: DotEntry[]; tota
   const pullAt = pullsOf(snapshot, build, scaled);
   const spread = (at: number): number[] => [rate('electricity') * at, rate('gas') * at, blastPendingOf(build, dot, at), ...(extrasAt ? extrasAt(at) : [0, 0, 0])];
   const curve = new LinearCurve(seconds, hit.totalDps / poolsOf(scaled), spread, { pullAt });
-  return priceRoom(options, { curves: [curve], build, snapshot, health: scaled.health, gasProcs: gasProcsOf(dot), cycle: magazineCycle(build) });
+  return priceRoom(options, scaled, { curves: [curve], build, snapshot, gasProcs: gasProcsOf(dot), cycle: magazineCycle(build) });
 }
 
 /** What a fight is about: the build, the target and the hit options. */

@@ -45,7 +45,7 @@ import { InputError } from '../errors.ts';
 import { overloadMultiplies } from './overload.ts';
 import { EXALTED, exaltedDefaultMode, exaltedSetup, hasAbilityCombo, hasFixedRate, type ChromaticElement } from './exalted.ts';
 import { lookup } from '../lookup.ts';
-import { attackModes, attackTrigger, baseSum, incarnonFormRate, isFireMode, radialChildren, radialOf, statsForMode } from './attacks.ts';
+import { attackModes, attackTrigger, baseSum, explosionProfile, incarnonFormRate, isFireMode, radialChildren, radialOf, statsForMode, type ExplosionAttack } from './attacks.ts';
 
 export { attackModes, pairedRadial, radialOf, statsForMode } from './attacks.ts';
 import { isPositive } from '../numbers.ts';
@@ -199,6 +199,8 @@ export interface ResolvedDamage {
 }
 
 export interface ResolvedBuild {
+  /** The build as it was resolved, status types and stacks settled: what its explosions are resolved from (resolveExplosion). */
+  from: Build;
   weapon: WeaponData;
   mode: WeaponMode | null;
   /** True when these stats come from the Incarnon form. */
@@ -305,6 +307,8 @@ export interface ResolvedBuild {
   exodiaForceShare: number;
   /** The share of the hit's damage left without Condition Overload's bonus (1: none), for Exodia Force and Secondary Irradiate in the mission room (#389). */
   withoutOverload: number;
+  /** The share of the hit's damage that comes from flat base damage (Incarnon evolutions): it ignores falloff (wiki, Damage Falloff, Bugs). */
+  flatShare: number;
   /** The modded blast radius over the weapon's (Firestorm, Volatile Quick Return; Primary Compression while aiming): scales the explosion's radius and falloff in the mission room. */
   blastRadiusMultiplier: number;
   /** Residual Malodor/Viremia: the zone a kitgun kill leaves (20% chance), its damage type, damage per second and seconds; null when none. */
@@ -913,7 +917,7 @@ function radialAsBody(build: Build, attack: { weapon: WeaponData; mode: WeaponMo
 const headShareOf = (r: Resolving): number => (r.incarnonFormActive ? 1 : r.directShare);
 
 /** The attack, the profile and its setup warnings: everything before the effect sources. */
-function startResolving(snapshot: Snapshot, build: Build, weapon: WeaponData): { r: Resolving; innateProcs: DamageType[]; elementBonus: ReturnType<typeof weaponElementBonus> } {
+function startResolving(snapshot: Snapshot, build: Build, weapon: WeaponData, explosion?: ExplosionAttack): { r: Resolving; innateProcs: DamageType[]; elementBonus: ReturnType<typeof weaponElementBonus> } {
   const { throwing, throwMode, resolved } = attackOf(weapon, build);
   const { mode } = resolved;
   const incarnonFormActive = incarnonFormOn(weapon, build);
@@ -934,12 +938,14 @@ function startResolving(snapshot: Snapshot, build: Build, weapon: WeaponData): {
     reloadBuffs: new Set(),
   };
   useIncarnonProfile(r);
+  if (explosion) r.stats = explosionProfile(r.stats, explosion.stats);
   const heavyWarning = useHeavyAttack(r, Boolean(throwMode));
   const elementBonus = weaponElementBonus(weapon, build.elementBonus);
   const bonusWarning = elementBonusWarning(weapon, build.elementBonus);
   useElementBonus(r, elementBonus);
-  const aoeWarning = useRadial(r, resolved.stats);
-  const innateProcs = innateProcsOf(snapshot, weapon, mode, incarnonFormActive);
+  const aoeWarning = explosion ? null : useRadial(r, resolved.stats);
+  if (explosion) r.directShare = 0;
+  const innateProcs = explosion ? snapshot.forcedProcs?.[weapon.name]?.[explosion.name] ?? [] : innateProcsOf(snapshot, weapon, mode, incarnonFormActive);
   for (const type of innateProcs) r.collected.forcedProcs.push({ type, chance: 1, requiresCrit: false });
   const noThrow = throwing && !build.mode && !throwMode ? `${weapon.name} has no throw attack; "throwing" ignored` : null;
   r.collected.warnings.push(...[aoeWarning, noThrow, bonusWarning, radial.warning, heavyWarning].filter((warning) => warning !== null));
@@ -1977,6 +1983,7 @@ interface Modded extends Firing, DamageScale {
   damage: Damage;
   projectileTotal: number;
   flatBase: number;
+  flatShare: number;
   finalFactor: number;
   withoutOverload: number;
   sniperComboMultiplier: number;
@@ -2011,11 +2018,15 @@ function moddedDamage(r: Resolving, bonus: Bonus, { compressionRank, shards, sni
   const finalFactor = finalFactorOf(r, bonus, bucket);
   const directDamageBonus = (1 + (r.collected.byTarget.get('directDamage') ?? 0)) * finalFactor;
   if (directDamageBonus !== 1) scaleDamage(damage, directDamageBonus);
-  if (flatBase > 0) spreadFlatBase(damage, flatBase * damageBonus);
+  let flatShare = 0;
+  if (flatBase > 0) {
+    spreadFlatBase(damage, flatBase * damageBonus);
+    flatShare = (flatBase * damageBonus) / (Object.values(damage).reduce((sum, value) => sum + value, 0) || 1);
+  }
   applyElementMultipliers(damage, r.collected.elementMultipliers);
   const projectileTotal = Object.values(damage).reduce((sum, value) => sum + value, 0);
   const blastRadiusMultiplier = (1 + bonus('blastRadius')) * compression.radius;
-  return { ...firing, baseTotal, damageBonus, damage, projectileTotal, flatBase, finalFactor, withoutOverload: withoutOverloadOf(r, bonus, bucket, finalFactor), sniperComboMultiplier, blastRadiusMultiplier, tauLine };
+  return { ...firing, baseTotal, damageBonus, damage, projectileTotal, flatBase, flatShare, finalFactor, withoutOverload: withoutOverloadOf(r, bonus, bucket, finalFactor), sniperComboMultiplier, blastRadiusMultiplier, tauLine };
 }
 
 /**
@@ -2285,14 +2296,28 @@ function gatherSources(r: Resolving): { weaponTraits: Effect[]; compressionRank:
   return { weaponTraits, compressionRank, rivenLines, activeBuffs, strength, sniper };
 }
 
-function resolveOnce(snapshot: Snapshot, build: Build): ResolvedBuild {
+/**
+ * One explosion of a resolved build as a hit of its own (#411): the same mods, buffs and stacks on the explosion's damage, crit
+ * and status. No headshot bonus and no Condition Overload (wiki: Area of Effect, Damage/Calculation), and none of what only a
+ * direct hit or a swing does.
+ */
+export function resolveExplosion(snapshot: Snapshot, build: ResolvedBuild, explosion: ExplosionAttack): ResolvedBuild {
+  return {
+    ...resolveOnce(snapshot, build.from, explosion),
+    hitZone: 'body', headShare: 0, influence: null, followThrough: null, irradiateShare: 0, exodiaForceShare: 0, residualZone: null,
+    // What the fight settled on since the build was resolved (ammoHit).
+    ammo: build.ammo,
+  };
+}
+
+function resolveOnce(snapshot: Snapshot, build: Build, explosion?: ExplosionAttack): ResolvedBuild {
   const weapon = lookup(snapshot.weapons, build.weapon);
   if (!weapon) throw new InputError(`unknown weapon: ${build.weapon}`, 'unknown_weapon');
   checkDuplicateMods(snapshot, build);
   // Landslide Fists, Shadow Clones (wiki): no heavy attack; the ability combo multiplies every hit instead.
   const abilityCombo = hasAbilityCombo(weapon);
   const noHeavy = abilityCombo && build.heavyAttack;
-  const { r, innateProcs, elementBonus } = startResolving(snapshot, noHeavy ? { ...build, heavyAttack: false } : build, weapon);
+  const { r, innateProcs, elementBonus } = startResolving(snapshot, noHeavy ? { ...build, heavyAttack: false } : build, weapon, explosion);
   if (noHeavy) r.collected.warnings.push(`${weapon.name} cannot heavy attack; "heavy attack" ignored`);
   if (abilityCombo && !build.comboHits) r.collected.warnings.push('combo not set: the ability combo multiplies every hit, up to 12x at 220 hits');
   const { weaponTraits, compressionRank, rivenLines, activeBuffs, strength, sniper } = gatherSources(r);
@@ -2311,6 +2336,7 @@ function resolveOnce(snapshot: Snapshot, build: Build): ResolvedBuild {
   if (!frameStats && build.frame?.trim()) collected.warnings.push(`frame stats: unknown frame "${build.frame.trim()}"`);
 
   return {
+    from: build,
     weapon,
     mode: r.mode,
     incarnonFormActive: r.incarnonFormActive,
@@ -2366,6 +2392,7 @@ function resolveOnce(snapshot: Snapshot, build: Build): ResolvedBuild {
     irradiateShare: bonus('irradiate'),
     exodiaForceShare: bonus('exodiaForce'),
     withoutOverload: modded.withoutOverload,
+    flatShare: modded.flatShare,
     blastRadiusMultiplier: modded.blastRadiusMultiplier,
     residualZone: residualZoneOf(build, bonus),
     influence: influenceOf(r, bonus),

@@ -2,6 +2,7 @@
  * Test builders shared by the unit tests: a synthetic weapon, a mod whose effects come from the
  * real text parser, and a minimal snapshot around them. Each test builds its own copies.
  */
+import type { Aoe, Explosion } from '../src/engine/room-aoe.ts';
 import assert from 'node:assert/strict';
 import { parseModEffects } from '../src/mods/parse.ts';
 import type { AbilityData, ArcaneData, EnemyData, ModData, Snapshot, WeaponData, WeaponStats } from '../src/types.ts';
@@ -115,3 +116,9 @@ export function snapshot(
     },
   };
 }
+
+/** An explosion of `centre` enemies' worth of damage per second of the fight at its centre, without statuses (the room's fake curves). */
+export const blastOf = ({ centre, radius, falloff }: Aoe): Explosion => ({
+  radius, falloff, flatShare: 0, pulls: (seconds) => seconds, lasts: 6,
+  blowAt: () => ({ hit: centre, burst: 0, strike: 0, dot: 0, arcs: 0, clouds: 0 }),
+});

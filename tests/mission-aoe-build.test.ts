@@ -144,8 +144,8 @@ void test('a launcher scores higher in the default room than the same build with
     assert.ok(withAoe.room.score > without.room.score, `${move}: ${String(withAoe.room.score)} vs ${String(without.room.score)}`);
     assert.ok(withAoe.room.spreadKills > 0, `${move}: spread kills ${String(withAoe.room.spreadKills)}`);
     assert.equal(without.room.spreadKills, 0);
-    assert.equal(withAoe.setup.aoe?.radius, 8.68);
-    assert.equal(without.setup.aoe, undefined);
+    assert.equal(withAoe.setup.explosions?.[0].radius, 8.68);
+    assert.equal(without.setup.explosions, undefined);
   }
 });
 
@@ -162,13 +162,13 @@ void test('a wider blast clears more of the room, and the single-target numbers 
 });
 
 void test('weapons with no radial hit: the room is the one without the explosion hook, and the setup has no explosion (#264)', () => {
-  // The identity at the edge: aoe is absent from the setup (not an empty explosion), so the loop is the one that ran before #264.
+  // The identity at the edge: `explosions` is absent from the setup (not an empty explosion), so the loop is the one that ran before #264.
   // Mutation: an explosion with a centre of 0 or a radius of 0 in the setup of a weapon with no radial hit.
   for (const build of [{ weapon: 'Hek', mods: ['Serration'] }, { weapon: 'Soma Prime', mods: ['Serration'] }, { weapon: 'Skana', mods: ['Pressure Point'] }, { weapon: 'Torid', mods: ['Serration'], incarnon: ['form'] }] satisfies Build[]) {
     for (const move of ['off', 'on'] as const) {
       const on = missionOf(build, { move });
       const off = missionOf(build, { move, noAoe: true });
-      assert.equal(on.setup.aoe, undefined, `${build.weapon} ${move}`);
+      assert.equal(on.setup.explosions, undefined, `${build.weapon} ${move}`);
       // Torid's form has no explosion but chains since #334 (tests/room-chain.test.ts), so only its explosion is absent.
       if (build.weapon !== 'Torid') assert.deepEqual(on.room, off.room, `${build.weapon} ${move}`);
     }
