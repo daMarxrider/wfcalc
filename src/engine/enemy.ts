@@ -85,6 +85,9 @@ export interface ScaledEnemy {
   pools: ScaledPool[];
 }
 
+/** The hit points of one enemy, every layer: what one kill has to take. */
+export const poolsOf = (scaled: ScaledEnemy): number => scaled.overguard + scaled.shield + scaled.health;
+
 export interface ScaleOptions {
   /** An Eximus unit: base Overguard 12, scaled by level. */
   eximus?: boolean;

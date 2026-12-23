@@ -138,7 +138,7 @@ One walk over a 13 or 14 mod tree, keeping 20, pruned and full in the same proce
 
 A whole search is cut deeper, because it keeps 800 of many more builds: Hek vs Bombard 150, ttk, `maxEvaluations: 20_000` (the seed mods push it to 743,672 builds), 8 threads, gave up 99.1% of them and took 106 s, 31 s of it planning. The same search on main (before #374's small nursery) had not finished after 9 minutes and was stopped, so there is no exact ratio. With `pool: 17` (39,689 builds, 87.5% given up) both finished: main 19.0 s, this change 10.3 s, the same five builds with the same numbers. On a tree that small the simulated re-rank, which is unchanged, is a large part of the time.
 
-What does not gain: dps, group and mission objectives, all-rounder sets (their single-enemy searches do), one-kill runs, and builds whose arcane, reload, ammo or timed buffs are settled by a trial run. The planning and the simulated re-rank are unchanged.
+What does not gain: group and mission objectives (dps does since #417, below), all-rounder sets (their single-enemy searches do), one-kill runs, and builds whose arcane, reload, ammo or timed buffs are settled by a trial run. The planning and the simulated re-rank are unchanged.
 
 ### Bounds on whole subtrees: measured, not built
 
@@ -297,6 +297,23 @@ Whole searches, Corrupted Bombard 150, ttk, `--pool 13 --workers 1`, CPU time, m
 | Nikana Prime | 82.0 s, 104.1 s | 73.3 s, 93.5 s | 1.1x |
 
 Builds and scores printed were the same in all twelve pairs. These are small searches, where the re-rank is most of the work; a large one gains less, because its walk is unchanged. Not covered: dps, group, mission, one-kill runs, builds with ammo or timed buffs, and the final order of an all-rounder set.
+
+## #417: dps gives slow runs up too (2026-12-23, this PC)
+
+A run of kills reports pools x kills / seconds as its dps, so the seconds bound it as they bound ttk (docs/formulas.md section 14, with the one case that needs a check). The walk, the riven picker and the simulated slot orders (#414) use it. The quick searches of the planning do not yet.
+
+Whole searches, Corrupted Bombard 150, `--objective dps --pool 12 --workers 1`, CPU time, one run each, main (#416) against this change; which went first alternated by weapon:
+
+| Weapon | Before | After | |
+|---|---|---|---|
+| Soma Prime | 242.7 s | 33.1 s | 7.3x |
+| Nikana Prime | 243.7 s | 46.3 s | 5.3x |
+| Lanka | 194.7 s | 41.1 s | 4.7x |
+| Tigris Prime | 230.1 s | 65.6 s | 3.5x |
+| Hek | 120.9 s | 35.2 s | 3.4x |
+| Dread | 250.6 s | 73.5 s | 3.4x |
+
+Builds and scores printed were the same for all six. Another job ran on the PC at the same time; the same search has differed by up to 40% in CPU time between runs that way.
 
 ## Attempts
 
