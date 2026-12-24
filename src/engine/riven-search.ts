@@ -25,7 +25,7 @@
  * the margin too small is repeated with the larger one.
  */
 import { bruteForce, bruteForceOnce, makeScorer, scaleTarget, type BruteForceBuild, type BruteForceRequest, type BruteForceResult } from './bruteforce.ts';
-import { exclusionNote, physicalNote, rivenLabel, rivenPicker, type RivenPick, type RivenPickerRequest, type RolledRiven } from './riven-picker.ts';
+import { exclusionNote, physicalNote, rivenLabel, rivenPicker, runKey, setKey, type RivenPick, type RivenPickerRequest, type RolledRiven } from './riven-picker.ts';
 import { leastEstimate, marginFor, SCORES_ARE_RATES, type RateScale } from './rerank.ts';
 import { missionFrom } from './mission.ts';
 import { noKillBelow, roomRateScale } from './room.ts';
@@ -35,7 +35,6 @@ import { DEFAULT_KILLS } from './damage.ts';
 import type { BuildMod } from './build.ts';
 import { BASE_ELEMENTS, type Snapshot } from '../types.ts';
 import { lookup } from '../lookup.ts';
-import { byCodeUnit } from '../sort.ts';
 import { InputError } from '../errors.ts';
 
 /** Brute force runs with a fixed riven per shortlist (default; a riven with a base element counts twice). */
@@ -125,7 +124,7 @@ function shortlist(pickLists: RivenPick[][], runs: number, ran: Set<string>): Ri
     for (const list of pickLists) {
       const pick = list.at(rank);
       if (!pick || chosen.length >= runs) continue;
-      const key = [...pick.stats].sort(byCodeUnit).join(',');
+      const key = setKey(pick.stats);
       if (seen.has(key) || ran.has(runKey(pick))) continue;
       seen.add(key);
       const run = { stats: pick.stats, malus: pick.malus, layout: pick.layout, values: pick.values, lines: pick.lines, equivalent: pick.equivalent, examples: pick.examples };
@@ -135,9 +134,6 @@ function shortlist(pickLists: RivenPick[][], runs: number, ran: Set<string>): Ri
   }
   return chosen;
 }
-
-/** One riven at one set of values: what tells two runs apart. */
-const runKey = ({ stats, values, rivenSlot }: Pick<RivenCandidate, 'stats' | 'values' | 'rivenSlot'>): string => `${stats.join(',')} ${JSON.stringify(values)} ${String(rivenSlot)}`;
 
 /** The first list, then the rivens of the second that are not in it. */
 function withoutRepeats(first: RivenCandidate[], second: RivenCandidate[]): RivenCandidate[] {
@@ -167,7 +163,7 @@ async function shortlists(
       enemy: target.enemy, level: target.level, steelPath: target.steelPath, eximus: request.eximus,
       objective: pickerObjective(request.objective), kills: request.kills, swaps: false,
       // Four layouts and two rolls put the same positives in many rows of `picks`: more rows, so the list still fills up.
-      limit: runs * 16 + 16 * ran.size, largest: runs * 4 + 4 * ran.size,
+      limit: runs * 16 + 16 * ran.size, largest: runs * 4 + 4 * ran.size, shortlist: { sets: runs, ran: [...ran] },
       rivenExclude: request.rivenExclude, rivenExcludeMalus: request.rivenExcludeMalus,
       workers: request.workers, snapshotPath: request.snapshotPath, signal: request.signal,
     };
