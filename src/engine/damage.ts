@@ -519,23 +519,45 @@ const runTooLong = (most: PullCeiling, build: ResolvedBuild, kills: number, seco
  * The build with the run's on-kill stacks at their caps, when that is at least as strong as every
  * count below: they may only raise crit, multishot, status chance and the damage of all types alike.
  * Null when they touch anything else (the magazine cycle, or one type's share of the procs).
+ *
+ * "Every count below" starts at none, not at what the run starts with: a fight longer than a source's timer is priced at
+ * its mean stacks and leaves the next kill fewer (meanKillStacks, nextKillStacks). So the caps are held against the build
+ * without the stacks too; a run that starts with them all (stack mode "max") was held against itself before, and passed
+ * whatever its stacks did. The two ends cover what is between them because every field moves one way along the stacks
+ * (docs/formulas.md, section 14), with one exception: `enervated`.
  */
 function atFullStacks(snapshot: Snapshot, build: ResolvedBuild, from: Build | undefined, run: BuildUpSource[]): ResolvedBuild | null {
   if (!run.length) return build;
   if (!from) return null;
-  const full = resolveBuild(snapshot, { ...from, sourceStacks: { ...(from.sourceStacks ?? {}), ...Object.fromEntries(run.map((source) => [source.name, Math.max(source.stacks, source.cap ?? source.stacks)])) } });
-  return FIXED_BY_STACKS.every((key) => full[key] === build[key]) && RAISED_BY_STACKS.every((key) => full[key] >= build[key])
-    && full.ammo.cost === build.ammo.cost && full.damage.projectileTotal >= build.damage.projectileTotal && sameShares(full, build) && sameProcs(full, build)
-    ? full : null;
+  const at = (count: (source: BuildUpSource) => number): ResolvedBuild =>
+    resolveBuild(snapshot, { ...from, sourceStacks: { ...(from.sourceStacks ?? {}), ...Object.fromEntries(run.map((source) => [source.name, count(source)])) } });
+  // A build already at every cap would resolve to itself.
+  const full = run.every((source) => source.stacks >= (source.cap ?? source.stacks)) ? build : at((source) => Math.max(source.stacks, source.cap ?? source.stacks));
+  if (!onlyRaised(build, full)) return null;
+  // A run that starts without stacks: `build` is the build without them.
+  return run.every((source) => source.stacks <= 0) || onlyRaised(at(() => 0), full) ? full : null;
 }
 
-/** What the price of a step reads from a build and on-kill stacks must leave alone (atFullStacks). */
-const FIXED_BY_STACKS = [
+/** Whether `full` differs from `low`, the same build at fewer on-kill stacks, only in what stacks may raise (atFullStacks). */
+const onlyRaised = (low: ResolvedBuild, full: ResolvedBuild): boolean =>
+  FIXED_BY_STACKS.every((key) => full[key] === low[key]) && RAISED_BY_STACKS.every((key) => full[key] >= low[key])
+  && full.ammo.cost === low.ammo.cost && full.damage.projectileTotal >= low.damage.projectileTotal && sameShares(full, low) && sameProcs(full, low)
+  && !enervated(low, full);
+
+/**
+ * Secondary Enervate's crit chance is not monotone in the multishot (arcanes.ts enervateCritChance): on a projectile weapon
+ * more pellets build the bonus faster, up to 30 hits a second, and past that they only end the cycle sooner. So the crit
+ * chance can peak between two stack counts, above both, and the ends say nothing about the counts between them.
+ */
+const enervated = (low: ResolvedBuild, full: ResolvedBuild): boolean => (lookup(full.bonusTotals, 'enervateResets') ?? 0) > 0 && full.multishot !== low.multishot;
+
+/** What the price of a step reads from a build and on-kill stacks must leave alone (atFullStacks). Exported with RAISED_BY_STACKS for the tests. */
+export const FIXED_BY_STACKS = [
   'fireRate', 'reloadTime', 'magazineSize', 'spoolSeconds', 'statusDurationBonus', 'headshotFactor', 'headShare', 'hitZone', 'weakPointDamageBonus',
   'headshotMultiplierBonus', 'bodyshotMultiplierBonus', 'weakPointCritChance', 'weakPointOverride', 'toxinStatusDamageBonus', 'corrosiveCapBonus', 'debilitateChance',
   'encumberChance', 'scourgeProcs', 'cryogenicStacks', 'punctureCapBonus', 'archonContinuity', 'archonVitality', 'critTierBonus', 'nonCritBonus', 'overguardDamageMultiplier', 'procDamage',
 ] as const satisfies readonly (keyof ResolvedBuild)[];
-const RAISED_BY_STACKS = ['critChance', 'critMultiplier', 'statusChance', 'multishot', 'dotSeed', 'statusDamageBonus'] as const satisfies readonly (keyof ResolvedBuild)[];
+export const RAISED_BY_STACKS = ['critChance', 'critMultiplier', 'statusChance', 'multishot', 'dotSeed', 'statusDamageBonus'] as const satisfies readonly (keyof ResolvedBuild)[];
 
 /** Whether every damage type has the same share of both builds' damage. */
 function sameShares(a: ResolvedBuild, b: ResolvedBuild): boolean {
@@ -552,7 +574,7 @@ const sameProcs = (a: ResolvedBuild, b: ResolvedBuild): boolean =>
  * hit it was read from: every status at the most stacks its procs can reach, all of them at once.
  * They only ever add damage: Viral and Magnetic amplify, Corrosive and Heat strip armour, Puncture,
  * Cold and Tau raise crit chance, crit damage and status chance. Null where that is not so (a crit
- * below 1x, a bonus for not critting) or not shown (damage attenuation).
+ * below 1x, a bonus for not critting, a Gas proc only a crit causes) or not shown (damage attenuation).
  */
 function pullCeiling(input: FightInput, allowed: number): { most: PullCeiling; hit: EnemyHit } | null {
   const { snapshot, scaled, options } = input;
@@ -560,7 +582,7 @@ function pullCeiling(input: FightInput, allowed: number): { most: PullCeiling; h
   if (resolveAttenuation(profile, scaled.health)) return null;
   const from = options.runFrom ?? options.input;
   const build = atFullStacks(snapshot, input.build, from, from ? runKillSources(snapshot, from, input.build) : []);
-  if (!build || build.critMultiplier < 1 || build.nonCritBonus !== 0) return null;
+  if (!build || build.critMultiplier < 1 || build.nonCritBonus !== 0 || dilutesGasCrits(build)) return null;
   const top = withStatusCaps(build, allowed);
   const plain: HitOptions = { attenuation: options.attenuation };
   const hit = hitOnce(snapshot, top, scaled, plain);
@@ -583,6 +605,13 @@ function pullCeiling(input: FightInput, allowed: number): { most: PullCeiling; h
     },
   };
 }
+
+/**
+ * Whether more Gas procs can deal less: past ten stacks the cloud's damage is the mean crit multiplier of its procs
+ * (dot.ts dotEntry, `kept`), and a Gas proc that only a crit causes carries a higher one than the others, which more
+ * status chance then dilute. No mod, arcane or weapon has such a proc; pullCeiling claims nothing for one.
+ */
+const dilutesGasCrits = (build: ResolvedBuild): boolean => build.forcedProcs.some((proc) => proc.requiresCrit && proc.type === 'gas');
 
 /** Seconds of fight past which the statuses' windows are taken whole (withStatusCaps). */
 const WHOLE_WINDOWS = 8;
