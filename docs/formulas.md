@@ -756,6 +756,9 @@ trigger pulls the run can take are compared with the pulls the trigger fires in 
    own, and the procs of the most pulls that fit in its window. The hit with all of them at that cap is at
    least any step's hit. On-kill stacks count at their cap, if they change nothing but crit, multishot,
    status chance and the damage of all types alike.
+   That is held against the build the run starts with and against the build without stacks, because a long fight
+   loses them; nothing is claimed for Secondary Enervate when the stacks move the multishot (its
+   crit chance can peak between two stack counts), nor for a Gas proc that only a crit causes.
 2. *Ticks.* A proc is counted with all its ticks, on whichever layer they do most. Heat stacks tick until
    the kill, so a pull's Heat grows with the length of its fight.
 3. *Layers.* A pull's hits land on one layer and its ticks perhaps on another. For any weights w, a pull is
