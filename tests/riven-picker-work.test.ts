@@ -73,7 +73,10 @@ for (const { rule, idle, counts } of RULES) {
 }
 
 void test('riven picker, idle stats: Coda Motovore\'s wheel goes by the bonuses, so its physical stats all count', () => {
-  const idle = idleStats(real, real.weapons['Coda Motovore'], {});
+  // It has all three; without them the wheel would still read the bonuses.
+  const motovore = real.weapons['Coda Motovore'];
+  const bare = { ...motovore, stats: { ...motovore.stats, impact: 0, puncture: 0, slash: 0 } };
+  const idle = idleStats({ ...real, weapons: { ...real.weapons, 'Coda Motovore': bare } }, bare, {});
   assert.ok(!['impact', 'puncture', 'slash'].some((id) => idle.has(id)));
 });
 
@@ -136,6 +139,19 @@ void test('riven picker, locked fire rate: where the riven replaces the mod that
   assert.ok(rate.score > zoom.score);
 });
 
+void test('riven picker, locked fire rate: a negative keeps its own score at each of its rolls', async () => {
+  // Less Impact leaves more of the statuses to Slash: the largest negative is the better one.
+  const snap = world({ Damage: 1.65, 'Fire Rate': 0.6, Zoom: 0.6, 'Impact Damage': 1.2 });
+  Object.assign(snap.weapons['Test Weapon'].stats, { impact: 60, slash: 40, statusChance: 0.9 });
+  const asked = { ...synthetic, replaceRiven: true, swaps: false };
+  const once = await rivenPicker(snap, asked);
+  const full = await rivenPicker(snap, { ...asked, prune: false });
+  assert.deepEqual(once.picks, full.picks);
+  const rolls = new Set(full.picks.filter((pick) => pick.malus === 'impact' && pick.layout === '+3 -1').map((pick) => pick.values.impact));
+  assert.ok(rolls.size > 0, 'no row with less Impact');
+  assert.ok(Math.max(...[...rolls].map(Math.abs)) > Math.abs(perfectRiven(snap, snap.weapons['Test Weapon'], { stats: ['damage', 'fire-rate', 'zoom'], malus: 'impact' }, 0.9).values.impact), 'the smallest negative was the better one');
+});
+
 const MANY = { ...TABLE, 'Status Chance': 0.9, 'Status Duration': 1, 'Reload Speed': 0.5, 'Magazine Capacity': 0.5, 'Impact Damage': 1.2, 'Damage vs. Grineer': 0.45, 'Heat Damage': 0.9, 'Toxin Damage': 0.9 };
 
 void test('riven picker: the likely best first gives the rows of the order they come in', async () => {
@@ -158,19 +174,28 @@ function readBy(rows: RivenPick[], sets: number, ran: Set<string>): RivenPick[] 
   return rows.slice(0, end + 1);
 }
 
-void test('riven picker: with a shortlist, every row it can read is there, and fewer rivens are scored to the end', async () => {
-  const asked = { ...synthetic, mods: [{ name: 'Serration' }], replaceRiven: true, swaps: false, limit: 400, largest: 200 };
-  const all = await rivenPicker(world(MANY), asked);
-  const largest = defined(all.largest);
-  // The best sets have run already, with every negative among the first rows: the next sets are the ones to find.
-  const ran = [...all.picks.slice(0, 60), ...largest.slice(0, 25)].map(runKey);
-  for (const workers of [1, 3]) for (const already of [[], ran]) {
-    const listed = await rivenPicker(world(MANY), { ...asked, workers, shortlist: { sets: 4, ran: already } });
-    const read = readBy(all.picks, 4, new Set(already));
-    const readLargest = readBy(largest, 4, new Set(already));
-    assert.ok(read.length > 4 && read.length < all.picks.length && readLargest.length < largest.length);
-    assert.deepEqual(listed.picks.slice(0, read.length), read);
-    assert.deepEqual(defined(listed.largest).slice(0, readLargest.length), readLargest);
-    if (workers === 1) assert.ok(listed.givenUp > all.givenUp, `${String(listed.givenUp)} against ${String(all.givenUp)} given up`);
-  }
-});
+const SHORTLIST_WORLDS = [
+  { groups: 'put in order', table: MANY },
+  // Here the best sets come in late, when the floor already stands.
+  { groups: 'too few to be put in order', table: { ...TABLE, 'Heat Damage': 0.9 } },
+];
+for (const { groups, table } of SHORTLIST_WORLDS) {
+  void test(`riven picker: with a shortlist, every row it can read is there, and fewer rivens are scored to the end (groups ${groups})`, async () => {
+    const snap = world(table);
+    const asked = { ...synthetic, mods: [{ name: 'Serration' }], replaceRiven: true, swaps: false, limit: 400, largest: 200 };
+    const all = await rivenPicker(snap, asked);
+    const largest = defined(all.largest);
+    // The best sets have run already, with every negative among the first rows: the next sets are the ones to find.
+    const ran = [...all.picks.slice(0, 60), ...largest.slice(0, 25)].map(runKey);
+    const cases = [2, 4, 7].flatMap((sets) => [[], ran].flatMap((already) => [1, 3].map((workers) => ({ sets, already, workers }))));
+    for (const { sets, already, workers } of cases) {
+      const listed = await rivenPicker(snap, { ...asked, workers, shortlist: { sets, ran: already } });
+      const read = readBy(all.picks, sets, new Set(already));
+      const readLargest = readBy(largest, sets, new Set(already));
+      assert.ok(read.length >= sets && readLargest.length >= sets);
+      assert.deepEqual(listed.picks.slice(0, read.length), read);
+      assert.deepEqual(defined(listed.largest).slice(0, readLargest.length), readLargest);
+      if (workers === 1) assert.ok(listed.givenUp > all.givenUp, `${String(listed.givenUp)} against ${String(all.givenUp)} given up`);
+    }
+  });
+}
