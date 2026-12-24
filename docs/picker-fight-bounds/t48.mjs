@@ -1,0 +1,3 @@
+function t48(heat, duration) { const breaks = [...(heat ? [0.5 * duration, duration, 1.5 * duration, 2 * duration] : []), 1, 1.5, 1.75].sort((x, y) => x - y); let t = 0, step = 0.05; for (let i = 0; i < 48; i++) { const length = Math.min(step, Math.max(0.05, t), Math.max(0.5, t / 8)); t = Math.min(t + length, breaks.find((x) => x > t + 1e-9) ?? Infinity); step *= 1.6; } return t; }
+let lo = Infinity, at; for (let d = 0.1; d <= 6; d += 0.001) { const v = t48(true, d); if (v < lo) { lo = v; at = d; } }
+console.log('t48 no heat', t48(false, 1), 'heat d=1', t48(true, 1), 'min over d in [0.1,6]', lo, 'at', at);
