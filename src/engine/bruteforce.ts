@@ -1222,6 +1222,12 @@ export function makeScorer(snapshot: Snapshot, weapon: string, base: Partial<Bui
 function setScoreAbove(priceOn: BuildPricer, set: SetTargets, order: EnemyOrder, floor?: ScoreFloor): number {
   const { targets, aggregate, noKillBelow } = set;
   if (!floor) return setScore(targets.map(({ scaled }) => priceOn(scaled) ?? -Infinity), targets, aggregate, noKillBelow);
+  const values = setValuesAbove(priceOn, set, order, floor);
+  return values ? setScore(values, targets, aggregate, noKillBelow) : -Infinity;
+}
+
+/** A build's value on each enemy of the set; null, with the enemies left unpriced, once its score is proven below `floor` or it fails on one of them. */
+function setValuesAbove(priceOn: BuildPricer, { targets, aggregate }: SetTargets, order: EnemyOrder, floor: ScoreFloor): number[] | null {
   const budget = new RatioBudget(targets, aggregate, floor.score);
   const values = new Array<number>(targets.length);
   for (const i of order.next()) {
@@ -1229,20 +1235,17 @@ function setScoreAbove(priceOn: BuildPricer, set: SetTargets, order: EnemyOrder,
     const started = performance.now();
     const value = least === null ? null : priceOn(targets[i].scaled, least);
     // One enemy it never kills fails the whole set.
-    if (value !== null && value <= 0) return -Infinity;
+    if (value !== null && value <= 0) return null;
     // A run given up is known to score below the least value it needed.
     if (least !== null) order.learn(i, budget.spend(i, value ?? least), performance.now() - started);
     if (value === null) {
       floor.givenUp++;
-      return -Infinity;
+      return null;
     }
     values[i] = value;
   }
-  return setScore(values, targets, aggregate, noKillBelow);
+  return values;
 }
-
-/** A mod list's objective value on each of the given enemies, `tie` applied; null for an invalid build. */
-type ModValuer = (mods: BuildMod[], exilus: BuildMod | null) => number[] | null;
 
 /** The score a build must reach to matter, and how many were given up below it. */
 export interface ScoreFloor { score: number; givenUp: number }
@@ -1255,18 +1258,6 @@ interface PricedBuild {
   on: BuildPricer;
   /** The fewest seconds its run of kills on the enemy can take, at most `limit`; 0 where `on` would not give the run up for being longer. */
   fewestSeconds: (enemy: ScaledEnemy, limit: number) => number;
-}
-
-function makeValuer(snapshot: Snapshot, weapon: string, base: Partial<Build>, target: Omit<ScorerTarget, 'scaled' | 'set'> & { enemies: ScaledEnemy[] }): ModValuer {
-  const pricerOf = makePricer(snapshot, weapon, base, target);
-  return (mods, exilus) => {
-    try {
-      const build = pricerOf(mods, exilus);
-      return build && target.enemies.map((enemy) => build.on(enemy) ?? -Infinity);
-    } catch {
-      return null;
-    }
-  };
 }
 
 /** Resolves a mod list once, to be priced on any enemy; null when it lacks a required status. An invalid build throws. */
@@ -1289,7 +1280,7 @@ function makePricer(snapshot: Snapshot, weapon: string, base: Partial<Build>, ta
       if (Number.isFinite(giveUpSeconds) && scoredByFirstRun()) {
         const hit = hitEnemy(snapshot, resolved, enemy, { ...hitOptions, giveUpSeconds });
         if (!hit.gaveUp) return objectiveValue(hit, objective, tie);
-        // A simulated run is only given up after a kill, and its mean is then taken over its kills.
+        // A simulated run is given up after a kill, its mean taken over its kills, or before its first step only when it kills by the steady estimate too (damage.ts simulatedRunTooLong).
         if (objective !== 'dps' || mode === 'simulate' || killsAtAnyStacks(snapshot, input, resolved, enemy, attenuation)) return null;
       }
       return objectiveValue(hitEnemy(snapshot, resolved, enemy, hitOptions), objective, tie);
@@ -2181,18 +2172,34 @@ function bestOrder(orders: BuildMod[][], score: (mods: BuildMod[], best: number)
 /** A kept build of an all-rounder search in the slot order the final measure likes best, and its value on each enemy (null when it is no valid build). */
 export interface SetRow { mods: BuildMod[]; value: number[] | null }
 
-/** Each kept build's row, against the bests as they were: the builds are independent, so slices of `ranked` can be rowed apart. */
+/**
+ * Each kept build's row, against the bests as they were: the builds are independent, so slices of `ranked` can be rowed apart.
+ * A build's first slot order is valued on every enemy. Another one is valued only while its score on the set can still
+ * beat the best order so far (setValuesAbove, as the walk drops a build): a lost order's values are never read.
+ */
 function setRows(snapshot: Snapshot, plan: BruteForcePlan, ranked: ScoredCombination[], set: SetTargets, onProgress?: (done: number) => void): SetRow[] {
-  const valuesOf = makeValuer(snapshot, plan.weapon, plan.base, {
+  const pricerOf = makePricer(snapshot, plan.weapon, plan.base, {
     objective: plan.objective, attenuation: plan.attenuation, mode: plan.simulate ? 'simulate' : 'plain', requireStatus: plan.requireStatus, kills: plan.kills, mission: plan.mission ?? undefined,
-    enemies: set.targets.map((target) => target.scaled),
   });
+  const enemyOrder = new EnemyOrder(set.targets.length);
+  /** The order's value on each enemy; null for an invalid build, and for one that cannot beat `best`. */
+  const valuesOf = (mods: BuildMod[], best: number): number[] | null => {
+    try {
+      const priceOn = pricerOf(mods, plan.exilus)?.on;
+      if (!priceOn) return null;
+      // A room without a kill is scored apart from its ratio (noKillBelow): those sets are valued whole.
+      if (best === -Infinity || set.noKillBelow > 0) return set.targets.map(({ scaled }) => priceOn(scaled) ?? -Infinity);
+      return setValuesAbove(priceOn, set, enemyOrder, { score: best, givenUp: 0 });
+    } catch {
+      return null;
+    }
+  };
   const ordersOf = slotOrdersOf(snapshot, plan);
   return ranked.map((winner, i) => {
     // The values are kept from the ordering: measuring the best order again would simulate every enemy's fight twice.
     const values = new Map<BuildMod[], number[] | null>();
-    const { mods } = bestOrder(ordersOf(winner.mods), (orderMods) => {
-      const value = valuesOf(orderMods, plan.exilus);
+    const { mods } = bestOrder(ordersOf(winner.mods), (orderMods, best) => {
+      const value = valuesOf(orderMods, best);
       values.set(orderMods, value);
       return value ? setScore(value, set.targets, set.aggregate, set.noKillBelow) : -Infinity;
     });
