@@ -9,6 +9,11 @@
  * sum(pool x w): the quotient is a valid minimum for every w. The weights here make a layer's direct
  * and dot damage worth 1 together, which is exact for a single layer.
  *
+ * The ticks of one pull need not share a layer either: Electricity and Gas tick at once, Slash and Toxin a second
+ * later, Blast lands once after its fuse. A pull's Electricity can so tick on the shields and its Slash on the
+ * health, each where it weighs most, which one maximum over their sum does not cover (docs/a1-proof.md, the
+ * counterexample). So the ticks count by timing class (`parts`): a sum of maxima.
+ *
  * Heat stacks tick until the kill, so a pull's Heat grows with the length T of its fight. With the
  * weights fixed, the minimum pulls(T) = cost / (a + b x T) is convex in T, so the average over a
  * run's kills is at least pulls(average T) (Jensen), and the average T is the run's seconds / kills.
@@ -23,6 +28,11 @@ export interface PullCeiling {
   direct: { overguard: number; shield: number; health: number; bypass: number };
   /** The most one pull's procs deal over all their ticks, Heat aside. */
   dot: { shield: number; health: number };
+  /**
+   * `dot` split by when the ticks land (damage.ts DOT_TIMING): the statuses of one entry tick over the same seconds, so
+   * they share their layers; two entries need not. Absent (a hand-made ceiling): `dot` is taken as one such entry.
+   */
+  parts?: { shield: number; health: number }[];
   /** The most one pull's Heat procs deal for each second of the fight. */
   heatPerSecond: { shield: number; health: number };
   /** Heat never counts for less than its own ticks (the settled rate of a very long fight). */
@@ -109,7 +119,7 @@ interface Weighed {
  * `partly`: for a fight that may end before the kill (mostPerPull). Shields that weigh nothing would make its first damage
  * free. They then weigh as much in a whole enemy's worth of damage as the health does.
  */
-function weigh({ pools, direct, dot, heatPerSecond, heatSeconds, stepped }: PullCeiling, seconds: number, partly = false): Weighed | null {
+function weigh({ pools, direct, dot, parts, heatPerSecond, heatSeconds, stepped }: PullCeiling, seconds: number, partly = false): Weighed | null {
   const shields = !passesShields({ pools, direct, stepped });
   const chain = Math.max(heatSeconds, seconds);
   const ticks = { shield: dot.shield + heatPerSecond.shield * chain, health: dot.health + heatPerSecond.health * chain };
@@ -123,7 +133,7 @@ function weigh({ pools, direct, dot, heatPerSecond, heatSeconds, stepped }: Pull
   const shield = shields ? weight(pools.shield, direct.shield + ticks.shield) : passed;
   if (!Number.isFinite(overguard + shield + health)) return null;
   const onShield = pools.shield > 0 ? direct.shield * shield + direct.bypass * health : 0;
-  const ticking = stepped ? stepped.parts.reduce((sum, part) => sum + Math.max(part.shield * shield, part.health * health), 0) : Math.max(dot.shield * shield, dot.health * health);
+  const ticking = (stepped?.parts ?? parts ?? [dot]).reduce((sum, part) => sum + Math.max(part.shield * shield, part.health * health), 0);
   const worth = Math.max(direct.overguard * overguard, onShield, direct.health * health)
     + ticking + chain * Math.max(heatPerSecond.shield * shield, heatPerSecond.health * health);
   // What no pull pays for: with it the fewest pulls of a kill are (cost - free - perSecond x T) / (a + b x T), still convex in T.
