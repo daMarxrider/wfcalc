@@ -9,7 +9,14 @@ import { cloudRadius } from './room-burn.ts';
 import { GAS_CAP } from './dot.ts';
 
 /** Damage every live enemy within `radius` m of the target takes, and the most one pull adds to it, as a share of an enemy's health. */
-export interface SpreadCeiling { radius: number; perPull: number }
+export interface SpreadCeiling {
+  radius: number;
+  perPull: number;
+  /** What every fight may add once, whatever its pulls: a fight that a burn ends before its first pull is over still bursts one whole pull's Blast (docs/room-bound.md, step 5). */
+  perFight?: number;
+  /** Which status it is (tests). */
+  source?: 'electricity' | 'gas' | 'blast';
+}
 
 export interface RoomCeiling {
   options: MissionOptions;
@@ -103,6 +110,8 @@ function chained(chain: RoomChain, inSphere: number): number {
 
 function mostInLayout(ceiling: RoomCeiling, seed: number, perPull: (length: number) => number): number {
   const { options, trigger, falloff, reach, chain, spreads } = ceiling;
+  // The spread of a kill is read for a fight of at least one pull's time: the trigger must fire a whole pull in it (docs/room-bound.md, step 5).
+  if (trigger.sustained * (1 / trigger.fireRate + trigger.idle) < 1 - 1e-9) return Infinity;
   const envelope = (seconds: number): number => Math.min(trigger.fireRate * seconds, trigger.sustained * (seconds + trigger.idle));
   /** The most a pull takes off a target at falloff `share`: in a fight just long enough to kill it whole, since no more than that is there to take. */
   const direct = (share: number): number => {
@@ -115,23 +124,27 @@ function mostInLayout(ceiling: RoomCeiling, seed: number, perPull: (length: numb
     }
     return perPull(high) * share;
   };
-  /** The most the room loses to `pulls` pulls when at most `kills` enemies are replaced. */
-  const taken = (kills: number, pulls: number): number => {
+  /** The most the room loses to `pulls` pulls in `fights` fights when at most `kills` enemies are replaced. */
+  const taken = (kills: number, pulls: number, fights: number): number => {
     // In steps of 16, so a layout is found again.
     const layout = layoutOf(options, seed, options.count + (options.respawn === null ? 0 : Math.ceil(kills / 16) * 16));
     const near = spreads.map((spread) => layout.around(spread.radius));
     const inSphere = layout.around(chain?.sphere ?? 0);
     const byShare = new Map<number, number>();
     let best = 0;
+    let once = 0;
     const offers: Offer[] = [];
     layout.distances.forEach((distance, i) => {
       if (falloff && distance > reach) return;
       const share = falloff ? falloff(distance) : 1;
       let own = byShare.get(share);
       if (own === undefined) byShare.set(share, own = direct(share));
-      if (own <= 0) return;
+      // Nothing is said where a pull's worth is unknown (NaN included).
+      if (!(own < Infinity)) known.all = false;
+      if (!(own > 0)) return;
       const spread = share * spreads.reduce((sum, { perPull: each }, source) => sum + each * near[source][i], 0);
       best = Math.max(best, spread);
+      once = Math.max(once, share * spreads.reduce((sum, { perFight = 0 }, source) => sum + perFight * near[source][i], 0));
       offers.push({ rate: own * (1 + (chain ? chained(chain, inSphere[i]) : 0)) + spread, pulls: 1 / own });
     });
     // The best targets first; a target without health left only hurts the others, at best as the one that hurts them most.
@@ -144,22 +157,25 @@ function mostInLayout(ceiling: RoomCeiling, seed: number, perPull: (length: numb
       total += used * rate;
       left -= used;
     }
-    return total + Math.max(0, left) * best;
+    return total + Math.max(0, left) * best + fights * once;
   };
+  const known = { all: true };
   const nonStop = trigger.fireRate * ROOM_SECONDS;
+  /** The pulls `fights` fights are charged with: the trigger's, and what each kill's root may book beyond them (KILL_STEPS). */
+  const charged = (fights: number): number => Math.min(nonStop, trigger.sustained * (ROOM_SECONDS + fights * trigger.idle)) + fights * KILL_STEPS * trigger.fireRate;
   // Assumed to replace at most `kills` enemies, the room kills fewer than that: then it does (the kill that would pass the
   // number is still paid with the enemies spawned by then).
   let kills = FIRST_KILLS;
-  let most = taken(kills, nonStop);
+  let most = taken(kills, charged(kills + 1), kills + 1);
   while (most >= kills) {
-    if (kills >= MOST_KILLS) return Infinity;
+    if (!known.all || kills >= MOST_KILLS) return Infinity;
     kills *= 2;
-    most = taken(kills, nonStop);
+    most = taken(kills, charged(kills + 1), kills + 1);
   }
+  if (!known.all || Number.isNaN(most)) return Infinity;
   for (let round = 0; round < ROUNDS; round++) {
     const fights = Math.floor(most) + 1;
-    const pulls = Math.min(nonStop, trigger.sustained * (ROOM_SECONDS + fights * trigger.idle)) + fights * KILL_STEPS * trigger.fireRate;
-    const next = Math.min(most, taken(most, pulls));
+    const next = Math.min(most, taken(most, charged(fights), fights));
     if (next > most - 1e-3) break;
     most = next;
   }

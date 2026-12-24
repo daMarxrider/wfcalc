@@ -22,7 +22,7 @@ import { OVERSPHERE, spawnsOverspheres } from './exalted.ts';
 import { marrowNote } from './marrow.ts';
 import { chainOf, gasCloudOf, KnotCurve, knotScales, LinearCurve, movementOf, NO_PULL, nextPhase, rangeOf, roomOf, statusSeconds, swingOf, TraceCurve, type CurveFight, type RoomInput, type TracePoint } from './room-fight.ts';
 import { creditedPulls, fewestPulls, mostPerPull, type PullCeiling } from './run-bound.ts';
-import { CLOUD_RADIUS, mostRoomScore, type SpreadCeiling } from './room-bound.ts';
+import { CLOUD_RADIUS, mostRoomScore, type RoomCeiling, type SpreadCeiling } from './room-bound.ts';
 import { influenceChances } from './influence.ts';
 import { blendRoom, ROOM_SECONDS, type FightCurve, type MissionOptions, type MissionResult, type PullDamage, type RoomSetup } from './room.ts';
 import { activeChain, explosionsOf } from './attacks.ts';
@@ -661,34 +661,54 @@ export function fewestRunSeconds(snapshot: Snapshot, build: ResolvedBuild, scale
  * (pruning.ts pricedOnce).
  */
 export function mostSteadyRoom(snapshot: Snapshot, build: ResolvedBuild, scaled: ScaledEnemy, options: HitOptions & { mission: MissionOptions }): number {
+  const ceiling = steadyRoomCeiling(snapshot, build, scaled, options);
+  return ceiling ? mostRoomScore(ceiling) : Infinity;
+}
+
+/** What mostSteadyRoom adds up (room-bound.ts RoomCeiling); null where nothing is proven. Exported for the tests of each step of the proof (docs/room-bound.md). */
+export function steadyRoomCeiling(snapshot: Snapshot, build: ResolvedBuild, scaled: ScaledEnemy, options: HitOptions & { mission: MissionOptions }): RoomCeiling | null {
   // Swings and explosions hit so many enemies at full strength that the bound says next to nothing; what arcanes and kitguns add is not covered.
-  if (swingOf(build) || build.influence || explosionsOf(build).length || hasExtras(build) || !(scaled.health > 0)) return Infinity;
+  if (swingOf(build) || build.influence || explosionsOf(build).length || hasExtras(build) || !(scaled.health > 0)) return null;
   const ceiling = pullCeiling({ snapshot, build, scaled, options }, ROOM_SECONDS);
-  if (!ceiling) return Infinity;
+  if (!ceiling) return null;
   const { most, hit, pulls } = ceiling;
   const { movement } = movementOf({ options: options.mission, build, snapshot });
   const { falloff, reach } = rangeOf(build);
   const cycle = magazineCycle(build);
-  return mostRoomScore({
+  return {
     options: options.mission,
     trigger: { fireRate: Math.max(0.01, build.fireRate), sustained: sustainedPulls(build), idle: Number.isFinite(cycle) ? cycle - magazineFireTime(build) : 0 },
     perPull: (seconds) => mostPerPull(most, seconds),
     spreads: spreadCeilings(build, hit.dot, { pulls, health: scaled.health }), chain: chainOf(build),
     ...(movement ? {} : { falloff }), reach,
-  });
+  };
 }
 
-/** What the procs of one pull deal those around the target at most: the Electricity, Gas and Blast entries of the ceiling's hit. */
+/**
+ * What the procs of one pull deal those around the target at most: the Electricity, Gas and Blast entries of the ceiling's hit
+ * (docs/room-bound.md, step 5). `dot` is the hit with every status at its cap, so each entry's `dps / pulls` is the most one
+ * pull's procs of that type deal over all their ticks.
+ */
 function spreadCeilings(build: ResolvedBuild, dot: DotEntry[], { pulls, health }: { pulls: number; health: number }): SpreadCeiling[] {
+  const duration = 1 + Math.max(-0.9, build.statusDurationBonus);
+  // With range falloff the room reads a kill's Blast between two fights (KnotCurve), and a fight asked past its own kill
+  // counts on at the rate of its last step, reload or not: the fire rate bounds that, not the trigger's real pulls.
+  const between = knotScales(rangeOf(build).xMax).length > 1 ? Math.max(0.01, build.fireRate) / pulls : 1;
+  const burns = dot.some((entry) => entry.type === 'gas');
   return dot.flatMap((entry): SpreadCeiling[] => {
     const perPull = entry.dps / pulls / health;
-    if (entry.type === 'electricity') return [{ radius: 3, perPull }];
-    // Every stack may burst at 300% instead of 30%.
-    if (entry.type === 'blast') return [{ radius: 5, perPull: 10 * perPull }];
+    if (entry.type === 'electricity') return [{ source: 'electricity', radius: 3, perPull }];
+    // Every stack may burst at 300% instead of 30%. Where a Gas cloud burns, a fight can end before its first pull is over
+    // (room.ts diesAt), and the kill still bursts one whole pull's stacks.
+    if (entry.type === 'blast') return [{ source: 'blast', radius: 5, perPull: 10 * perPull * Math.max(1, between), ...(burns ? { perFight: 10 * perPull } : {}) }];
     if (entry.type !== 'gas') return [];
-    // On the target, and once more from the cloud it leaves behind; dps holds only the ten stacks kept.
+    // During the fight: the ticks on the target, whole (dps holds only the ten stacks kept).
+    // The cloud left behind, seeded part: as much again, times the stacks over ten that the cloud's own tick is priced with.
     const stacks = entry.procsPerSecond * Math.max(entry.ticks, statusSeconds(build));
-    return [{ radius: CLOUD_RADIUS, perPull: 2 * perPull * Math.max(1, stacks / GAS_CAP) }];
+    // The cloud left behind, the merged tick's +1: a tick of one stack (tickDamage, more than the +1 alone) for each proc of the pull,
+    // through the ticks left, at the most a stack's share of the +1 can be (6 x duration / ticks below ten stacks, a tenth past them).
+    const plusOne = (entry.procsPerSecond / pulls) * entry.tickDamage * Math.max(0, entry.ticks - 1) * Math.max((6 * duration) / entry.ticks, 1 / GAS_CAP) / health;
+    return [{ source: 'gas', radius: CLOUD_RADIUS, perPull: perPull * (1 + Math.max(1, stacks / GAS_CAP)) + plusOne }];
   });
 }
 

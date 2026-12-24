@@ -776,7 +776,7 @@ less), nor against an enemy with damage attenuation. `tests/run-bound.test.ts` c
 Until 2026-12-23 the 0.1% was taken off the weighted cost: a Stug against a level 5 Corrupted Heavy Gunner with
 13,372 Overguard runs two kills in 127.622 s, and 127.639 s were "proven".
 
-**A room that cannot be good enough (unfinished: not reviewed, off unless `WFCALC_ROOM_BOUND=1`).** Before the first fight of a
+**A room that cannot be good enough (unfinished: off unless `WFCALC_ROOM_BOUND=1`; full proof and its open points in docs/room-bound.md).** Before the first fight of a
 mission room is priced, the most the room can score is compared with the last build worth keeping (`src/engine/room-bound.ts`,
 `mostSteadyRoom` in `damage.ts`, `roomBelow` in `pruning.ts`). The run bound above does not carry over: a room reads each fight off
 the curve that began at the nearest phase of the magazine cycle, and when all kills of the run fit in one magazine no curve
@@ -790,8 +790,9 @@ has a reload in it. So the damage is added up instead.
 3. *Between steps* the room reads a straight line. Its ends satisfy (2), so it does too, with `T` taken a longest step later and the
    pulls by a concave bound: `min(fire rate × T, sustained rate × (T + idle seconds of a cycle))`.
 4. *Heat.* A fight takes at most 1 off its target, so `v` at the first length that could kill it whole is enough for every fight.
-5. *Spread.* A pull's procs count whole on every spot in the radius: Electricity 3 m, Blast at 300% 5 m, Gas the largest cloud and
-   twice (the target's, and the one left behind). A chaining beam takes a fixed multiple of what its target lost.
+5. *Spread.* A pull's procs count whole on every spot in the radius: Electricity 3 m, Blast at 300% 5 m (at the fire rate where the
+   room reads between two fights, and one pull more per fight where a Gas cloud can end a fight early), Gas the largest cloud: the
+   target's ticks, the cloud left behind, and its merged +1. A chaining beam takes a fixed multiple of what its target lost.
 6. *All fights.* `n` fights in 60 s have at most `min(fire rate × 60, sustained rate × (60 + n × idle))` pulls, spent on the best
    targets first, each until it is dead.
 7. *How many enemies.* Assume at most `N` kills: if the sum over the first `count + N` spots is below `N`, no room passes `N`. The answer
