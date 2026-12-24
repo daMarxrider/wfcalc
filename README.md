@@ -150,7 +150,8 @@ standard slots; the Exilus and stance mods always stay.
 <https://damarxrider.github.io/wfcalc/> is the same UI with every tab, but no server behind it:
 the API (`src/api.ts`, shared with `wfcalc serve`, so both answer the same) runs in a Web Worker
 in the page, and the CPU brute force, the GPU search's exact pass and the riven picker run on Web
-Workers across your cores. Saved builds and settings stay in your browser (localStorage), and a
+Workers across your cores (at most 16 threads: a tab's workers share one memory limit, so the local
+server is faster on a bigger machine). Saved builds and settings stay in your browser (localStorage), and a
 build link (the URL fragment) opens the same build for anyone.
 
 - The first visit downloads the data snapshot (about 3 MB, served compressed); after that the
