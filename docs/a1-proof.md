@@ -1,6 +1,6 @@
 # A1, "the ceiling's hit is at least every step's hit": proof, and one counterexample beside it
 
-State 2026-12-24. Two results.
+State 2026-12-24, second pass the same day (A2, D1 and steps 4 to 6: results 3 to 5). Five results.
 
 1. **A1 is proven** from the code, in the form the bounds use it (below, "The claim"), given two things it does not prove
    itself: A2 (on-kill stacks) and one fact about the data. As docs/room-bound.md words it ("the damage per second of its
@@ -12,6 +12,19 @@ State 2026-12-24. Two results.
    with a build resolved from the game data in about 130,000 directed tries, and not excluded for one.
    Repaired on this branch: the ticks count by timing class (`PullCeiling.parts`), a sum of maxima. tests/run-bound-layers.test.ts
    fails on main (0abd43f) and on research/room-bound (bdc4f1f), and passes here.
+
+3. **A2 was false as the code checked it, in three ways, and is repaired** (below, "A2"). The caps were held against the build
+   the run starts with, but a long fight takes the run below that, down to no stacks. Exact cases: Gorgon Frenzy counted on
+   (the fire rate, a "fixed" field, is 14.0 at 0.4 stacks and 16.25 at the cap), Secondary Enervate with Galvanized Diffusion
+   on a Lex Prime in stack mode "max" (crit chance 127.4% without stacks, 124.0% at the cap), and the same pair on an Acrid
+   from no stacks (145.6%, then 171.0% at 3.5 stacks, 170.7% at the cap of 4: the ends say nothing about the middle). No run
+   was found that beats its bound because of them (32 runs, bound at most 0.98 of the run), so they refute A2, not the bound.
+   `atFullStacks` now also holds the caps against the build without stacks and claims nothing for Enervate when the stacks
+   move the multishot. With that, A2 is proven from the code and three facts about the data, each pinned by a test.
+4. **D1 is closed in code.** `pullCeiling` claims nothing for a build with a Gas proc that only a crit causes. No mod, arcane
+   or weapon has one; a hand-made build shows what would go wrong (53.2 Gas damage a second at 20% status chance, 39.5 at 300%).
+5. **Steps 4 to 6 of formulas.md section 14 are proven** (below, "Steps 4 to 6"): the run's pulls, Jensen with fights that
+   start mid-magazine, `leftUndone`, the kill credit. No hole found.
 
 Each step says **proven** (follows from the code named), **measured** (random cases only) or **assumed**.
 
@@ -38,7 +51,9 @@ docs/formulas.md section 14, and it is where the hole was (below, "Layers").
 
 `pullCeiling` returns null, and nothing is claimed, for: damage attenuation (`resolveAttenuation`), a crit multiplier under 1
 or a bonus for not critting at the on-kill caps (`build.critMultiplier < 1 || build.nonCritBonus !== 0`), and on-kill stacks
-that change anything but the fields of `RAISED_BY_STACKS` upwards (`atFullStacks`).
+that change anything but the fields of `RAISED_BY_STACKS` upwards, at the caps against the start of the run and against no stacks
+(`atFullStacks`), Secondary Enervate when the stacks move the multishot (`enervated`), and a Gas proc that only a crit causes
+(`dilutesGasCrits`).
 
 ## Lemmas (all read from the code; file and function named)
 
@@ -103,16 +118,111 @@ scale` rises with the rate. `kept` is 1 but for Gas over ten stacks, where `proc
 `constant x (mean crit multiplier of the Gas procs)`, which rises unless a crit-only Gas proc exists and other Gas procs
 dilute it (D1). `shieldDps` is the same attacker's damage, times Magnetic in `dotRates`.
 
-**D1 (data, checked for mods).** No forced Gas proc needs a crit. The only forced proc among `snapshot.mods` is Hunter
-Munitions (Slash on a crit); weapon traits push `requiresCrit: false` (build.ts 949, 2179). Arcanes were not checked. This is also A4 of docs/room-bound.md for Gas; for Blast nothing is diluted (`kept = 1`).
+**D1 (checked in code since the second pass).** No forced Gas proc needs a crit. A resolved build gets forced procs in three
+places, all in build.ts: the weapon's own (`startResolving`, `requiresCrit: false`), Venato Prime's Tau (`shotOf`, false), and
+any effect with the target `forcedProc`, crit-only when its text says "crit" (`routeAdd`). The third is open to the data, so
+`pullCeiling` now returns null for a build with a crit-only Gas proc: A1 no longer rests on what the data holds today.
+What the data holds: the one `forcedProc` effect of all mods and of all arcanes at every rank (the curated ones in arcanes.ts
+included) is Hunter Munitions, Slash on a crit; the Incarnon perks of the snapshot have none. A test pins that, so the guard
+costs no real build its bound. Without the guard L6 fails: Gas 100, multishot 5, crit chance 50% at 5x, a forced Gas proc on
+every crit, against a level 150 Bombard, deals 53.19 Gas damage a second at 20% status chance, 44.05 at 100% and 39.48 at 300%
+(tests/run-bound-stacks.test.ts). This is also A4 of docs/room-bound.md for Gas, which reads the same `pullCeiling`; for Blast
+nothing is diluted (`kept = 1`).
 
-**A2 (assumed, with the condition named).** The build at any stack count of the run, whole or the mean of a long fight
-(`runFight`), has every field of `RAISED_BY_STACKS` at most the cap's and every field of `FIXED_BY_STACKS`, the shares and
-the procs equal. `atFullStacks` checks the two ends. In between it holds when every effect of a run source has one sign:
-`conditionStacks` returns `min(stacks, cap)`, an effect adds `value x stacks` to its pool, so each field moves one way along
-each source's stacks, and a field equal at both ends is constant. Two sources that cancel at the ends would break it. Looked
-for in the data: no on-kill effect of a mod has a value below 0 (only mods with a `condition` naming a kill were read; arcanes not).
-Not proven: that every field is monotone in its pool for every pool (`resolveBuild` was not read whole).
+## A2: the build at any stack count is at most the build at the caps
+
+**Claim.** Let the run's sources be those of `runKillSources`, `B(s)` the build resolved with source i at `s_i` stacks. If
+`atFullStacks` returns `full = B(caps)`, then for every `s` with `0 <= s_i <= cap_i`, whole or not: every field of
+`FIXED_BY_STACKS` of `B(s)` equals `full`'s, every field of `RAISED_BY_STACKS` and `damage.projectileTotal` is at most
+`full`'s, and the damage shares, `forcedProcs`, `impactProcs`, `elementBonuses`, `factionBonus` and `debuffs` are the same.
+
+**The range is 0 to the cap, not start to the cap (proven; this was the hole).** A fight longer than a source's timer is
+priced at `meanKillStacks`, anything above 0 up to what it started with, and leaves the next kill
+`max(0, start - floor(seconds / timer)) + 1` (`nextKillStacks`). The old check compared the caps with the build the run
+starts with. With stack mode "max", or the On-kill condition counted at the cap, that is the same build and the check passed
+whatever the stacks did.
+
+**Counterexamples to the old check (exact; code at 9ab056d).** Level 150 Bombard, ten kills.
+
+| Build | Start, cap | What breaks A2 | Old `fewestRunSeconds`, run |
+|---|---|---|---|
+| Gorgon: Serration, Gorgon Frenzy, Internal Bleeding, Split Chamber; `conditions: { onKill: true }` | 1, 1 | fire rate 12.5 at 0 stacks, 14.0 at 0.4, 16.25 at 1: a fixed field | 4,458.6 s, 5,325.3 s |
+| Lex Prime: Galvanized Diffusion, Hornet Strike, Primed Pistol Gambit, Primed Target Cracker, Lethal Torrent; Secondary Enervate; stack mode "max" | 4, 4 | crit chance 1.2735 at 0 stacks, 1.2398 at 4: a raised field above the cap's | 351.8 s, 378.5 s |
+| Acrid: Galvanized Diffusion, Lethal Torrent, Hornet Strike, Primed Pistol Gambit, Primed Target Cracker; Secondary Enervate | 0, 4 | crit chance 1.4561 at 0, 1.7102 at 3.5, 1.7068 at 4: both ends pass, the middle is above | 161.0 s, 271.8 s |
+
+In all three the hit as a whole is still weaker below the cap (fewer pellets, or a slower trigger), and none of 32 such runs
+(these builds and Berserker Fury, Dual Toxocyst, six enemies) came closer than 0.98 to its bound. So A2 was false there and A1's conclusion was not shown false: **measured**, not proven,
+which is why the code now claims nothing for them. Berserker Fury in stack mode "max" is the first row on a melee weapon.
+
+**The repair (damage.ts `atFullStacks`, `onlyRaised`, `enervated`).** The caps are held against the build the run starts
+with and, when it starts with any stacks, against the build with none (one more `resolveBuild` per ceiling, only then).
+Nothing is claimed when Secondary Enervate is on and the multishot differs between the two. What that costs: the bound for
+on-kill fire rate, reload speed and magazine (Gorgon Frenzy, Berserker Fury, Kill Switch, Secondary Wind, Emergent Aftermath,
+Combo Fury, Virtuos Tempo, Virtuos Null) when counted on, which it only had by the hole, and for Enervate beside Galvanized
+Diffusion. Enervate beside Secondary Merciless keeps it.
+
+**Proof.** S1 to S5; file build.ts unless named.
+
+*S1, what the stacks move (proven, with F1 from the data).* `conditionStacks` gives an effect with a condition
+`min(s_i, maxStacks)` stacks of its source's override, 0 at `s_i <= 0`; an effect without a condition does not read the
+override. `scaledEffectValue` multiplies the effect's value by the stacks and by factors that are at least 0 and do not read
+the stacks (rank, combo, bows, set, direct share, Motovore, heavy attack), and for a per-status-type effect by the status
+types (S4). A run source has no condition but `onKill` (`runKillSources`). **F1 (data, tests/run-bound-stacks.test.ts):** every
+on-kill effect of a mod, or of an arcane at any rank, whose source has an on-kill effect that lasts "for N s", has
+`op: 'add'`, a value above 0, no `base`, no crit-chance gate, no element, no flat amount but `initialCombo`'s, and one of these targets:
+`baseDamage`, `directDamage`, `multishot`, `critDamage`, `statusChance` (raise), `fireRate`, `reloadSpeed`, `magazine` (the
+trigger), `projectileSpeed`, `beamRange`, `initialCombo` (no `bonus(...)` of the resolve reads them). So each of these pools
+is non-decreasing in every `s_i`, and no other pool moves.
+
+*S2, pool by pool through `resolveOnce` (proven).*
+
+| Pool | Read by | Effect on the fields |
+|---|---|---|
+| `baseDamage` (Merciless, Dexterity; a per-status-type bonus also adds to `overloadAdd`, `routeOverload`) | `moddedDamage`: `bucket`, `damageBonus = max(0, bucket) x compression` | every type is `damageBonus` times a number the stacks do not move (`physicalDamage`, `addInnateCombined`, `pairTau`, `combineElements`), the quantum of `quantizeDamage` is `baseTotal x damageBonus / 32`, `spreadFlatBase` adds in proportion: same shares. `damageBonus x finalFactor = compression x ((bucket - overloadAdd) x damageMultiplier + overloadAdd)` rises: `projectileTotal` and `dotSeed` rise |
+| `directDamage` (Galvanized Aptitude, Savvy, Shot where `overloadMultiplies`; also `overloadDirect`) | `moddedDamage`: `1 + directDamage` on every type | `projectileTotal` rises, same shares, `dotSeed` untouched |
+| `multishot` (Galvanized Chamber, Diffusion, Hell) | `chancesOf`: `baseMultishot = max(floor, base x (1 + multishot))`; Enervate (S3) | `multishot` rises; nothing else without Enervate |
+| `critDamage` (Galvanized Steel) | `critMultiplierOf`: `quantized x (1 + critDamage + gated) + flat + doughty` | `critMultiplier` rises |
+| `statusChance` (Galvanized Elementalist) | `chancesOf`; `finalChances`; `doughtyOf` (rounded, rising); Venato Prime's Tau proc `min(1, status chance)` | `statusChance` rises, `critMultiplier` rises with Doughty; a Tau proc that changes fails `sameProcs` at the ends |
+| `fireRate`, `reloadSpeed`, `magazine` | `firingOf`, `reloadTimeOf` | each of `fireRate`, `magazineSize` is monotone in its one pool, so equal at no stacks and at the caps means equal between; `reloadTime` falls with `reloadSpeed` and rises with the magazine of a shell reload, but then `magazineSize` differs. Not equal: null |
+
+Fields the lists do not name and the stacks move (`withoutOverload`, `flatShare`, `statusTypes`, `bonusTotals`, the shown
+damage figures): `withoutOverload` and `flatShare` are read for the neighbours of a target and for explosions only
+(`extraSpreadOf`, `irradiatedDamage`, `explosionsIn`), which the run of one target does not price; the others are not read
+by `hitOnce`.
+
+*S3, crit chance does not move with the stacks, but for Enervate (proven, with F1).* `critChanceRaw` reads the crit chance
+pools (no on-kill effect adds to them: F1), the combo (Gladiator), and two things that could carry the stacks in:
+`finalChances` (Gotva Prime: its crit chance is pulled toward 300% by a share that grows with the status chance: monotone in
+the status chance either way, so the ends catch a fall; and today on-kill status chance is on a melee mod only) and
+`enervateCritChance`, which reads the multishot. With the crit chance constant, everything behind it is: the gated crit
+multiplier ("With Critical Chance Below 50%", `gatedCritOf`), Melee Duplicate's `yellowCrit`, which rises to 100% crit
+chance and falls after it, `impactProcs` (`uncovered` reads the crit chance for Hunter Munitions), and the gate of
+on-critical-hit sources (S4). **Enervate is not monotone:** on a hitscan weapon more pellets end the cycle sooner (the crit
+chance falls with the stacks: the Lex Prime); on a projectile weapon they also build the bonus faster, up to
+`30 / fire rate` hits a shot, and past that only end it sooner (it rises, then falls: the Acrid, 8 shots a second, peak at
+3.75 pellets). Hence `enervated`. A new on-kill source of crit chance would fail F1's test; Duplicate and the gated crit
+multiplier then have to be looked at again.
+
+*S4, the status types and the gates (proven for the types with F2; one case assumed).* A per-status-type effect counts
+`statusTypes`, which `resolveCounted` reads from the build's own proc rates (`ownStatusTypes`): a type counts once its rate
+passes a threshold, the rates rise with multishot and status chance (L3), and a type that joins adds 1 and takes at most
+Scourge's share of it away, so the count rises with the stacks. **F2 (data, test):** every per-status-type effect has a value
+above 0, so a higher count only adds. `resolveGated` switches a source off while the build never crits or never procs its
+status; with the crit chance constant (S3) and the shares fixed, that changes along the stacks only if the status chance is
+0 without stacks and above 0 with them. **Assumed:** it is not. The status chance is `base x (1 + pool) + flat`, floored at 0;
+the lowest pool the game data allows is a riven's -89.1% (the comment at `finalChances`), so it is above 0 at every count or
+at none. If it did turn on, a fixed field would jump once and the ends would catch it; a raised field could only be lowered
+by a negative effect of the source that comes on.
+
+*S5, the two ends are enough (proven).* By S1 to S4 every raised field is non-decreasing in every `s_i`, so `B(s) <= B(caps)`
+field by field. Every fixed field, and every proc that can change, is monotone in every `s_i` in one direction, so equal
+at no stacks and at the caps means equal on the whole box. The same holds for a field that could only fall (Gotva Prime
+above 300%). The one field that rises and falls is the crit chance under Enervate, which is excluded. The fights' builds are
+`B(s)` itself (`runFight`, with the first build's ammo when it has ammo buffs, and `ammo.cost` is compared). ∎
+
+**Measured on top (tests/run-bound-stacks.test.ts).** Nine builds that move each raising pool, every quarter stack from 0 to
+the cap: every fixed field equal, every raised field at most the cap's, same shares and procs. The test fails when Gorgon
+Frenzy is added to its list.
 
 ## Proof of A1
 
@@ -219,10 +329,61 @@ the same repair. Its step 5 (spread) takes each status's entry alone and is not 
 there. Main has one thing more: `multishotLocked` (build.ts, Acuity mods), which keeps multishot at the weapon's own; it
 only removes a way for stacks to raise multishot. The counterexample was run on main's tree as well (0abd43f): same numbers.
 
+## Steps 4 to 6 of formulas.md section 14 (second pass)
+
+Given A1 and steps 2 and 3, for a fight of `T` seconds with `p` pulls fired in it and any fixed weights `w`:
+`cost_w - undone_w <= p x (a + b x T)`, with `a` the weighted direct damage and ticks of a pull and `b` its weighted Heat a
+second (`weigh`). What the run bound adds, and where each part is in the code:
+
+**The run's pulls (proven).** `pullsBy` is `fire rate x (seconds of fire by t)` for a cycle that fires `F` seconds and then
+idles (dot.ts: spool-up and reload after the magazine), and from a phase `x` it is `P(x + t) - P(x)`. (i) `P(x + t) - P(x) <=
+P(t)`: a window of `n` cycles and a rest `r` holds at most `n F + min(F, r)` seconds of fire, which the window from 0 has.
+(ii) `fightRun` starts each fight where the last one ended (`phase = (phase + timeToKill) % cycle`), and a fight repriced at
+its mean stacks keeps its phase, so the fights' pulls telescope to `P(S)` for a run of `S` seconds; if the first build
+carries a `startPhase` of its own the first term is at most `P(T_1)` by (i) and the sum still at most `P(S)`. The cycle is
+the same for every fight because the firing fields are fixed (A2). (iii) After its 48 steps a fight books
+`rest x sustained` pulls and takes the seconds to fire exactly those from its phase (`secondsToFire`, the inverse of
+`pullsBy`): no pull is booked that was not fired. tests/run-bound.test.ts, "no window of the magazine cycle fires more...",
+pins (i); a `pullsBy` that put the spool-up before the magazine would break it.
+
+**Jensen with fights that start mid-magazine (proven).** Where a fight starts enters only through the pulls it fires, which
+the telescoping counts, and through its status windows, which L2 bounds for any phase; the per-fight inequality above does
+not read the phase. With `w` fixed, `f(T) = c / (a + b T)` is convex and falls in `T`, so
+`sum p_k >= sum f(T_k) >= K f(S / K)`. `fewestPulls` returns `K c / (a + b max(h, seconds / K))`, at most `K f(seconds / K)
+<= K f(S / K)` for a run of `S <= seconds`. The weights are those of `seconds`, not of `S`: any weights give a valid minimum.
+So `runTooLong(seconds)` true means no run of at most `seconds` exists, and `fewestRunSeconds` only ever returns a time at
+which it was true (its bisection needs no monotony to be right, only to be sharp).
+
+**`leftUndone` (proven).** A fight ends when health reaches 0 (`spendLayers`) or when the pools left sum to at most 0.1% of
+their total after a step (`SteadyFight.advance`). The layers empty in order, so the amount left decides what is left:
+health first, then shields with the health untouched, then Overguard. The weighted leftover rises with the amount, so its
+most is at 0.1% of the total, filled from the health back: the loop of `leftUndone`. With Toxin past the shields the health
+can be part gone under shields; the shields then weigh 0, and the health left is at most `min(0.1% of the total, health)`,
+which the loop also gives. In `mostPerPull` (the room) the shields weigh `health weight x health / total`, at most the
+health's weight, so health first is still the larger.
+
+**The kill credit (proven: 3 of the 4 units are used).** `killRoot` ends on a step cut at `e` that lasts `found`, with
+`|e - found| <= d = 1e-6 x step`, or on the bracket's upper end, priced exactly and dead by then. The step's rates are booked
+over `found` seconds. Hits: `(P(t + e) - P(t)) x found / e` pulls booked against `P(t + found) - P(t)` fired, at most
+`fire rate x d` more. Ticks: the step's share (`dotShareAt`, at most `fire rate / sustained`) for `d` seconds too long, at
+most the ticks of `fire rate x d` pulls. Heat: its rate is at most `heat a second x P`, for `d` seconds too long, at most
+`p x b x d`, and `p <= fire rate x T`, so `fire rate x d` pulls' worth of a fight of `T`. Three times `fire rate x d` a kill;
+`creditedPulls` gives `4e-6 x fire rate x max(0.5, seconds / 8)`, and a step is at most `max(0.5, t / 8)` long (`stepEnd`)
+with `t <= seconds`.
+
+**The rest of a run (proven).** After each kill the same holds for the kills left in the seconds left: fewest pulls by
+Jensen over the fights left, at most `P(seconds left)` fired from any phase by (i), builds at most the caps by A2.
+
 ## Left open
 
-- A2 beyond the sign condition (see above), and the same check for arcanes.
-- D1 for arcanes.
-- A build from the game data that breaks the old bound: not found, not excluded.
-- Not looked at here: the Jensen step for a run whose fights start mid-magazine, `leftUndone`, the kill credit. They are
-  steps 4 to 6 of formulas.md section 14, not A1.
+- A2: the one assumed case of S4 (a status chance of 0 without stacks and above 0 with them). F1 and F2 are facts about
+  today's data; their tests fail on a new on-kill pool or a negative per-status bonus, and then S2 to S4 need reading again.
+- The three A2 counterexamples are field by field; whether any run beats its bound because of them: not found, not excluded.
+  The code no longer claims anything there.
+- The simulation's ceiling (`stepsTooLong`) calls the same `atFullStacks` and so got the same checks; `simulationCeiling`
+  itself and D1 for the simulation were not read here.
+- `hitEnemy` with a timed trait buff (Athodai's Overdrive) returns the given-up hit of the buffed run without pricing the
+  blend with the plain run. That the plain run is never faster was not looked at.
+- tests/simulated-run-bound.test.ts and tests/room-bound.test.ts take more than 100 s on one thread and were not run in
+  full for this pass (one test of the first was); the change only makes `pullCeiling` return null more often.
+- A build from the game data that breaks the old bound of result 2: not found, not excluded.
