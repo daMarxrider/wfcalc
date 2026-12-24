@@ -2029,6 +2029,13 @@ function moddedDamage(r: Resolving, bonus: Bonus, { compressionRank, shards, sni
   return { ...firing, baseTotal, damageBonus, damage, projectileTotal, flatBase, flatShare, finalFactor, withoutOverload: withoutOverloadOf(r, bonus, bucket, finalFactor), sniperComboMultiplier, blastRadiusMultiplier, tauLine };
 }
 
+/** "Multishot cannot be modified" (Acuity mods): multishot stays the weapon's own, whatever mods, riven, arcanes and buffs add or take. */
+function multishotLocked(r: Resolving, bonus: Bonus): boolean {
+  const locked = bonus('multishotLock') > 0;
+  if (locked && bonus('multishot') !== 0) r.collected.warnings.push('multishot cannot be modified with an Acuity mod: every multishot bonus and penalty is ignored');
+  return locked;
+}
+
 /**
  * Crit and status chance before the "next shot" traits, and the multishot. Gladiator adds crit
  * chance per combo step (like Blood Rush).
@@ -2041,7 +2048,7 @@ function chancesOf(r: Resolving, bonus: Bonus, fireRate: number): { critChanceRa
   // same sentence lists beam weapons among those a curse still affects, read here as: a held beam
   // has no floor of 1 (its multishot scales the beam), only the floor of 0. Unconfirmed: #129.
   const multishotFloor = attackTrigger(r) === 'Held' ? 0 : Math.min(1, stats.multishot);
-  const baseMultishot = Math.max(multishotFloor, (stats.multishot) * (1 + bonus('multishot')));
+  const baseMultishot = multishotLocked(r, bonus) ? stats.multishot : Math.max(multishotFloor, (stats.multishot) * (1 + bonus('multishot')));
   const enervateResets = bonus('enervateResets');
   const critChanceRaw = enervateResets > 0
     ? enervateCritChance(baseCritChance + gladiatorCrit, enervateResets, baseMultishot,

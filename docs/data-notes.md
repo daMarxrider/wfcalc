@@ -141,6 +141,8 @@ Cloudflare. Do not use it.
 30. **"Fire Rate cannot be modified"** (Cannonade mods) is a rule with no stat line. It is
     injected from the wiki description as a `fireRateLock` effect, and the engine then
     ignores every fire rate bonus including penalties.
+    "Multishot cannot be modified" (Primary and Pistol Acuity) works the same way as `multishotLock`: multishot
+    stays the weapon's own, also against a riven's penalty (wiki, Primary Acuity; #326).
 
 31. **`data/weapon-overrides.json`** holds per-weapon corrections for fields the export gets
     wrong, each with its evidence: Nataruk's reload, Fulmin Prime's magazine, Felarx's

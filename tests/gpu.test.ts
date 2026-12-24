@@ -146,6 +146,9 @@ const mirrored: [string, Record<string, unknown>][] = [
   // -Impact below -100% would leave Impact negative; build.ts floors each physical type at 0.
   ['riven with -Impact below -100%', { weapon: 'Soma Prime', enemy: 'Heavy Gunner', base: { riven: { stats: ['damage', 'multishot', 'crit-chance'], malus: 'impact', roll: 1.1 } } }],
   ['riven with -Multishot on a held beam', { weapon: 'Glaxion Vandal', enemy: 'Heavy Gunner', base: { riven: { stats: ['crit-chance', 'toxin'], malus: 'multishot', roll: 1.1 } } }],
+  // Acuity mods keep multishot at the weapon's own (#326): the riven's multishot, up or down, counts for nothing.
+  ['Primary Acuity ignores multishot', { weapon: 'Soma Prime', enemy: 'Heavy Gunner', fixed: ['Primary Acuity', 'Split Chamber'], base: { hit: 'head', riven: { stats: ['multishot', 'crit-chance'], roll: 1.1 } } }],
+  ['Pistol Acuity ignores a multishot penalty', { weapon: 'Bronco Prime', enemy: 'Heavy Gunner', fixed: ['Pistol Acuity'], base: { hit: 'head', riven: { stats: ['damage', 'crit-chance'], malus: 'multishot', roll: 1.1 } } }],
   // Update 45 Tau on real data (#181): Sensate's Tau and Rupture's Impact share combine into Bind.
   ['Sensate Rounds + Rupture (Bind)', { weapon: 'Soma Prime', enemy: 'Heavy Gunner', fixed: ['Sensate Rounds', 'Rupture'] }],
   // Radial damage gets no headshot bonus (#22): a launcher's head shot is a headshot on the direct share only.
