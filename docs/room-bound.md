@@ -1,8 +1,8 @@
 # The room bound: proof, step by step
 
 State 2026-12-24: **not fully proven.** The structure (steps 1, 3, 4, 6, 7, 8) is proven from the code. Step 2 and the
-per-status ceilings of step 5 rest on one inherited claim of the run bound (#407), which is argued in docs/formulas.md
-section 14 and measured, not proven here (A1 below). Step 5 as first written was **false** for Blast; it is repaired and the
+per-status ceilings of step 5 rest on one inherited claim of the run bound (#407), A1 below. A1 is now proven in
+docs/a1-proof.md, given A2; step 2 had a hole of its own (ticks of one pull on two layers), found and repaired there. Step 5 as first written was **false** for Blast; it is repaired and the
 repair is proven up to A1 and A4. The bound stays off unless `WFCALC_ROOM_BOUND=1` (`roomBoundOn`, src/engine/pruning.ts).
 
 Each step says **proven** (follows from the code named, given the assumptions listed), **measured** (checked on random cases
@@ -36,7 +36,11 @@ below the floor.
 
 ## Assumptions
 
-- **A1 (inherited from #407, measured).** The hit of `pullCeiling` (every status the build causes at its cap, on-kill stacks at
+- **A1 (inherited from #407; proven 2026-12-24 in docs/a1-proof.md, given A2 and that no forced Gas proc needs a crit).**
+  Read "damage per second of its `DotEntry`" as the entry before `dotShareAt`: inside a magazine a step's entry ticks faster
+  than the ceiling's, never for more per pull. The same review found step 2 false as it stood: ticks of two timing classes
+  of one pull can land on two layers, and `weigh` took one maximum over their sum. Repaired (`PullCeiling.parts`).
+  The old wording: The hit of `pullCeiling` (every status the build causes at its cap, on-kill stacks at
   their cap) is at least the hit of any step of any fight of the run: direct damage per pull on each layer, and for each status
   the damage per second of its `DotEntry`. Argued in docs/formulas.md section 14 ("A run that cannot be fast enough", 1 and 2).
   Excluded there and here: crit multiplier under 1, a bonus for not critting, damage attenuation.
