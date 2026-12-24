@@ -40,7 +40,7 @@ void test('statuses that tick over the same seconds share their layers: one entr
 function pushed(push: Partial<ResolvedBuild>): ResolvedBuild {
   return {
     ...resolveBuild(snapshot, { weapon: 'Braton', mods: [] }),
-    damage: { perProjectile: { electricity: 50, slash: 50 }, projectileTotal: 100 } as ResolvedBuild['damage'],
+    damage: { perProjectile: { electricity: 50, slash: 50 }, projectileTotal: 100 },
     statusChance: 1, multishot: 1, critChance: 0, magazineSize: 1, fireRate: 10, spoolSeconds: 0, ...push,
   };
 }
