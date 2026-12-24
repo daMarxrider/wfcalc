@@ -61,6 +61,23 @@ void test('stacks that only raise keep their bound, whatever the run starts with
   assert.ok(proven({ weapon: 'Laetum', mods: mods('Hornet Strike', 'Primed Pistol Gambit', 'Barrel Diffusion'), arcanes: [...ENERVATE, 'Secondary Merciless'], stackMode: 'max' }) > 0);
 });
 
+void test('a build that deals nothing without its stacks keeps its bound, but not when the stacks also change the trigger', () => {
+  const riven = { stats: ['crit-chance', 'zoom'], malus: 'damage', values: { 'crit-chance': 10, zoom: 10, damage: -150 }, rank: 8 };
+  const nothing: Build = { weapon: 'Soma Prime', mods: mods('Point Strike', 'Malignant Force'), riven, arcanes: ['Primary Merciless'], conditions: { onKill: 12 } };
+  assert.equal(atStacks(nothing, 0).damage.projectileTotal, 0);
+  assert.ok(proven(nothing) > 0);
+  // Every count that deals damage has the mix of the one at the cap.
+  const full = atStacks(nothing, 12).damage;
+  for (const stacks of [6, 8, 10.5]) {
+    const { damage } = atStacks(nothing, stacks);
+    assert.ok(damage.projectileTotal > 0 && damage.projectileTotal < full.projectileTotal, String(stacks));
+    for (const type of DAMAGE_TYPES) assert.ok(Math.abs((lookup(damage.perProjectile, type) ?? 0) / damage.projectileTotal - (lookup(full.perProjectile, type) ?? 0) / full.projectileTotal) < 1e-9, `${type} at ${String(stacks)}`);
+  }
+  const frenzy: Build = { ...nothing, weapon: 'Gorgon', mods: mods('Gorgon Frenzy') };
+  assert.equal(atStacks(frenzy, 0).damage.projectileTotal, 0);
+  assert.equal(proven(frenzy), 0);
+});
+
 // What the bound reads from the data: an on-kill effect of a source a run can earn (arcanes.ts runKillSources: it or
 // another on-kill effect of its source lasts "for N s") only adds to one of these pools, and never takes away.
 const RAISES = ['baseDamage', 'directDamage', 'multishot', 'critDamage', 'statusChance'];

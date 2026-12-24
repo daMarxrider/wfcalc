@@ -535,7 +535,11 @@ function atFullStacks(snapshot: Snapshot, build: ResolvedBuild, from: Build | un
   const full = run.every((source) => source.stacks >= (source.cap ?? source.stacks)) ? build : at((source) => Math.max(source.stacks, source.cap ?? source.stacks));
   if (!onlyRaised(build, full)) return null;
   // A run that starts without stacks: `build` is the build without them.
-  return run.every((source) => source.stacks <= 0) || onlyRaised(at(() => 0), full) ? full : null;
+  if (run.every((source) => source.stacks <= 0)) return full;
+  const none = at(() => 0);
+  // One that deals nothing without its stacks (a riven with -150% damage) has no mix of damage types to compare.
+  const least = none.damage.projectileTotal > 0 ? none : { ...none, damage: full.damage };
+  return onlyRaised(least, full) ? full : null;
 }
 
 /** Whether `full` differs from `low`, the same build at fewer on-kill stacks, only in what stacks may raise (atFullStacks). */
