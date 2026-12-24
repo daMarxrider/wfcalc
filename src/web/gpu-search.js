@@ -26,7 +26,7 @@ export const CHANNELS = [
   'baseDamage', 'overloadAdd', 'directDamage', 'damageMultiplier',
   ...DAMAGE_TYPES.map((type) => `type:${type}`),
   'critChance', 'critChanceFlat', 'critDamage', 'critDamageFlat', 'statusChance', 'statusChanceFlat',
-  'multishot', 'fireRate', 'fireRateLock', 'reloadSpeed', 'magazine', 'statusDamage', 'statusDuration',
+  'multishot', 'multishotLock', 'fireRate', 'fireRateLock', 'reloadSpeed', 'magazine', 'statusDamage', 'statusDuration',
   'faction', 'weakPointDamage', 'headshotMultiplier', 'bodyshotMultiplier', 'weakPointCritChance',
   ...DAMAGE_TYPES.map((type) => `forcedCrit:${type}`),
   ...DAMAGE_TYPES.map((type) => `forced:${type}`),
@@ -679,7 +679,7 @@ function scoreState(params, A, B, order, plain, killSpacing, out = {}) {
   const critBase = params[P.critChance] * (1 + S[CH.critChance]) + S[CH.critChanceFlat] + pieces(P.gladiator, S[CH.gladiator]) * params[P.comboFactor];
   const critMods = params[P.critMultiplier] * (1 + S[CH.critDamage]) + S[CH.critDamageFlat];
   // Floors as in build.ts: multishot not below 1 (a held beam: 0), fire rate not below 0.05.
-  const multishot = Math.max(params[P.beamStart] > 0 ? 0 : Math.min(1, params[P.multishot]), params[P.multishot] * (1 + S[CH.multishot]));
+  const multishot = S[CH.multishotLock] > 0 ? params[P.multishot] : Math.max(params[P.beamStart] > 0 ? 0 : Math.min(1, params[P.multishot]), params[P.multishot] * (1 + S[CH.multishot]));
   const swingRate = S[CH.fireRateLock] > 0 ? params[P.fireRate] : Math.max(0.05, params[P.fireRate] * (1 + S[CH.fireRate] - (plain ? params[P.timedFireRate] : 0)));
   const fireRate = heavyRate(params, S, swingRate);
   // Shell-by-shell reloads load the real capacity, not the Ammo Efficiency stretched magazine.
@@ -1473,6 +1473,7 @@ fn scoreState(order: array<u32, 4>, len: u32, plain: bool, killSpacing: f32) -> 
   var multishotFloor = min(1.0, params[${P.multishot}u]);
   if (params[${P.beamStart}u] > 0.0) { multishotFloor = 0.0; }
   kMultishot = max(multishotFloor, params[${P.multishot}u] * (1.0 + S[${CH.multishot}u]));
+  if (S[${CH.multishotLock}u] > 0.0) { kMultishot = params[${P.multishot}u]; }
   var timedFireRate = 0.0;
   if (plain) { timedFireRate = params[${P.timedFireRate}u]; }
   kFireRate = max(0.05, params[${P.fireRate}u] * (1.0 + S[${CH.fireRate}u] - timedFireRate));

@@ -468,6 +468,8 @@ void test('snapshot: every mod name is unique ignoring letter case', () => {
  * build-data adds rules no stat line states, or the engine computes the effect.
  */
 const NOT_FROM_CARD_TEXT: Record<string, string> = {
+  'Primary Acuity': 'the multishot lock is a rule, not a stat line',
+  'Pistol Acuity': 'the multishot lock is a rule, not a stat line',
   'Semi-Pistol Cannonade': 'build-data adds the fire-rate lock and the semi-auto requirement',
   'Semi-Rifle Cannonade': 'build-data adds the fire-rate lock and the semi-auto requirement',
   'Semi-Shotgun Cannonade': 'build-data adds the fire-rate lock and the semi-auto requirement',
@@ -486,6 +488,29 @@ function parserDrift(snapshot: Snapshot): string[] {
 void test('snapshot: the parser reads every other mod\'s card text into exactly the stored effects', () => {
   // A parser change that alters any mod shows up here by name; rebuild the snapshot on purpose if the change is right.
   assert.deepEqual(parserDrift(snap), []);
+});
+
+void test('Acuity mods keep multishot at the weapon\'s own, whatever adds to it or takes from it (#326)', () => {
+  // Wiki, Primary Acuity: "will set weapon's Multishot to its default ignoring other bonuses, even negative effects (e.g. Rifle Riven Mod)".
+  const multishot = (build: Parameters<typeof resolve>[0]): number => resolve({ stackMode: 'max', ...build }).multishot;
+  assert.equal(multishot({ weapon: 'Braton', mods: ['Primary Acuity', 'Split Chamber', 'Vigilante Armaments'] }), 1);
+  assert.equal(multishot({ weapon: 'Lex', mods: ['Pistol Acuity', 'Barrel Diffusion'] }), 1);
+  assert.equal(multishot({ weapon: 'Braton', mods: ['Primary Acuity', 'Galvanized Chamber'], riven: { stats: ['multishot', 'damage'] } }), 1);
+  // A weapon that fires several projectiles on its own keeps them.
+  const own = Object.values(snap.weapons).filter((weapon) => weapon.type === 'Pistol' && weapon.stats.multishot > 1).map((weapon) => weapon.name);
+  assert.ok(own.length > 0);
+  const penalty = { stats: ['damage', 'crit-chance'], malus: 'multishot' };
+  for (const weapon of own) {
+    const { multishot: base } = snap.weapons[weapon].stats;
+    assert.equal(multishot({ weapon, mods: ['Pistol Acuity', 'Barrel Diffusion'] }), base, weapon);
+    assert.equal(multishot({ weapon, mods: ['Pistol Acuity'], riven: penalty }), base, `${weapon}, riven with a multishot penalty`);
+  }
+  close(multishot({ weapon: 'Braton', mods: ['Split Chamber'] }), 1.9);
+});
+
+void test('a multishot bonus that an Acuity mod ignores is named in the warnings (#326)', () => {
+  const warned = (mods: string[]): boolean => resolve({ weapon: 'Braton', mods }).warnings.some((warning) => /multishot cannot be modified/.test(warning));
+  assert.deepEqual([warned(['Primary Acuity', 'Split Chamber']), warned(['Primary Acuity']), warned(['Split Chamber'])], [true, false, false]);
 });
 
 void test('snapshot: Cannonade mods lock the fire rate and need a semi-auto trigger', () => {
