@@ -20,8 +20,10 @@ import { AMMO_EFFICIENCY_CAP, ammoBuffUptime, expectedAmmoCost } from './ammo.ts
 import { BEAM_DECAY_DELAY, BEAM_DECAY_TIME, BEAM_RAMP_TIME, beamStart, simulateKill, simulationCeiling, type SimulationOptions, type SimulationResult } from './simulate.ts';
 import { OVERSPHERE, spawnsOverspheres } from './exalted.ts';
 import { marrowNote } from './marrow.ts';
-import { gasCloudOf, KnotCurve, knotScales, LinearCurve, NO_PULL, nextPhase, rangeOf, roomOf, statusSeconds, swingOf, TraceCurve, type CurveFight, type RoomInput, type TracePoint } from './room-fight.ts';
-import { creditedPulls, fewestPulls, type PullCeiling } from './run-bound.ts';
+import { chainOf, gasCloudOf, KnotCurve, knotScales, LinearCurve, movementOf, NO_PULL, nextPhase, rangeOf, roomOf, statusSeconds, swingOf, TraceCurve, type CurveFight, type RoomInput, type TracePoint } from './room-fight.ts';
+import { creditedPulls, fewestPulls, mostPerPull, type PullCeiling } from './run-bound.ts';
+import { mostRoomScore, type SpreadCeiling } from './room-bound.ts';
+import { cloudRadius } from './room-burn.ts';
 import { influenceChances } from './influence.ts';
 import { blendRoom, ROOM_SECONDS, type FightCurve, type MissionOptions, type MissionResult, type PullDamage, type RoomSetup } from './room.ts';
 import { activeChain, explosionsOf } from './attacks.ts';
@@ -554,7 +556,7 @@ const sameProcs = (a: ResolvedBuild, b: ResolvedBuild): boolean =>
  * Cold and Tau raise crit chance, crit damage and status chance. Null where that is not so (a crit
  * below 1x, a bonus for not critting) or not shown (damage attenuation).
  */
-function pullCeiling(input: FightInput, allowed: number): { most: PullCeiling; hit: EnemyHit } | null {
+function pullCeiling(input: FightInput, allowed: number): { most: PullCeiling; hit: EnemyHit; pulls: number } | null {
   const { snapshot, scaled, options } = input;
   const profile = options.attenuation === undefined ? automaticAttenuation(scaled.enemy) : options.attenuation;
   if (resolveAttenuation(profile, scaled.health)) return null;
@@ -573,7 +575,7 @@ function pullCeiling(input: FightInput, allowed: number): { most: PullCeiling; h
   const chain = perPull(true);
   const ticks = hit.dot.find((entry) => entry.type === 'heat')?.ticks ?? 1;
   return {
-    hit,
+    hit, pulls,
     most: {
       pools: { overguard: scaled.overguard, shield: scaled.shield, health: scaled.health },
       direct: { overguard: hit.damagePerShotOverguard, shield: hit.damagePerShotShield, health: hit.damagePerShotHealth, bypass: hit.layerDps.bypass / pulls },
@@ -652,6 +654,43 @@ export function fewestRunSeconds(snapshot: Snapshot, build: ResolvedBuild, scale
     else high = middle;
   }
   return low;
+}
+
+/**
+ * The highest score the steady mission room of a build can have (docs/formulas.md section 14, "A room that cannot be good
+ * enough"), known before any fight is priced; Infinity where nothing is proven. For a build whose first run is its score
+ * (pruning.ts pricedOnce).
+ */
+export function mostSteadyRoom(snapshot: Snapshot, build: ResolvedBuild, scaled: ScaledEnemy, options: HitOptions & { mission: MissionOptions }): number {
+  // Hits on others that are not a status of the target: a swing, an explosion, a chaining beam and what arcanes and kitguns add.
+  if (swingOf(build) || build.influence || explosionsOf(build).length || chainOf(build) || hasExtras(build)) return Infinity;
+  const ceiling = pullCeiling({ snapshot, build, scaled, options }, ROOM_SECONDS);
+  if (!ceiling) return Infinity;
+  const { most, hit, pulls } = ceiling;
+  const { movement } = movementOf({ options: options.mission, build, snapshot });
+  const { falloff, reach } = rangeOf(build);
+  const cycle = magazineCycle(build);
+  return mostRoomScore({
+    options: options.mission,
+    trigger: { fireRate: Math.max(0.01, build.fireRate), sustained: sustainedPulls(build), idle: Number.isFinite(cycle) ? cycle - magazineFireTime(build) : 0 },
+    perPull: (seconds) => mostPerPull(most, seconds),
+    spreads: spreadCeilings(build, hit.dot, { pulls, health: scaled.health }),
+    ...(movement ? {} : { falloff }), reach,
+  });
+}
+
+/** What the procs of one pull deal those around the target at most: the Electricity, Gas and Blast entries of the ceiling's hit. */
+function spreadCeilings(build: ResolvedBuild, dot: DotEntry[], { pulls, health }: { pulls: number; health: number }): SpreadCeiling[] {
+  return dot.flatMap((entry): SpreadCeiling[] => {
+    const perPull = entry.dps / pulls / health;
+    if (entry.type === 'electricity') return [{ radius: 3, perPull }];
+    // Every stack may burst at 300% instead of 30%.
+    if (entry.type === 'blast') return [{ radius: 5, perPull: 10 * perPull }];
+    if (entry.type !== 'gas') return [];
+    // On the target, and once more from the cloud it leaves behind; dps holds only the ten stacks kept.
+    const stacks = entry.procsPerSecond * Math.max(entry.ticks, statusSeconds(build));
+    return [{ radius: cloudRadius(GAS_CAP), perPull: 2 * perPull * Math.max(1, stacks / GAS_CAP) }];
+  });
 }
 
 /** A run abandoned before its last kill (HitOptions.giveUpSeconds): it reports no kill. */
@@ -795,10 +834,12 @@ export function extraSpreadOf(snapshot: Snapshot, input: ResolvedBuild, scaled: 
   return [exodia, residualZoneDamage(context, seconds), oversphereDamage(context, 2), irradiatedDamage(context, seconds)];
 }
 
+const hasExtras = (build: ResolvedBuild): boolean =>
+  build.exodiaForceShare > 0 || build.residualZone !== null || spawnsOverspheres(build.weapon) || build.irradiateShare > 0;
+
 /** The extras of a build that has any (Exodia Force, a residual zone, overspheres, Secondary Irradiate), else none. */
 function extrasOf(snapshot: Snapshot, build: ResolvedBuild, scaled: ScaledEnemy): CurveFight['extrasAt'] {
-  const wanted = build.exodiaForceShare > 0 || build.residualZone !== null || spawnsOverspheres(build.weapon) || build.irradiateShare > 0;
-  return wanted ? (seconds: number) => extraSpreadOf(snapshot, build, scaled, seconds) : undefined;
+  return hasExtras(build) ? (seconds: number) => extraSpreadOf(snapshot, build, scaled, seconds) : undefined;
 }
 
 /**

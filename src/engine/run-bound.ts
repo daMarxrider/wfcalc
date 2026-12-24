@@ -86,17 +86,26 @@ function leftUndone(pools: PullCeiling['pools'], weights: { overguard: number; s
   return undone;
 }
 
+/** A pull against the layers of one kill, all in the weighted damage of `weigh`. */
+interface Weighed {
+  weights: { overguard: number; shield: number; health: number };
+  /** The most one pull is worth. */
+  worth: number;
+  /** The most that is dealt in a fight without a pull paying for it. */
+  unpaid: number;
+}
+
 /**
- * The fewest pulls a run of `kills` kills takes when it lasts `seconds`.
+ * The layers' weights and a pull's worth in fights of `seconds`; null where a layer takes no damage and nothing can be said.
  *
  * Toxin that bypasses the shields can take the health while shields are left, and such a kill pays
  * for no shields. The weights are then 0 on the shield layer: that is a valid minimum for a kill
  * either way (any weights are), and one formula for every kill of the run, which the average over
  * the run (Jensen) needs.
  */
-export function fewestPulls({ pools, direct, dot, heatPerSecond, heatSeconds, stepped }: PullCeiling, kills: number, seconds: number): number {
+function weigh({ pools, direct, dot, heatPerSecond, heatSeconds, stepped }: PullCeiling, seconds: number): Weighed | null {
   const shields = !(pools.shield > 0 && (direct.bypass > 0 || stepped?.bypass));
-  const chain = Math.max(heatSeconds, seconds / kills);
+  const chain = Math.max(heatSeconds, seconds);
   const ticks = { shield: dot.shield + heatPerSecond.shield * chain, health: dot.health + heatPerSecond.health * chain };
   const weight = (pool: number, damage: number): number => {
     if (pool <= 0) return 0;
@@ -105,15 +114,47 @@ export function fewestPulls({ pools, direct, dot, heatPerSecond, heatSeconds, st
   const overguard = weight(pools.overguard, direct.overguard);
   const shield = shields ? weight(pools.shield, direct.shield + ticks.shield) : 0;
   const health = weight(pools.health, direct.health + ticks.health);
-  // A layer nothing damages: nothing is said.
-  if (!Number.isFinite(overguard + shield + health)) return 0;
+  if (!Number.isFinite(overguard + shield + health)) return null;
   const onShield = pools.shield > 0 ? direct.shield * shield + direct.bypass * health : 0;
   const ticking = stepped ? stepped.parts.reduce((sum, part) => sum + Math.max(part.shield * shield, part.health * health), 0) : Math.max(dot.shield * shield, dot.health * health);
   const worth = Math.max(direct.overguard * overguard, onShield, direct.health * health)
     + ticking + chain * Math.max(heatPerSecond.shield * shield, heatPerSecond.health * health);
-  const cost = pools.overguard * overguard + pools.shield * shield + pools.health * health;
-  // What no pull pays for comes off the cost: with it the fewest pulls of a kill are (cost - free - perSecond x T) / (a + b x T), still convex in T.
+  // What no pull pays for: with it the fewest pulls of a kill are (cost - free - perSecond x T) / (a + b x T), still convex in T.
   const unpaid = stepped ? (stepped.free.shield + chain * stepped.perSecond.shield) * shield + (stepped.free.health + chain * stepped.perSecond.health) * health : 0;
-  const dealt = cost - leftUndone(pools, { overguard, shield, health }) - unpaid;
+  return { weights: { overguard, shield, health }, worth, unpaid };
+}
+
+/** The fewest pulls a run of `kills` kills takes when it lasts `seconds`. */
+export function fewestPulls(most: PullCeiling, kills: number, seconds: number): number {
+  const weighed = weigh(most, seconds / kills);
+  if (!weighed) return 0;
+  const { pools } = most;
+  const { weights, worth, unpaid } = weighed;
+  const cost = pools.overguard * weights.overguard + pools.shield * weights.shield + pools.health * weights.health;
+  const dealt = cost - leftUndone(pools, weights) - unpaid;
   return worth > 0 && dealt > 0 ? ((1 - ROUNDING) * kills * dealt) / worth : 0;
+}
+
+/**
+ * The most of one enemy (every pool, 1: all of it) that one pull can take in a fight of at most `seconds`, for the mission
+ * room, where a fight may end anywhere in the pools (docs/formulas.md section 14, "A room that cannot be good enough"). The
+ * layers empty in order, so the cheapest part of an enemy is its first layer, its first two, or all of it. Infinity where
+ * nothing can be said.
+ */
+export function mostPerPull(most: PullCeiling, seconds: number): number {
+  const weighed = weigh(most, seconds + longestStep(seconds));
+  if (!weighed) return Infinity;
+  const { pools } = most;
+  const { weights, worth } = weighed;
+  const whole = pools.overguard + pools.shield + pools.health;
+  let cost = 0;
+  let amount = 0;
+  let cheapest = Infinity;
+  for (const layer of ['overguard', 'shield', 'health'] as const) {
+    cost += pools[layer] * weights[layer];
+    amount += pools[layer];
+    if (pools[layer] > 0) cheapest = Math.min(cheapest, (cost / amount) * whole);
+  }
+  const least = cheapest - leftUndone(pools, weights);
+  return least > 0 ? (worth / least) * (1 + ROUNDING) : Infinity;
 }
