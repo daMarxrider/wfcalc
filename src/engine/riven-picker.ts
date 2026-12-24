@@ -7,8 +7,9 @@
  * counts: a stat that hurts is best at its smallest roll, one that helps here at its largest.
  *
  * Many stats do nothing to damage (zoom, recoil, ammo, projectile speed, punch through, a faction
- * other than the target's), so rivens are grouped by the effects that do: each group is scored once
- * with the exact engine and the result applies to every riven in it. A riven's run of kills is given
+ * other than the target's, and what the attack fired has no use for: idleStats), so rivens are
+ * grouped by the effects that do: each group is scored once with the exact engine and the result
+ * applies to every riven in it. A riven's run of kills is given
  * up once it is proven too slow to matter (pruning.ts), which changes no row and no count.
  *
  * A riven carrying a combined element (Viral) can make one of the build's element mods (the Cold
@@ -19,7 +20,7 @@
  * takes a standard slot: the Exilus and stance mods (`fixed`) always stay. A build that already
  * holds a riven (`replaceRiven`) can only swap that riven: every other mod stays (#358).
  */
-import { fireModeChoices, type Build, type BuildMod } from './build.ts';
+import { fireModeChoices, hitZoneOf, resolveBuild, type Build, type BuildMod } from './build.ts';
 import { makeScorer, scaleTarget, runOnPool, type ScoreFloor } from './bruteforce.ts';
 import { elementalOrders, modElement } from './element-orders.ts';
 import type { ScaledEnemy } from './enemy.ts';
@@ -27,7 +28,7 @@ import { DEFAULT_KILLS } from './damage.ts';
 import { SharedFloor } from './pruning.ts';
 import { hasRivenSlot, LARGEST_ROLL, perfectRiven, rivenEffects, rivenLayout, RIVEN_ATTRIBUTES, rollableStats, SMALLEST_ROLL, unrollablePhysical, type RivenSpec } from './riven.ts';
 import { pickFireMode, searchableMods } from './search.ts';
-import { BASE_ELEMENTS, ELEMENT_COMBINATIONS, type BaseElement, type Snapshot } from '../types.ts';
+import { BASE_ELEMENTS, ELEMENT_COMBINATIONS, PHYSICAL_TYPES, type BaseElement, type Snapshot, type WeaponData } from '../types.ts';
 import { vectorModel, type GpuModel, type ModelItem, type ModelPlan } from './gpu-model.ts';
 import { InputError } from '../errors.ts';
 import { availableParallelism } from 'node:os';
@@ -154,6 +155,26 @@ const RIVEN_SLOT = '\u0000riven';
 /** Stats that never change damage in this engine. */
 const NEUTRAL_TARGETS = new Set(['zoom', 'recoil', 'ammoMax', 'projectileSpeed', 'punchThrough']);
 
+/**
+ * The riven stats (ids) that do nothing on the attack this build fires, whatever its mods are, so the rivens stay the
+ * same choice in a brute force that changes the mods around them:
+ * - Weak point damage and crit chance with weak point hits off (hitZoneOf, the Headshots switch): only a head hit reads them (hit.ts).
+ * - Impact, Puncture and Slash the attack has none of: the bonus is a share of the type's own base (build.ts physicalDamage).
+ *   Not on Coda Motovore, whose wheel goes by the bonuses themselves (motovoreWheel).
+ * - Magazine and Ammo Efficiency on an Incarnon form, which fires its own charges (firingOf, ammoOf).
+ * - Magazine and Reload Speed on an attack without a magazine or a reload: a percentage of nothing.
+ */
+export function idleStats(snapshot: Snapshot, weapon: WeaponData, base: Partial<Build>): Set<string> {
+  const { baseStats, incarnonFormActive, shellReload } = resolveBuild(snapshot, { ...base, weapon: weapon.name, mods: [], riven: undefined });
+  const idle = new Set<string>();
+  if (hitZoneOf(base) !== 'head') ['weakpoint-damage', 'weakpoint-crit'].forEach((id) => idle.add(id));
+  if (weapon.name !== 'Coda Motovore') PHYSICAL_TYPES.filter((type) => !((lookup(baseStats, type) ?? 0) > 0)).forEach((type) => idle.add(type));
+  if (incarnonFormActive) ['magazine', 'ammo-efficiency'].forEach((id) => idle.add(id));
+  if (baseStats.magazineSize === 0) idle.add('magazine');
+  if (baseStats.reloadTime === 0 && !baseStats.reloadDelay && !shellReload) idle.add('reload');
+  return idle;
+}
+
 /** Every way to take `size` items of the list, in order. */
 function choose<T>(list: readonly T[], size: number): T[][] {
   if (size === 0) return [[]];
@@ -180,8 +201,8 @@ interface DamageKeys {
   malusCounts: (riven: RolledRiven) => boolean;
 }
 
-function damageKeys(snapshot: Snapshot, weaponName: string, faction: string): DamageKeys {
-  const weapon = snapshot.weapons[weaponName];
+function damageKeys(snapshot: Snapshot, weapon: WeaponData, { faction, base }: { faction: string; base: Partial<Build> }): DamageKeys {
+  const idle = idleStats(snapshot, weapon, base);
   const known = new Map<string, string>();
   // A stat's value depends only on the layout and its sign, so each is worked out once for all rivens.
   const statKey = (riven: RolledRiven, id: string, negative: boolean): string => {
@@ -189,7 +210,7 @@ function damageKeys(snapshot: Snapshot, weaponName: string, faction: string): Da
     let key = known.get(name);
     if (key === undefined) {
       const { values } = perfectRiven(snapshot, weapon, riven, SMALLEST_ROLL);
-      const { effects } = rivenEffects(snapshot, weapon, negative ? { stats: [], malus: id, values } : { stats: [id], values });
+      const { effects } = idle.has(id) ? { effects: [] } : rivenEffects(snapshot, weapon, negative ? { stats: [], malus: id, values } : { stats: [id], values });
       key = effects
         .filter((effect) => !NEUTRAL_TARGETS.has(String(effect.target)))
         .filter((effect) => effect.target !== 'factionDamage' || effect.faction === faction)
@@ -595,7 +616,7 @@ export async function rivenPicker(snapshot: Snapshot, request: RivenPickerReques
   const started = performance.now();
   const { weapon, enemy, enemyName, mods, fixed, objective, level, base, job, kills, limit, faction } = pickerSetup(snapshot, request);
   const rivens = withoutExcluded(requestedRivens(enumerateRivens(snapshot, weapon.name), request), request);
-  const keys = damageKeys(snapshot, weapon.name, faction);
+  const keys = damageKeys(snapshot, weapon, { faction, base });
   const groups = effectGroups(rivens, keys);
   const wanted = rowFilter(request);
   const jobs = groups.map((members): GroupJob => ({
