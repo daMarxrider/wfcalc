@@ -86,6 +86,9 @@ function leftUndone(pools: PullCeiling['pools'], weights: { overguard: number; s
   return undone;
 }
 
+/** Whether a target can die with shields left: Toxin takes its health past them. */
+const passesShields = ({ pools, direct, stepped }: Pick<PullCeiling, 'pools' | 'direct' | 'stepped'>): boolean => pools.shield > 0 && (direct.bypass > 0 || stepped?.bypass === true);
+
 /** A pull against the layers of one kill, all in the weighted damage of `weigh`. */
 interface Weighed {
   weights: { overguard: number; shield: number; health: number };
@@ -102,9 +105,12 @@ interface Weighed {
  * for no shields. The weights are then 0 on the shield layer: that is a valid minimum for a kill
  * either way (any weights are), and one formula for every kill of the run, which the average over
  * the run (Jensen) needs.
+ *
+ * `partly`: for a fight that may end before the kill (mostPerPull). Shields that weigh nothing would make its first damage
+ * free. They then weigh as much in a whole enemy's worth of damage as the health does.
  */
-function weigh({ pools, direct, dot, heatPerSecond, heatSeconds, stepped }: PullCeiling, seconds: number): Weighed | null {
-  const shields = !(pools.shield > 0 && (direct.bypass > 0 || stepped?.bypass));
+function weigh({ pools, direct, dot, heatPerSecond, heatSeconds, stepped }: PullCeiling, seconds: number, partly = false): Weighed | null {
+  const shields = !passesShields({ pools, direct, stepped });
   const chain = Math.max(heatSeconds, seconds);
   const ticks = { shield: dot.shield + heatPerSecond.shield * chain, health: dot.health + heatPerSecond.health * chain };
   const weight = (pool: number, damage: number): number => {
@@ -112,8 +118,9 @@ function weigh({ pools, direct, dot, heatPerSecond, heatSeconds, stepped }: Pull
     return damage > 0 ? 1 / damage : Infinity;
   };
   const overguard = weight(pools.overguard, direct.overguard);
-  const shield = shields ? weight(pools.shield, direct.shield + ticks.shield) : 0;
   const health = weight(pools.health, direct.health + ticks.health);
+  const passed = partly ? (health * pools.health) / (pools.overguard + pools.shield + pools.health) : 0;
+  const shield = shields ? weight(pools.shield, direct.shield + ticks.shield) : passed;
   if (!Number.isFinite(overguard + shield + health)) return null;
   const onShield = pools.shield > 0 ? direct.shield * shield + direct.bypass * health : 0;
   const ticking = stepped ? stepped.parts.reduce((sum, part) => sum + Math.max(part.shield * shield, part.health * health), 0) : Math.max(dot.shield * shield, dot.health * health);
@@ -137,24 +144,25 @@ export function fewestPulls(most: PullCeiling, kills: number, seconds: number): 
 
 /**
  * The most of one enemy (every pool, 1: all of it) that one pull can take in a fight of at most `seconds`, for the mission
- * room, where a fight may end anywhere in the pools (docs/formulas.md section 14, "A room that cannot be good enough"). The
- * layers empty in order, so the cheapest part of an enemy is its first layer, its first two, or all of it. Infinity where
- * nothing can be said.
+ * room, where a fight may end anywhere in the pools (docs/formulas.md section 14, "A room that cannot be good enough").
+ * Infinity where nothing can be said.
  */
 export function mostPerPull(most: PullCeiling, seconds: number): number {
-  const weighed = weigh(most, seconds + longestStep(seconds));
-  if (!weighed) return Infinity;
+  const weighed = weigh(most, seconds + longestStep(seconds), true);
+  // The step simulation also deals damage no pull pays for: not covered here.
+  if (!weighed || most.stepped) return Infinity;
   const { pools } = most;
   const { weights, worth } = weighed;
   const whole = pools.overguard + pools.shield + pools.health;
-  let cost = 0;
-  let amount = 0;
-  let cheapest = Infinity;
-  for (const layer of ['overguard', 'shield', 'health'] as const) {
-    cost += pools[layer] * weights[layer];
-    amount += pools[layer];
-    if (pools[layer] > 0) cheapest = Math.min(cheapest, (cost / amount) * whole);
-  }
-  const least = cheapest - leftUndone(pools, weights);
+  // What a share of the damage dealt costs at least. The layers empty in order, so it is cheapest where one ends: after the
+  // Overguard, the shields or everything. Toxin past the shields can also take the health first, and then it kills.
+  const overguard = pools.overguard * weights.overguard;
+  const shield = pools.shield * weights.shield;
+  const health = pools.health * weights.health;
+  const share = (cost: number, amount: number): number => (amount > 0 ? (cost * whole) / amount : Infinity);
+  const least = Math.min(
+    share(overguard, pools.overguard), share(overguard + shield, pools.overguard + pools.shield), overguard + shield + health,
+    passesShields(most) ? overguard + health : Infinity,
+  ) - leftUndone(pools, weights);
   return least > 0 ? (worth / least) * (1 + ROUNDING) : Infinity;
 }

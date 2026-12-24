@@ -22,7 +22,7 @@ import { LOWER_IS_BETTER } from '../types.ts';
 import { byExactName, currentModName, modsForWeapon } from '../data.ts';
 import { hasRivenSlot, rivenAsMod } from './riven.ts';
 import { InputError } from '../errors.ts';
-import { pricedOnce, secondsAllowed } from './pruning.ts';
+import { pricedOnce, roomBelow, secondsAllowed } from './pruning.ts';
 import { killsFor, missionAssumption, missionFrom, missionRow, missionScoreOf, noScoreReason, swingAssumption, type MissionFields, type MissionRow, type Objective as ObjectiveName } from './mission.ts';
 import type { MissionOptions } from './room.ts';
 import { lookup } from '../lookup.ts';
@@ -594,8 +594,10 @@ class ModSearch {
       const options: HitOptions = { ...this.hitOptions(), steadyStatus: this.request.simulate, input: build };
       const giveUpSeconds = this.prunes ? secondsAllowed(this.setup.objective, options.kills ?? 1, bar) : Infinity;
       if (Number.isFinite(giveUpSeconds) && pricedOnce(this.snapshot, build, resolved)) options.giveUpSeconds = giveUpSeconds;
-      const hit = hitEnemy(this.snapshot, resolved, this.setup.scaled, options);
-      if (hit.gaveUp) {
+      const { mission } = this.setup;
+      const below = this.prunes && mission !== undefined && roomBelow(this.snapshot, build, resolved, this.setup.scaled, { floor: bar, attenuation: options.attenuation, kills: options.kills ?? 1, mission });
+      const hit = below ? null : hitEnemy(this.snapshot, resolved, this.setup.scaled, options);
+      if (!hit || hit.gaveUp) {
         this.under.set(key, bar);
         return -Infinity;
       }

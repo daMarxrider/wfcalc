@@ -4,14 +4,12 @@
  * takes a whole enemy, whoever dealt it, and a trigger pull can take only so much, off the target and off those around it.
  */
 import { packsOf, ROOM_PLAYER, ROOM_SECONDS, roomSpots } from './room.ts';
-import type { MissionOptions, Spot } from './room.ts';
+import type { MissionOptions, RoomChain, Spot } from './room.ts';
+import { cloudRadius } from './room-burn.ts';
+import { GAS_CAP } from './dot.ts';
 
-/** Damage a fight deals every live enemy within `radius` m of the target. */
-export interface SpreadCeiling {
-  radius: number;
-  /** The most one pull adds to it, as a share of an enemy's health. */
-  perPull: number;
-}
+/** Damage every live enemy within `radius` m of the target takes, and the most one pull adds to it, as a share of an enemy's health. */
+export interface SpreadCeiling { radius: number; perPull: number }
 
 export interface RoomCeiling {
   options: MissionOptions;
@@ -20,13 +18,15 @@ export interface RoomCeiling {
   /** The most of one enemy at full damage that a pull takes off the target, in a fight of at most `seconds`. Never falls with the seconds. */
   perPull: (seconds: number) => number;
   spreads: SpreadCeiling[];
+  /** A chaining beam: it takes a share of what the target loses off others too. */
+  chain: RoomChain | null;
   /** Damage share at a distance from the player; absent for a player who moves (anywhere, at full damage). */
   falloff?: (distance: number) => number;
   /** Farthest target the weapon can pick, for a player who stands. */
   reach: number;
 }
 
-/** Idle seconds raise a score by at most this (room.ts IDLE_NUDGE), and headroom for rounding. */
+/** Idle seconds raise a score by at most 1e-4 (room.ts IDLE_NUDGE); the rest is headroom for rounding. */
 const HEADROOM = (1 + 1e-4) * (1 + 1e-6);
 /** Pulls a fight may be credited with beyond the trigger's, per pull a second (run-bound.ts KILL_STEP x the longest step in 60 s). */
 const KILL_STEPS = 4e-6 * (ROOM_SECONDS / 8);
@@ -36,18 +36,44 @@ const ROUNDS = 6;
 const FIRST_KILLS = 32;
 const MOST_KILLS = 512;
 
-/** Enemies within `radius` m of each of the first `count` spawn spots, by room and radius: every build of a search asks for the same few. */
-const neighbourCache = new Map<string, number[]>();
-const NEIGHBOUR_CACHE = 512;
+/** No Gas cloud is bigger than ten stacks'. */
+export const CLOUD_RADIUS = cloudRadius(GAS_CAP);
 
-function neighbours(options: MissionOptions, seed: number, spots: Spot[], radius: number): number[] {
-  const key = [seed, options.pack, options.packRadius, spots.length, radius].join('|');
-  const known = neighbourCache.get(key);
-  if (known) return known;
-  const near = spots.map((a) => spots.reduce((sum, b) => sum + (a !== b && Math.hypot(a.x - b.x, a.y - b.y) <= radius * (1 + 1e-9) ? 1 : 0), 0));
-  if (neighbourCache.size >= NEIGHBOUR_CACHE) neighbourCache.clear();
-  neighbourCache.set(key, near);
-  return near;
+const distanceBetween = (a: Spot, b: Spot): number => Math.hypot(a.x - b.x, a.y - b.y);
+
+/** The first `count` spawn spots of a layout and what lies around each, kept between builds: every build of a search asks for the same few. */
+class Layout {
+  readonly spots: Spot[];
+  readonly distances: number[];
+  private readonly counts = new Map<number, number[]>();
+
+  constructor(options: MissionOptions, seed: number, count: number) {
+    this.spots = roomSpots(seed, count, packsOf(options));
+    this.distances = this.spots.map((spot) => distanceBetween(spot, ROOM_PLAYER));
+  }
+
+  /** For each spot how many others are within `radius` m of it. */
+  around(radius: number): number[] {
+    let found = this.counts.get(radius);
+    if (!found) {
+      const { spots } = this;
+      found = spots.map((a) => spots.filter((b) => a !== b && distanceBetween(a, b) <= radius * (1 + 1e-9)).length);
+      if (this.counts.size >= 64) this.counts.clear();
+      this.counts.set(radius, found);
+    }
+    return found;
+  }
+}
+
+const layoutCache = new Map<string, Layout>();
+function layoutOf(options: MissionOptions, seed: number, count: number): Layout {
+  const key = [seed, options.pack, options.packRadius, count].join('|');
+  let layout = layoutCache.get(key);
+  if (!layout) {
+    if (layoutCache.size >= 128) layoutCache.clear();
+    layoutCache.set(key, layout = new Layout(options, seed, count));
+  }
+  return layout;
 }
 
 /** Fight lengths `perPull` is asked at. */
@@ -59,16 +85,24 @@ export function mostRoomScore(ceiling: RoomCeiling): number {
   const asked: number[] = [];
   const perPull = (k: number): number => (asked[k] ??= ceiling.perPull(LENGTHS[k]));
   let sum = 0;
-  for (let i = 0; i < layouts; i++) sum += mostInLayout(ceiling, seed + i, perPull);
+  for (let i = 0; i < layouts && sum < Infinity; i++) sum += mostInLayout(ceiling, seed + i, perPull);
   // A room with a kill in any layout scores at least 1 / layouts (room.ts roomScore).
   return Math.max(sum / layouts, 1 / layouts) * HEADROOM;
 }
 
-/** What a target offers: how much a pull at it takes off everyone, and the pulls after which it is dead. */
+/** What a pull at a target takes off everyone while the target has health left, and the pulls that lasts. */
 interface Offer { rate: number; pulls: number }
 
+/** What a chaining beam takes off the others for each share the target loses (room.ts Layout.chain), with `inSphere` enemies in its damage radius: every hop finds an enemy. */
+function chained(chain: RoomChain, inSphere: number): number {
+  let hops = 0;
+  for (let link = 1; link <= chain.links; link++) hops += chain.star ? chain.falloff : chain.falloff ** link;
+  const sphere = chain.sphere > 0 ? inSphere * chain.edge : 0;
+  return sphere + (1 + sphere) * hops;
+}
+
 function mostInLayout(ceiling: RoomCeiling, seed: number, perPull: (length: number) => number): number {
-  const { options, trigger, spreads, falloff, reach } = ceiling;
+  const { options, trigger, falloff, reach, chain, spreads } = ceiling;
   const envelope = (seconds: number): number => Math.min(trigger.fireRate * seconds, trigger.sustained * (seconds + trigger.idle));
   /** The most a pull takes off a target at falloff `share`: in a fight just long enough to kill it whole, since no more than that is there to take. */
   const direct = (share: number): number => {
@@ -83,34 +117,34 @@ function mostInLayout(ceiling: RoomCeiling, seed: number, perPull: (length: numb
   };
   /** The most the room loses to `pulls` pulls when at most `kills` enemies are replaced. */
   const taken = (kills: number, pulls: number): number => {
-    // In steps of 16, so the neighbour counts are found again.
-    const count = options.count + (options.respawn === null ? 0 : Math.ceil(kills / 16) * 16);
-    const spots = roomSpots(seed, count, packsOf(options));
-    const near = spreads.map((spread) => neighbours(options, seed, spots, spread.radius));
+    // In steps of 16, so a layout is found again.
+    const layout = layoutOf(options, seed, options.count + (options.respawn === null ? 0 : Math.ceil(kills / 16) * 16));
+    const near = spreads.map((spread) => layout.around(spread.radius));
+    const inSphere = layout.around(chain?.sphere ?? 0);
     const byShare = new Map<number, number>();
-    let around = 0;
+    let best = 0;
     const offers: Offer[] = [];
-    spots.forEach((spot, i) => {
-      const distance = falloff ? Math.hypot(spot.x - ROOM_PLAYER.x, spot.y - ROOM_PLAYER.y) : 0;
+    layout.distances.forEach((distance, i) => {
       if (falloff && distance > reach) return;
       const share = falloff ? falloff(distance) : 1;
       let own = byShare.get(share);
       if (own === undefined) byShare.set(share, own = direct(share));
+      if (own <= 0) return;
       const spread = share * spreads.reduce((sum, { perPull: each }, source) => sum + each * near[source][i], 0);
-      around = Math.max(around, spread);
-      if (own > 0) offers.push({ rate: own + spread, pulls: 1 / own });
+      best = Math.max(best, spread);
+      offers.push({ rate: own * (1 + (chain ? chained(chain, inSphere[i]) : 0)) + spread, pulls: 1 / own });
     });
-    // The best targets first; a target taken whole only spreads from then on, at best as the best spreader.
+    // The best targets first; a target without health left only hurts the others, at best as the one that hurts them most.
     offers.sort((a, b) => b.rate - a.rate);
     let left = pulls;
     let total = 0;
     for (const { rate, pulls: most } of offers) {
-      if (left <= 0 || rate <= around) break;
+      if (left <= 0 || rate <= best) break;
       const used = Math.min(left, most);
       total += used * rate;
       left -= used;
     }
-    return total + Math.max(0, left) * around;
+    return total + Math.max(0, left) * best;
   };
   const nonStop = trigger.fireRate * ROOM_SECONDS;
   // Assumed to replace at most `kills` enemies, the room kills fewer than that: then it does (the kill that would pass the
@@ -122,7 +156,7 @@ function mostInLayout(ceiling: RoomCeiling, seed: number, perPull: (length: numb
     kills *= 2;
     most = taken(kills, nonStop);
   }
-  for (let round = 0; round < ROUNDS ; round++) {
+  for (let round = 0; round < ROUNDS; round++) {
     const fights = Math.floor(most) + 1;
     const pulls = Math.min(nonStop, trigger.sustained * (ROOM_SECONDS + fights * trigger.idle)) + fights * KILL_STEPS * trigger.fireRate;
     const next = Math.min(most, taken(most, pulls));

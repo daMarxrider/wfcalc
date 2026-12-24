@@ -22,8 +22,7 @@ import { OVERSPHERE, spawnsOverspheres } from './exalted.ts';
 import { marrowNote } from './marrow.ts';
 import { chainOf, gasCloudOf, KnotCurve, knotScales, LinearCurve, movementOf, NO_PULL, nextPhase, rangeOf, roomOf, statusSeconds, swingOf, TraceCurve, type CurveFight, type RoomInput, type TracePoint } from './room-fight.ts';
 import { creditedPulls, fewestPulls, mostPerPull, type PullCeiling } from './run-bound.ts';
-import { mostRoomScore, type SpreadCeiling } from './room-bound.ts';
-import { cloudRadius } from './room-burn.ts';
+import { CLOUD_RADIUS, mostRoomScore, type SpreadCeiling } from './room-bound.ts';
 import { influenceChances } from './influence.ts';
 import { blendRoom, ROOM_SECONDS, type FightCurve, type MissionOptions, type MissionResult, type PullDamage, type RoomSetup } from './room.ts';
 import { activeChain, explosionsOf } from './attacks.ts';
@@ -662,8 +661,8 @@ export function fewestRunSeconds(snapshot: Snapshot, build: ResolvedBuild, scale
  * (pruning.ts pricedOnce).
  */
 export function mostSteadyRoom(snapshot: Snapshot, build: ResolvedBuild, scaled: ScaledEnemy, options: HitOptions & { mission: MissionOptions }): number {
-  // Hits on others that are not a status of the target: a swing, an explosion, a chaining beam and what arcanes and kitguns add.
-  if (swingOf(build) || build.influence || explosionsOf(build).length || chainOf(build) || hasExtras(build)) return Infinity;
+  // Swings and explosions hit so many enemies at full strength that the bound says next to nothing; what arcanes and kitguns add is not covered.
+  if (swingOf(build) || build.influence || explosionsOf(build).length || hasExtras(build) || !(scaled.health > 0)) return Infinity;
   const ceiling = pullCeiling({ snapshot, build, scaled, options }, ROOM_SECONDS);
   if (!ceiling) return Infinity;
   const { most, hit, pulls } = ceiling;
@@ -674,7 +673,7 @@ export function mostSteadyRoom(snapshot: Snapshot, build: ResolvedBuild, scaled:
     options: options.mission,
     trigger: { fireRate: Math.max(0.01, build.fireRate), sustained: sustainedPulls(build), idle: Number.isFinite(cycle) ? cycle - magazineFireTime(build) : 0 },
     perPull: (seconds) => mostPerPull(most, seconds),
-    spreads: spreadCeilings(build, hit.dot, { pulls, health: scaled.health }),
+    spreads: spreadCeilings(build, hit.dot, { pulls, health: scaled.health }), chain: chainOf(build),
     ...(movement ? {} : { falloff }), reach,
   });
 }
@@ -689,7 +688,7 @@ function spreadCeilings(build: ResolvedBuild, dot: DotEntry[], { pulls, health }
     if (entry.type !== 'gas') return [];
     // On the target, and once more from the cloud it leaves behind; dps holds only the ten stacks kept.
     const stacks = entry.procsPerSecond * Math.max(entry.ticks, statusSeconds(build));
-    return [{ radius: cloudRadius(GAS_CAP), perPull: 2 * perPull * Math.max(1, stacks / GAS_CAP) }];
+    return [{ radius: CLOUD_RADIUS, perPull: 2 * perPull * Math.max(1, stacks / GAS_CAP) }];
   });
 }
 
