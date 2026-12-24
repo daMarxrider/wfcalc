@@ -115,11 +115,12 @@ export class SharedFloor {
 }
 
 const cell = new DataView(new ArrayBuffer(8));
-function bitsOf(score: number): bigint {
+/** A positive score as an integer that orders the same, and back (SharedFloor). */
+export function bitsOf(score: number): bigint {
   cell.setFloat64(0, score);
   return cell.getBigInt64(0);
 }
-function numberOf(bits: bigint): number {
+export function numberOf(bits: bigint): number {
   cell.setBigInt64(0, bits);
   return cell.getFloat64(0);
 }

@@ -496,6 +496,13 @@ rounds. The best roll of a
 positive is taken to be 1.1; a magazine riven could do better at a roll inside the range (#351, 3.4), which is
 not searched.
 
+**Stats that do nothing here** (`idleStats`). Rivens whose stats do the same are scored once and are one row
+(`equivalent` counts them). Besides zoom, recoil, ammo, projectile speed and punch through these do nothing, whatever the
+build's mods are: weak point damage and crit chance with weak point hits off; Impact, Puncture or Slash on an attack
+that has none of it (not on Coda Motovore, whose perk reads the bonuses); Magazine and Ammo Efficiency on an
+Incarnon form; Magazine and Reload Speed on an attack without a magazine or a reload. A stat that is only useless in
+the present build (Status Damage without a ticking status) is still scored: another mod can bring it to life.
+
 **Which stats a riven can roll** (the picker and `riven: "search"`; wiki `Riven Mods`, read 2026-12-22). A riven
 the player types in is not checked: it keeps every stat it says it has.
 
@@ -792,6 +799,21 @@ trigger pulls the run can take are compared with the pulls the trigger fires in 
    tree larger than one block starts each later block with the floor of the blocks before it.
    Not used where there is no such minimum: without pruning, all-rounder sets, the group and mission objectives,
    one kill, and searches without the status build-up. They walk in tree order.
+
+8. *The riven picker's floor.* The picker (`riven-picker.ts`) gives a riven's runs up below its last row kept, like the
+   walk. Three things raise that floor or save scoring, none of which changes a row that is read:
+   - *Likely best first.* From 1,000 effect groups on, each stat is scored once on a riven of its own, a riven's
+     guess is the sum of its stats' gains, and the groups are scored in that order (`likelyBestFirst`). The guess proves
+     nothing and decides nothing but the order: a riven is only given up below the floor, and the floor is never
+     above the last row kept.
+   - *The shortlist's floor.* The riven search takes the best row of each set of positives until it has its number of
+     sets, leaving out rivens that have run (`shortlist`). So it never reads a row below the best open row of the last
+     of those sets, and the picker takes that as the floor (`BestSets`). It knows a set only by rows already scored,
+     so its floor is at most the true one. The rows of a riven search therefore end earlier than the picker's own.
+   - *Locked stats.* Beside a mod with "Fire Rate cannot be modified" (Cannonade) or "Multishot cannot be modified"
+     (Acuity) that stat of a riven does nothing, so rivens that differ only in it are scored once per set of kept mods
+     (`lockedScore`). Where the riven replaces the mod the stat counts and is scored. Such rivens stay rows of their
+     own, because the brute force may drop the mod.
 
 Nothing is claimed for a build with a crit multiplier under 1 or a bonus for not critting (more crits could deal
 less), nor against an enemy with damage attenuation. `tests/run-bound.test.ts` checks the claim against real runs.
