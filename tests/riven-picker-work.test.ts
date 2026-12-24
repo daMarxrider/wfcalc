@@ -109,35 +109,62 @@ function lockMod(target: string): ModData {
   return { ...plain, effects: [...plain.effects, lock] };
 }
 const TABLE = { Damage: 1.65, Multishot: 0.9, 'Fire Rate': 0.6, 'Critical Chance': 1.5, 'Critical Damage': 1.2, Zoom: 0.6 };
-function world(table: Record<string, number> = TABLE): Snapshot {
-  const snap = snapshot([weapon({ impact: 100, critChance: 0.2, critMultiplier: 2, statusChance: 0.3 })], [mod('Serration', 10, ['+165% Damage']), lockMod('fireRateLock')], [small]);
+function world(table: Record<string, number> = TABLE, lock = 'fireRateLock'): Snapshot {
+  const snap = snapshot([weapon({ impact: 100, critChance: 0.2, critMultiplier: 2, statusChance: 0.3 })], [mod('Serration', 10, ['+165% Damage']), lockMod(lock)], [small]);
   snap.rivenStats.rifle = table;
   return snap;
 }
 const synthetic: RivenPickerRequest = { weapon: 'Test Weapon', enemy: 'Small', level: 1, mods: [{ name: 'Serration' }, { name: 'Lock' }], kills: 10, limit: 1000, workers: 1 };
 
-void test('riven picker, locked fire rate: its rivens are not scored again and stay rows of their own', async () => {
-  const asked = { ...synthetic, replaceRiven: true, swaps: false };
-  const once = await rivenPicker(world(), asked);
-  const full = await rivenPicker(world(), { ...asked, prune: false });
-  assert.deepEqual(once.picks, full.picks);
-  assert.deepEqual(once.replacedCounts, full.replacedCounts);
-  assert.ok(once.evaluated < full.evaluated, `${String(once.evaluated)} of ${String(full.evaluated)} scored`);
-  const score = (stat: string): number => defined(once.picks.find((pick) => pick.layout === '+3' && setKey(pick.stats) === setKey(['damage', 'multishot', stat]))).score;
-  assert.equal(score('fire-rate'), score('zoom'));
-  assert.equal(await rivenPicker(world(), { ...asked, workers: 3 }).then(({ picks }) => picks.length), full.picks.length);
-});
+const rowOf = (picks: RivenPick[], stats: string[], malus?: string): RivenPick =>
+  defined(picks.find((pick) => setKey(pick.stats) === setKey(stats) && pick.malus === malus), `${stats.join('+')} -${String(malus)}`);
 
-void test('riven picker, locked fire rate: where the riven replaces the mod that locks it, Fire Rate counts', async () => {
-  const once = await rivenPicker(world(), synthetic);
-  const full = await rivenPicker(world(), { ...synthetic, prune: false });
-  assert.deepEqual(once.picks, full.picks);
-  assert.deepEqual(once.replacedCounts, full.replacedCounts);
-  const rate = defined(once.picks.find((pick) => pick.layout === '+3' && setKey(pick.stats) === setKey(['damage', 'multishot', 'fire-rate'])));
-  const zoom = defined(once.picks.find((pick) => pick.layout === '+3' && setKey(pick.stats) === setKey(['damage', 'multishot', 'zoom'])));
-  assert.equal(rate.replaces, 'Lock');
-  assert.ok(rate.score > zoom.score);
-});
+for (const { lock, stat, other } of [{ lock: 'fireRateLock', stat: 'fire-rate', other: 'multishot' }, { lock: 'multishotLock', stat: 'multishot', other: 'fire-rate' }]) {
+  void test(`riven picker, ${lock}: its rivens are not scored again and stay rows of their own`, async () => {
+    const asked = { ...synthetic, replaceRiven: true, swaps: false };
+    const once = await rivenPicker(world(TABLE, lock), asked);
+    const full = await rivenPicker(world(TABLE, lock), { ...asked, prune: false });
+    assert.deepEqual(once.picks, full.picks);
+    assert.deepEqual(once.replacedCounts, full.replacedCounts);
+    assert.ok(once.evaluated < full.evaluated, `${String(once.evaluated)} of ${String(full.evaluated)} scored`);
+    assert.equal(rowOf(once.picks, ['damage', 'crit-chance', stat]).score, rowOf(once.picks, ['damage', 'crit-chance', 'zoom']).score);
+    assert.equal(rowOf(once.picks, ['damage', 'crit-chance', 'crit-damage'], stat).score, rowOf(once.picks, ['damage', 'crit-chance', 'crit-damage'], 'zoom').score);
+    // Only that stat: the other one a mod can lock still counts.
+    assert.ok(rowOf(once.picks, ['damage', 'crit-chance', other]).score > rowOf(once.picks, ['damage', 'crit-chance', 'zoom']).score);
+    assert.deepEqual((await rivenPicker(world(TABLE, lock), { ...asked, workers: 3 })).picks, full.picks);
+  });
+
+  void test(`riven picker, ${lock}: where the riven replaces the mod that locks it, the stat counts`, async () => {
+    const once = await rivenPicker(world(TABLE, lock), synthetic);
+    const full = await rivenPicker(world(TABLE, lock), { ...synthetic, prune: false });
+    assert.deepEqual(once.picks, full.picks);
+    assert.deepEqual(once.replacedCounts, full.replacedCounts);
+    const counts = rowOf(once.picks, ['damage', 'crit-chance', stat]);
+    assert.equal(counts.replaces, 'Lock');
+    assert.ok(counts.score > rowOf(once.picks, ['damage', 'crit-chance', 'zoom']).score);
+  });
+}
+
+for (const { name, acuity, other } of [{ name: 'Soma Prime', acuity: 'Primary Acuity', other: 'Serration' }, { name: 'Lex Prime', acuity: 'Pistol Acuity', other: 'Hornet Strike' }]) {
+  void test(`riven picker, ${acuity}: Multishot does nothing beside it, positive or negative, and counts where the riven replaces it`, async () => {
+    const asked: RivenPickerRequest = {
+      weapon: name, enemy: 'Bombard', level: 30, mods: [{ name: other }, { name: acuity }], kills: 10, limit: 1000, workers: 1, swaps: false,
+      ...without(['damage', 'multishot', 'crit-chance', 'zoom', 'status-chance'], ['multishot', 'zoom']),
+    };
+    const beside = await rivenPicker(real, { ...asked, replaceRiven: true });
+    const besideFull = await rivenPicker(real, { ...asked, replaceRiven: true, prune: false });
+    assert.deepEqual(beside.picks, besideFull.picks);
+    assert.ok(beside.evaluated < besideFull.evaluated, `${String(beside.evaluated)} of ${String(besideFull.evaluated)} scored`);
+    assert.equal(rowOf(beside.picks, ['damage', 'crit-chance', 'multishot']).score, rowOf(beside.picks, ['damage', 'crit-chance', 'zoom']).score);
+    assert.equal(rowOf(beside.picks, ['damage', 'crit-chance', 'status-chance'], 'multishot').score, rowOf(beside.picks, ['damage', 'crit-chance', 'status-chance'], 'zoom').score);
+    // Without weak point hits the Acuity mod adds nothing, so its slot is the one to take.
+    const instead = await rivenPicker(real, asked);
+    assert.deepEqual(instead.picks, (await rivenPicker(real, { ...asked, prune: false })).picks);
+    const counts = rowOf(instead.picks, ['damage', 'crit-chance', 'multishot']);
+    assert.equal(counts.replaces, acuity);
+    assert.ok(counts.score > rowOf(instead.picks, ['damage', 'crit-chance', 'zoom']).score);
+  });
+}
 
 void test('riven picker, locked fire rate: a negative keeps its own score at each of its rolls', async () => {
   // Less Impact leaves more of the statuses to Slash: the largest negative is the better one.
