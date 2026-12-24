@@ -26,7 +26,7 @@ import { elementalOrders, modElement } from './element-orders.ts';
 import type { ScaledEnemy } from './enemy.ts';
 import { DEFAULT_KILLS } from './damage.ts';
 import { SharedFloor } from './pruning.ts';
-import { hasRivenSlot, LARGEST_ROLL, perfectRiven, rivenEffects, rivenLayout, RIVEN_ATTRIBUTES, rollableStats, SMALLEST_ROLL, unrollablePhysical, type RivenSpec } from './riven.ts';
+import { hasRivenSlot, LARGEST_ROLL, perfectRiven, rivenEffects, rivenLayout, rivenWeights, RIVEN_ATTRIBUTES, rollableStats, SMALLEST_ROLL, unrollablePhysical, type RivenSpec } from './riven.ts';
 import { pickFireMode, searchableMods } from './search.ts';
 import { BASE_ELEMENTS, ELEMENT_COMBINATIONS, PHYSICAL_TYPES, type BaseElement, type Snapshot, type WeaponData } from '../types.ts';
 import { vectorModel, type GpuModel, type ModelItem, type ModelPlan } from './gpu-model.ts';
@@ -330,6 +330,10 @@ function rivenElements(riven: RivenSpec): (string | undefined)[] {
   return riven.stats.map((id) => RIVEN_ATTRIBUTES.find((attribute) => attribute.id === id)?.element);
 }
 
+/** The first base element among the riven's stats: what decides its place in the elemental order. */
+const baseElementOf = (riven: RivenSpec): BaseElement | undefined =>
+  rivenElements(riven).find((entry) => entry && (BASE_ELEMENTS as readonly string[]).includes(entry)) as BaseElement | undefined;
+
 /**
  * placedScore, asked once for all rivens that differ only in a stat a kept mod locks. They stay rows of their own: the
  * stat counts again where the riven replaces that mod, and in a brute force that drops it.
@@ -428,8 +432,7 @@ interface Bars { reached: number; floor: number }
 function scoreAtRoll(context: ShardContext, { riven, parts }: Pick<GroupJob, 'riven' | 'parts'>, malusRoll: number, { reached, floor }: Bars): ScoredRiven | null {
   const { request } = context;
   const spec = perfectRiven(context.snapshot, context.weapon, riven, malusRoll);
-  const element = rivenElements(spec).find((entry) => entry && (BASE_ELEMENTS as readonly string[]).includes(entry)) as BaseElement | undefined;
-  const shardRiven = { riven: spec, element, parts, malusRoll };
+  const shardRiven = { riven: spec, element: baseElementOf(spec), parts, malusRoll };
   const swaps = request.swaps !== false && combinedElement(spec) !== undefined;
   // The counts name the mod every riven replaces, so there the floor of the rows must not hide a slot.
   const counted = !request.replaceRiven && !request.gpu;
@@ -483,19 +486,59 @@ class ShardRows {
   }
 }
 
-/** Scores a slice of the effect groups exactly (one worker's share). */
-export function rivenShard(snapshot: Snapshot, job: RivenShardJob): RivenShardResult {
-  const { request } = job;
+function shardContext(snapshot: Snapshot, request: RivenPickerRequest): ShardContext {
   const weapon = snapshot.weapons[request.weapon];
   const enemy = snapshot.enemies[request.enemy ?? 'Bombard'];
-  const { mods } = request;
-  const fixed = request.fixed ?? [];
-  const context: ShardContext = {
+  const { mods, fixed = [] } = request;
+  return {
     snapshot, request, weapon, fixed, evaluated: 0, givenUp: 0, lastSlot: 0, known: new Map(),
     scaled: scaleTarget(snapshot, { steelPath: request.steelPath, eximus: request.eximus }, enemy, request.level ?? 150),
     objective: request.objective ?? 'ttk',
     pool: searchableMods(snapshot, weapon).map((mod) => mod.name).filter((name) => ![...mods, ...fixed].some((mod) => mod.name === name)),
   };
+}
+
+/** Fewer groups than this are scored in the order they come: finding a better one costs some 50 runs of kills. */
+const WORTH_ORDERING = 1000;
+
+/**
+ * The groups with the likely best first, so the rows' floor is high early and gives the rest up sooner. The guess: each
+ * stat is scored on a riven of its own, and a riven gains what its stats gain, each by its layout's weight. Only an
+ * order: the rows are those of any other (docs/formulas.md section 14, "The riven picker's floor"). With a mod to
+ * replace, every riven's best slot is counted and the floor gives nothing up, so there the order stays.
+ */
+function likelyBestFirst(snapshot: Snapshot, request: RivenPickerRequest, groups: GroupJob[]): GroupJob[] {
+  if (!request.replaceRiven || request.prune === false || groups.length < WORTH_ORDERING) return groups;
+  const context = shardContext(snapshot, request);
+  const full = rivenWeights(['', '', ''], 'any');
+  const scoreOf = (riven: RolledRiven, id?: string): number => {
+    const { values } = perfectRiven(snapshot, context.weapon, riven, SMALLEST_ROLL);
+    const spec: RivenSpec = { stats: riven.stats.filter((stat) => stat === id), malus: riven.malus === id ? id : undefined, values, rank: 8 };
+    return Math.log(Math.max(Number.MIN_VALUE, placedScore(context, { riven: spec, element: baseElementOf(spec), parts: [], malusRoll: SMALLEST_ROLL }, request.mods, 0)));
+  };
+  const without = scoreOf(groups[0].riven);
+  const gains = new Map<string, number>();
+  const gainOf = (riven: RolledRiven, { id, negative }: StatPart): number => {
+    const name = `${negative ? '-' : '+'}${id}`;
+    let gain = gains.get(name);
+    if (gain === undefined) {
+      const own = rivenWeights(riven.stats, riven.malus);
+      gain = (scoreOf(riven, id) - without) / (negative ? own.malus / full.malus : own.bonus / full.bonus);
+      gains.set(name, gain);
+    }
+    return gain;
+  };
+  const guess = ({ riven, parts }: GroupJob): number => {
+    const own = rivenWeights(riven.stats, riven.malus);
+    return parts.reduce((sum, part) => sum + gainOf(riven, part) * (part.negative ? own.malus / full.malus : own.bonus / full.bonus), 0);
+  };
+  return groups.map((group) => ({ group, gain: guess(group) })).sort((a, b) => b.gain - a.gain).map(({ group }) => group);
+}
+
+/** Scores a slice of the effect groups exactly (one worker's share). */
+export function rivenShard(snapshot: Snapshot, job: RivenShardJob): RivenShardResult {
+  const { request } = job;
+  const context = shardContext(snapshot, request);
   const rows = new ShardRows(job.floor, job.shard, request.limit ?? DEFAULT_LIMIT);
   const largestRows = new ShardRows(job.largestFloor, job.shard, request.largest ?? 1);
   const picks: ScoredRiven[] = [];
@@ -673,7 +716,7 @@ export async function rivenPicker(snapshot: Snapshot, request: RivenPickerReques
   }));
 
   const workers = workerCount(snapshot, request, groups.length);
-  const shards = await scoreShards(snapshot, { request: job, groups: jobs, workers, signal: request.signal });
+  const shards = await scoreShards(snapshot, { request: job, groups: likelyBestFirst(snapshot, job, jobs), workers, signal: request.signal });
 
   // Every riven of a group shares its representative's result.
   const scored = shards.flatMap((shard) => shard.picks);
