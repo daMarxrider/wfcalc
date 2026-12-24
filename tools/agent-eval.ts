@@ -36,8 +36,10 @@ const GOLDEN = {
   // faster Thermite Rounds / Vile Acceleration build in place of the Hammer Shot one (6.23s -> 5.97s).
   // #357: a run of 10 kills earns Galvanized stacks (Chamber 0 -> 5, Aptitude 0 -> 2); the On-kill field
   // used to hold them at 0, so Galvanized Chamber was a weaker Split Chamber. Both now win (5.97s -> 3.46s).
-  somaSearchTtk: '3.46s',
-  somaSearchDps: '34,232.8 dps',
+  // #401: the search also starts from the elements its best build does without, and finds Cold + Toxin
+  // beside the Heat it stopped at (3.46s -> 1.89s).
+  somaSearchTtk: '1.89s',
+  somaSearchDps: '62,719.9 dps',
   // Kuva weapons carry their bonus element: with none picked, the in-game maximum of 60% Heat.
   // Base crit multiplier in 32/4095 steps and DoT timing (2026-11-02) moved these by under 0.1%.
   // 2026-12-11 (#196): a bow fires once per charge time, then reloads (wiki Fire Rate): the Bramma's
@@ -83,7 +85,7 @@ const cases: Case[] = [
       check(result.status === 0, `exit ${String(result.status)}: ${result.stderr}`);
       contains(result.stdout, `1. ${GOLDEN.somaSearchTtk}`);
       contains(result.stdout, GOLDEN.somaSearchDps);
-      contains(result.stdout, 'Serration R10');
+      contains(result.stdout, 'Galvanized Chamber R10');
       contains(result.stdout, 'Thermite Rounds R3');
       contains(result.stdout, 'assumptions:');
       // The token promise: the whole answer is cheaper than one JSON dump.

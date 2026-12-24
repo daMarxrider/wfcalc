@@ -99,7 +99,7 @@ void test('--brief search keeps the mod list and the assumptions', () => {
   assert.equal(result.status, 0);
   assert.match(result.stdout, /^Soma Prime vs Bombard 150 · 1 of \d+ builds/);
   assert.match(result.stdout, /^1\. .*s · .* dps · \d+F · \d+\/\d+ cap/m);
-  assert.match(result.stdout, /^ {3}.*Serration/m, 'the answer must carry the mods');
+  assert.match(result.stdout, /^ {3}.*Galvanized Chamber/m, 'the answer must carry the mods');
   assert.match(result.stdout, /^assumptions: /m);
 });
 
