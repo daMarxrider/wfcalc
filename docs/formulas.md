@@ -759,8 +759,12 @@ trigger pulls the run can take are compared with the pulls the trigger fires in 
 2. *Ticks.* A proc is counted with all its ticks, on whichever layer they do most. Heat stacks tick until
    the kill, so a pull's Heat grows with the length of its fight.
 3. *Layers.* A pull's hits land on one layer and its ticks perhaps on another. For any weights w, a pull is
-   worth at most max(direct × w) + max(dot × w) + T × max(heat × w) and a kill costs sum(pool × w), so their
-   quotient is a minimum. Heat has a maximum of its own: a proc can tick on the shields first and its Heat on the
+   worth at most max(direct × w) + sum over the timing classes of max(dot × w) + T × max(heat × w) and a kill costs
+   sum(pool × w), so their quotient is a minimum. The ticks count by timing class (Electricity and Gas tick at once,
+   Slash and Toxin a second later, Blast lands once after its fuse): statuses of one class share their layers, two
+   classes need not. Until 2026-12-24 all ticks shared one maximum, and a pull whose Electricity broke the shields and
+   whose Slash then killed past the armour was worth more than "the most": a run of 6.75 s was "proven" to take
+   10.02 s (tests/run-bound-layers.test.ts). Heat has a maximum of its own: a proc can tick on the shields first and its Heat on the
    health later, which one maximum over dot + heat × T does not cover.
    Toxin that bypasses the shields can kill while shields are left, so against such a build the shields
    weigh nothing (#418): the kill then costs only the Overguard and the health.

@@ -9,6 +9,11 @@
  * sum(pool x w): the quotient is a valid minimum for every w. The weights here make a layer's direct
  * and dot damage worth 1 together, which is exact for a single layer.
  *
+ * The ticks of one pull need not share a layer either: Electricity and Gas tick at once, Slash and Toxin a second
+ * later, Blast lands once after its fuse. A pull's Electricity can so tick on the shields and its Slash on the
+ * health, each where it weighs most, which one maximum over their sum does not cover. So the ticks count by
+ * timing class (`parts`): a sum of maxima.
+ *
  * Heat stacks tick until the kill, so a pull's Heat grows with the length T of its fight. With the
  * weights fixed, the minimum pulls(T) = cost / (a + b x T) is convex in T, so the average over a
  * run's kills is at least pulls(average T) (Jensen), and the average T is the run's seconds / kills.
@@ -23,6 +28,11 @@ export interface PullCeiling {
   direct: { overguard: number; shield: number; health: number; bypass: number };
   /** The most one pull's procs deal over all their ticks, Heat aside. */
   dot: { shield: number; health: number };
+  /**
+   * `dot` split by when the ticks land (damage.ts DOT_TIMING): the statuses of one entry tick over the same seconds, so
+   * they share their layers; two entries need not. Absent (a hand-made ceiling): `dot` is taken as one such entry.
+   */
+  parts?: { shield: number; health: number }[];
   /** The most one pull's Heat procs deal for each second of the fight. */
   heatPerSecond: { shield: number; health: number };
   /** Heat never counts for less than its own ticks (the settled rate of a very long fight). */
@@ -94,7 +104,7 @@ function leftUndone(pools: PullCeiling['pools'], weights: { overguard: number; s
  * either way (any weights are), and one formula for every kill of the run, which the average over
  * the run (Jensen) needs.
  */
-export function fewestPulls({ pools, direct, dot, heatPerSecond, heatSeconds, stepped }: PullCeiling, kills: number, seconds: number): number {
+export function fewestPulls({ pools, direct, dot, parts, heatPerSecond, heatSeconds, stepped }: PullCeiling, kills: number, seconds: number): number {
   const shields = !(pools.shield > 0 && (direct.bypass > 0 || stepped?.bypass));
   const chain = Math.max(heatSeconds, seconds / kills);
   const ticks = { shield: dot.shield + heatPerSecond.shield * chain, health: dot.health + heatPerSecond.health * chain };
@@ -108,7 +118,7 @@ export function fewestPulls({ pools, direct, dot, heatPerSecond, heatSeconds, st
   // A layer nothing damages: nothing is said.
   if (!Number.isFinite(overguard + shield + health)) return 0;
   const onShield = pools.shield > 0 ? direct.shield * shield + direct.bypass * health : 0;
-  const ticking = stepped ? stepped.parts.reduce((sum, part) => sum + Math.max(part.shield * shield, part.health * health), 0) : Math.max(dot.shield * shield, dot.health * health);
+  const ticking = (stepped?.parts ?? parts ?? [dot]).reduce((sum, part) => sum + Math.max(part.shield * shield, part.health * health), 0);
   const worth = Math.max(direct.overguard * overguard, onShield, direct.health * health)
     + ticking + chain * Math.max(heatPerSecond.shield * shield, heatPerSecond.health * health);
   const cost = pools.overguard * overguard + pools.shield * shield + pools.health * health;

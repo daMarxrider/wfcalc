@@ -566,18 +566,27 @@ function pullCeiling(input: FightInput, allowed: number): { most: PullCeiling; h
   const hit = hitOnce(snapshot, top, scaled, plain);
   const context = hitContext(snapshot, top, scaled, plain);
   const pulls = sustainedPulls(top);
-  const perPull = (heat: boolean): { health: number; shield: number } => {
-    const rates = dotRates(context, hit.dot.filter((entry) => (entry.type === 'heat') === heat), 1);
+  const perPull = (entries: DotEntry[]): { health: number; shield: number } => {
+    const rates = dotRates(context, entries, 1);
     return { health: rates.health / pulls, shield: rates.shield / pulls };
   };
-  const chain = perPull(true);
+  const chain = perPull(hit.dot.filter((entry) => entry.type === 'heat'));
+  const ticking = hit.dot.filter((entry) => entry.type !== 'heat');
+  // Statuses whose ticks land over the same seconds share their layers; the others may each tick where they weigh most (run-bound.ts `parts`).
+  const classes = new Map<string, DotEntry[]>();
+  for (const entry of ticking) {
+    const timing = dotTimingOf(entry.type);
+    const key = `${String(timing.delay)}|${String(timing.length)}`;
+    classes.set(key, [...(classes.get(key) ?? []), entry]);
+  }
   const ticks = hit.dot.find((entry) => entry.type === 'heat')?.ticks ?? 1;
   return {
     hit,
     most: {
       pools: { overguard: scaled.overguard, shield: scaled.shield, health: scaled.health },
       direct: { overguard: hit.damagePerShotOverguard, shield: hit.damagePerShotShield, health: hit.damagePerShotHealth, bypass: hit.layerDps.bypass / pulls },
-      dot: perPull(false),
+      dot: perPull(ticking),
+      parts: [...classes.values()].map(perPull),
       heatPerSecond: { health: chain.health / ticks, shield: chain.shield / ticks },
       heatSeconds: ticks,
     },
@@ -1424,6 +1433,9 @@ const DOT_TIMING: Record<string, { delay: number; length: number }> = {
   blast: { delay: 1.5, length: 0.25 },
 };
 
+/** When a status ticks: Electricity and Gas at once, for six seconds before Status Duration. */
+const dotTimingOf = (type: string): { delay: number; length: number } => lookup(DOT_TIMING, type) ?? { delay: 0, length: 6 };
+
 /** What every part of one hit needs: the build in this state, the target and the debuffs on it. */
 interface HitContext {
   snapshot: Snapshot;
@@ -1574,7 +1586,7 @@ function shotDamage(context: HitContext, overguardBuild: ResolvedBuild | null): 
 /** Share of a DoT's sustained ticks that land by `at` seconds into the fight. */
 function dotShareAt(build: ResolvedBuild, entry: DotEntry, at: number, half = 0): number {
   const durationScale = 1 + Math.max(-0.9, build.statusDurationBonus);
-  const timing = lookup(DOT_TIMING, entry.type) ?? { delay: 0, length: 6 };
+  const timing = dotTimingOf(entry.type);
   const length = entry.type === 'blast' ? timing.length : timing.length * durationScale;
   // A proc ticks once a second whatever its duration, so the ticks landing by `at` are those of the
   // procs fired within its tick count, not within its stretched duration: Status Duration adds whole
