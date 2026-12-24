@@ -16,8 +16,16 @@ export const workerLimits = (threads: number): { maxYoungGenerationSizeMb?: numb
 /** Warm threads cost ~80 MB each (the idle release gives them back); nothing scales past a few dozen. */
 const POOL_MAX = 64;
 
-/** How long idle workers are kept: long enough for back-to-back searches, short enough to give the memory back. */
-export const poolSettings = { idleMs: 60_000 };
+export const poolSettings = {
+  /** How long idle workers are kept: long enough for back-to-back searches, short enough to give the memory back. */
+  idleMs: 60_000,
+  /**
+   * End the idle workers before a tree walk starts its own. All workers of a Chromium tab share one 4 GB heap address
+   * space (V8's pointer compression cage), and each collects only its own garbage, so two full sets come close to it
+   * (#438). A Node thread has a heap of its own.
+   */
+  oneSetOnly: typeof process === 'undefined',
+};
 
 /** An aborted signal's reason as an Error (an AbortSignal's default reason already is one). */
 export function abortReason(signal: AbortSignal): Error {
@@ -41,14 +49,17 @@ export function poolSize(): number {
   return size;
 }
 
+/** Ends every warm worker, unless a search is on them. */
+export function releasePool(): void {
+  if (running > 0) return;
+  for (const pool of exactPool.values()) for (const worker of pool.splice(0)) void worker.terminate();
+  exactPool.clear();
+}
+
 /** Ends every warm worker once the pool has been unused for poolSettings.idleMs. */
 function scheduleRelease(): void {
   clearTimeout(idleTimer);
-  idleTimer = setTimeout(() => {
-    if (running > 0) return;
-    for (const pool of exactPool.values()) for (const worker of pool.splice(0)) void worker.terminate();
-    exactPool.clear();
-  }, poolSettings.idleMs);
+  idleTimer = setTimeout(releasePool, poolSettings.idleMs);
   // Browser timers are plain numbers.
   (idleTimer as { unref?: () => void }).unref?.();
 }

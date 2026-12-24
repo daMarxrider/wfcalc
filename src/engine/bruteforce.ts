@@ -25,7 +25,7 @@
  */
 import { availableParallelism } from 'node:os';
 import { Worker } from 'node:worker_threads';
-import { abortReason, queued, runOnPool, summedProgress, warmExactPool, workerLimits } from './bruteforce-pool.ts';
+import { abortReason, poolSettings, queued, releasePool, runOnPool, summedProgress, warmExactPool, workerLimits } from './bruteforce-pool.ts';
 import type { Build, BuildMod } from './build.ts';
 import { COMPRESSION_NOT_AIMING, fireModeChoices, needsAiming, resolveBuild } from './build.ts';
 import { DEFAULT_KILLS, fewestRunSeconds, GROUP_SIZE, hitEnemy } from './damage.ts';
@@ -1944,6 +1944,7 @@ export async function bruteForceOnce(snapshot: Snapshot, request: BruteForceRequ
       : await queued(() => {
         // Stopped while waiting its turn: no threads to start.
         request.signal?.throwIfAborted();
+        if (poolSettings.oneSetOnly) releasePool();
         return runInWorkers(plan, { snapshotPath: request.snapshotPath, workers, limit: keep, prune, keepAbove, onProgress: first ? undefined : progress, signal: request.signal });
       }));
   const walk = async (keep: number): Promise<Kept> => {
