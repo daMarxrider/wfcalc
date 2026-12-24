@@ -192,15 +192,16 @@ void test('more health never dies sooner, reloads included', () => {
   }
 });
 
-void test('nothing is proven for one kill, without a limit, or where more crits can deal less', () => {
+void test('nothing is proven for one kill, without a limit, against damage attenuation, or where more crits can deal less', () => {
   const input: Build = { weapon: 'Soma Prime', mods: [{ name: 'Serration' }] };
   const build = resolveBuild(snapshot, input);
   const scaled = scaleTarget(snapshot, {}, snapshot.enemies.Bombard, 150);
-  const least = (of: typeof build, options: { kills?: number; limit?: number }): number =>
+  const least = (of: typeof build, options: { kills?: number; limit?: number; attenuation?: 'archon' }): number =>
     fewestRunSeconds(snapshot, of, scaled, { steadyStatus: true, input, kills: 10, limit: 1, ...options });
   assert.equal(least(build, {}), 1);
   assert.equal(least(build, { kills: 1 }), 0);
   assert.equal(least(build, { limit: Infinity }), 0);
+  assert.equal(least(build, { attenuation: 'archon' }), 0);
   assert.equal(least({ ...build, critMultiplier: 0.5 }, {}), 0);
   assert.equal(least({ ...build, nonCritBonus: 1 }, {}), 0);
 });

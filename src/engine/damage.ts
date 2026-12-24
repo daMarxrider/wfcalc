@@ -533,7 +533,7 @@ function oneFightTooLong(input: FightInput, capped: ResolvedBuild): TooLong {
   const fewestPullsFight: TooLong = (kills, seconds) => {
     const pulls = creditedPulls(pullsBy(fresh, seconds), { fireRate, kills, seconds }) / kills;
     if (seconds + idle >= GRID_SECONDS) return false;
-    byPulls ??= { pulls, ceiling: pullCeiling(input, capped, seconds, pulls) };
+    byPulls ??= { pulls, ceiling: pullCeiling(input, capped, seconds + killSlack(seconds), pulls) };
     // This fight need not be a short one: its Heat may tick for the whole run.
     return pulls <= byPulls.pulls && cannotKill(byPulls.ceiling, pulls, ({ type, ticks }) => pulls * ((type === 'heat' ? seconds : ticks) + killSlack(seconds)));
   };

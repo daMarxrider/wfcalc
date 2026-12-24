@@ -7,15 +7,16 @@ import assert from 'node:assert/strict';
 import { loadSnapshot } from '../src/data.ts';
 import { scaleTarget } from '../src/engine/bruteforce.ts';
 import { resolveBuild, type Build } from '../src/engine/build.ts';
-import { hitEnemy, type EnemyHit } from '../src/engine/damage.ts';
+import { hitEnemy, type CollectedFight, type EnemyHit } from '../src/engine/damage.ts';
 import { pricedOnce } from '../src/engine/pruning.ts';
-import { cannotKill, killSlack, tickSecondsBy, type FightCeiling } from '../src/engine/run-bound.ts';
+import { cannotKill, GRID_SECONDS, killSlack, tickSecondsBy, type FightCeiling } from '../src/engine/run-bound.ts';
 import { rivenPicker, type RivenPickerRequest } from '../src/engine/riven-picker.ts';
 import { RIVEN_ATTRIBUTES } from '../src/engine/riven.ts';
 import type { EnemyData } from '../src/types.ts';
 import { defined } from './builders.ts';
 
 const snapshot = loadSnapshot();
+const named = (names: string[]): { name: string }[] => names.map((name) => ({ name }));
 
 interface Target { enemy: string; level: number; kills: number; overguard?: number }
 interface Run { label: string; seconds: number; at: (limit: number, fightBounds?: boolean) => EnemyHit; workAt: (limit: number, fightBounds: boolean) => number }
@@ -71,6 +72,9 @@ void test('the most tick-seconds of a status, at one pull a second', () => {
   assert.ok(tickSecondsBy('heat', 2, integral) >= heat);
   assert.ok(tickSecondsBy('heat', 2, integral) < 1.25 * heat);
   assert.equal(tickSecondsBy('heat', 1, integral), 0);
+  // A magazine that ends in the middle of the step [1, 1.5]: read there, the step sees all of it, more than the time's own integral over the step.
+  const oneMagazine = (seconds: number): number => (seconds <= 1.25 ? integral(seconds) : integral(1.25) + 1.25 * (seconds - 1.25));
+  assert.ok(tickSecondsBy('heat', 1.5, oneMagazine) >= 0.5 * 1.25);
   assert.equal(tickSecondsBy('blast', 1.75, integral), 4 * integral(0.25));
   assert.equal(tickSecondsBy('slash', 3, integral), 2);
   assert.equal(tickSecondsBy('toxin', 3, integral), 2);
@@ -95,6 +99,38 @@ void test('one fight: its pulls and each status on the layer where it weighs mos
   const ticking: FightCeiling['ticking'] = [{ type: 'electricity', ticks: 6, shield: 5, health: 0 }, { type: 'slash', ticks: 6, shield: 0, health: 5 }];
   assert.ok(!cannotKill({ ...ceiling, ticking }, 5, () => 15));
   assert.ok(cannotKill({ ...ceiling, ticking }, 5, () => 12));
+});
+
+void test('a fight stays on its time grid for GRID_SECONDS, whatever its Status Duration, with a Heat chain or without', () => {
+  const plain = scaleTarget(snapshot, {}, snapshot.enemies.Bombard, 100);
+  const endless = { ...plain, health: 1e15 };
+  for (const mods of [['Serration'], ['Serration', 'Hellfire']]) {
+    const build = resolveBuild(snapshot, { weapon: 'Soma Prime', mods: named(mods) });
+    // Bonuses from the lowest factor (0.1) on; at 1.26 the breaks cost the most.
+    for (const statusDurationBonus of [-0.9, -0.5, 0, 0.41, 1.26, 3, 20]) {
+      const collect: CollectedFight[] = [];
+      hitEnemy(snapshot, { ...build, statusDurationBonus }, endless, { steadyStatus: true, collect });
+      const trace = defined(defined(collect[0].fight).trace);
+      // The start, 48 steps and the kill at the settled rate.
+      assert.equal(trace.length, 50);
+      assert.ok(trace[48].t > GRID_SECONDS, `${mods.join('+')} ${String(statusDurationBonus)}: leaves the grid at ${String(trace[48].t)} s`);
+    }
+  }
+});
+
+void test('nothing is asked about a fight that may leave its time grid, the seconds without fire included', () => {
+  const { enemy, work } = countedEnemy('Bombard');
+  // 100 s of reload: a run of 2 kills in 150 s has a fight of 75 s, and both may end 100 s past the grid's end.
+  const build = { ...resolveBuild(snapshot, { weapon: 'Soma Prime', mods: named(['Serration']) }), reloadTime: 100 };
+  const scaled = scaleTarget(snapshot, {}, enemy, 10);
+  const workAt = (giveUpSeconds: number, fightBounds: boolean): number => {
+    const before = work();
+    hitEnemy(snapshot, build, scaled, { steadyStatus: true, kills: 2, giveUpSeconds, fightBounds });
+    return work() - before;
+  };
+  assert.equal(workAt(150, true), workAt(150, false));
+  // Short enough for the grid: asked, for a hit or two more in a run that fits.
+  assert.ok(workAt(60, true) > workAt(60, false));
 });
 
 const RUNS: [string, string[]][] = [
@@ -124,7 +160,6 @@ void test('runs that take 1.4 times their limit are less work', () => {
   assert.ok(withBounds < 0.7 * without, `${String(withBounds)} of ${String(without)}`);
 });
 
-const named = (names: string[]): { name: string }[] => names.map((name) => ({ name }));
 const without = (kept: string[]): string[] => RIVEN_ATTRIBUTES.map((attribute) => attribute.id).filter((id) => !kept.includes(id));
 const some = {
   level: 150, kills: 10, limit: 4, workers: 1, swaps: false, replaceRiven: true,
