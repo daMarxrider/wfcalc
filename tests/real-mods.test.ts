@@ -509,7 +509,7 @@ void test('Acuity mods keep multishot at the weapon\'s own, whatever adds to it 
 });
 
 void test('a multishot bonus that an Acuity mod ignores is named in the warnings (#326)', () => {
-  const warned = (mods: string[]): boolean => resolve({ weapon: 'Braton', mods }).warnings.some((warning) => /multishot cannot be modified/.test(warning));
+  const warned = (mods: string[]): boolean => resolve({ weapon: 'Braton', mods }).warnings.some((warning) => warning.includes('multishot cannot be modified'));
   assert.deepEqual([warned(['Primary Acuity', 'Split Chamber']), warned(['Primary Acuity']), warned(['Split Chamber'])], [true, false, false]);
 });
 
