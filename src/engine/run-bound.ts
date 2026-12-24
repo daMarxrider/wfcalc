@@ -16,6 +16,8 @@
  * in T, its inverse is not convex, and a proc that ticks on the shields first and on the health
  * later can be worth more than either line (docs/formulas.md, section 14).
  */
+import type { DamageType } from '../types.ts';
+
 export interface PullCeiling {
   /** The pools of one kill. */
   pools: { overguard: number; shield: number; health: number };
@@ -59,6 +61,8 @@ const longestStep = (seconds: number): number => Math.max(0.5, seconds / 8);
  * and as much of a tick again for each pull whose ticks the kill cuts. Four to be sure.
  */
 const KILL_STEP = 4e-6;
+/** The seconds a kill can be off by in a fight of at most `seconds` (KILL_STEP), always added and never multiplied: a fight of milliseconds needs it most. */
+export const killSlack = (seconds: number): number => KILL_STEP * longestStep(seconds);
 
 /**
  * The most pulls a run of `kills` kills in `seconds` can be credited with, when its trigger fired
@@ -66,7 +70,7 @@ const KILL_STEP = 4e-6;
  * (KILL_STEP; docs/formulas.md, section 14).
  */
 export function creditedPulls(fired: number, { fireRate, kills, seconds }: { fireRate: number; kills: number; seconds: number }): number {
-  return fired + kills * KILL_STEP * fireRate * longestStep(seconds);
+  return fired + kills * fireRate * killSlack(seconds);
 }
 
 /**
@@ -116,4 +120,43 @@ export function fewestPulls({ pools, direct, dot, heatPerSecond, heatSeconds, st
   const unpaid = stepped ? (stepped.free.shield + chain * stepped.perSecond.shield) * shield + (stepped.free.health + chain * stepped.perSecond.health) * health : 0;
   const dealt = cost - leftUndone(pools, { overguard, shield, health }) - unpaid;
   return worth > 0 && dealt > 0 ? ((1 - ROUNDING) * kills * dealt) / worth : 0;
+}
+
+/** A ticking status: its ticks a proc, and what one pull's procs deal in one of them on each layer. */
+export interface TickingStatus { type: DamageType; ticks: number; shield: number; health: number }
+
+/** A ceiling with its ticks status by status, to ask about one fight (docs/picker-fight-bounds.md). */
+export interface FightCeiling { most: PullCeiling; ticking: TickingStatus[] }
+
+/** Fights at least this long may leave the time grid for the settled rate, which these bounds do not cover: its 48 steps take 173.4 s or more (damage.ts SteadyFight.run). */
+export const GRID_SECONDS = 173;
+
+/**
+ * Whether a fight of at most `pulls` pulls cannot kill (docs/picker-fight-bounds.md, L3) when each status ticks for at
+ * most `tickSeconds` in it, all its procs together. The ticks of one pull can land on different layers, so each
+ * status counts where it weighs most.
+ */
+export function cannotKill({ most, ticking }: FightCeiling, pulls: number, tickSeconds: (status: TickingStatus) => number): boolean {
+  const none = { shield: 0, health: 0 };
+  const parts = ticking.map((status) => {
+    const each = tickSeconds(status) / pulls;
+    return { shield: status.shield * each, health: status.health * each };
+  });
+  const dot = parts.reduce((sum, part) => ({ shield: sum.shield + part.shield, health: sum.health + part.health }), none);
+  return fewestPulls({ ...most, dot, heatPerSecond: none, stepped: { parts, free: none, perSecond: none, bypass: false } }, 1, 0) > pulls;
+}
+
+/**
+ * The most tick-seconds a status deals in a fight of `seconds` that starts with a full magazine
+ * (docs/picker-fight-bounds.md, L4). `integral`: pullsIntegral of that trigger.
+ */
+export function tickSecondsBy(type: DamageType, seconds: number, integral: (seconds: number) => number): number {
+  if (type === 'heat') {
+    // Read at each step's midpoint, from 1 s on, with no delay: up to half a step ahead of the time itself.
+    const ahead = longestStep(seconds) / 2;
+    return seconds > 1 ? integral(seconds + ahead) - integral(1 + ahead) : 0;
+  }
+  // One hit, priced as a rate over a quarter of a second.
+  if (type === 'blast') return 4 * integral(seconds - 1.5);
+  return integral(type === 'slash' || type === 'toxin' ? seconds - 1 : seconds);
 }

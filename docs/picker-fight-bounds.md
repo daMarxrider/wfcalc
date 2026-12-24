@@ -1,6 +1,6 @@
 # Bounds from one fight of a run: proofs, repairs and counterexamples
 
-Status 2026-12-24. Nothing here is in the code. It settles three open claims about the steady estimate's run of
+Status 2026-12-24. What is built, and what has to hold before it is switched on, is in section 11. The rest settles three open claims about the steady estimate's run of
 kills (`fightRun`, `SteadyFight` in `src/engine/damage.ts`), which would let a run be given up earlier than the bound
 of section 14 of `formulas.md` ("A run that cannot be fast enough", #407) does. Code references are to main at
 0abd43f. The scripts behind every measured number are in `docs/picker-fight-bounds/`.
@@ -370,3 +370,27 @@ main's but for the prototype). One job at a time, one thread, under a minute eac
 
 Not run: the test suite, the picker itself, any benchmark. The savings of the repaired claim 2 on the picker cases
 were not measured again; those cases have no Heat or Blast build, so the repair should leave them as they are.
+
+## 11. What is built
+
+Behind `fightBounds` (`RivenPickerRequest`, `ScorerTarget`, `HitOptions`), **off by default**. With it on, the kept rows and
+their scores are the same and fewer hits are priced.
+
+- **Claims 1 and 2**, `p1` and `t1` (`oneFightTooLong` in `damage.ts`, `cannotKill` and `tickSecondsBy` in `run-bound.ts`): one hit
+  each, asked before the first fight once the bound of #407 has said nothing. After a kill the same two ceilings answer
+  again for free, unless the kills left have more pulls or seconds each than the ceiling was asked for (section 9, 5).
+  Every status counts on the layer where it weighs most (a sum of maxima over the statuses, L3), so the hole of
+  #407's one maximum over the summed ticks (question 4, refuted in `docs/a1-proof.md`) is not in here.
+  Heat's tick-seconds are the closed form of L4, Blast's four times the integral. The kill's tolerance is one number,
+  4e-6 of the longest step (`killSlack`), added to the seconds, the pulls and the tick-seconds. R is `GRID_SECONDS` = 173:
+  the time after 48 steps is at least 173.4 s for every duration factor from 0.1 to 200.
+- **`tN` is not built.** With 2 segments the hits of four recorded picker requests moved by +6,006 (hek), -3,724
+  (melee), -21,948 (bow) and -1,229 (soma) against `p1` and `t1`, some 2% of what is left, for a second copy of the fight's grid.
+- The crit clamp of section 6 is not built: those builds still get no answer.
+
+Before it is switched on:
+
+1. A for claims 1 and 2 is proven in `docs/a1-proof.md`, given that no build of a run is stronger than the one at its on-kill
+   caps (B here, A2 there). B is checked at both ends of the stacks (`atFullStacks`), not in between.
+2. No forced Gas proc may need a crit (D1 there). In today's data the only forced proc of a mod or an arcane is Hunter
+   Munitions' Slash; a data update could change that.

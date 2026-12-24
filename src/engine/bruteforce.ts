@@ -1180,6 +1180,8 @@ export interface ScorerTarget {
   mode?: 'steady' | 'simulate' | 'plain';
   requireStatus?: DamageType[];
   kills?: number;
+  /** HitOptions.fightBounds: give runs up by the bounds of docs/picker-fight-bounds.md too. */
+  fightBounds?: boolean;
   /** The room of the `mission` objective (required for it). */
   mission?: MissionOptions;
   /** An all-rounder set: scored on each of its enemies against their best (enemy-set.ts setScore); `scaled` is then unused. */
@@ -1262,9 +1264,9 @@ interface PricedBuild {
 
 /** Resolves a mod list once, to be priced on any enemy; null when it lacks a required status. An invalid build throws. */
 function makePricer(snapshot: Snapshot, weapon: string, base: Partial<Build>, target: Omit<ScorerTarget, 'scaled' | 'set'>): (mods: BuildMod[], exilus: BuildMod | null) => PricedBuild | null {
-  const { objective, attenuation, mode = 'plain', requireStatus = [], kills = 1, mission } = target;
+  const { objective, attenuation, mode = 'plain', requireStatus = [], kills = 1, fightBounds, mission } = target;
   if (objective === 'mission' && !mission) throw new Error('the mission objective is scored without its room options');
-  const options = { attenuation, steadyStatus: mode === 'steady', simulate: mode === 'simulate', kills, targets: objective === 'group' ? GROUP_SIZE : undefined, mission };
+  const options = { attenuation, steadyStatus: mode === 'steady', simulate: mode === 'simulate', kills, fightBounds, targets: objective === 'group' ? GROUP_SIZE : undefined, mission };
   return (mods, exilus) => {
     const input = { ...base, weapon, mods: exilus ? [...mods, exilus] : mods };
     const resolved = resolveBuild(snapshot, input);

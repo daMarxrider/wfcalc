@@ -21,7 +21,7 @@ import { BEAM_DECAY_DELAY, BEAM_DECAY_TIME, BEAM_RAMP_TIME, beamStart, simulateK
 import { OVERSPHERE, spawnsOverspheres } from './exalted.ts';
 import { marrowNote } from './marrow.ts';
 import { gasCloudOf, KnotCurve, knotScales, LinearCurve, NO_PULL, nextPhase, rangeOf, roomOf, statusSeconds, swingOf, TraceCurve, type CurveFight, type RoomInput, type TracePoint } from './room-fight.ts';
-import { creditedPulls, fewestPulls, type PullCeiling } from './run-bound.ts';
+import { cannotKill, creditedPulls, fewestPulls, GRID_SECONDS, killSlack, tickSecondsBy, type FightCeiling, type PullCeiling } from './run-bound.ts';
 import { influenceChances } from './influence.ts';
 import { blendRoom, ROOM_SECONDS, type FightCurve, type MissionOptions, type MissionResult, type PullDamage, type RoomSetup } from './room.ts';
 import { activeChain, explosionsOf } from './attacks.ts';
@@ -107,6 +107,8 @@ export interface HitOptions {
   kills?: number;
   /** With `steadyStatus` or `simulate`, and `kills` > 1: give the run up once it has taken longer than this many seconds (EnemyHit.gaveUp; pruning.ts). */
   giveUpSeconds?: number;
+  /** With `giveUpSeconds`: also give the run up by the bounds of docs/picker-fight-bounds.md. Off by default until what they rest on is settled (its section 11); the kept scores are the same either way. */
+  fightBounds?: boolean;
   /** With `at`: the Cold crit multiplier bonus the settled magazine cycle averages (settledColdBonus), instead of the one the window's stacks give. */
   coldBonus?: number;
   /**
@@ -450,8 +452,8 @@ function ammoWarning(ammo: ResolvedBuild['ammo'], cost: number, uptimes: number[
 function fightLengthHit(snapshot: Snapshot, build: ResolvedBuild, scaled: ScaledEnemy, options: HitOptions): EnemyHit {
   if (options.mission === undefined || options.collect !== undefined) {
     const ceiling = runCeiling(snapshot, build, scaled, options);
-    if (ceiling && runTooLong(ceiling.most, build, killsOf(options), options.giveUpSeconds ?? Infinity)) return gaveUp(ceiling.hit);
-    return fightRun(snapshot, build, scaled, options, ceiling?.most);
+    if (ceiling?.tooLong(killsOf(options), options.giveUpSeconds ?? Infinity)) return gaveUp(ceiling.hit);
+    return fightRun(snapshot, build, scaled, options, ceiling?.tooLong);
   }
   // The room's curves come from the fights of the run itself, which `collect` hands over.
   const collect: CollectedFight[] = [];
@@ -466,10 +468,10 @@ const killsOf = (options: HitOptions): number => Math.min(MAX_KILLS, Math.max(1,
 /**
  * The run of kills of fightLengthHit. On-kill stacks the run earns (runKillSources, #357): each
  * kill starts with what the last one left plus its own stack; inside a fight one is lost per
- * timer, priced at the fight's mean stacks. With the run's ceiling (`most`) it is given up as soon as
+ * timer, priced at the fight's mean stacks. With `tooLong` (runCeiling) it is given up as soon as
  * the kills left are proven not to fit in the seconds left (docs/formulas.md, section 14).
  */
-function fightRun(snapshot: Snapshot, build: ResolvedBuild, scaled: ScaledEnemy, options: HitOptions, most?: PullCeiling): EnemyHit {
+function fightRun(snapshot: Snapshot, build: ResolvedBuild, scaled: ScaledEnemy, options: HitOptions, tooLong?: TooLong): EnemyHit {
   const kills = killsOf(options);
   const from = options.runFrom ?? options.input;
   const run = kills > 1 && from ? runKillSources(snapshot, from, build) : [];
@@ -488,7 +490,7 @@ function fightRun(snapshot: Snapshot, build: ResolvedBuild, scaled: ScaledEnemy,
   let phase = seconds % cycle;
   let last = first.timeToKill;
   for (let kill = 1; kill < kills; kill++) {
-    if (seconds > allowed || (most && runTooLong(most, build, kills - kill, allowed - seconds))) return gaveUp(first);
+    if (seconds > allowed || tooLong?.(kills - kill, allowed - seconds)) return gaveUp(first);
     const left = stacks;
     stacks = run.map((source, i) => nextKillStacks(source, left[i], last));
     const next = fight(stacks, Number.isFinite(cycle) ? phase : undefined, allowed - seconds);
@@ -502,10 +504,49 @@ function fightRun(snapshot: Snapshot, build: ResolvedBuild, scaled: ScaledEnemy,
   return { ...first, timeToKill: seconds / kills, shotsToKill: pulls / kills, killsPerMinute: (60 * kills) / seconds, totalDps: (first.totalDps * first.timeToKill * kills) / seconds, groupTimeToKill: groups === null ? null : groups / kills };
 }
 
-/** The most a pull of the run can deal (pullCeiling), to prove a run too slow for HitOptions.giveUpSeconds (#407); null without such a limit, or where nothing is proven. */
-function runCeiling(snapshot: Snapshot, build: ResolvedBuild, scaled: ScaledEnemy, options: HitOptions): { most: PullCeiling; hit: EnemyHit } | null {
+/** Whether `kills` kills are proven not to fit in `seconds`. */
+type TooLong = (kills: number, seconds: number) => boolean;
+
+/** Proves a run too slow for HitOptions.giveUpSeconds (#407), whole or after any of its kills, with a hit to report it by; null without such a limit, or where nothing is proven. */
+function runCeiling(snapshot: Snapshot, build: ResolvedBuild, scaled: ScaledEnemy, options: HitOptions): { tooLong: TooLong; hit: EnemyHit } | null {
   const allowed = options.giveUpSeconds ?? Infinity;
-  return killsOf(options) === 1 || !Number.isFinite(allowed) ? null : pullCeiling({ snapshot, build, scaled, options }, allowed);
+  if (killsOf(options) === 1 || !Number.isFinite(allowed)) return null;
+  const input = { snapshot, build, scaled, options };
+  const capped = cappedBuild(input);
+  if (!capped) return null;
+  const { most, hit } = pullCeiling(input, capped, allowed);
+  const oneFight = options.fightBounds ? oneFightTooLong(input, capped) : null;
+  return { hit, tooLong: (kills, seconds) => runTooLong(most, build, kills, seconds) || oneFight?.(kills, seconds) === true };
+}
+
+/**
+ * Whether the fight of a run with the fewest pulls, or the shortest one, already cannot kill (docs/picker-fight-bounds.md,
+ * claims 1 and 2). Each costs one hit, asked for when the run starts. After a kill the same ceilings answer again,
+ * unless the kills left have more pulls or seconds each than they were asked for.
+ */
+function oneFightTooLong(input: FightInput, capped: ResolvedBuild): TooLong {
+  const fresh = { ...input.build, startPhase: 0 };
+  const { fireRate } = fresh;
+  const idle = Math.max(0, fresh.spoolSeconds) + Math.max(0, fresh.reloadTime);
+  let byPulls: { pulls: number; ceiling: FightCeiling } | undefined;
+  let byTime: { seconds: number; ceiling: FightCeiling } | undefined;
+  const fewestPullsFight: TooLong = (kills, seconds) => {
+    const pulls = creditedPulls(pullsBy(fresh, seconds), { fireRate, kills, seconds }) / kills;
+    if (seconds + idle >= GRID_SECONDS) return false;
+    byPulls ??= { pulls, ceiling: pullCeiling(input, capped, seconds, pulls) };
+    // This fight need not be a short one: its Heat may tick for the whole run.
+    return pulls <= byPulls.pulls && cannotKill(byPulls.ceiling, pulls, ({ type, ticks }) => pulls * ((type === 'heat' ? seconds : ticks) + killSlack(seconds)));
+  };
+  const shortestFight: TooLong = (kills, seconds) => {
+    const slack = killSlack(seconds / kills);
+    const longest = seconds / kills + slack;
+    if (longest + idle >= GRID_SECONDS) return false;
+    byTime ??= { seconds: longest, ceiling: pullCeiling(input, capped, longest) };
+    const pulls = pullsBy(fresh, longest) + fireRate * slack;
+    return longest <= byTime.seconds && cannotKill(byTime.ceiling, pulls, ({ type, ticks }) =>
+      Math.min(pulls * (type === 'heat' ? longest : ticks), tickSecondsBy(type, longest, (to) => pullsIntegral(fresh, to))) + pulls * slack);
+  };
+  return (kills, seconds) => seconds > 0 && (fewestPullsFight(kills, seconds) || shortestFight(kills, seconds));
 }
 
 /**
@@ -548,20 +589,25 @@ const sameProcs = (a: ResolvedBuild, b: ResolvedBuild): boolean =>
   (['forcedProcs', 'elementBonuses', 'impactProcs', 'factionBonus', 'debuffs'] as const).every((key) => JSON.stringify(a[key]) === JSON.stringify(b[key]));
 
 /**
- * The most one trigger pull can deal in a run of at most `allowed` seconds (run-bound.ts), and the
- * hit it was read from: every status at the most stacks its procs can reach, all of them at once.
- * They only ever add damage: Viral and Magnetic amplify, Corrosive and Heat strip armour, Puncture,
- * Cold and Tau raise crit chance, crit damage and status chance. Null where that is not so (a crit
- * below 1x, a bonus for not critting) or not shown (damage attenuation).
+ * The build a run's ceiling is read from (pullCeiling): its on-kill stacks at their caps. Null where more
+ * stacks of a status could deal less (a crit below 1x, a bonus for not critting) or nothing is shown (damage attenuation).
  */
-function pullCeiling(input: FightInput, allowed: number): { most: PullCeiling; hit: EnemyHit } | null {
-  const { snapshot, scaled, options } = input;
+function cappedBuild({ snapshot, build: own, scaled, options }: FightInput): ResolvedBuild | null {
   const profile = options.attenuation === undefined ? automaticAttenuation(scaled.enemy) : options.attenuation;
   if (resolveAttenuation(profile, scaled.health)) return null;
   const from = options.runFrom ?? options.input;
-  const build = atFullStacks(snapshot, input.build, from, from ? runKillSources(snapshot, from, input.build) : []);
-  if (!build || build.critMultiplier < 1 || build.nonCritBonus !== 0) return null;
-  const top = withStatusCaps(build, allowed);
+  const build = atFullStacks(snapshot, own, from, from ? runKillSources(snapshot, from, own) : []);
+  return !build || build.critMultiplier < 1 || build.nonCritBonus !== 0 ? null : build;
+}
+
+/**
+ * The most one trigger pull can deal in a run of at most `allowed` seconds (run-bound.ts), or in a fight of at most
+ * `mostPulls` pulls, and the hit it was read from: every status at the most stacks its procs can reach, all of them at
+ * once. They only ever add damage (cappedBuild): Viral and Magnetic amplify, Corrosive and Heat strip armour,
+ * Puncture, Cold and Tau raise crit chance, crit damage and status chance.
+ */
+function pullCeiling({ snapshot, scaled, options }: FightInput, capped: ResolvedBuild, allowed: number, mostPulls = Infinity): FightCeiling & { hit: EnemyHit } {
+  const top = withStatusCaps(capped, allowed, mostPulls);
   const plain: HitOptions = { attenuation: options.attenuation };
   const hit = hitOnce(snapshot, top, scaled, plain);
   const context = hitContext(snapshot, top, scaled, plain);
@@ -574,6 +620,10 @@ function pullCeiling(input: FightInput, allowed: number): { most: PullCeiling; h
   const ticks = hit.dot.find((entry) => entry.type === 'heat')?.ticks ?? 1;
   return {
     hit,
+    ticking: hit.dot.map((entry) => {
+      const rates = dotRates(context, [entry], 1);
+      return { type: entry.type, ticks: entry.ticks, health: rates.health / pulls / entry.ticks, shield: rates.shield / pulls / entry.ticks };
+    }),
     most: {
       pools: { overguard: scaled.overguard, shield: scaled.shield, health: scaled.health },
       direct: { overguard: hit.damagePerShotOverguard, shield: hit.damagePerShotShield, health: hit.damagePerShotHealth, bypass: hit.layerDps.bypass / pulls },
@@ -590,9 +640,9 @@ const WHOLE_WINDOWS = 8;
 /**
  * The build with every status its procs cause at the most stacks a run of at most `allowed` seconds
  * can reach: the procs of the most pulls that fit in the status's window (a full magazine first),
- * up to its cap.
+ * at most `mostPulls`, up to its cap.
  */
-function withStatusCaps(build: ResolvedBuild, allowed: number): ResolvedBuild {
+function withStatusCaps(build: ResolvedBuild, allowed: number, mostPulls: number): ResolvedBuild {
   const duration = 1 + Math.max(-0.9, build.statusDurationBonus);
   const fresh = { ...build, startPhase: 0 };
   const pulls = sustainedPulls(build);
@@ -603,7 +653,7 @@ function withStatusCaps(build: ResolvedBuild, allowed: number): ResolvedBuild {
   const pullsIn = (life: number): number => {
     let count = windows.get(life);
     if (count === undefined) {
-      count = pullsBy(fresh, allowed < WHOLE_WINDOWS ? Math.min(allowed, life) : life);
+      count = Math.min(mostPulls, pullsBy(fresh, allowed < WHOLE_WINDOWS ? Math.min(allowed, life) : life));
       windows.set(life, count);
     }
     return count;
@@ -640,8 +690,10 @@ export function fewestRunSeconds(snapshot: Snapshot, build: ResolvedBuild, scale
   const kills = killsOf(options);
   const { limit } = options;
   if (kills === 1 || !Number.isFinite(limit) || limit <= 0) return 0;
-  const ceiling = pullCeiling({ snapshot, build, scaled, options }, limit);
-  if (!ceiling) return 0;
+  const input = { snapshot, build, scaled, options };
+  const capped = cappedBuild(input);
+  if (!capped) return 0;
+  const ceiling = pullCeiling(input, capped, limit);
   if (runTooLong(ceiling.most, build, kills, limit)) return limit;
   // A longer run needs fewer pulls and has more: the time where the two meet, from below.
   let low = 0;
