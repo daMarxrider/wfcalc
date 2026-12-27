@@ -471,7 +471,7 @@ const killsOf = (options: HitOptions): number => Math.min(MAX_KILLS, Math.max(1,
  * timer, priced at the fight's mean stacks. With `tooLong` (runCeiling) it is given up as soon as
  * the kills left are proven not to fit in the seconds left (docs/formulas.md, section 14).
  */
-function fightRun(snapshot: Snapshot, build: ResolvedBuild, scaled: ScaledEnemy, options: HitOptions, ceiling?: Pick<RunCeiling, 'tooLong' | 'firstIsFloor'>): EnemyHit {
+function fightRun(snapshot: Snapshot, build: ResolvedBuild, scaled: ScaledEnemy, options: HitOptions, ceiling?: RunCeiling): EnemyHit {
   const kills = killsOf(options);
   const tooLong = ceiling?.tooLong;
   const from = options.runFrom ?? options.input;
@@ -482,11 +482,12 @@ function fightRun(snapshot: Snapshot, build: ResolvedBuild, scaled: ScaledEnemy,
   // A trigger that never reloads fights every kill alike, unless the run earns stacks.
   const oneFight = kills === 1 || (!Number.isFinite(cycle) && !run.length);
   const allowed = oneFight ? Infinity : options.giveUpSeconds ?? Infinity;
-  const floor = ceiling?.firstIsFloor && !oneFight ? fightFloorOf(build, { each: allowed / kills, stacked: run.length > 0 }) : undefined;
-  const first = fight(stacks, undefined, allowed, floor);
+  const floor = runFloor({ snapshot, build, scaled, options }, oneFight ? null : ceiling?.floorFrom, run, allowed / kills);
+  if (ceiling && floor.tooHigh) return gaveUp(ceiling.hit);
+  const first = fight(stacks, undefined, allowed, floor.ofFirst);
   if (oneFight || first.timeToKill === null || first.timeToKill <= 0) return first;
-  // No fight of the run is shorter than this (FightFloor); 0: nothing is known.
-  const least = floor ? leastSeconds(floor) : 0;
+  // No fight of the run is shorter than this (FightFloor).
+  const least = floor.least();
   // The next target is shot the moment this one dies: wherever the magazine cycle is then.
   let seconds = first.timeToKill;
   let pulls = first.shotsToKill;
@@ -524,45 +525,81 @@ function runCeiling(snapshot: Snapshot, build: ResolvedBuild, scaled: ScaledEnem
   return {
     hit,
     tooLong: (kills, seconds) => runTooLong(most, build, kills, seconds) || oneFight?.(kills, seconds) === true,
-    firstIsFloor: more.firstFight === true && firstFightIsFloor(build, capped),
+    // Cold is left out: its freeze takes no procs and drops to three stacks after, so more pulls early can mean less bonus later.
+    floorFrom: more.firstFight === true && coldProcsPerPull(capped) <= 0 ? capped : null,
   };
 }
 
-/** What runCeiling proves of a run. `firstIsFloor`: its first fight is a floor for all of them (FightFloor). */
-interface RunCeiling { tooLong: TooLong; hit: EnemyHit; firstIsFloor: boolean }
+/** What runCeiling proves of a run. `floorFrom`: the build whose fight from a full magazine is a floor for every fight of the run (FightFloor), the one at its on-kill caps; null: none is. */
+interface RunCeiling { tooLong: TooLong; hit: EnemyHit; floorFrom: ResolvedBuild | null }
 
 /**
- * What the first fight of a run shows about every fight of it (docs/performance_research.md, appendix B, claim 3 and
- * section 13). While the first fight is inside its first magazine it has fired without a pause, so every window of it
- * holds the most pulls a window can; with on-kill stacks at their caps its build is the strongest of the run. Step by
- * step it has then dealt at least what any other fight has by the same time, so none of them ends before it has come to.
+ * What the fight from a full magazine, at the run's on-kill caps, shows about every fight of the run
+ * (docs/performance_research.md, appendix B, claim 3 and section 13). While it is inside its first magazine it has fired
+ * without a pause, so every window of it holds the most pulls a window can, and its build is the strongest of the run.
+ * Step by step it has then dealt at least what any other fight has by the same time, so none of them ends before it has
+ * come to. A run that starts at its caps has that fight as its first; another one prices it for this alone (`probe`).
  */
 interface FightFloor {
   /** No fight of the run ends before this many seconds, less the kill's slack (leastSeconds). Raised by the first fight as it goes. */
   seconds: number;
-  /** The first fight only says so up to here: the end of its first magazine, and of the time grid. */
+  /** The fight only says so up to here: the end of its first magazine, and of the time grid. */
   until: number;
   /** The seconds a kill of the run may take on average: with a floor above it the run is too slow. */
   each: number;
-  /** The run has on-kill stacks, so some of its fights are at fewer than the first. */
-  stacked: boolean;
+  /** Every fight of the run walks the same time grid as this one, whatever its on-kill stacks (sameGridBelow). */
+  sameGrid: boolean;
+  /** The fight is no fight of the run: it is priced for the floor alone, and stops where it says no more. */
+  probe: boolean;
 }
 
-/**
- * Whether the first fight of a run is a floor for the others (FightFloor): it starts at the run's on-kill caps (`capped`
- * is then the build itself, atFullStacks), and has no Cold procs. Cold is left out because its freeze takes no procs
- * and drops to three stacks after, so more pulls early can mean less bonus later.
- */
-const firstFightIsFloor = (build: ResolvedBuild, capped: ResolvedBuild): boolean => capped === build && !(coldProcsPerPull(build) > 0);
-
-/** A floor that knows nothing yet, for a run whose kills may take `each` seconds on average. */
-function fightFloorOf(build: ResolvedBuild, { each, stacked }: Pick<FightFloor, 'each' | 'stacked'>): FightFloor {
+/** A floor that knows nothing yet, for a run whose kills may take `each` seconds on average. `build`: at the on-kill caps. */
+function fightFloorOf(build: ResolvedBuild, rest: Pick<FightFloor, 'each' | 'sameGrid' | 'probe'>): FightFloor {
   const idle = Math.max(0, build.spoolSeconds) + Math.max(0, build.reloadTime);
   // A trigger that never pauses fires the same from any point of its cycle: all of the fight counts, not only its first magazine.
   const firing = idle > 0 ? magazineFireTime(build) : Infinity;
   // A fight past its grid can end at the last shot before a reload, up to `idle` earlier than the grid's end.
-  return { seconds: 0, until: Math.min(firing, GRID_SECONDS - idle), each, stacked };
+  return { seconds: 0, until: Math.min(firing, GRID_SECONDS - idle), ...rest };
 }
+
+/**
+ * Whether a fight at fewer on-kill stacks walks the same time grid as the one at the caps. The grid differs only by the
+ * breaks of a Heat chain (SteadyFight.breaks), so it is the same when a chain at the caps means one at every count:
+ * shown for a run that starts without stacks and whose own damage procs Heat (more stacks only add procs). Not shown
+ * otherwise; a floor with a Heat chain then says nothing (SteadyFight.raiseFloor).
+ */
+function sameGridBelow(build: ResolvedBuild, run: BuildUpSource[]): boolean {
+  if (!run.length) return true;
+  const procsHeat = build.statusChance > 0 && build.multishot > 0 && (build.damage.perProjectile.heat ?? 0) > 0;
+  return procsHeat && run.every((source) => source.stacks <= 0);
+}
+
+/** What fightRun knows of its floor. `ofFirst`: for the run's first fight to raise, when that is the fight at the caps. `tooHigh`: the fight priced for it already proves the run too slow. `least`: the seconds every fight takes at least, 0 with nothing known. */
+interface RunFloor { ofFirst?: FightFloor; tooHigh: boolean; least: () => number }
+
+/** The floor of a run's fights, of `each` seconds a kill on average, from the build at its on-kill caps (RunCeiling.floorFrom). */
+function runFloor(input: FightInput, from: ResolvedBuild | null | undefined, run: BuildUpSource[], each: number): RunFloor {
+  if (!from) return { tooHigh: false, least: () => 0 };
+  const floor = fightFloorOf(from, { each, sameGrid: sameGridBelow(input.build, run), probe: from !== input.build });
+  const tooHigh = floor.probe && probedFloorTooHigh({ ...input, build: from }, floor);
+  return { ofFirst: floor.probe ? undefined : floor, tooHigh, least: () => leastSeconds(floor) };
+}
+
+/**
+ * Prices the fight at the on-kill caps from a full magazine for its floor alone (FightFloor.probe), before the run's
+ * first fight, with no hits shared with the run: a kill is only found to a millionth of its step, and hits of another
+ * fight would move the run's seconds by as much. It costs a run that fits about one fight more and saves a run that is
+ * too slow most of its fights; the runs with a limit are mostly too slow (the picker's Soma Prime request: a third
+ * fewer hits; priced only after the first fight, a fifth). Not priced where the first magazine is short against the
+ * run's mean kill (PROBE_FROM): the floor ends with it. True: the floor it found already proves the run too slow.
+ */
+function probedFloorTooHigh(input: FightInput, floor: FightFloor): boolean {
+  if (floor.until < PROBE_FROM * floor.each) return false;
+  singleFight({ ...input, options: { ...input.options, collect: undefined }, floor });
+  return leastSeconds(floor) > floor.each;
+}
+/** The share of the run's mean seconds a kill that the first magazine has to last for a probe to be priced (probedFloorTooHigh). */
+const PROBE_FROM = 0.5;
 
 /** The seconds every fight of the run takes at least: a kill is found to within the slack of its step, and so was the floor's. */
 const leastSeconds = (floor: FightFloor): number => Math.max(0, (1 - ROUNDING_SHARE) * floor.seconds - killSlack(floor.seconds));
@@ -1407,11 +1444,10 @@ class SteadyFight {
     }, length, kill);
   }
 
-  /** This fight, the first of its run, is alive at `to` seconds: no fight of the run ends before (FightFloor). */
+  /** This fight, from a full magazine at the run's on-kill caps, is alive at `to` seconds: no fight of the run ends before (FightFloor). */
   raiseFloor(to: number): void {
     const { floor } = this.input;
-    // A fight at fewer on-kill stacks walks the same grid only with a Heat chain of its own, which nothing here shows.
-    if (!floor || to > floor.until || (floor.stacked && !Number.isFinite(this.settled))) return;
+    if (!floor || to > floor.until || (!floor.sameGrid && !Number.isFinite(this.settled))) return;
     floor.seconds = Math.max(floor.seconds, to);
   }
 
@@ -1422,7 +1458,7 @@ class SteadyFight {
   tooSlow(): EnemyHit | null {
     const { floor } = this.input;
     // With every kill at least as long as this fight has come to, the run's mean is too.
-    if (floor && leastSeconds(floor) > floor.each) return gaveUp(this.full);
+    if (floor && (leastSeconds(floor) > floor.each || (floor.probe && this.t >= floor.until))) return gaveUp(this.full);
     return this.t - this.idle > (this.input.allowed ?? Infinity) ? gaveUp(this.full) : null;
   }
 
