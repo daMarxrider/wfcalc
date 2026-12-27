@@ -138,6 +138,17 @@ export interface TickingStatus { type: DamageType; ticks: number; shield: number
 /** A ceiling with its ticks status by status, to ask about one fight (docs/performance_research.md, appendix B). */
 export interface FightCeiling { most: PullCeiling; ticking: TickingStatus[] }
 
+/**
+ * Further bounds from one fight of a run, each off unless named (docs/performance_research.md, appendix B, sections 12 and 13).
+ * Given for HitOptions.fightBounds they come on top of claims 1 and 2.
+ */
+export interface MoreFightBounds {
+  /** One fight has both at most this many times the mean pulls and at most pair / (pair - 1) times the mean seconds; above 1. */
+  pair?: number;
+  /** No fight of a run ends before its first one has come to inside its first magazine (claim 3). */
+  firstFight?: boolean;
+}
+
 /** Fights at least this long may leave the time grid for the settled rate, which these bounds do not cover: its 48 steps take 173.4 s or more (damage.ts SteadyFight.run). */
 export const GRID_SECONDS = 173;
 

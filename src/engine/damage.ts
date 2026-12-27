@@ -21,7 +21,7 @@ import { BEAM_DECAY_DELAY, BEAM_DECAY_TIME, BEAM_RAMP_TIME, beamStart, simulateK
 import { OVERSPHERE, spawnsOverspheres } from './exalted.ts';
 import { marrowNote } from './marrow.ts';
 import { gasCloudOf, KnotCurve, knotScales, LinearCurve, NO_PULL, nextPhase, rangeOf, roomOf, statusSeconds, swingOf, TraceCurve, type CurveFight, type RoomInput, type TracePoint } from './room-fight.ts';
-import { cannotKill, creditedPulls, fewestPulls, GRID_SECONDS, killSlack, tickSecondsBy, type FightCeiling, type PullCeiling } from './run-bound.ts';
+import { cannotKill, creditedPulls, fewestPulls, GRID_SECONDS, killSlack, tickSecondsBy, type FightCeiling, type MoreFightBounds, type PullCeiling, type TickingStatus } from './run-bound.ts';
 import { influenceChances } from './influence.ts';
 import { blendRoom, ROOM_SECONDS, type FightCurve, type MissionOptions, type MissionResult, type PullDamage, type RoomSetup } from './room.ts';
 import { activeChain, explosionsOf } from './attacks.ts';
@@ -108,7 +108,7 @@ export interface HitOptions {
   /** With `steadyStatus` or `simulate`, and `kills` > 1: give the run up once it has taken longer than this many seconds (EnemyHit.gaveUp; pruning.ts). */
   giveUpSeconds?: number;
   /** With `giveUpSeconds`: also give the run up by one of its fights (docs/performance_research.md, appendix B), for up to two more hits a run that is not. The riven picker asks for it; the kept scores are the same either way. */
-  fightBounds?: boolean;
+  fightBounds?: boolean | MoreFightBounds;
   /** With `at`: the Cold crit multiplier bonus the settled magazine cycle averages (settledColdBonus), instead of the one the window's stacks give. */
   coldBonus?: number;
   /**
@@ -453,7 +453,7 @@ function fightLengthHit(snapshot: Snapshot, build: ResolvedBuild, scaled: Scaled
   if (options.mission === undefined || options.collect !== undefined) {
     const ceiling = runCeiling(snapshot, build, scaled, options);
     if (ceiling?.tooLong(killsOf(options), options.giveUpSeconds ?? Infinity)) return gaveUp(ceiling.hit);
-    return fightRun(snapshot, build, scaled, options, ceiling?.tooLong);
+    return fightRun(snapshot, build, scaled, options, ceiling ?? undefined);
   }
   // The room's curves come from the fights of the run itself, which `collect` hands over.
   const collect: CollectedFight[] = [];
@@ -471,8 +471,9 @@ const killsOf = (options: HitOptions): number => Math.min(MAX_KILLS, Math.max(1,
  * timer, priced at the fight's mean stacks. With `tooLong` (runCeiling) it is given up as soon as
  * the kills left are proven not to fit in the seconds left (docs/formulas.md, section 14).
  */
-function fightRun(snapshot: Snapshot, build: ResolvedBuild, scaled: ScaledEnemy, options: HitOptions, tooLong?: TooLong): EnemyHit {
+function fightRun(snapshot: Snapshot, build: ResolvedBuild, scaled: ScaledEnemy, options: HitOptions, ceiling?: Pick<RunCeiling, 'tooLong' | 'firstIsFloor'>): EnemyHit {
   const kills = killsOf(options);
+  const tooLong = ceiling?.tooLong;
   const from = options.runFrom ?? options.input;
   const run = kills > 1 && from ? runKillSources(snapshot, from, build) : [];
   const fight = runFight({ snapshot, build, scaled, options }, from, run);
@@ -481,8 +482,11 @@ function fightRun(snapshot: Snapshot, build: ResolvedBuild, scaled: ScaledEnemy,
   // A trigger that never reloads fights every kill alike, unless the run earns stacks.
   const oneFight = kills === 1 || (!Number.isFinite(cycle) && !run.length);
   const allowed = oneFight ? Infinity : options.giveUpSeconds ?? Infinity;
-  const first = fight(stacks, undefined, allowed);
+  const floor = ceiling?.firstIsFloor && !oneFight ? fightFloorOf(build, { each: allowed / kills, stacked: run.length > 0 }) : undefined;
+  const first = fight(stacks, undefined, allowed, floor);
   if (oneFight || first.timeToKill === null || first.timeToKill <= 0) return first;
+  // No fight of the run is shorter than this (FightFloor); 0: nothing is known.
+  const least = floor ? leastSeconds(floor) : 0;
   // The next target is shot the moment this one dies: wherever the magazine cycle is then.
   let seconds = first.timeToKill;
   let pulls = first.shotsToKill;
@@ -490,10 +494,10 @@ function fightRun(snapshot: Snapshot, build: ResolvedBuild, scaled: ScaledEnemy,
   let phase = seconds % cycle;
   let last = first.timeToKill;
   for (let kill = 1; kill < kills; kill++) {
-    if (seconds > allowed || tooLong?.(kills - kill, allowed - seconds)) return gaveUp(first);
+    if (seconds + (kills - kill) * least > allowed || tooLong?.(kills - kill, allowed - seconds)) return gaveUp(first);
     const left = stacks;
     stacks = run.map((source, i) => nextKillStacks(source, left[i], last));
-    const next = fight(stacks, Number.isFinite(cycle) ? phase : undefined, allowed - seconds);
+    const next = fight(stacks, Number.isFinite(cycle) ? phase : undefined, allowed - seconds - (kills - kill - 1) * least);
     if (next.timeToKill === null) return next;
     seconds += next.timeToKill;
     pulls += next.shotsToKill;
@@ -508,23 +512,73 @@ function fightRun(snapshot: Snapshot, build: ResolvedBuild, scaled: ScaledEnemy,
 type TooLong = (kills: number, seconds: number) => boolean;
 
 /** Proves a run too slow for HitOptions.giveUpSeconds (#407), whole or after any of its kills, with a hit to report it by; null without such a limit, or where nothing is proven. */
-function runCeiling(snapshot: Snapshot, build: ResolvedBuild, scaled: ScaledEnemy, options: HitOptions): { tooLong: TooLong; hit: EnemyHit } | null {
+function runCeiling(snapshot: Snapshot, build: ResolvedBuild, scaled: ScaledEnemy, options: HitOptions): RunCeiling | null {
   const allowed = options.giveUpSeconds ?? Infinity;
   if (killsOf(options) === 1 || !Number.isFinite(allowed)) return null;
   const input = { snapshot, build, scaled, options };
   const capped = cappedBuild(input);
   if (!capped) return null;
   const { most, hit } = pullCeiling(input, capped, allowed);
-  const oneFight = options.fightBounds ? oneFightTooLong(input, capped) : null;
-  return { hit, tooLong: (kills, seconds) => runTooLong(most, build, kills, seconds) || oneFight?.(kills, seconds) === true };
+  const more: MoreFightBounds = typeof options.fightBounds === 'object' ? options.fightBounds : {};
+  const oneFight = options.fightBounds ? oneFightTooLong(input, capped, more.pair) : null;
+  return {
+    hit,
+    tooLong: (kills, seconds) => runTooLong(most, build, kills, seconds) || oneFight?.(kills, seconds) === true,
+    firstIsFloor: more.firstFight === true && firstFightIsFloor(build, capped),
+  };
 }
+
+/** What runCeiling proves of a run. `firstIsFloor`: its first fight is a floor for all of them (FightFloor). */
+interface RunCeiling { tooLong: TooLong; hit: EnemyHit; firstIsFloor: boolean }
+
+/**
+ * What the first fight of a run shows about every fight of it (docs/performance_research.md, appendix B, claim 3 and
+ * section 13). While the first fight is inside its first magazine it has fired without a pause, so every window of it
+ * holds the most pulls a window can; with on-kill stacks at their caps its build is the strongest of the run. Step by
+ * step it has then dealt at least what any other fight has by the same time, so none of them ends before it has come to.
+ */
+interface FightFloor {
+  /** No fight of the run ends before this many seconds, less the kill's slack (leastSeconds). Raised by the first fight as it goes. */
+  seconds: number;
+  /** The first fight only says so up to here: the end of its first magazine, and of the time grid. */
+  until: number;
+  /** The seconds a kill of the run may take on average: with a floor above it the run is too slow. */
+  each: number;
+  /** The run has on-kill stacks, so some of its fights are at fewer than the first. */
+  stacked: boolean;
+}
+
+/**
+ * Whether the first fight of a run is a floor for the others (FightFloor): it starts at the run's on-kill caps (`capped`
+ * is then the build itself, atFullStacks), and has no Cold procs. Cold is left out because its freeze takes no procs
+ * and drops to three stacks after, so more pulls early can mean less bonus later.
+ */
+const firstFightIsFloor = (build: ResolvedBuild, capped: ResolvedBuild): boolean => capped === build && !(coldProcsPerPull(build) > 0);
+
+/** A floor that knows nothing yet, for a run whose kills may take `each` seconds on average. */
+function fightFloorOf(build: ResolvedBuild, { each, stacked }: Pick<FightFloor, 'each' | 'stacked'>): FightFloor {
+  const idle = Math.max(0, build.spoolSeconds) + Math.max(0, build.reloadTime);
+  // A trigger that never pauses fires the same from any point of its cycle: all of the fight counts, not only its first magazine.
+  const firing = idle > 0 ? magazineFireTime(build) : Infinity;
+  // A fight past its grid can end at the last shot before a reload, up to `idle` earlier than the grid's end.
+  return { seconds: 0, until: Math.min(firing, GRID_SECONDS - idle), each, stacked };
+}
+
+/** The seconds every fight of the run takes at least: a kill is found to within the slack of its step, and so was the floor's. */
+const leastSeconds = (floor: FightFloor): number => Math.max(0, (1 - ROUNDING_SHARE) * floor.seconds - killSlack(floor.seconds));
+/** Headroom for the rounding of two fights priced along different paths, far above it. */
+const ROUNDING_SHARE = 1e-9;
 
 /**
  * Whether the fight of a run with the fewest pulls, or the shortest one, already cannot kill (docs/performance_research.md, appendix B,
  * claims 1 and 2). Each costs one hit, asked for when the run starts. After a kill the same ceilings answer again,
  * unless the kills left have more pulls or seconds each than they were asked for.
+ *
+ * `pair` (MoreFightBounds, section 12 there): fewer than kills / pair fights fire more than `pair` times the mean pulls,
+ * and fewer than kills x (1 - 1 / pair) last longer than pair / (pair - 1) times the mean seconds. That is fewer than
+ * all of them, so one fight has neither: it is asked about with both limits at once, for one more hit.
  */
-function oneFightTooLong(input: FightInput, capped: ResolvedBuild): TooLong {
+function oneFightTooLong(input: FightInput, capped: ResolvedBuild, pair?: number): TooLong {
   const fresh = { ...input.build, startPhase: 0 };
   const { fireRate } = fresh;
   const idle = Math.max(0, fresh.spoolSeconds) + Math.max(0, fresh.reloadTime);
@@ -546,7 +600,23 @@ function oneFightTooLong(input: FightInput, capped: ResolvedBuild): TooLong {
     return longest <= byTime.seconds && cannotKill(byTime.ceiling, pulls, ({ type, ticks }) =>
       Math.min(pulls * (type === 'heat' ? longest : ticks), tickSecondsBy(type, longest, (to) => pullsIntegral(fresh, to))) + pulls * slack);
   };
-  return (kills, seconds) => seconds > 0 && (fewestPullsFight(kills, seconds) || shortestFight(kills, seconds));
+  let byBoth: { seconds: number; pulls: number; ceiling: FightCeiling } | undefined;
+  const fightWithBoth = (factor: number): TooLong => (kills, seconds) => {
+    // No fight is longer than what is left of the run.
+    const share = Math.min(seconds, ((factor / (factor - 1)) * seconds) / kills);
+    const slack = killSlack(share);
+    const longest = share + slack;
+    if (longest + idle >= GRID_SECONDS) return false;
+    const most = (factor * pullsBy(fresh, seconds)) / kills + fireRate * slack;
+    byBoth ??= { seconds: longest, pulls: most, ceiling: pullCeiling(input, capped, longest, most) };
+    // Nor does it fire more than a full magazine does in its time.
+    const pulls = Math.min(most, pullsBy(fresh, longest) + fireRate * slack);
+    const tickSeconds = ({ type, ticks }: TickingStatus): number =>
+      Math.min(pulls * (type === 'heat' ? longest : ticks), tickSecondsBy(type, longest, (to) => pullsIntegral(fresh, to))) + pulls * slack;
+    return longest <= byBoth.seconds && most <= byBoth.pulls && cannotKill(byBoth.ceiling, pulls, tickSeconds);
+  };
+  const both = pair !== undefined && pair > 1 ? fightWithBoth(pair) : null;
+  return (kills, seconds) => seconds > 0 && (fewestPullsFight(kills, seconds) || shortestFight(kills, seconds) || both?.(kills, seconds) === true);
 }
 
 /**
@@ -761,7 +831,7 @@ function runFight(
   { snapshot, build, scaled, options }: { snapshot: Snapshot; build: ResolvedBuild; scaled: ScaledEnemy; options: HitOptions },
   from: Build | undefined,
   run: BuildUpSource[],
-): (stacks: number[], phase: number | undefined, allowed: number) => EnemyHit {
+): (stacks: number[], phase: number | undefined, allowed: number, floor?: FightFloor) => EnemyHit {
   const builds = new Map<string, ResolvedBuild>([[run.map((source) => source.stacks).join(','), build]]);
   const at = (stacks: number[]): ResolvedBuild => {
     const key = stacks.join(',');
@@ -777,7 +847,7 @@ function runFight(
   // The run's shared steps and fights per stack count (#364); not with `collect`, where the room
   // reads each fight's own record.
   const shared = killsOf(options) > 1 ? new Map<string, { hits: Map<string, EnemyHit>; whole?: EnemyHit; record?: CollectedFight }>() : null;
-  const once = (stacks: number[], phase: number | undefined, allowed = Infinity): EnemyHit => {
+  const once = (stacks: number[], phase: number | undefined, allowed = Infinity, floor?: FightFloor): EnemyHit => {
     const resolved = at(stacks);
     const fireTime = magazineFireTime(resolved);
     const start = phase ?? 0;
@@ -794,17 +864,18 @@ function runFight(
       if (mine?.record) options.collect?.push(mine.record);
       return whole;
     }
-    const hit = singleFight({ snapshot, build: phase === undefined ? resolved : { ...resolved, startPhase: phase }, scaled, options, allowed, steps: mine ? { limit: fireTime - start, hits: mine.hits } : undefined });
+    const hit = singleFight({ snapshot, build: phase === undefined ? resolved : { ...resolved, startPhase: phase }, scaled, options, allowed, floor, steps: mine ? { limit: fireTime - start, hits: mine.hits } : undefined });
     if (mine && hit.timeToKill !== null && hit.timeToKill > 0 && start + hit.timeToKill <= fireTime) {
       mine.whole = hit;
       mine.record = options.collect?.at(-1);
     }
     return hit;
   };
-  return (stacks, phase, allowed) => {
+  return (stacks, phase, allowed, floor) => {
     const recorded = options.collect?.length ?? 0;
     // A fight that may be priced again at its mean stacks runs to its end: the second price could be the faster one.
-    const hit = once(stacks, phase, stacks.some((count) => count > 0) ? Infinity : allowed);
+    // The floor is read from the fight at the stacks it starts with; the one priced again is a fight at fewer.
+    const hit = once(stacks, phase, stacks.some((count) => count > 0) ? Infinity : allowed, floor);
     const seconds = hit.timeToKill;
     if (seconds === null || !run.some((source, i) => stacks[i] > 0 && seconds > source.seconds)) return hit;
     // Priced again at the mean stacks: the room keeps only that fight's record.
@@ -1094,7 +1165,7 @@ function plainRoom(context: HitContext, hit: { kill: Kill; dot: DotEntry[]; tota
 }
 
 /** What a fight is about: the build, the target and the hit options. */
-interface FightInput { snapshot: Snapshot; build: ResolvedBuild; scaled: ScaledEnemy; options: HitOptions; steps?: RunSteps; /** The seconds this fight may take before its run is given up (fightRun). */ allowed?: number }
+interface FightInput { snapshot: Snapshot; build: ResolvedBuild; scaled: ScaledEnemy; options: HitOptions; steps?: RunSteps; /** The seconds this fight may take before its run is given up (fightRun). */ allowed?: number; /** Set for the first fight of a run that is a floor for the others: raised as the fight goes. */ floor?: FightFloor }
 
 /**
  * The hits the fights of one run share (fightRun). The grid depends on the time alone (#352), so
@@ -1307,6 +1378,7 @@ class SteadyFight {
     const kill = this.progress(t, next);
     if (kill !== null) return this.finish(t + this.killIn(next - t, kill));
     this.pools = this.after;
+    this.raiseFloor(next);
     if (this.pools.overguard + this.pools.shield + this.pools.health <= 1e-3 * this.total) return this.finish(next);
     this.chain += this.chainRate * (next - this.chainAt);
     this.commitBlast(next);
@@ -1328,8 +1400,19 @@ class SteadyFight {
     const { t } = this;
     return killRoot((end) => {
       this.progress(t, t + end);
-      return spendLayers({ ...this.pools }, Infinity, this.rates) ?? Infinity;
+      const lasts = spendLayers({ ...this.pools }, Infinity, this.rates) ?? Infinity;
+      // A longer cut only deals more while the trigger fires without a pause, so the kill is past the cut that falls short, and past where a longer cut kills.
+      if (t + length <= (this.input.floor?.until ?? -Infinity)) this.raiseFloor(t + Math.min(end, lasts));
+      return lasts;
     }, length, kill);
+  }
+
+  /** This fight, the first of its run, is alive at `to` seconds: no fight of the run ends before (FightFloor). */
+  raiseFloor(to: number): void {
+    const { floor } = this.input;
+    // A fight at fewer on-kill stacks walks the same grid only with a Heat chain of its own, which nothing here shows.
+    if (!floor || to > floor.until || (floor.stacked && !Number.isFinite(this.settled))) return;
+    floor.seconds = Math.max(floor.seconds, to);
   }
 
   /**
@@ -1337,6 +1420,9 @@ class SteadyFight {
    * rest of run() can end at the last shot before a reload, so only the time past one counts.
    */
   tooSlow(): EnemyHit | null {
+    const { floor } = this.input;
+    // With every kill at least as long as this fight has come to, the run's mean is too.
+    if (floor && leastSeconds(floor) > floor.each) return gaveUp(this.full);
     return this.t - this.idle > (this.input.allowed ?? Infinity) ? gaveUp(this.full) : null;
   }
 

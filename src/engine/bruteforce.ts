@@ -29,6 +29,7 @@ import { abortReason, poolSettings, queued, releasePool, runOnPool, summedProgre
 import type { Build, BuildMod } from './build.ts';
 import { COMPRESSION_NOT_AIMING, fireModeChoices, needsAiming, resolveBuild } from './build.ts';
 import { DEFAULT_KILLS, fewestRunSeconds, GROUP_SIZE, hitEnemy } from './damage.ts';
+import type { MoreFightBounds } from './run-bound.ts';
 import type { SimulationResult } from './simulate.ts';
 import { poolsOf, scaleEnemy, type ScaledEnemy } from './enemy.ts';
 import { ARCANE_SET_TRIES, arcaneCandidates, bestSetResult } from '../web/all-rounder.js';
@@ -1181,7 +1182,7 @@ export interface ScorerTarget {
   requireStatus?: DamageType[];
   kills?: number;
   /** HitOptions.fightBounds: give runs up by one fight of theirs too (docs/performance_research.md, appendix B). */
-  fightBounds?: boolean;
+  fightBounds?: boolean | MoreFightBounds;
   /** The room of the `mission` objective (required for it). */
   mission?: MissionOptions;
   /** An all-rounder set: scored on each of its enemies against their best (enemy-set.ts setScore); `scaled` is then unused. */

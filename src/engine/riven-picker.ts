@@ -25,6 +25,7 @@ import { makeScorer, scaleTarget, runOnPool, type ScoreFloor } from './bruteforc
 import { elementalOrders, modElement } from './element-orders.ts';
 import type { ScaledEnemy } from './enemy.ts';
 import { DEFAULT_KILLS } from './damage.ts';
+import type { MoreFightBounds } from './run-bound.ts';
 import { bitsOf, numberOf, SharedFloor } from './pruning.ts';
 import { hasRivenSlot, LARGEST_ROLL, perfectRiven, rivenEffects, rivenLayout, rivenWeights, RIVEN_ATTRIBUTES, rollableStats, SMALLEST_ROLL, unrollablePhysical, type RivenSpec } from './riven.ts';
 import { pickFireMode, searchableMods } from './search.ts';
@@ -84,7 +85,7 @@ export interface RivenPickerRequest {
   /** Give hopeless runs of kills up early (pruning.ts); default true. The answer is the same either way. */
   prune?: boolean;
   /** Also give them up by one fight of the run (docs/performance_research.md, appendix B); default: as `prune`. The answer is the same either way. */
-  fightBounds?: boolean;
+  fightBounds?: boolean | MoreFightBounds;
 }
 
 /** A riven the weapon can roll: two or three positive stats, with or without a negative one. */
