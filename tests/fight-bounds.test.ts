@@ -1,5 +1,5 @@
 /**
- * The bounds from one fight of a run (docs/picker-fight-bounds.md, HitOptions.fightBounds): a run that fits its limit is
+ * The bounds from one fight of a run (docs/performance_research.md, appendix B, HitOptions.fightBounds): a run that fits its limit is
  * never given up, the rows of the riven picker do not change, and less is priced.
  */
 import test from 'node:test';
@@ -95,7 +95,7 @@ void test('one fight: its pulls and each status on the layer where it weighs mos
   assert.ok(cannotKill(ceiling, 19, () => 0));
   assert.ok(!cannotKill(ceiling, 20, () => 0));
   // Electricity that only ticks on the shields and Slash, a second later, on the health: 5 pulls deal 50, their ticks the other 150.
-  // One maximum over the summed ticks would count half of them (the hole of #407's bound, docs/a1-proof.md) and ask for 8 pulls.
+  // One maximum over the summed ticks would count half of them (the hole of #407's bound, docs/performance_research.md, appendix A) and ask for 8 pulls.
   const ticking: FightCeiling['ticking'] = [{ type: 'electricity', ticks: 6, shield: 5, health: 0 }, { type: 'slash', ticks: 6, shield: 0, health: 5 }];
   assert.ok(!cannotKill({ ...ceiling, ticking }, 5, () => 15));
   assert.ok(cannotKill({ ...ceiling, ticking }, 5, () => 12));
@@ -186,7 +186,7 @@ for (const { what, request } of PICKS) {
     const on = await pick({ ...request, fightBounds: true });
     assert.deepEqual(on.rows, off.rows);
     assert.ok(on.work < off.work, `${String(on.work)} of ${String(off.work)}`);
-    // Off unless asked for.
-    assert.equal((await pick(request)).work, off.work);
+    // On unless turned off, by itself or with all pruning.
+    assert.equal((await pick(request)).work, on.work);
   });
 }

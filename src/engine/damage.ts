@@ -107,7 +107,7 @@ export interface HitOptions {
   kills?: number;
   /** With `steadyStatus` or `simulate`, and `kills` > 1: give the run up once it has taken longer than this many seconds (EnemyHit.gaveUp; pruning.ts). */
   giveUpSeconds?: number;
-  /** With `giveUpSeconds`: also give the run up by the bounds of docs/picker-fight-bounds.md. Off by default until what they rest on is settled (its section 11); the kept scores are the same either way. */
+  /** With `giveUpSeconds`: also give the run up by one of its fights (docs/performance_research.md, appendix B), for up to two more hits a run that is not. The riven picker asks for it; the kept scores are the same either way. */
   fightBounds?: boolean;
   /** With `at`: the Cold crit multiplier bonus the settled magazine cycle averages (settledColdBonus), instead of the one the window's stacks give. */
   coldBonus?: number;
@@ -520,7 +520,7 @@ function runCeiling(snapshot: Snapshot, build: ResolvedBuild, scaled: ScaledEnem
 }
 
 /**
- * Whether the fight of a run with the fewest pulls, or the shortest one, already cannot kill (docs/picker-fight-bounds.md,
+ * Whether the fight of a run with the fewest pulls, or the shortest one, already cannot kill (docs/performance_research.md, appendix B,
  * claims 1 and 2). Each costs one hit, asked for when the run starts. After a kill the same ceilings answer again,
  * unless the kills left have more pulls or seconds each than they were asked for.
  */

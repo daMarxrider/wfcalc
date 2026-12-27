@@ -1180,7 +1180,7 @@ export interface ScorerTarget {
   mode?: 'steady' | 'simulate' | 'plain';
   requireStatus?: DamageType[];
   kills?: number;
-  /** HitOptions.fightBounds: give runs up by the bounds of docs/picker-fight-bounds.md too. */
+  /** HitOptions.fightBounds: give runs up by one fight of theirs too (docs/performance_research.md, appendix B). */
   fightBounds?: boolean;
   /** The room of the `mission` objective (required for it). */
   mission?: MissionOptions;

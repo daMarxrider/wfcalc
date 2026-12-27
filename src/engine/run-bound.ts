@@ -135,14 +135,14 @@ export function fewestPulls({ pools, direct, dot, parts, heatPerSecond, heatSeco
 /** A ticking status: its ticks a proc, and what one pull's procs deal in one of them on each layer. */
 export interface TickingStatus { type: DamageType; ticks: number; shield: number; health: number }
 
-/** A ceiling with its ticks status by status, to ask about one fight (docs/picker-fight-bounds.md). */
+/** A ceiling with its ticks status by status, to ask about one fight (docs/performance_research.md, appendix B). */
 export interface FightCeiling { most: PullCeiling; ticking: TickingStatus[] }
 
 /** Fights at least this long may leave the time grid for the settled rate, which these bounds do not cover: its 48 steps take 173.4 s or more (damage.ts SteadyFight.run). */
 export const GRID_SECONDS = 173;
 
 /**
- * Whether a fight of at most `pulls` pulls cannot kill (docs/picker-fight-bounds.md, L3) when each status ticks for at
+ * Whether a fight of at most `pulls` pulls cannot kill (docs/performance_research.md, appendix B, L3) when each status ticks for at
  * most `tickSeconds` in it, all its procs together. The ticks of one pull can land on different layers, so each
  * status counts where it weighs most.
  */
@@ -158,7 +158,7 @@ export function cannotKill({ most, ticking }: FightCeiling, pulls: number, tickS
 
 /**
  * The most tick-seconds a status deals in a fight of `seconds` that starts with a full magazine
- * (docs/picker-fight-bounds.md, L4). `integral`: pullsIntegral of that trigger.
+ * (docs/performance_research.md, appendix B, L4). `integral`: pullsIntegral of that trigger.
  */
 export function tickSecondsBy(type: DamageType, seconds: number, integral: (seconds: number) => number): number {
   if (type === 'heat') {
