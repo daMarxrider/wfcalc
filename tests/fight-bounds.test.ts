@@ -12,35 +12,26 @@ import { pricedOnce } from '../src/engine/pruning.ts';
 import { cannotKill, GRID_SECONDS, killSlack, tickSecondsBy, type FightCeiling } from '../src/engine/run-bound.ts';
 import { rivenPicker, setKey, type RivenPickerRequest } from '../src/engine/riven-picker.ts';
 import { RIVEN_ATTRIBUTES } from '../src/engine/riven.ts';
-import type { EnemyData } from '../src/types.ts';
-import { defined } from './builders.ts';
+import { countedEnemy, defined } from './builders.ts';
 
 const snapshot = loadSnapshot();
 const named = (names: string[]): { name: string }[] => names.map((name) => ({ name }));
 
 interface Target { enemy: string; level: number; kills: number; overguard?: number }
-interface Run { label: string; seconds: number; at: (limit: number, fightBounds?: boolean) => EnemyHit; workAt: (limit: number, fightBounds: boolean) => number }
-
-/** The enemy, with a count of the work done against it: a priced hit reads its health class, once and again for each status that ticks. */
-function countedEnemy(name: string): { enemy: EnemyData; work: () => number } {
-  let reads = 0;
-  const { healthClass, ...rest } = snapshot.enemies[name];
-  const enemy = Object.defineProperty({ ...rest }, 'healthClass', { enumerable: true, get: () => { reads++; return healthClass; } }) as EnemyData;
-  return { enemy, work: () => reads };
-}
+interface Run { label: string; seconds: number; at: (limit: number, fightBounds?: boolean) => EnemyHit; workAt: (limit: number, fightBounds?: boolean) => number }
 
 /** A run of kills: its real seconds, and what it does (and how much work that is) under a limit. */
 function runOf(weapon: string, mods: string[], { enemy, level, kills, overguard }: Target): Run | null {
   const input: Build = { weapon, mods: mods.map((name) => ({ name })) };
   const build = resolveBuild(snapshot, input);
   if (!pricedOnce(snapshot, input, build)) return null;
-  const counted = countedEnemy(enemy);
+  const counted = countedEnemy(snapshot.enemies[enemy]);
   const plain = scaleTarget(snapshot, {}, counted.enemy, level);
   const scaled = overguard === undefined ? plain : { ...plain, overguard: plain.health * overguard };
-  const at = (limit: number, fightBounds = true): EnemyHit => hitEnemy(snapshot, build, scaled, { steadyStatus: true, kills, input, giveUpSeconds: limit, fightBounds });
+  const at = (limit: number, fightBounds?: boolean): EnemyHit => hitEnemy(snapshot, build, scaled, { steadyStatus: true, kills, input, giveUpSeconds: limit, fightBounds });
   const { timeToKill } = hitEnemy(snapshot, build, scaled, { steadyStatus: true, kills, input });
   if (timeToKill === null) return null;
-  const workAt = (limit: number, fightBounds: boolean): number => {
+  const workAt = (limit: number, fightBounds?: boolean): number => {
     const before = counted.work();
     at(limit, fightBounds);
     return counted.work() - before;
@@ -119,7 +110,7 @@ void test('a fight stays on its time grid for GRID_SECONDS, whatever its Status 
 });
 
 void test('nothing is asked about a fight that may leave its time grid, the seconds without fire included', () => {
-  const { enemy, work } = countedEnemy('Bombard');
+  const { enemy, work } = countedEnemy(snapshot.enemies.Bombard);
   // 100 s of reload: a run of 2 kills in 150 s has a fight of 75 s, and both may end 100 s past the grid's end.
   const build = { ...resolveBuild(snapshot, { weapon: 'Soma Prime', mods: named(['Serration']) }), reloadTime: 100 };
   const scaled = scaleTarget(snapshot, {}, enemy, 10);
@@ -150,12 +141,14 @@ void test('no run is given up at a limit it fits', () => {
   for (const run of runs) assertFits(run);
 });
 
-void test('runs that take 1.4 times their limit are less work', () => {
+void test('runs that take 1.4 times their limit are less work, unless told to leave the bounds out', () => {
   let without = 0;
   let withBounds = 0;
   for (const { seconds, workAt } of runs) {
     without += workAt(seconds / 1.4, false);
     withBounds += workAt(seconds / 1.4, true);
+    // The quick search asks with a limit alone (search.ts evaluateOrder).
+    assert.equal(workAt(seconds / 1.4), workAt(seconds / 1.4, true));
   }
   assert.ok(withBounds < 0.7 * without, `${String(withBounds)} of ${String(without)}`);
 });
@@ -178,7 +171,7 @@ for (const { what, request } of PICKS) {
   void test(`riven picker: the same rows with the bounds and without, for less work: ${what}`, async () => {
     const name = defined(request.enemy);
     const pick = async (asked: RivenPickerRequest): Promise<{ rows: unknown; work: number }> => {
-      const { enemy, work } = countedEnemy(name);
+      const { enemy, work } = countedEnemy(snapshot.enemies[name]);
       const { picks, replacedCounts, evaluated, baseline } = await rivenPicker({ ...snapshot, enemies: { ...snapshot.enemies, [name]: enemy } }, asked);
       return { rows: { picks, replacedCounts, evaluated, baseline }, work: work() };
     };
@@ -207,7 +200,7 @@ void test('the riven search\'s shortlist reads the same rows with the bounds and
   const sets = 3;
   const { request } = PICKS[0];
   const pick = async (fightBounds: boolean): Promise<{ picks: unknown[]; largest: unknown[]; work: number }> => {
-    const { enemy, work } = countedEnemy('Bombard');
+    const { enemy, work } = countedEnemy(snapshot.enemies.Bombard);
     const { picks, largest } = await rivenPicker({ ...snapshot, enemies: { ...snapshot.enemies, Bombard: enemy } }, { ...request, limit: 48, largest: 12, shortlist: { sets, ran: [] }, fightBounds });
     return { picks: readable(picks, sets), largest: readable(defined(largest), sets), work: work() };
   };

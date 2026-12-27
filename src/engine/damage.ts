@@ -107,7 +107,7 @@ export interface HitOptions {
   kills?: number;
   /** With `steadyStatus` or `simulate`, and `kills` > 1: give the run up once it has taken longer than this many seconds (EnemyHit.gaveUp; pruning.ts). */
   giveUpSeconds?: number;
-  /** With `giveUpSeconds`: also give the run up by one of its fights (docs/performance_research.md, appendix B), for up to two more hits a run that is not. The riven picker asks for it; the kept scores are the same either way. */
+  /** With `giveUpSeconds`: also give the run up by one of its fights (docs/performance_research.md, appendix B), for up to two more hits a run that is not; default true. The kept scores are the same either way. */
   fightBounds?: boolean;
   /** With `at`: the Cold crit multiplier bonus the settled magazine cycle averages (settledColdBonus), instead of the one the window's stacks give. */
   coldBonus?: number;
@@ -515,7 +515,7 @@ function runCeiling(snapshot: Snapshot, build: ResolvedBuild, scaled: ScaledEnem
   const capped = cappedBuild(input);
   if (!capped) return null;
   const { most, hit } = pullCeiling(input, capped, allowed);
-  const oneFight = options.fightBounds ? oneFightTooLong(input, capped) : null;
+  const oneFight = options.fightBounds === false ? null : oneFightTooLong(input, capped);
   return { hit, tooLong: (kills, seconds) => runTooLong(most, build, kills, seconds) || oneFight?.(kills, seconds) === true };
 }
 
