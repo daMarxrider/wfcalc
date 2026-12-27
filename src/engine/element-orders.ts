@@ -2,9 +2,9 @@
  * Elemental slot orders (#143): which orders of a set of mods give different element pairings,
  * Tau included, so the brute force and the riven picker evaluate each distinct build once.
  */
-import { incarnonFormOn, statsForMode, weaponElementBonus } from './build.ts';
+import { combinationOf, incarnonFormOn, statsForMode, weaponElementBonus } from './build.ts';
 import type { Build, BuildMod } from './build.ts';
-import { BASE_ELEMENTS, ELEMENT_COMBINATIONS, PHYSICAL_TYPES, type BaseElement, type DamageType, type ModData, type PhysicalType, type Snapshot, type WeaponData, type WeaponStats } from '../types.ts';
+import { BASE_ELEMENTS, PHYSICAL_TYPES, type BaseElement, type DamageType, type ModData, type PhysicalType, type Snapshot, type WeaponData, type WeaponStats } from '../types.ts';
 import { lookup } from '../lookup.ts';
 import { byCodeUnit } from '../sort.ts';
 
@@ -79,14 +79,41 @@ export function innateElements(weapon: WeaponData, base: Partial<Build>): BaseEl
 function pairingSignature(hierarchy: BaseElement[]): string {
   const result: string[] = [];
   for (let index = 0; index < hierarchy.length; index += 2) {
-    const first = hierarchy[index];
     const second = lookup(hierarchy, index + 1);
-    if (!second) { result.push(first); continue; }
-    const combined = Object.entries(ELEMENT_COMBINATIONS).find(([, pair]) => pair.includes(first) && pair.includes(second));
-    result.push(combined ? combined[0] : `${first}+${second}`);
+    result.push(second ? combinationOf(hierarchy[index], second) : hierarchy[index]);
   }
   result.sort(byCodeUnit);
   return result.join(',');
+}
+
+/** The permutations of `elements` that pair up differently once the `innate` ones follow, the first of equals. */
+function distinctPairings(elements: BaseElement[], innate: BaseElement[]): BaseElement[][] {
+  const orders: BaseElement[][] = [];
+  const seen = new Set<string>();
+  const permute = (rest: BaseElement[], chosen: BaseElement[]): void => {
+    if (!rest.length) {
+      const signature = pairingSignature([...chosen, ...innate.filter((element) => !chosen.includes(element))]);
+      if (seen.has(signature)) return;
+      seen.add(signature);
+      orders.push(chosen);
+      return;
+    }
+    for (let i = 0; i < rest.length; i++) permute([...rest.slice(0, i), ...rest.slice(i + 1)], [...chosen, rest[i]]);
+  };
+  permute(elements, []);
+  return orders;
+}
+
+/** distinctPairings by its arguments, for every set of a walk. They are names of the four base elements and nothing else, so there are few answers and none goes stale. */
+const pairings = new Map<string, readonly BaseElement[][]>();
+function pairingsOf(elements: BaseElement[], innate: BaseElement[]): readonly BaseElement[][] {
+  const key = `${elements.join()}|${innate.join()}`;
+  let found = pairings.get(key);
+  if (!found) {
+    found = distinctPairings(elements, innate);
+    pairings.set(key, found);
+  }
+  return found;
 }
 
 /**
@@ -108,21 +135,6 @@ function elementPairings(mods: BuildMod[], elementOf: (name: string) => BaseElem
   }
   if (distinct.length < 2) return [mods];
 
-  const orders: BuildMod[][] = [];
-  const seen = new Set<string>();
-  const permute = (rest: BaseElement[], chosen: BaseElement[]): void => {
-    if (!rest.length) {
-      const hierarchy = [...chosen, ...innate.filter((element) => !chosen.includes(element))];
-      const signature = pairingSignature(hierarchy);
-      if (seen.has(signature)) return;
-      seen.add(signature);
-      const plain = mods.filter((mod) => !elementOf(mod.name));
-      const elemental = chosen.flatMap((element) => mods.filter((mod) => elementOf(mod.name) === element));
-      orders.push([...elemental, ...plain]);
-      return;
-    }
-    for (let i = 0; i < rest.length; i++) permute([...rest.slice(0, i), ...rest.slice(i + 1)], [...chosen, rest[i]]);
-  };
-  permute(distinct, []);
-  return orders;
+  const plain = mods.filter((mod) => !elementOf(mod.name));
+  return pairingsOf(distinct, innate).map((order) => [...order.flatMap((element) => mods.filter((mod) => elementOf(mod.name) === element)), ...plain]);
 }

@@ -1001,9 +1001,9 @@ function directShareOf(radial: WeaponMode, radialFactor: number, modeStats: Weap
  * Whether a mod can go on the weapon, with a warning when it cannot: the game will not equip it, so
  * it adds nothing (#144). Also warns when it clashes with one already equipped.
  */
-function checkModFits(r: Resolving, mod: ModData, equipped: string[]): boolean {
+function checkModFits(r: Resolving, mod: ModData, fits: ReturnType<typeof modFitter>, equipped: string[]): boolean {
   const { weapon, collected } = r;
-  if (!modFitter(weapon)(mod)) {
+  if (!fits(mod)) {
     collected.warnings.push(`${mod.name} does not fit a ${weapon.type} (${weapon.modClasses.join('/')}); ignored`);
     collected.modsThatDoNotFit.push(mod.name);
     return false;
@@ -1029,6 +1029,7 @@ function modSources(r: Resolving, mod: ModData, rank: number | undefined): Sourc
 }
 
 function addModSources(r: Resolving): void {
+  const fits = modFitter(r.weapon);
   const equipped: string[] = [];
   for (const entry of r.build.mods) {
     const wanted = typeof entry === 'string' ? entry : entry.name;
@@ -1037,7 +1038,7 @@ function addModSources(r: Resolving): void {
       r.collected.warnings.push(`mod not found: ${wanted}`);
       continue;
     }
-    if (!checkModFits(r, mod, equipped)) continue;
+    if (!checkModFits(r, mod, fits, equipped)) continue;
     equipped.push(mod.name);
     r.sources.push(...modSources(r, mod, typeof entry === 'string' ? undefined : entry.rank));
   }
@@ -1349,9 +1350,10 @@ function amplifyFor(r: Resolving, set: string | null | undefined, modName: strin
 
 /** Table-style set bonuses at the highest threshold reached (Gladiator, Vigilante). */
 function setValue(r: Resolving, set: string): number {
-  const bonus = lookup(r.snapshot.setBonuses, set);
   const pieces = r.setPieces.get(set) ?? 0;
-  if (bonus?.kind !== 'table' || pieces < 1 || !bonus.table) return 0;
+  if (pieces < 1) return 0;
+  const bonus = lookup(r.snapshot.setBonuses, set);
+  if (bonus?.kind !== 'table' || !bonus.table) return 0;
   const thresholds = Object.keys(bonus.table).map(Number).filter((value) => value <= pieces).sort((a, b) => b - a);
   return thresholds.length ? lookup(bonus.table, String(thresholds[0])) ?? 0 : 0;
 }
@@ -1608,11 +1610,14 @@ function collectEffects(r: Resolving): { conditional: Map<string, ConditionalSou
   let usesStatusTypes = false;
   for (const source of r.sources) if (source.partial) r.collected.unsupported.push(source.name);
   // Energy-depleted effects last: their uptime reads the Ammo Efficiency gathered from the rest.
-  const pairs = r.sources.flatMap((source) => source.effects.map((effect) => ({ source, effect })));
-  const late = ({ effect }: { effect: Effect }): number => Number(effect.condition === 'on_energy_depleted');
-  for (const { source, effect } of pairs.sort((a, b) => late(a) - late(b))) {
-    if (collectEffect(r, conditional, source, effect)) usesStatusTypes = true;
+  const late: { source: Source; effect: Effect }[] = [];
+  for (const source of r.sources) {
+    for (const effect of source.effects) {
+      if (effect.condition === 'on_energy_depleted') late.push({ source, effect });
+      else if (collectEffect(r, conditional, source, effect)) usesStatusTypes = true;
+    }
   }
+  for (const { source, effect } of late) if (collectEffect(r, conditional, source, effect)) usesStatusTypes = true;
   flatBlastRadius(r);
   return { conditional, usesStatusTypes };
 }
@@ -1804,11 +1809,13 @@ function physicalDamage(r: Resolving, bonus: Bonus, scale: DamageScale): Damage 
  * plus mods that grant such a type outright ("+90% Radiation" on a weapon without it).
  */
 const INNATE_COMBINED: DamageType[] = ['blast', 'corrosive', 'gas', 'magnetic', 'radiation', 'viral', 'true', 'void', 'tau'];
+/** Their bonus pools (routeAdd), spelled out once: a name put together for each build has to be hashed again. */
+const COMBINED_POOLS = INNATE_COMBINED.map((type) => ({ type, pool: `element:${type}` }));
 
 function addInnateCombined(damage: Damage, r: Resolving, bonus: Bonus, scale: DamageScale): void {
-  for (const type of INNATE_COMBINED) {
+  for (const { type, pool } of COMBINED_POOLS) {
     const base = lookup(r.stats, type) ?? 0;
-    const added = scale.baseTotal * bonus(`element:${type}`) * scale.damageBonus;
+    const added = scale.baseTotal * bonus(pool) * scale.damageBonus;
     if (base > 0 || added > 0) damage[type] = base * scale.damageBonus + added;
   }
 }
@@ -1844,11 +1851,15 @@ function pairTau(damage: Damage, r: Resolving, bonus: Bonus, scale: DamageScale)
 
 interface ElementAmount { element: BaseElement; amount: number }
 
-/** The combined element two base elements make. */
-function combinationOf(first: BaseElement, second: BaseElement): DamageType {
-  const found = Object.entries(ELEMENT_COMBINATIONS).find(([, pair]) => pair.includes(first) && pair.includes(second));
-  if (!found) throw new Error(`no combination of ${first} and ${second}`);
-  return found[0] as DamageType;
+/** ELEMENT_COMBINATIONS the other way round: what each base element makes with each other one. */
+const COMBINED_WITH = Object.fromEntries(BASE_ELEMENTS.map((first) => [first, Object.fromEntries(Object.entries(ELEMENT_COMBINATIONS)
+  .filter(([, pair]) => pair.includes(first)).map(([combined, [a, b]]) => [a === first ? b : a, combined]))])) as Record<BaseElement, Partial<Record<BaseElement, DamageType>>>;
+
+/** The combined element two different base elements make. */
+export function combinationOf(first: BaseElement, second: BaseElement): DamageType {
+  const combined = COMBINED_WITH[first][second];
+  if (!combined) throw new Error(`no combination of ${first} and ${second}`);
+  return combined;
 }
 
 /**
@@ -2239,9 +2250,10 @@ function traitLinesOf(r: Resolving, parts: { innateProcs: DamageType[]; weaponTr
 /** Residual Malodor/Viremia's zone (arcanes.ts): the equipped Residual arcane's element, its damage per second and seconds. */
 function residualZoneOf(build: Build, bonus: Bonus): ResolvedBuild['residualZone'] {
   const dps = bonus('residualZone');
+  if (!isPositive(dps)) return null;
   const names = weaponArcaneNames(build);
   const type = Object.entries(RESIDUAL_ARCANE_ELEMENT).find(([name]) => names.includes(normalizeName(name)))?.[1];
-  return dps > 0 && type ? { type, dps, seconds: bonus('residualZoneSeconds') } : null;
+  return type ? { type, dps, seconds: bonus('residualZoneSeconds') } : null;
 }
 
 /**
@@ -2261,11 +2273,14 @@ function influenceOf(r: Resolving, bonus: Bonus): ResolvedBuild['influence'] {
   return radius > 0 && struck ? { radius, seconds: bonus('influenceSeconds') } : null;
 }
 
+/** The bonus pools of extra Impact procs (routeAdd), spelled out once like COMBINED_POOLS. */
+const IMPACT_PROC_POOLS = DAMAGE_TYPES.map((type) => ({ type, pool: `impactProc:${type}` }));
+
 function impactProcsOf(r: Resolving, bonus: Bonus, fireRate: number, critChance: number): Partial<Record<DamageType, number>> {
   const uncovered = (type: DamageType): number => r.collected.forcedProcs.filter((proc) => proc.type === type)
     .reduce((none, proc) => none * (1 - Math.min(1, proc.chance * (proc.requiresCrit ? Math.min(1, Math.max(0, critChance)) : 1))), 1);
-  return Object.fromEntries(DAMAGE_TYPES.filter((type) => bonus(`impactProc:${type}`) > 0)
-    .map((type) => [type, Math.min(1, bonus(`impactProc:${type}`) * (fireRate < 2.5 ? 2 : 1)) * uncovered(type)]));
+  return Object.fromEntries(IMPACT_PROC_POOLS.filter(({ pool }) => bonus(pool) > 0)
+    .map(({ type, pool }) => [type, Math.min(1, bonus(pool) * (fireRate < 2.5 ? 2 : 1)) * uncovered(type)]));
 }
 
 function elementBonusTotals(collected: Collected): Partial<Record<BaseElement, number>> {
