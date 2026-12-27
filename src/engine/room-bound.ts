@@ -190,8 +190,7 @@ function mostInLayout(ceiling: RoomCeiling, seed: number, { perPull, floor }: { 
   // Assumed to replace at most `kills` enemies, the room kills fewer than that: then it does (the kill that would pass the
   // number is still paid with the enemies spawned by then).
   // With a floor one number is tried: well above it (a layout may score more than the mean), and no answer if the room may reach it.
-  let kills = Number.isFinite(floor) ? Math.max(FIRST_KILLS, Math.ceil(FLOOR_ROOM * floor)) : FIRST_KILLS;
-  if (kills > MOST_KILLS) return Infinity;
+  let kills = Number.isFinite(floor) ? Math.min(MOST_KILLS, Math.max(FIRST_KILLS, Math.ceil(FLOOR_ROOM * floor))) : FIRST_KILLS;
   let most = taken(kills, charged(kills + 1), kills + 1);
   while (most >= kills) {
     if (!known.all || kills >= MOST_KILLS || kills >= FLOOR_ROOM * floor) return Infinity;

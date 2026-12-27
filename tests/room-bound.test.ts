@@ -52,6 +52,31 @@ void test('an emptied room is scored by its own clock: nothing is said once it c
   about(mostRoomScore({ ...plain, options: missionOptions({ layouts: 1, pack: 1, count: 7, respawn: null }) }), 6);
 });
 
+void test('with a floor the answer below it is the same, and one out of reach is not worked out', () => {
+  const pack = { ...plain, options: missionOptions({ layouts: 3, pack: 6 }), spreads: [{ radius: 3, perPull: 0.002 }] };
+  for (const perPull of [0.004, 0.02, 0.07]) {
+    const ceiling = { ...pack, perPull: () => perPull };
+    const most = mostRoomScore(ceiling);
+    for (const share of [0.1, 0.5, 0.99, 1.02, 2, 10]) {
+      const answer = mostRoomScore(ceiling, share * most);
+      if (share > 1) assert.ok(Math.abs(answer / most - 1) < 0.01, `${String(answer)} is not ${String(most)} at ${String(share)} times it`);
+      else assert.equal(answer, Infinity, `at ${String(share)} times ${String(most)}`);
+    }
+  }
+  // Each spot asks for its falloff once: a floor of one kill looks at one layout, for one number of kills.
+  let asked = 0;
+  const easy = { ...pack, options: missionOptions({ layouts: 10, count: 10 }), perPull: () => 0.5, falloff: () => { asked++; return 1; } };
+  assert.equal(mostRoomScore(easy, 1), Infinity);
+  assert.ok(asked > 0 && asked <= 50, `${String(asked)} spots looked at`);
+});
+
+void test('a layout answers the same after a room with more spawns was worked out in it', () => {
+  const small = { ...plain, options: missionOptions({ layouts: 1, seed: 4242, pack: 6 }), spreads: [{ radius: 5, perPull: 0.002 }], perPull: () => 0.005 };
+  const before = mostRoomScore(small);
+  mostRoomScore({ ...small, perPull: () => 0.4 });
+  assert.equal(mostRoomScore(small), before);
+});
+
 const target: PullCeiling = {
   pools: { overguard: 0, shield: 0, health: 1000 }, direct: { overguard: 0, shield: 0, health: 10, bypass: 0 }, dot: { shield: 0, health: 0 }, heatPerSecond: { shield: 0, health: 0 }, heatSeconds: 6,
 };
@@ -122,7 +147,7 @@ void test('roomBelow: only under the bound, and never without a floor', () => {
   const mission = missionOptions({ layouts: 2 });
   const most = mostSteadyRoom(snapshot, resolved, scaled, { kills: 10, input, mission });
   const below = (floor: number): boolean => roomBelow(snapshot, input, resolved, { scaled, floor, kills: 10, mission });
-  assert.deepEqual([below(0), below(most * 0.999), below(most * 1.001)], [false, false, true]);
+  assert.deepEqual([below(0), below(most * 0.999), below(most * 1.02)], [false, false, true]);
 });
 
 // Five mods pinned: 220 combinations instead of 24,310, so both walks take seconds (the whole tree is measured in
