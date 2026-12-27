@@ -2,6 +2,8 @@
 
 Every speed change gets measured before and after, the same way, and logged here. Reverted ideas are logged too, so nobody tries a dead one again. Correctness comes first: per the project rule, the best brute-force result always beats speed.
 
+Papers, proofs, counterexamples and ideas not built yet are in [performance_research.md](performance_research.md).
+
 Machine for local numbers: AMD Ryzen 9 6900HS (8 cores / 16 threads, laptop), runs capped at 4 GB (`systemd-run --user --scope -p MemoryMax=4G -p MemorySwapMax=0`). CI runners have 4 vCPUs.
 
 ## Where the time goes (2026-12-12, main after #219)

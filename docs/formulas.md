@@ -496,6 +496,13 @@ rounds. The best roll of a
 positive is taken to be 1.1; a magazine riven could do better at a roll inside the range (#351, 3.4), which is
 not searched.
 
+**Stats that do nothing here** (`idleStats`). Rivens whose stats do the same are scored once and are one row
+(`equivalent` counts them). Besides zoom, recoil, ammo, projectile speed and punch through these do nothing, whatever the
+build's mods are: weak point damage and crit chance with weak point hits off; Impact, Puncture or Slash on an attack
+that has none of it (not on Coda Motovore, whose perk reads the bonuses); Magazine and Ammo Efficiency on an
+Incarnon form; Magazine and Reload Speed on an attack without a magazine or a reload. A stat that is only useless in
+the present build (Status Damage without a ticking status) is still scored: another mod can bring it to life.
+
 **Which stats a riven can roll** (the picker and `riven: "search"`; wiki `Riven Mods`, read 2026-12-22). A riven
 the player types in is not checked: it keeps every stat it says it has.
 
@@ -749,11 +756,18 @@ trigger pulls the run can take are compared with the pulls the trigger fires in 
    own, and the procs of the most pulls that fit in its window. The hit with all of them at that cap is at
    least any step's hit. On-kill stacks count at their cap, if they change nothing but crit, multishot,
    status chance and the damage of all types alike.
+   That is held against the build the run starts with and against the build without stacks, because a long fight
+   loses them; nothing is claimed for Secondary Enervate when the stacks move the multishot (its
+   crit chance can peak between two stack counts), nor for a Gas proc that only a crit causes.
 2. *Ticks.* A proc is counted with all its ticks, on whichever layer they do most. Heat stacks tick until
    the kill, so a pull's Heat grows with the length of its fight.
 3. *Layers.* A pull's hits land on one layer and its ticks perhaps on another. For any weights w, a pull is
-   worth at most max(direct × w) + max(dot × w) + T × max(heat × w) and a kill costs sum(pool × w), so their
-   quotient is a minimum. Heat has a maximum of its own: a proc can tick on the shields first and its Heat on the
+   worth at most max(direct × w) + sum over the timing classes of max(dot × w) + T × max(heat × w) and a kill costs
+   sum(pool × w), so their quotient is a minimum. The ticks count by timing class (Electricity and Gas tick at once,
+   Slash and Toxin a second later, Blast lands once after its fuse): statuses of one class share their layers, two
+   classes need not. Until 2026-12-24 all ticks shared one maximum, and a pull whose Electricity broke the shields and
+   whose Slash then killed past the armour was worth more than "the most": a run of 6.75 s was "proven" to take
+   10.02 s (tests/run-bound-layers.test.ts). Heat has a maximum of its own: a proc can tick on the shields first and its Heat on the
    health later, which one maximum over dot + heat × T does not cover.
    Toxin that bypasses the shields can kill while shields are left, so against such a build the shields
    weigh nothing (#418): the kill then costs only the Overguard and the health.
@@ -770,6 +784,43 @@ trigger pulls the run can take are compared with the pulls the trigger fires in 
    fire at most what they would with a full magazine, the best point of the cycle to start from. A run is given up
    as soon as the rest cannot fit. The idea is early abandoning with a bound on the part not computed yet
    (Rakthanmanon et al. 2012, "Searching and mining trillions of time series subsequences", section 4.1.4).
+7. *Best first.* The same minimum also orders the walk. The time at which the fewest pulls needed and the pulls
+   fired meet is a proven minimum for the run's seconds (`fewestRunSeconds`). The walk collects up to 65,536 sets
+   of mods (`BEST_FIRST_BLOCK` in `bruteforce.ts`), gives every slot order of each set its minimum (one hit, the
+   one the ceiling costs), sorts the orders by it and prices them in that order (`priceBlock`). A run longer than
+   the floor allows scores below the floor (`secondsAllowed`), so once an order's minimum reaches what the floor
+   allows, that order and every later one of the block are below the floor, and none of them is priced. An order
+   also has to beat the best order of its own set; one whose minimum rules that out is not priced either. Orders
+   nothing is proven for are priced after those.
+   The order of pricing cannot change what is kept. An order is only dropped when its score is proven below the
+   floor or below another order of its set. The floor is never above the score of the last build kept at the
+   end. A set is in the list once, by its best order, and of equal orders by the first in the set's own sequence,
+   whichever was priced first. Equal scores of different sets are ordered by the mods' names, not by arrival
+   (`byScore`). So the block size, the number of shards and thread timing change how much is priced and never the
+   result; `block: 0` is the walk in tree order, and `tests/best-first.test.ts` compares the two.
+   The minimum is asked for runs of up to the seconds the floor allows when the block starts (16,384 s while
+   there is no floor): a run proven longer than that needs no closer number, and the floor only rises.
+   The idea is the optimal multi-step search of Seidl and Kriegel 1998 ("Optimal multi-step k-nearest neighbor
+   search"): with a cheap lower bound and an expensive exact value, take the candidates in order of the bound and
+   stop when the bound passes the k-th best exact value. Blocks keep the memory fixed (some 15 MB a thread); a
+   tree larger than one block starts each later block with the floor of the blocks before it.
+   Not used where there is no such minimum: without pruning, all-rounder sets, the group and mission objectives,
+   one kill, and searches without the status build-up. They walk in tree order.
+
+8. *The riven picker's floor.* The picker (`riven-picker.ts`) gives a riven's runs up below its last row kept, like the
+   walk. Three things raise that floor or save scoring, none of which changes a row that is read:
+   - *Likely best first.* From 1,000 effect groups on, each stat is scored once on a riven of its own, a riven's
+     guess is the sum of its stats' gains, and the groups are scored in that order (`likelyBestFirst`). The guess proves
+     nothing and decides nothing but the order: a riven is only given up below the floor, and the floor is never
+     above the last row kept.
+   - *The shortlist's floor.* The riven search takes the best row of each set of positives until it has its number of
+     sets, leaving out rivens that have run (`shortlist`). So it never reads a row below the best open row of the last
+     of those sets, and the picker takes that as the floor (`BestSets`). It knows a set only by rows already scored,
+     so its floor is at most the true one. The rows of a riven search therefore end earlier than the picker's own.
+   - *Locked stats.* Beside a mod with "Fire Rate cannot be modified" (Cannonade) or "Multishot cannot be modified"
+     (Acuity) that stat of a riven does nothing, so rivens that differ only in it are scored once per set of kept mods
+     (`lockedScore`). Where the riven replaces the mod the stat counts and is scored. Such rivens stay rows of their
+     own, because the brute force may drop the mod.
 
 Nothing is claimed for a build with a crit multiplier under 1 or a bonus for not critting (more crits could deal
 less), nor against an enemy with damage attenuation. `tests/run-bound.test.ts` checks the claim against real runs.

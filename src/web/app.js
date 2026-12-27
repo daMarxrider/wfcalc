@@ -938,12 +938,12 @@ async function initSettings() {
   const progressText = $('setting-progress-text');
   progressText.checked = statusLineSetting();
   progressText.onchange = () => { try { localStorage.setItem(STATUS_KEY, progressText.checked ? '1' : '0'); } catch { /* not remembered */ } };
-  const shortlist = $('setting-shortlist');
-  shortlist.checked = shortlistSetting();
-  $('find-max-evals').disabled = !shortlist.checked;
-  shortlist.onchange = () => {
-    $('find-max-evals').disabled = !shortlist.checked;
-    try { localStorage.setItem(SHORTLIST_KEY, shortlist.checked ? '1' : '0'); } catch { /* not remembered */ }
+  const all = $('find-all');
+  all.checked = !shortlistSetting();
+  $('find-max-evals').disabled = all.checked;
+  all.onchange = () => {
+    $('find-max-evals').disabled = all.checked;
+    try { localStorage.setItem(SHORTLIST_KEY, all.checked ? '0' : '1'); } catch { /* not remembered */ }
   };
   const adapter = await findAdapter();
   box.disabled = !adapter;
@@ -2251,7 +2251,7 @@ async function runBruteForce(weapon) {
     ...(await findEnemySet()),
     requireStatus: [...document.querySelectorAll('#find-status input:checked')].map((box) => box.value),
     maxEvaluations: Number($('find-max-evals').value) || undefined,
-    allCombinations: !$('setting-shortlist').checked,
+    allCombinations: $('find-all').checked,
     ...($('find-riven-search').checked ? { riven: 'search' } : {}),
     simulate: state.simulate !== false,
     stream: true,
@@ -2909,7 +2909,7 @@ const TIPS = {
   'find-exclude': 'Mods you do not own; they are never used.',
   'find-max-evals': 'How many combinations the brute force may try. Bigger = more candidate mods, slower. It sizes the shortlist; builds that beat every seed may add mods past it.',
   'find-status': 'Only builds that deal these damage types, e.g. Blast for its procs or Viral for the damage bonus. Combined elements come from their mods\' order.',
-  'setting-shortlist': 'On: the brute force picks the best candidate mods, as many as Max combinations allows. Off: every combination of every candidate mod, with no shortlist. Can take a very long time.',
+  'find-all': 'On: the brute force tries every combination of every candidate mod, with no shortlist. Can take a very long time. Off: it picks the best candidate mods, as many as Max combinations allows.',
   'find-riven-search': 'Choose the riven with the mods. The plain brute force runs first and its builds stay in the race, so the result is never worse. Then every riven the weapon can roll (two or three positive stats, with or without a negative, perfect rolls) is scored in its winner, and up to 16 of the best each get a brute force with that riven fixed; when that finds a better build, the rivens are scored once more in it. Runs on the CPU and takes many times longer than the plain brute force.',
   'find-incarnon': 'Let the quick search also pick Incarnon evolutions.',
   'find-arcane-auto': 'Also choose the arcanes: every empty arcane slot is filled (arch-guns get a primary and a secondary arcane), arcanes typed above stay. The best 3 arcane sets each get a full brute force, so it takes about 3x as long. With All-rounder, each enemy\'s own search chooses its arcanes, then the arcane sets that won on most enemies get one all-rounder search each.',

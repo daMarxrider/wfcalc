@@ -301,6 +301,10 @@ export function buildMods(unmatchedReport: string[]): Record<string, ModData> {
     if (/fire rate cannot be modified/i.test(description)) {
       parsed.effects.push({ target: 'fireRateLock', op: 'add', value: 1, raw: 'Fire Rate cannot be modified' });
     }
+    // The same rule for multishot on the Acuity mods.
+    if (/multishot cannot be modified/i.test(description)) {
+      parsed.effects.push({ target: 'multishotLock', op: 'add', value: 1, raw: 'Multishot cannot be modified' });
+    }
     if (/only compatible with semi-auto trigger/i.test(description)) {
       parsed.effects.push({ target: 'requiresSemiTrigger', op: 'add', value: 1, raw: 'Semi-Auto triggers only' });
     }
