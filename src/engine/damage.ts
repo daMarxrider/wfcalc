@@ -20,8 +20,9 @@ import { AMMO_EFFICIENCY_CAP, ammoBuffUptime, expectedAmmoCost } from './ammo.ts
 import { BEAM_DECAY_DELAY, BEAM_DECAY_TIME, BEAM_RAMP_TIME, beamStart, simulateKill, simulationCeiling, type SimulationOptions, type SimulationResult } from './simulate.ts';
 import { OVERSPHERE, spawnsOverspheres } from './exalted.ts';
 import { marrowNote } from './marrow.ts';
-import { gasCloudOf, KnotCurve, knotScales, LinearCurve, NO_PULL, nextPhase, rangeOf, roomOf, statusSeconds, swingOf, TraceCurve, type CurveFight, type RoomInput, type TracePoint } from './room-fight.ts';
-import { cannotKill, creditedPulls, fewestPulls, GRID_SECONDS, killSlack, tickSecondsBy, type FightCeiling, type PullCeiling } from './run-bound.ts';
+import { chainOf, gasCloudOf, KnotCurve, knotScales, LinearCurve, movementOf, NO_PULL, nextPhase, rangeOf, roomOf, statusSeconds, swingOf, TraceCurve, type CurveFight, type RoomInput, type TracePoint } from './room-fight.ts';
+import { cannotKill, creditedPulls, fewestPulls, GRID_SECONDS, killSlack, mostPerPull, tickSecondsBy, type FightCeiling, type PullCeiling } from './run-bound.ts';
+import { CLOUD_RADIUS, mostRoomScore, type RoomCeiling, type SpreadCeiling } from './room-bound.ts';
 import { influenceChances } from './influence.ts';
 import { blendRoom, ROOM_SECONDS, type FightCurve, type MissionOptions, type MissionResult, type PullDamage, type RoomSetup } from './room.ts';
 import { activeChain, explosionsOf } from './attacks.ts';
@@ -576,12 +577,19 @@ function atFullStacks(snapshot: Snapshot, build: ResolvedBuild, from: Build | un
   const full = run.every((source) => source.stacks >= (source.cap ?? source.stacks)) ? build : at((source) => Math.max(source.stacks, source.cap ?? source.stacks));
   if (!onlyRaised(build, full)) return null;
   // A run that starts without stacks: `build` is the build without them.
-  if (run.every((source) => source.stacks <= 0)) return full;
+  if (run.every((source) => source.stacks <= 0)) return onlyAdds(build, full) ? full : null;
   const none = at(() => 0);
+  if (!onlyAdds(none, full)) return null;
   // One that deals nothing without its stacks (a riven with -150% damage) has no mix of damage types to compare.
   const least = none.damage.projectileTotal > 0 ? none : { ...none, damage: full.damage };
   return onlyRaised(least, full) ? full : null;
 }
+
+/**
+ * Whether what stacks add can only add damage (docs/performance_research.md, appendix A S4 and appendix D A3). Crits under 1x without
+ * stacks: more procs crit more and could then deal less. No status without stacks, some with them: not covered by the proof.
+ */
+const onlyAdds = (none: ResolvedBuild, full: ResolvedBuild): boolean => none.critMultiplier >= 1 && (none.statusChance > 0 || full.statusChance <= 0);
 
 /** Whether `full` differs from `low`, the same build at fewer on-kill stacks, only in what stacks may raise (atFullStacks). */
 const onlyRaised = (low: ResolvedBuild, full: ResolvedBuild): boolean =>
@@ -633,7 +641,7 @@ function cappedBuild({ snapshot, build: own, scaled, options }: FightInput): Res
  * once. They only ever add damage (cappedBuild): Viral and Magnetic amplify, Corrosive and Heat strip armour,
  * Puncture, Cold and Tau raise crit chance, crit damage and status chance.
  */
-function pullCeiling({ snapshot, scaled, options }: FightInput, capped: ResolvedBuild, allowed: number, mostPulls = Infinity): FightCeiling & { hit: EnemyHit } {
+function pullCeiling({ snapshot, scaled, options }: FightInput, capped: ResolvedBuild, allowed: number, mostPulls = Infinity): FightCeiling & { hit: EnemyHit; pulls: number } {
   const top = withStatusCaps(capped, allowed, mostPulls);
   const plain: HitOptions = { attenuation: options.attenuation };
   const hit = hitOnce(snapshot, top, scaled, plain);
@@ -654,7 +662,7 @@ function pullCeiling({ snapshot, scaled, options }: FightInput, capped: Resolved
   }
   const ticks = hit.dot.find((entry) => entry.type === 'heat')?.ticks ?? 1;
   return {
-    hit,
+    hit, pulls,
     ticking: hit.dot.map((entry) => {
       const rates = dotRates(context, [entry], 1);
       return { type: entry.type, ticks: entry.ticks, health: rates.health / pulls / entry.ticks, shield: rates.shield / pulls / entry.ticks };
@@ -747,6 +755,64 @@ export function fewestRunSeconds(snapshot: Snapshot, build: ResolvedBuild, scale
     else high = middle;
   }
   return low;
+}
+
+/**
+ * The highest score the steady mission room of a build can have (docs/formulas.md section 14, "A room that cannot be good
+ * enough"), known before any fight is priced; Infinity where nothing is proven. For a build whose first run is its score
+ * (pruning.ts pricedOnce). `floor`: only an answer below it is of use (mostRoomScore).
+ */
+export function mostSteadyRoom(snapshot: Snapshot, build: ResolvedBuild, scaled: ScaledEnemy, { floor, ...options }: HitOptions & { mission: MissionOptions; floor?: number }): number {
+  const ceiling = steadyRoomCeiling(snapshot, build, scaled, options);
+  return ceiling ? mostRoomScore(ceiling, floor) : Infinity;
+}
+
+/** What mostSteadyRoom adds up (room-bound.ts RoomCeiling); null where nothing is proven. Exported for the tests of each step of the proof (docs/performance_research.md, appendix D). */
+export function steadyRoomCeiling(snapshot: Snapshot, build: ResolvedBuild, scaled: ScaledEnemy, options: HitOptions & { mission: MissionOptions }): RoomCeiling | null {
+  // Swings and explosions hit so many enemies at full strength that the bound says next to nothing; what arcanes and kitguns add is not covered.
+  if (swingOf(build) || build.influence || explosionsOf(build).length || hasExtras(build) || Number.isNaN(scaled.health) || scaled.health <= 0) return null;
+  const input = { snapshot, build, scaled, options };
+  const capped = cappedBuild(input);
+  if (!capped) return null;
+  const { most, hit, pulls } = pullCeiling(input, capped, ROOM_SECONDS);
+  const { movement } = movementOf({ options: options.mission, build, snapshot });
+  const { falloff, reach } = rangeOf(build);
+  const cycle = magazineCycle(build);
+  return {
+    options: options.mission,
+    trigger: { fireRate: Math.max(0.01, build.fireRate), sustained: sustainedPulls(build), idle: Number.isFinite(cycle) ? cycle - magazineFireTime(build) : 0 },
+    perPull: (seconds) => mostPerPull(most, seconds),
+    spreads: spreadCeilings(build, hit.dot, { pulls, health: scaled.health }), chain: chainOf(build),
+    ...(movement ? {} : { falloff }), reach,
+  };
+}
+
+/**
+ * What the procs of one pull deal those around the target at most: the Electricity, Gas and Blast entries of the ceiling's hit
+ * (docs/performance_research.md appendix D, step 5). `dot` is the hit with every status at its cap, so each entry's `dps / pulls` is the most one
+ * pull's procs of that type deal over all their ticks.
+ */
+function spreadCeilings(build: ResolvedBuild, dot: DotEntry[], { pulls, health }: { pulls: number; health: number }): SpreadCeiling[] {
+  const duration = 1 + Math.max(-0.9, build.statusDurationBonus);
+  // With range falloff the room reads a kill's Blast between two fights (KnotCurve), and a fight asked past its own kill
+  // counts on at the rate of its last step, reload or not: the fire rate bounds that, not the trigger's real pulls.
+  const between = knotScales(rangeOf(build).xMax).length > 1 ? Math.max(0.01, build.fireRate) / pulls : 1;
+  const burns = dot.some((entry) => entry.type === 'gas');
+  return dot.flatMap((entry): SpreadCeiling[] => {
+    const perPull = entry.dps / pulls / health;
+    if (entry.type === 'electricity') return [{ source: 'electricity', radius: 3, perPull }];
+    // Every stack may burst at 300% instead of 30%. Where a Gas cloud burns, a fight can end before its first pull is over
+    // (room.ts diesAt), and the kill still bursts one whole pull's stacks.
+    if (entry.type === 'blast') return [{ source: 'blast', radius: 5, perPull: 10 * perPull * Math.max(1, between), ...(burns ? { perFight: 10 * perPull } : {}) }];
+    if (entry.type !== 'gas') return [];
+    // During the fight: the ticks on the target, whole (dps holds only the ten stacks kept).
+    // The cloud left behind, seeded part: as much again, times the stacks over ten that the cloud's own tick is priced with.
+    const stacks = entry.procsPerSecond * Math.max(entry.ticks, statusSeconds(build));
+    // The cloud left behind, the merged tick's +1: a tick of one stack (tickDamage, more than the +1 alone) for each proc of the pull,
+    // through the ticks left, at the most a stack's share of the +1 can be (6 x duration / ticks below ten stacks, a tenth past them).
+    const plusOne = (entry.procsPerSecond / pulls) * entry.tickDamage * Math.max(0, entry.ticks - 1) * Math.max((6 * duration) / entry.ticks, 1 / GAS_CAP) / health;
+    return [{ source: 'gas', radius: CLOUD_RADIUS, perPull: perPull * (1 + Math.max(1, stacks / GAS_CAP)) + plusOne }];
+  });
 }
 
 /** A run abandoned before its last kill (HitOptions.giveUpSeconds): it reports no kill. */
@@ -890,10 +956,12 @@ export function extraSpreadOf(snapshot: Snapshot, input: ResolvedBuild, scaled: 
   return [exodia, residualZoneDamage(context, seconds), oversphereDamage(context, 2), irradiatedDamage(context, seconds)];
 }
 
+const hasExtras = (build: ResolvedBuild): boolean =>
+  build.exodiaForceShare > 0 || build.residualZone !== null || spawnsOverspheres(build.weapon) || build.irradiateShare > 0;
+
 /** The extras of a build that has any (Exodia Force, a residual zone, overspheres, Secondary Irradiate), else none. */
 function extrasOf(snapshot: Snapshot, build: ResolvedBuild, scaled: ScaledEnemy): CurveFight['extrasAt'] {
-  const wanted = build.exodiaForceShare > 0 || build.residualZone !== null || spawnsOverspheres(build.weapon) || build.irradiateShare > 0;
-  return wanted ? (seconds: number) => extraSpreadOf(snapshot, build, scaled, seconds) : undefined;
+  return hasExtras(build) ? (seconds: number) => extraSpreadOf(snapshot, build, scaled, seconds) : undefined;
 }
 
 /**

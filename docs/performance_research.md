@@ -2,7 +2,7 @@
 
 Everything found out so far about making the brute force and the riven search faster: papers, other projects, our own ideas, proofs, counterexamples, and what is still open. Measurements of merged work are in [performance.md](performance.md), the proofs of merged work in short form in [formulas.md](formulas.md) section 14. The full proofs and working notes are in the appendices below.
 
-State: 2026-12-24 (main at 45b3277), written down 2026-12-27.
+State: 2026-12-24 (main at 45b3277), written down 2026-12-27. The room bound (appendix D): 2026-12-27.
 
 **Contents**
 
@@ -21,7 +21,7 @@ Appendices, in full:
 - [A. The run bound's main assumption (A1, A2): proof and counterexamples](#appendix-a-the-run-bounds-main-assumption-a1-a2)
 - [B. Bounds from one fight of a run, for the riven picker](#appendix-b-bounds-from-one-fight-of-a-run)
 - [C. The group bound, with rivens](#appendix-c-the-group-bound-with-rivens)
-- [D. The room bound for mission searches (not fully proven)](#appendix-d-the-room-bound-for-mission-searches)
+- [D. The room bound for mission searches](#appendix-d-the-room-bound-for-mission-searches)
 - [E. Report on published work](#appendix-e-report-on-published-work)
 - [F. Best first: counts](#appendix-f-best-first-counts)
 - [G. Riven picker: working notes](#appendix-g-riven-picker-working-notes)
@@ -44,7 +44,7 @@ Appendices, in full:
 | Best first (#431), check after every kill (#427), simulated run bound (#429) | merged | CPU benchmark |
 | Picker fight bounds, claims 1 and 2 (appendix B) | on in the riven picker (#488): picker CPU 0.42x on Soma Prime, 0.78x on Hek, 0.85x on Paris Prime, 0.87x on Nikana Prime | none: the walk and the quick search use them too (performance.md) |
 | Group bound, with rivens (appendix C) | proven with limits, same builds, but 0.88x to 1.09x on whole walks and about 5% on a riven search | decide after a benchmark; not switched on |
-| Room bound for mission searches (appendix D) | **not fully proven, must stay off** | close the open points of appendix H, then measure again |
+| Room bound for mission searches (appendix D) | on in mission searches (#492), proven given the assumptions listed there; whole small searches 0.63x to 1.04x CPU | none: melee, explosions and swings have no bound |
 | Warm threads for the walk (#410) | draft, gain unclear (about 3% in 4 runs that differ by up to 19%) | benchmark; drop it if it does not clearly help |
 | Quick search from missing elements (#404) | draft, unfinished; better builds, at most about 1.8x CPU | see the PR |
 | Best-case probe (#386) | draft, on hold: its bound is refuted (fights can start up to 10.3% faster in mid-magazine) | close, or replace by claim 3 of appendix B |
@@ -84,7 +84,7 @@ Appendices, in full:
 | Claim 3: no fight is faster than one from a full magazine | **False in general.** Proven up to the end of the first magazine, without Cold. Needs A1 for any two states, which is not proven | B |
 | Group bound: no build below a node of the walk can be fast enough | **Proven** with the limits in its section 10 | C |
 | The same with a riven in the build, and over whole groups of rivens | **Proven** with the limits in its section 13.10; no gain in the picker | C |
-| Room bound for mission searches | **Not fully proven.** The Blast step was false (up to 13.3x) and is repaired. A1 is proven since. Still open: thin coverage of spread kills, five deliberate breaks that no check has caught yet, slow tests and full suite not run | D, H |
+| Room bound for mission searches | **Proven**, given A1 to A7 of appendix D (A2 has one assumed case, rounding is not analysed). The Blast step was false (up to 13.3x) and is repaired; the Gas cloud is proven since 2026-12-27; every deliberate break is caught by a test or by the random attack | D, H |
 | "More of a stat never hurts" | **False or unproven for every stat**, so bounds on subtrees from the literature do not carry over as they are | formulas.md section 14 |
 
 ## 5. Open leads
@@ -99,7 +99,7 @@ Most promising first within each group. Nothing here is in the project.
 - Set the picker's bar by sets of positives (eighth best set) instead of the 128th best riven: 19.8 to 15.4 s on Hek, 57.5 to 55.5 s on Soma Prime in one rough count. Whether the rows the browser shows allow it is not checked.
 - Leaving out stats that are "usually useless" would change results. Counted, dead in 273 random builds: Status Damage 75, Status Duration 53, Status Chance 19, Ammo Efficiency 11, Magazine 7, Reload 6; never dead on Hek, Soma, Nikana or Paris. Recommendation: don't.
 
-**Mission searches.** They have no pruning at all. An upper bound on a room's score would drop about 40% of the room's CPU on Hek and Soma Prime (counted). The bound of appendix D gave up 41,971 of 44,157 orders on Soma Prime and took 30 s instead of 360 s of CPU, but that was before its repair, which made it looser.
+**Mission searches.** They have no pruning at all on main. The bound of appendix D, counted again after its repairs (2026-12-27): 74% to 91% of the builds given up and 4.4x to 6.9x less CPU on trees with three mods pinned (Hek, Soma Prime, Baza Prime), the same builds kept; 43,051 of 44,157 on the whole Soma Prime tree in 22 s. Nothing for melee (Nikana Prime: 0 given up).
 
 - Knot runs of a room could share the hits of their steps: exact, needs no bound (appendix H).
 - The simulated final order of a mission is not pruned; little expected.
@@ -153,7 +153,6 @@ Counts exist for all of these, CPU times do not. Use `perf stat` (task-clock, in
 4. The riven picker (#437) on Hek, Soma Prime, a melee weapon and a bow.
 5. A riven search with and without the group bound (Hek and Soma Prime, pool 11).
 6. Mission rooms with an explosion: they cost about 1.5x the CPU since #426; look at `diesAt`, `shootBurning` and `explode` in `room.ts`.
-7. The room bound again after its repair, only once it is proven.
 
 ## 8. Sources
 
@@ -583,7 +582,7 @@ Jensen over the fights left, at most `P(seconds left)` fired from any phase by (
 
 #### Left open
 
-- A2: the one assumed case of S4 (a status chance of 0 without stacks and above 0 with them). F1 and F2 are facts about
+- A2: the one assumed case of S4 (a status chance of 0 without stacks and above 0 with them) gets no bound since 2026-12-27 (`onlyAdds`, damage.ts). F1 and F2 are facts about
   today's data; their tests fail on a new on-kill pool or a negative per-status bonus, and then S2 to S4 need reading again.
 - The three A2 counterexamples are field by field; whether any run beats its bound because of them: not found, not excluded.
   The code no longer claims anything there.
@@ -2015,17 +2014,13 @@ Everything of section 10 still applies. On top of it:
 
 ## Appendix D. The room bound for mission searches
 
-**Not fully proven: must stay off.** Newest version, 2026-12-24, from `research/a1-proof`. The open points are at the top of appendix H; its first one (A1) is closed by appendix A.
-
-### The room bound: proof, step by step
-
-State 2026-12-24: **not fully proven.** The structure (steps 1, 3, 4, 6, 7, 8) is proven from the code. Step 2 and the
-per-status ceilings of step 5 rest on one inherited claim of the run bound (#407), A1 below. A1 is now proven in
-docs/a1-proof.md, given A2; step 2 had a hole of its own (ticks of one pull on two layers), found and repaired there. Step 5 as first written was **false** for Blast; it is repaired and the
-repair is proven up to A1 and A4. The bound stays off unless `WFCALC_ROOM_BOUND=1` (`roomBoundOn`, src/engine/pruning.ts).
+**State 2026-12-27: on in every mission search that prunes (#492, `roomBelow` in src/engine/pruning.ts), proven given the assumptions listed below. `prune: false` turns it off.**
 
 Each step says **proven** (follows from the code named, given the assumptions listed), **measured** (checked on random cases
-only) or **assumed**.
+only) or **assumed**. History: the first version (2026-12-24) had a false Blast step (up to 13.3x) and three smaller gaps,
+repaired the same day; the notes of that review are appendix H.
+
+### The room bound: proof, step by step
 
 #### Claim
 
@@ -2055,65 +2050,78 @@ below the floor.
 
 #### Assumptions
 
-- **A1 (inherited from #407; proven 2026-12-24 in docs/a1-proof.md, given A2 and that no forced Gas proc needs a crit).**
-  Read "damage per second of its `DotEntry`" as the entry before `dotShareAt`: inside a magazine a step's entry ticks faster
-  than the ceiling's, never for more per pull. The same review found step 2 false as it stood: ticks of two timing classes
-  of one pull can land on two layers, and `weigh` took one maximum over their sum. Repaired (`PullCeiling.parts`).
-  The old wording: The hit of `pullCeiling` (every status the build causes at its cap, on-kill stacks at
-  their cap) is at least the hit of any step of any fight of the run: direct damage per pull on each layer, and for each status
-  the damage per second of its `DotEntry`. Argued in docs/formulas.md section 14 ("A run that cannot be fast enough", 1 and 2).
-  Excluded there and here: crit multiplier under 1, a bonus for not critting, damage attenuation.
-- **A2 (assumed, as #407).** On-kill stacks (`runKillSources`) count at their cap. `atFullStacks` checks both ends (the fields in
-  `FIXED_BY_STACKS` equal, those in `RAISED_BY_STACKS` not lower, same shares and procs) and gives no ceiling otherwise; that
-  every count in between, and the mean counts `runFight` prices long fights at, lie between the ends is not proven. The room
-  needs nothing beyond #407 here: it reads every fight off some curve of the run, and each curve is a fight at some count
-  from 0 to the cap. Measured: `stacks` cases of the attack and the Galvanized case of the step tests, no break.
-- **A3 (assumed, as pruning.ts).** A build that kills with no on-kill stacks kills with any (`killsAtAnyStacks`), at any pool
-  scale. Then no curve is a `LinearCurve` that never kills. Measured: 0 such curves in every attack run.
-- **A4 (data).** No forced Blast or Gas proc depends on a crit, so the damage of one Blast proc does not fall while the procs
-  per pull rise. Not checked against data/snapshot.json in this session: open.
+- **A1 (proven in appendix A, given A2).** For every step of every fight of the run: its direct damage per pull on each layer,
+  and for each status its `DotEntry` before `dotShareAt`, are at most those of the hit of `pullCeiling`. The room uses A1 in
+  exactly these two forms: `weigh` (direct per layer, ticks by timing class, `PullCeiling.parts`, since main was merged) and
+  `spreadCeilings` (one status's entry per pull). It uses no other form: nothing is read from a step's entry after `dotShareAt`
+  except through the sum of the shares, which is at most `pulls / sustained` (appendix A, "Ticks of one status").
+- **A2 (proven in appendix A, with one assumed case and two facts about today's data that tests pin).** The build at any
+  on-kill stack count from none to the cap is at most the build at the caps. The room reads every fight off some curve of
+  the run, and each curve is a fight at some count from 0 to the cap (`nextKillStacks`, `meanKillStacks`), so it needs
+  nothing beyond the run bound here. The repair of #441 (a long fight falls below the stacks the run starts with, PR #442)
+  is in `atFullStacks`, which `pullCeiling` calls for the room too: no room counterpart is needed. Before main was merged
+  the branch did not have it: tests/room-bound-stacks.test.ts fails there (a room bound for Gorgon Frenzy counted on, and for
+  Secondary Enervate beside Galvanized Diffusion) and passes now.
+- **A3 (enforced since the independent review of 2026-12-27).** A build that kills with no on-kill stacks kills with any
+  (`killsAtAnyStacks`), at any pool scale. As first written this was false: with a crit multiplier of 0 (a riven with -150% Crit
+  Damage) more status chance means more Puncture, a crit chance of 100% and no damage at all (Prisma Obex, Fury, Galvanized
+  Elementalist, Melee Vortex, Kuva Guardian 139: kills at 0 stacks, never at 4). No such build had a room bound, but only today's
+  data said so. `onlyAdds` (damage.ts) now gives none to a run whose crits are under 1x without stacks. Then no crit takes away, by A2 no
+  stack lowers a field the hit reads, and every layer's rate at any count is at least the rate without stacks; whether a fight
+  ends does not depend on the size of the pools, only on a rate above 0 on each layer. So no curve is a `LinearCurve` that never kills.
+- **A4 (closed).** Gas: `pullCeiling` returns null for a build with a Gas proc that only a crit causes (`dilutesGasCrits`,
+  appendix A, D1), and a test pins that no mod or arcane has one. Blast: nothing is diluted, the entry rises with every proc
+  rate (appendix A, L6, `kept = 1`).
 - **A5 (data).** Range falloff is at most 1: `falloffFactor` (build.ts) with `reduction` in [0, 1]. Checked: all 843 modes with
   a falloff in data/snapshot.json. A moving room counts every target at 1.
 - **A6.** No test hook: `missionHook.radii`, `noAoe` and `setup.spots` change the room and are unknown to the bound.
+- **A7 (not analysed).** Rounding: the headroom is `1 + 1e-6` on the score and on a pull's worth, and the checks below are
+  tight to 1.000000 for Blast. No rounding error near 1e-6 was seen; none is proven impossible.
 
 #### Steps
 
 **1. Damage taken (proven).** `left` only ever falls (`spread`, `chain`, `Burns.pass`; no line adds to it). A killed enemy lost
 1. The last target had `l <= 1` left when its fight began and lost `1 - l` before; `p = dealt / x` with `x = l / f`, so the
-shots took `p l`; with burns `p = (burnt + shot) / l` capped under 1. Either way it lost at least `p`. So
-`K + p <=` the health all enemies lost, which is at most what shots, spread, chains and burns delivered.
+shots took `p l`; with burns `p = (burnt + shot) / l` capped under 1, and `1 - l + d >= d / l` for `d <= l <= 1`. Either way it
+lost at least `p`. So `K + p <=` the health all enemies lost, which is at most what shots, spread, chains and burns delivered.
 
 **2. One pull (proven given A1).** `weigh(most, tau, true)` gives layer weights `w` and a pull's worth
-`a + b tau` in weighted damage for a fight of at most `tau` seconds (direct on the layer where it weighs most, ticks likewise,
-Heat by the second). Weighted damage needed for `D` points is piecewise linear in `D` (Overguard, then shields, then health),
-so `cost(D) / D` is least at 0+ or where a layer ends: the three prefixes of `mostPerPull`. With Toxin past the shields the
-shields and the health empty in any mix; the cost is linear in both, so the least is at a corner: shields only, health only
-(the target is then dead and the trace says `left = 0`: a whole enemy for `overguard + health`), or both. Shields get the
-weight `w_health x health / pools` there, so the first points are not free. A kill may leave 0.1% of the summed pools
-(`advance`): `leftUndone` comes off. Pools scaled by k scale every prefix and the 0.1% alike, so the worth of a pull in
-unscaled enemies is the same against every knot. `mostPerPull` is uniformly Infinity or finite; `mostInLayout` returns
-Infinity for anything else (`known`).
+`a + b tau` in weighted damage for a fight of at most `tau` seconds (direct on the layer where it weighs most, the ticks of
+each timing class likewise, Heat by the second). Weighted damage needed for `D` points is piecewise linear in `D` (Overguard,
+then shields, then health), so `cost(D) / D` is least at 0+ or where a layer ends: the three prefixes of `mostPerPull`. With
+Toxin past the shields the shields and the health empty in any mix; the cost is linear in both, so the least is at a corner:
+shields only, health only (the target is then dead and the trace says `left = 0`: a whole enemy for `overguard + health`), or
+both. Shields get the weight `w_health x health / pools` there, so the first points are not free. A kill may leave 0.1% of
+the summed pools (`advance`): `leftUndone` comes off. Pools scaled by k scale every prefix and the 0.1% alike, so the worth of
+a pull in unscaled enemies is the same against every knot; a scaled knot can only add damage attenuation, which takes away.
+`mostPerPull` is uniformly Infinity or finite; `mostInLayout` returns Infinity for anything else (`known`).
 
 **3. Between steps (proven; the two step lengths checked numerically).** At a trace point `t` the fight has fired at most
 `P(t)` pulls: `pullsBy` from any phase is at most `r t`, and at most `s (t + i)` (a window of `n` cycles and a rest `q` fires
 `n F + min(q, F)` seconds, and `min(q, F) <= F (q + i) / (F + i)` in both cases). Each pull was worth at most `v(tau)` for any
 `tau >= t`. The room reads a straight line between two points `t_a < T <= t_b`; `P` is concave, so the line is under
 `P(T) v(t_b)`. `t_b - t_a <= max(0.5, t_a / 8)` by `stepEnd`, hence `t_b <= T + longestStep(T)`, which `mostPerPull` uses.
-The kill point may book `KILL_STEP x r x step` pulls more (`killRoot`, as #407): `KILL_STEPS` per fight. After 48 steps `run`
-books the rest as one segment; the grid is then past 173 s for every Status Duration from 0.1x to 40x, with or without Heat's
-breaks (replica of `stepEnd`, wfcalc-research-notes/mission, scanned in steps of 0.3%), so no room fight (at most 60 s) reads
-it. A fight whose settled rate cannot kill ends flat (`t = Infinity`): it reads less, not more.
+The last point of a trace says `left = 0` where up to 0.1% may be left: with `leftUndone` off the cost that point satisfies
+the same inequality, so the last chord does too. The kill point may book `KILL_STEP x r x step` pulls more (`killRoot`, as
+#407): `KILL_STEPS` per fight. After 48 steps `run` books the rest as one segment; the grid is then past 173 s for every
+Status Duration from 0.1x to 40x, with or without Heat's breaks (replica of `stepEnd`, scanned in steps of 0.3%), so no room
+fight (at most 60 s) reads it. A fight whose settled rate cannot kill ends flat (`t = Infinity`): it reads less, not more.
 Between knots the time is a mean of two knots' times, at least the smaller, and each knot satisfies the same; `dealtBy` is a
 mean of two values that each do. So for every fight: `l <= f x (P(T) + credit) x v(T)`.
-*Not shown necessary by any test:* removing `longestStep` or `leftUndone` broke no check (mutations M1, M2).
+*Both allowances now have a test* (tests/room-bound-allowances.test.ts). `leftUndone` is needed by a real fight: a Braton
+without statuses against 978.98 health ends on the grid point 4.78125 s with 0.05% left and reads 0.99999 of its ceiling;
+without `leftUndone` that is 1.00099. `longestStep` is needed by the proof as written, and by no fight found: while the
+trigger fires, a pull's Heat has ticked for half the fight on average, the ceiling counts all of it, and that gap is larger
+than a step. The test pins the formula.
 
 **4. Heat (proven).** `v(tau)` is valid for every fight of at most `tau` seconds, whatever its weights. `direct(share)` takes
 the first grid length `T*` with `P(T*) v(T*) f >= 1` (or 60 s). A fight of `T <= T*` takes at most `P(T) v(T*) f`; a longer one
 takes at most `1 <= P(T*) v(T*) f <= P(T) v(T*) f`. The binary search needs no monotony: it ends at 60 s or at a length where
-the test held.
+the test held. A smaller envelope in this search (mutation M12: no idle seconds) only finds a longer `T*` and a looser bound:
+it cannot make the bound wrong. A test pins the tighter value.
 
-**5. Spread (repaired; proven given A1, A4).** A kill after `T` seconds takes `spreadAt(T) x f / health` off each live enemy
-in a source's radius (`spread`); live enemies are among the spots spawned so far, and the bound counts all of those.
+**5. Spread (repaired 2026-12-24; proven given A1).** A kill after `T` seconds takes `spreadAt(T) x f / health` off each live
+enemy in a source's radius (`spread`); live enemies are among the spots spawned so far, and the bound counts all of those.
 - *Electricity (3 m).* The trace adds `dps x dt` per step, and a step's dps is the settled dps times the share of its ticks'
   window that was fired (`dotShareAt`, exact mean over the step). Each pull is in the window for `ticks` seconds, so the sum is
   at most `pulls x dps / s`: `P(T) x perPull`. Beyond a trace the value is held (`along`), so reading between knots keeps it.
@@ -2121,36 +2129,49 @@ in a source's radius (`spread`); live enemies are among the spots spawned so far
   asked. Between knots the lower fight is asked past its own kill, across its reload: the room read up to 13.3x what
   `P(T) x 10 x perPull` allows (Baza Prime, 2 pulls a magazine, 5 s reload, read at 1.21x pools; 78 such asks in about 660,000).
   Now: `bursting <= r T x perPull x burst` always (a step's procs are its real pulls, the extension at most `r`), and
-  `r T <= (r / s) P(T)`, so with knots the ceiling is `(r / s) x 10 x perPull`. `pending` is the pulls of the last fuse, at
-  least one: at most `max(1, P(T))`, and `P(T) >= 1` for `T >= 1 / r` when a magazine holds a pull (`mostInLayout` returns
-  Infinity otherwise). **Second gap:** with Gas in the build a burn can end a fight before `1 / r` (`diesAt` returns the
-  burn-out time although `dead` is false there), and the kill still bursts one whole pull's stacks. Such a fight gets one
-  pull's burst on top (`perFight`), once per fight.
-- *Gas (5.7 m, the largest cloud).* During the fight as Electricity: `P(T) x perPull`. The cloud left (`linger`) burns
-  `stacks x gasTick x seconds`, with `stacks <= min(10, procs per pull x P(T))` (`cloudLeft`; its pulls are `pullsBy` from a
-  full magazine, under the envelope) and `seconds <= ticks - 1`. The seeded part of `gasTick` (`pullDamageOf`) is at most
-  `perPull x max(1, stacks at the cap / 10)` per pull. The merged tick's +1 is not linear in the procs (`plusOne`, dot.ts): per
-  proc it is worth up to `6 x duration / ticks` ticks below ten stacks and a tenth past them, and the procs per pull are the
-  settled build's while `gasTick` is read at the state halfway through the fight (fewer Tau stacks). The first version's
-  factor 2 does not cover that for a seed under about 5. Now the +1 has a term of its own, with a whole one-stack tick
-  (`tickDamage`) standing in for the +1. Measured after the change: at most 0.55 of the ceiling.
+  `r T <= (r / s) P(T)`, so with knots the ceiling is `(r / s) x 10 x perPull`. Without knots a fight is asked past its own
+  kill only when it kills in less than one pull's time, and then at `T = 1 / r`, where `r T = 1 <= P(T)`. `pending` is the
+  pulls of the last fuse, at least one: at most `max(1, P(T))`, and `P(T) >= 1` for `T >= 1 / r` when a magazine holds a pull
+  (`mostInLayout` returns Infinity otherwise). **Second gap:** with Gas in the build a burn can end a fight before `1 / r`
+  (`diesAt` returns the burn-out time although `dead` is false there), and the kill still bursts one whole pull's stacks. Such
+  a fight gets one pull's burst on top (`perFight`), once per fight. Burns only come from a Gas cloud here: the other sources
+  of a burn (swings, Melee Influence, explosions) have no bound at all.
+- *Gas (5.7 m, the largest cloud).* During the fight as Electricity: `P(T) x perPull`. **The cloud left behind (proven
+  2026-12-27).** `linger` burns `stacks x gasTick x seconds` off each enemy in the cloud, with `stacks = min(10, q x fired)`,
+  `q` the Gas procs per pull and `fired <= P(T)` (`cloudLeft`; `max(1, pulls) - 1` is 0 below one pull), and
+  `seconds <= ticks - 1`. Write `A = procs x 6 x duration` (the stacks up at once, `active` in dot.ts) and
+  `S = procs x ticks`; `ticks = max(1, floor(6 x duration))` (`dotTicks`), so `ticks <= 6 x duration` whenever a cloud is
+  left at all (`ticks = 1` leaves none). `gasTick = dps / S x max(1, S / 10)` (`pullDamageOf`) and
+  `dps = (c x raw x ticks x kept + plusOne) x toHealth` per proc rate, `kept = min(1, 10 / A)` (`dotEntry`).
+  *Seeded part:* per stack and tick it is `c x raw x toHealth x min(1, 10 / A) x max(1, S / 10) <= c x raw x toHealth`, because
+  `S <= A`. The ceiling allows `perPull x max(1, S' / 10)` a pull with `S' = procs' x max(ticks, 6 x duration) >= A'`, and
+  `kept' x max(1, S' / 10) >= 1`, so it is at least `q' x c' x raw' x toHealth' x ticks` a pull: more than
+  `q x c x raw x toHealth x (ticks - 1)`, each primed factor being the ceiling's (A1, L3, L4).
+  *The +1:* per stack and tick `(1 - exp(-A)) x scale x toHealth x max(1 / S, 1 / 10)`, and `(1 - exp(-A)) / S <= A / S =
+  6 x duration / ticks`. The ceiling's term is `q' x tickDamage' x (ticks - 1) x max(6 x duration / ticks, 1 / 10)` a pull, and
+  `tickDamage' = (seed + 1) x scale' x toHealth' >= scale x toHealth`. The settled procs against the procs halfway through the
+  fight (Tau) do not matter here: both are at most the ceiling's. Measured: at most 0.55 of the ceiling.
 - *Chain.* `chain` takes `spent = target.left` (after burns: what the shots took) times a fixed sum over the enemies in the
-  sphere and the links; `chained` is that sum with every hop finding an enemy.
+  sphere and the links: every enemy in the sphere takes `edge` and starts a chain of its own, as the target does. `chained` is
+  that sum with every hop finding an enemy: `sphere + (1 + sphere) x hops`.
 
 **6. All fights (proven).** Charge fight j with `c_j = P(T_j) + credit`. Its target loses at most `min(1, c_j x own)` to shots
 (3, 4), the others `c_j x spread` (5) and the chain's multiple. The fights do not overlap and end by 60 s, so
-`sum c_j <= min(60 r, s (60 + n i)) + n x credit` for n fights (`charged`). Every enemy is fought at most once. The best that
-can be done with that many pulls is the fractional knapsack of `taken`: each target at `own (1 + chain) + spread` for `1 / own`
-pulls, the rest at the best spread alone. The first sum now includes the credit too (it did not).
+`sum c_j <= min(60 r, s (60 + n i)) + n x credit` for n fights (`charged`): the room picks each fight's curve by the nearest
+phase, and a curve that began on a full magazine is found again after every short kill, so each fight may skip one reload.
+Every enemy is fought at most once (a fight ends with its target dead or with the run). The best that can be done with that
+many pulls is the fractional knapsack of `taken`: each target at `own (1 + chain) + spread` for `1 / own` pulls, the rest at
+the best spread alone, and `fights x perFight` on top.
 
 **7. How many enemies (proven).** Assume the room makes N kills or more. Up to and including the event of its N-th kill only
 spots `0 ... count + N - 2` have spawned, at most N + 1 fights have begun, and all damage went to those spots, so it is at most
 `taken(N, charged(N + 1), N + 1)`. If that is below N, there is a contradiction. Then `K <= floor(most)`, fights
-`<= floor(most) + 1`, and the sum is repeated; each round holds alone. Past 512 nothing is said, so the 20,000 cap is never
-reached. `respawn: null`: nothing is said unless the sum stays under the count, so the room is not emptied.
+`<= floor(most) + 1`, the spots that ever spawn are among the first `count + K`, and the sum is repeated; each round holds
+alone. Past 512 nothing is said, so the 20,000 cap is never reached. `respawn: null`: nothing is said unless the sum stays
+under the count, so the room is not emptied.
 
-**8. The score (proven).** `score <= (K + p)(1 + 1e-4)`; the mean of the layouts; at least `1 / layouts`; a room without a
-kill scores less than its rate. `(1 + 1e-6)` is headroom for rounding (not analysed further).
+**8. The score (proven, rounding aside: A7).** `score <= (K + p)(1 + 1e-4)`; the mean of the layouts; at least `1 / layouts`;
+a room without a kill scores less than its rate.
 
 #### Covered and excluded
 
@@ -2162,20 +2183,95 @@ Excluded, and where the code falls back to no bound:
 | Case | Where |
 |---|---|
 | Melee swings, Melee Influence, explosions, Exodia Force, residual zones, overspheres, Secondary Irradiate | `steadyRoomCeiling` returns null (`swingOf`, `build.influence`, `explosionsOf`, `hasExtras`: the same four fields `extrasOf` reads) |
-| Attenuation, crit under 1x, non-crit bonus, on-kill stacks that touch more than A2 allows | `pullCeiling` returns null |
+| Attenuation, crit under 1x, non-crit bonus, a Gas proc only a crit causes, on-kill stacks that touch more than A2 allows | `pullCeiling` returns null |
 | Simulated and plain rooms | `makePricer`: only `mode === 'steady'`; `ModSearch.prunes` is set only with `request.simulate`, which is what sets `steadyStatus` there |
 | Timed buffs (`blendRoom`), ammo buffs, reload buffs, arcane build-up not earned by kills | `pricedOnce` |
 | A fight that never ends | `killsAtAnyStacks` (A3) |
 | A room that can be emptied, more than 512 kills, a magazine of less than one pull, an unknown pull worth | `mostInLayout` returns Infinity |
 
-Read from the code, not each run as a test: the existing test "nothing is said of swings, explosions, boss attenuation or a
-crit below 1x" covers four of them.
+#### Tests
 
-#### Tests and attacks
-
+- tests/room-bound.test.ts: the sum on hand-made ceilings, real rooms against their bound, the excluded cases, `roomBelow`.
 - tests/room-bound-steps.test.ts: steps 3 and 5 on seven builds, as the room asks its curves (any scale, phase, health left).
-- wfcalc-research-notes/mission/attack.ts: the same on random cases, plus the whole room; mutate.sh: 18 mutations.
-  Numbers in wfcalc-research-notes/mission/HANDOVER.md.
+- tests/room-bound-allowances.test.ts (2026-12-27): one test per allowance that no check caught before (below).
+- tests/room-bound-stacks.test.ts (2026-12-27): A2 for the room.
+
+#### Deliberate breaks (mutations)
+
+18 on 2026-12-24, 11 caught by the fast tests. The seven that survived, and what catches them now:
+
+| Break | Caught by |
+|---|---|
+| M1, no longest step in `mostPerPull` | "Heat counts to the end of the step a fight is read in": pins the formula; no fight needs it (step 3) |
+| M2, a kill leaves nothing undone | "a real fight that ends with 0.05% of its health left is still under the bound", and a pin of the formula |
+| M10, Electricity halved; M16, direct at the shortest length | the random attack, within 15 CPU seconds (2026-12-24) |
+| M12, envelope without idle seconds | "the fight just long enough to kill is found with the reload it may skip": only makes the bound looser (step 4) |
+| M13, enemies in the chain's sphere start no chains | "a chain: every enemy in the damage sphere starts a chain of its own": a room of 90 kills against a sum of 89.7 |
+| M15, spread radius 10% short | "spread: an enemy exactly at the radius is in it": a room of 3.07 against a sum of 2.07 |
+
+Each of the five new tests was run against a copy of the tree with its break applied and fails there.
+
+#### Attacks (measured)
+
+2026-12-27, on the merged branch, one thread, CPU seconds as budget. Scripts: local notes (wfcalc-research-notes/mission), plus
+`synth.ts` and `rooms.ts` written for this pass.
+
+- **Hand-made rooms** (`synth.ts`): fights that meet steps 2 to 5 with equality (every pull takes exactly `d` of its target
+  and spreads exactly what the ceiling allows; any magazine, reload, phase, falloff, reach, pack, respawn, chain, Gas cloud,
+  moving or standing). This is the check of steps 6 to 8 that real rooms cannot give: a real room with spread kills stays
+  under 0.8 of its bound. 10,800 rooms with a bound, 2,316 of them with spread kills, none over; highest 0.999999, with
+  spread kills 0.999997 (chains) and 0.97 (statuses). Teeth: the same attack breaks M11 (no idle seconds per fight) within
+  20 CPU seconds, by up to 24x. It did not break M13 or M15 in 20 CPU seconds: those have a test each instead.
+- **Whole real rooms** (`rooms.ts`, kinds spread, gasblast, elec, blast, chain, falloff, stacks): 7,842 rooms with a bound, 551
+  with spread kills, none over; highest 0.99999, with spread kills 0.80.
+- **Steps on real fights** (`attack.ts`, seeds 11 and 12, kinds spread, all, falloff, gasblast): 5,265 builds with a claim and
+  3,010 rooms, none broken. Highest: direct 0.99963, Electricity 0.9917, Blast 1.000000 (not over), an early Blast burst
+  1.000000, Gas 0.52.
+- 2026-12-24, before the merge: 15,784 rooms with a bound (620 with spread kills) and 20,739 before the repair, none over;
+  the Blast step broken 78 times in about 660,000 asks before its repair, never after.
+
+#### Pruning, counted again after the repairs (measured)
+
+2026-12-27, laptop, one thread at low priority beside other work, CPU seconds (user + system) of `runShard`, one run each, so
+rough. Mission walks against a level 150 Corrupted Heavy Gunner, default room, 20 builds kept. "Pinned": three mods fixed
+(2,002 combinations, 3,842 builds priced) so that the walk without pruning fits the machine's limits; the kept builds of the
+two walks are the same file, byte for byte, in all three.
+
+| Weapon | Tree | Given up | CPU with the bound | CPU without pruning | Ratio |
+|---|---|---|---|---|---|
+| Soma Prime | pinned (Serration, Split Chamber, Vital Sense) | 3,431 of 3,842 (89%) | 6.5 s | 43.9 s | 6.8x |
+| Hek | pinned (Primed Point Blank, Hell's Chamber, Primed Ravage) | 2,852 of 3,842 (74%) | 58.5 s | 259.9 s | 4.4x |
+| Baza Prime | pinned (Serration, Split Chamber, Vital Sense) | 3,502 of 3,842 (91%) | 13.2 s | 91.4 s | 6.9x |
+| Nikana Prime | five mods pinned, 220 combinations | 0 of 284 | 1.6 s | the same walk | 1x: no bound for swings |
+| Soma Prime | whole tree, 24,310 combinations | 43,051 of 44,157 (97.5%) | 22.0 s | not run here (360.0 s on the PC on 2026-12-24) | |
+| Soma Prime | whole tree, 5 kept | 43,404 of 44,157 (98.3%) | 22.0 s | | |
+
+Before the repairs the whole Soma Prime tree (100 kept, on the PC) took 30.1 s with 41,971 given up: the Blast and Gas repairs
+cost this weapon nothing. Hek pays most for its range falloff: every build that is not given up prices seven runs of fights.
+Not measured: the whole trees of Hek and Baza Prime (over the job limit of this machine), an all-rounder set, a search with
+the default 800 kept (a lower floor, so less is given up), A B B A rounds.
+
+#### What stays assumed
+
+The two facts about today's data that the tests of A2 pin, falloff at most 1 (A5, pinned in tests/room-bound-stacks.test.ts), and
+rounding (A7). A2's one assumed case (appendix A, S4: a status chance of 0 without stacks and above 0 with them) gets no bound any more
+(`onlyAdds`).
+
+#### Independent review (2026-12-27)
+
+A second session attacked the bound with a random search of its own: 27,810 rooms with a bound, 7,229 of them with spread kills, none over it;
+37 small mission searches with and without pruning, same builds. Highest score over bound: 0.999999 in rooms that stand idle, 0.94 with
+spread kills. It refuted A3 as first written (above) and asked for the two conditions in `onlyAdds`.
+
+#### With a score to beat (#492)
+
+`mostRoomScore(ceiling, floor)` tries one `N` in step 7, `min(512, max(32, 1.5 x floor))`, and says nothing when the sum reaches it.
+Step 7 holds for any `N`, and saying nothing is always allowed, so this can only cost pruning. Before it, `N` was doubled until
+the sum stayed below it, which took up to 4.8 times the CPU of the unpruned search in rooms where no build could be given up.
+
+Not touched, because they change scores: the Blast ceiling between knots (fire rate over sustained rate) is loose for small
+magazines, and the room's own extension of Blast past a kill (`blastBy`) and the early burn death (`diesAt`) look like model
+flaws (section 5, "Model oddities").
 
 ---
 
@@ -2748,7 +2844,7 @@ Not shown to fail. To attack: shields + armour, Electricity + Slash, small Overg
 
 ## Appendix H. Mission searches: working notes
 
-Written 2026-12-24, before appendix A: "A1" is proven since, the rest of the open list stands. The first part is the review, the second the older hand-over it corrects.
+Written 2026-12-24, before appendix A. **Every point of the open list below is closed since 2026-12-27; appendix D is the current state.** In short: 1 (A1) is appendix A; 2 has a test per mutation; 3 (A4) is the guard `dilutesGasCrits` and appendix A, L6; 4 (A2) is appendix A and PR #442, which the room gets through `pullCeiling`; 5 is the attack with hand-made rooms; 6 is unchanged on purpose; 7: the two slow tests pin five mods and run in 5 s and 24 s, the full suite is left to CI; 8 is counted again. The first part is the review, the second the older hand-over it corrects.
 
 ### REVIEW 2026-12-24 (second session, read this first)
 
