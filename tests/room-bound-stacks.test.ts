@@ -38,6 +38,23 @@ void test('stacks that only raise keep their room bound, whatever the run starts
   }
 });
 
+/** A melee weapon whose room can have a bound, one on-kill mod and a riven with this negative (percent). */
+const withNegative = (mod: string, malus: string, value: number): Build => ({ weapon: 'Dark Split-Sword', mods: mods(mod), riven: { stats: ['damage', 'crit-chance'], malus, values: { [malus]: value } } });
+
+void test('no room bound where crits deal less than a normal hit until the on-kill stacks are up', () => {
+  assert.ok(most(withNegative('Galvanized Steel', 'crit-damage', -10)) < Infinity);
+  const weak = withNegative('Galvanized Steel', 'crit-damage', -90);
+  assert.equal(most(weak), Infinity);
+  assert.equal(most({ ...weak, conditions: { onKill: 2 } }), Infinity, 'also for a run that starts with stacks');
+});
+
+void test('no room bound where only the on-kill stacks give a status chance', () => {
+  assert.ok(most(withNegative('Galvanized Elementalist', 'status-chance', -10)) < Infinity);
+  const none = withNegative('Galvanized Elementalist', 'status-chance', -140);
+  assert.equal(most(none), Infinity);
+  assert.equal(most({ ...none, conditions: { onKill: 2 } }), Infinity, 'also for a run that starts with stacks');
+});
+
 /** Every damage falloff in the weapon data, wherever it sits. */
 function falloffsIn(value: unknown): { start: number; end: number; reduction: number }[] {
   if (typeof value !== 'object' || value === null) return [];

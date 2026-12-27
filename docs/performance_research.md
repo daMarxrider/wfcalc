@@ -582,7 +582,7 @@ Jensen over the fights left, at most `P(seconds left)` fired from any phase by (
 
 #### Left open
 
-- A2: the one assumed case of S4 (a status chance of 0 without stacks and above 0 with them). F1 and F2 are facts about
+- A2: the one assumed case of S4 (a status chance of 0 without stacks and above 0 with them) gets no bound since 2026-12-27 (`onlyAdds`, damage.ts). F1 and F2 are facts about
   today's data; their tests fail on a new on-kill pool or a negative per-status bonus, and then S2 to S4 need reading again.
 - The three A2 counterexamples are field by field; whether any run beats its bound because of them: not found, not excluded.
   The code no longer claims anything there.
@@ -2062,11 +2062,13 @@ below the floor.
   is in `atFullStacks`, which `pullCeiling` calls for the room too: no room counterpart is needed. Before main was merged
   the branch did not have it: tests/room-bound-stacks.test.ts fails there (a room bound for Gorgon Frenzy counted on, and for
   Secondary Enervate beside Galvanized Diffusion) and passes now.
-- **A3 (argued, as pruning.ts uses it for dps).** A build that kills with no on-kill stacks kills with any
-  (`killsAtAnyStacks`), at any pool scale. By A2 no stack lowers a field the hit reads and the crit chance does not move
-  (appendix A, S3), so every layer's rate at any count is at least the rate without stacks; whether a fight ends does not
-  depend on the size of the pools, only on a rate being above 0 on each layer. Then no curve is a `LinearCurve` that never
-  kills. Measured: 0 such curves in every attack run.
+- **A3 (enforced since the independent review of 2026-12-27).** A build that kills with no on-kill stacks kills with any
+  (`killsAtAnyStacks`), at any pool scale. As first written this was false: with a crit multiplier of 0 (a riven with -150% Crit
+  Damage) more status chance means more Puncture, a crit chance of 100% and no damage at all (Prisma Obex, Fury, Galvanized
+  Elementalist, Melee Vortex, Kuva Guardian 139: kills at 0 stacks, never at 4). No such build had a room bound, but only today's
+  data said so. `onlyAdds` (damage.ts) now gives none to a run whose crits are under 1x without stacks. Then no crit takes away, by A2 no
+  stack lowers a field the hit reads, and every layer's rate at any count is at least the rate without stacks; whether a fight
+  ends does not depend on the size of the pools, only on a rate above 0 on each layer. So no curve is a `LinearCurve` that never kills.
 - **A4 (closed).** Gas: `pullCeiling` returns null for a build with a Gas proc that only a crit causes (`dilutesGasCrits`,
   appendix A, D1), and a test pins that no mod or arcane has one. Blast: nothing is diluted, the entry rises with every proc
   rate (appendix A, L6, `kept = 1`).
@@ -2251,9 +2253,15 @@ the default 800 kept (a lower floor, so less is given up), A B B A rounds.
 
 #### What stays assumed
 
-A2's one assumed case (appendix A, S4: a status chance of 0 without stacks and above 0 with them), the two facts about today's
-data its tests pin, falloff at most 1 (A5, pinned in tests/room-bound-stacks.test.ts), A3 as argued, and rounding (A7). A2 and A3
-already carry the run bound and the early stop for dps.
+The two facts about today's data that the tests of A2 pin, falloff at most 1 (A5, pinned in tests/room-bound-stacks.test.ts), and
+rounding (A7). A2's one assumed case (appendix A, S4: a status chance of 0 without stacks and above 0 with them) gets no bound any more
+(`onlyAdds`).
+
+#### Independent review (2026-12-27)
+
+A second session attacked the bound with a random search of its own: 27,810 rooms with a bound, 7,229 of them with spread kills, none over it;
+37 small mission searches with and without pruning, same builds. Highest score over bound: 0.999999 in rooms that stand idle, 0.94 with
+spread kills. It refuted A3 as first written (above) and asked for the two conditions in `onlyAdds`.
 
 #### With a score to beat (#492)
 

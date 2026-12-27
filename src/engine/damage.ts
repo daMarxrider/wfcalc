@@ -577,12 +577,19 @@ function atFullStacks(snapshot: Snapshot, build: ResolvedBuild, from: Build | un
   const full = run.every((source) => source.stacks >= (source.cap ?? source.stacks)) ? build : at((source) => Math.max(source.stacks, source.cap ?? source.stacks));
   if (!onlyRaised(build, full)) return null;
   // A run that starts without stacks: `build` is the build without them.
-  if (run.every((source) => source.stacks <= 0)) return full;
+  if (run.every((source) => source.stacks <= 0)) return onlyAdds(build, full) ? full : null;
   const none = at(() => 0);
+  if (!onlyAdds(none, full)) return null;
   // One that deals nothing without its stacks (a riven with -150% damage) has no mix of damage types to compare.
   const least = none.damage.projectileTotal > 0 ? none : { ...none, damage: full.damage };
   return onlyRaised(least, full) ? full : null;
 }
+
+/**
+ * Whether what stacks add can only add damage (docs/performance_research.md, appendix A S4 and appendix D A3). Crits under 1x without
+ * stacks: more procs crit more and could then deal less. No status without stacks, some with them: not covered by the proof.
+ */
+const onlyAdds = (none: ResolvedBuild, full: ResolvedBuild): boolean => none.critMultiplier >= 1 && (none.statusChance > 0 || full.statusChance <= 0);
 
 /** Whether `full` differs from `low`, the same build at fewer on-kill stacks, only in what stacks may raise (atFullStacks). */
 const onlyRaised = (low: ResolvedBuild, full: ResolvedBuild): boolean =>
