@@ -37,3 +37,17 @@ void test('stacks that only raise keep their room bound, whatever the run starts
     assert.ok(most(input) < Infinity, JSON.stringify(input));
   }
 });
+
+/** Every damage falloff in the weapon data, wherever it sits. */
+function falloffsIn(value: unknown): { start: number; end: number; reduction: number }[] {
+  if (typeof value !== 'object' || value === null) return [];
+  const here = 'reduction' in value ? [value as { start: number; end: number; reduction: number }] : [];
+  return [...here, ...Object.values(value).flatMap(falloffsIn)];
+}
+
+// The room bound counts no target above full damage (docs/performance_research.md, appendix D, A5). A data update must not break that.
+void test('no falloff in the weapon data raises damage', () => {
+  const falloffs = falloffsIn(snapshot.weapons);
+  assert.ok(falloffs.length > 800, String(falloffs.length));
+  for (const { start, end, reduction } of falloffs) assert.ok(reduction >= 0 && reduction <= 1 && end >= start, JSON.stringify({ start, end, reduction }));
+});
