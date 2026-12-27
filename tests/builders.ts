@@ -122,3 +122,10 @@ export const blastOf = ({ centre, radius, falloff }: Aoe): Explosion => ({
   radius, falloff, flatShare: 0, pulls: (seconds) => seconds, lasts: 6,
   blowAt: () => ({ hit: centre, burst: 0, strike: 0, dot: 0, arcs: 0, clouds: 0 }),
 });
+
+/** The enemy, with a count of the work done against it: a priced hit reads its health class, once and again for each status that ticks. */
+export function countedEnemy({ healthClass, ...rest }: EnemyData): { enemy: EnemyData; work: () => number } {
+  let reads = 0;
+  const enemy = Object.defineProperty({ ...rest }, 'healthClass', { enumerable: true, get: () => { reads++; return healthClass; } }) as EnemyData;
+  return { enemy, work: () => reads };
+}

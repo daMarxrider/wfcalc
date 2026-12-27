@@ -823,8 +823,9 @@ trigger pulls the run can take are compared with the pulls the trigger fires in 
      own, because the brute force may drop the mod.
 
    Three further bounds from one fight of a run (the fight with the fewest pulls, the shortest fight, the fight from a
-   full magazine) are proven, repaired or refuted in appendix B of `docs/performance_research.md`. The riven picker
-   uses the first two (`oneFightTooLong`); `RivenPickerRequest.fightBounds: false` turns them off.
+   full magazine) are proven, repaired or refuted in appendix B of `docs/performance_research.md`. Every
+   steady run with a time limit uses the first two (`oneFightTooLong`): the brute force's walk, the quick search and
+   the riven picker. `HitOptions.fightBounds: false` turns them off.
 
 Nothing is claimed for a build with a crit multiplier under 1 or a bonus for not critting (more crits could deal
 less), nor against an enemy with damage attenuation. `tests/run-bound.test.ts` checks the claim against real runs.
