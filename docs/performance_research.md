@@ -44,7 +44,7 @@ Appendices, in full:
 | Best first (#431), check after every kill (#427), simulated run bound (#429) | merged | CPU benchmark |
 | Picker fight bounds, claims 1 and 2 (appendix B) | on in the riven picker (#488): picker CPU 0.42x on Soma Prime, 0.78x on Hek, 0.85x on Paris Prime, 0.87x on Nikana Prime | none: the walk and the quick search use them too (performance.md) |
 | Group bound, with rivens (appendix C) | proven with limits, same builds, but 0.88x to 1.09x on whole walks and about 5% on a riven search | decide after a benchmark; not switched on |
-| Room bound for mission searches (appendix D) | proven given the assumptions listed there, attacked without a break, same builds on three pinned trees at 4.4x to 6.9x less CPU; **still off**, on the branch `perf/room-bound` | CI on the branch, switch it on, benchmark by the rules (appendix D, "Before switching it on") |
+| Room bound for mission searches (appendix D) | on in mission searches (#492), proven given the assumptions listed there; whole small searches 0.63x to 1.04x CPU | none: melee, explosions and swings have no bound |
 | Warm threads for the walk (#410) | draft, gain unclear (about 3% in 4 runs that differ by up to 19%) | benchmark; drop it if it does not clearly help |
 | Quick search from missing elements (#404) | draft, unfinished; better builds, at most about 1.8x CPU | see the PR |
 | Best-case probe (#386) | draft, on hold: its bound is refuted (fights can start up to 10.3% faster in mid-magazine) | close, or replace by claim 3 of appendix B |
@@ -2014,7 +2014,7 @@ Everything of section 10 still applies. On top of it:
 
 ## Appendix D. The room bound for mission searches
 
-**State 2026-12-27, branch `perf/room-bound` (research/room-bound with main merged): proven, given the assumptions listed below; every open point of the review of 2026-12-24 is closed or named as an assumption. Still off unless `WFCALC_ROOM_BOUND=1` (`roomBoundOn`, src/engine/pruning.ts). What is left before it is switched on is at the end ("Before switching it on").**
+**State 2026-12-27: on in every mission search that prunes (#492, `roomBelow` in src/engine/pruning.ts), proven given the assumptions listed below. `prune: false` turns it off.**
 
 Each step says **proven** (follows from the code named, given the assumptions listed), **measured** (checked on random cases
 only) or **assumed**. History: the first version (2026-12-24) had a false Blast step (up to 13.3x) and three smaller gaps,
@@ -2249,26 +2249,17 @@ cost this weapon nothing. Hek pays most for its range falloff: every build that 
 Not measured: the whole trees of Hek and Baza Prime (over the job limit of this machine), an all-rounder set, a search with
 the default 800 kept (a lower floor, so less is given up), A B B A rounds.
 
-#### Before switching it on
+#### What stays assumed
 
-Nothing is known to be false, and no step is only measured any more. What is left:
+A2's one assumed case (appendix A, S4: a status chance of 0 without stacks and above 0 with them), the two facts about today's
+data its tests pin, falloff at most 1 (A5, pinned in tests/room-bound-stacks.test.ts), A3 as argued, and rounding (A7). A2 and A3
+already carry the run bound and the early stop for dps.
 
-1. **The full test suite and ESLint over the whole project have not been run on this branch** (the laptop's limits forbid the
-   suite). Run here: the room bound's four test files (31 tests, the two former slow ones included, now 5 s and 24 s with
-   five mods pinned), the three run-bound files (48 tests), tests/mission-calc.test.ts and tests/pruning.test.ts (85 tests,
-   bound off), and `tsc`. CI has to run the rest. ESLint on the files touched: what the branch adds and leaves is the length
-   of `mostInLayout` (67 lines) and, in the tests, the complexity of `worstOf`, the five parameters of `claimed` and one loop
-   nested five deep.
-2. **The switch itself.** `roomBoundOn` (pruning.ts) still reads `WFCALC_ROOM_BOUND`. Switching on means returning true there
-   (a browser has no environment variable), dropping the variable from tests/room-bound.test.ts, and adding a row to
-   docs/performance.md.
-3. **A benchmark by the rules of section 1** (old and new in turns, several rounds), on whole trees and on an all-rounder set,
-   and one search in the browser.
-4. **Assumptions that stay assumptions:** A2's one assumed case (appendix A, S4: a status chance of 0 without stacks and
-   above 0 with them), the two facts about today's data its tests pin, A3 as argued, and rounding (A7).
-5. **Read by two sessions, not by a person.** Steps 1, 3, 6, 7, 8, the Gas part of 5 and the chain were derived again from
-   the merged code on 2026-12-27; step 2 rests on appendix A; the Blast part of 5 on the review of 2026-12-24 and on the step
-   checks, which are tight to 1.000000.
+#### With a score to beat (#492)
+
+`mostRoomScore(ceiling, floor)` tries one `N` in step 7, `min(512, max(32, 1.5 x floor))`, and says nothing when the sum reaches it.
+Step 7 holds for any `N`, and saying nothing is always allowed, so this can only cost pruning. Before it, `N` was doubled until
+the sum stayed below it, which took up to 4.8 times the CPU of the unpruned search in rooms where no build could be given up.
 
 Not touched, because they change scores: the Blast ceiling between knots (fire rate over sustained rate) is loose for small
 magazines, and the room's own extension of Blast past a kill (`blastBy`) and the early burn death (`diesAt`) look like model

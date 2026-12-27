@@ -832,7 +832,7 @@ less), nor against an enemy with damage attenuation. `tests/run-bound.test.ts` c
 Until 2026-12-23 the 0.1% was taken off the weighted cost: a Stug against a level 5 Corrupted Heavy Gunner with
 13,372 Overguard runs two kills in 127.622 s, and 127.639 s were "proven".
 
-**A room that cannot be good enough (not switched on yet: off unless `WFCALC_ROOM_BOUND=1`; full proof and what is left open in docs/performance_research.md, appendix D).** Before the first fight of a
+**A room that cannot be good enough (#492; full proof and its assumptions in docs/performance_research.md, appendix D).** Before the first fight of a
 mission room is priced, the most the room can score is compared with the last build worth keeping (`src/engine/room-bound.ts`,
 `mostSteadyRoom` in `damage.ts`, `roomBelow` in `pruning.ts`). The run bound above does not carry over: a room reads each fight off
 the curve that began at the nearest phase of the magazine cycle, and when all kills of the run fit in one magazine no curve
@@ -853,6 +853,8 @@ has a reload in it. So the damage is added up instead.
    targets first, each until it is dead.
 7. *How many enemies.* Assume at most `N` kills: if the sum over the first `count + N` spots is below `N`, no room passes `N`. The answer
    bounds `K`, so the sum is taken again with fewer fights and spots.
+   A search only needs to know whether a room stays below the score to beat, so one `N` is tried, 1.5 times that score (32 to 512).
+   If the room may reach it, nothing is said and the build is priced as before.
 
 Nothing is claimed for swings, explosions, Melee Influence, Exodia Force, residual zones, overspheres, Secondary Irradiate, simulated
 or plain rooms, a room without respawns that could be emptied, or where the run bound says nothing.

@@ -470,6 +470,27 @@ between -13% and +6%, which is inside the noise. The picker is only a part of it
 
 With a shortlist the picker can return fewer rows than before, all below the last row the riven search reads.
 
+## #492: a mission build whose room cannot score enough is not priced (2026-12-27, laptop, Ryzen 9 6900HS)
+
+The most a room can score is worked out from one hit before any fight is priced (performance_research.md, appendix D). Whole small mission
+searches, one thread, two layouts, four or five mods pinned, final order included, CPU time, main and this version in turns (two
+runs each, three searches at a time; Amprex four runs each, alone). The builds were the same everywhere:
+
+| Search | Main | Now | Ratio |
+|---|---|---|---|
+| Hek, Corrupted Heavy Gunner 150 | 53.2 s | 33.5 s | 0.63 |
+| Baza Prime, same enemy | 30.5 s | 19.4 s | 0.64 |
+| Soma Prime, same enemy | 12.1 s | 9.2 s | 0.76 |
+| Soma Prime, Bombard 40 | 8.1 s | 6.6 s | 0.81 |
+| Soma Prime, three enemies | 36.0 s | 35.8 s | 0.99 |
+| Tonkor (explosion: no bound) | 8.3 s | 8.3 s | 1.00 |
+| Amprex, Charger 150 | 9.9 s | 10.2 s | 1.03 |
+| Paris Prime, Corpus Tech 150 | 10.2 s | 10.7 s | 1.04 |
+
+- The walk alone gains more: 4.4x to 6.9x less CPU on three pinned trees (one run each). The simulated final order is not helped.
+- It gains where most builds cannot keep up (high levels). In easy rooms nothing is given up and asking costs about 3%.
+- The first version cost up to 4.8x there: it worked the whole answer out for every build and counted the neighbours of every spot again.
+
 ## Attempts
 
 | Idea | Baseline → result | Verdict | Why |
