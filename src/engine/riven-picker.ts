@@ -83,6 +83,8 @@ export interface RivenPickerRequest {
   swaps?: boolean;
   /** Give hopeless runs of kills up early (pruning.ts); default true. The answer is the same either way. */
   prune?: boolean;
+  /** Also give them up by one fight of the run (docs/performance_research.md, appendix B); default: as `prune`. The answer is the same either way; with a `shortlist`, every row it can read is. */
+  fightBounds?: boolean;
 }
 
 /** A riven the weapon can roll: two or three positive stats, with or without a negative one. */
@@ -380,7 +382,7 @@ function placedScore(context: ShardContext, shardRiven: ShardRiven, kept: BuildM
   for (const order of elementalOrders([...kept, { name: RIVEN_SLOT }], elementOf, [])) {
     const slot = order.findIndex((mod) => mod.name === RIVEN_SLOT);
     const base = { ...(request.base ?? {}), riven: shardRiven.riven, rivenSlot: slot };
-    const scorer = makeScorer(snapshot, context.weapon.name, base, { scaled, objective, attenuation: null, mode: 'steady', kills: request.kills ?? DEFAULT_KILLS });
+    const scorer = makeScorer(snapshot, context.weapon.name, base, { scaled, objective, attenuation: null, mode: 'steady', kills: request.kills ?? DEFAULT_KILLS, fightBounds: request.fightBounds ?? request.prune !== false });
     top = Math.max(top, scorer([...order.filter((mod) => mod.name !== RIVEN_SLOT), ...fixed], null, floor));
     if (floor) floor.score = Math.max(bar, top);
     context.evaluated++;

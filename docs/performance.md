@@ -427,6 +427,27 @@ Simulated steps of the final order, 40 kept builds, three enemies (Corrupted Bom
 
 Without the bound of the section above (only giving up between kills) the saving would be smaller: both act here. `tests/set-rows-order.test.ts` compares the rows with every order valued whole.
 
+## #488: the riven picker gives a run up by one of its fights (2026-12-27, laptop, Ryzen 9 6900HS)
+
+Some fight of a run fires at most the mean number of pulls, and some fight lasts at most the mean time. If that fight
+cannot kill, the run is too slow. Each question costs one hit when the run starts (`oneFightTooLong`; proofs in
+performance_research.md, appendix B). Only the riven picker asks them.
+
+CPU time of the picker on its own, one thread, off / on / on / off, a Bombard at level 150, 10 kills:
+
+| Weapon | Off | On | On / off |
+|---|---|---|---|
+| Soma Prime | 45.3, 41.8 s | 18.5, 18.1 s | 0.42 |
+| Hek | 29.9, 28.9 s | 22.6, 23.0 s | 0.78 |
+| Paris Prime | 10.0, 7.9 s | 7.8, 7.4 s | 0.85 |
+| Nikana Prime | 10.8, 8.9 s | 9.0, 8.2 s | 0.87 |
+
+Whole riven searches on six weapons (these four, Tonkor for dps, Ignis Wraith for kills per minute) give the same builds
+and the same riven runs as main. Their total CPU time was measured once each, with three searches at a time, and moved
+between -13% and +6%, which is inside the noise. The picker is only a part of it.
+
+With a shortlist the picker can return fewer rows than before, all below the last row the riven search reads.
+
 ## Attempts
 
 | Idea | Baseline → result | Verdict | Why |
