@@ -1,0 +1,39 @@
+// The room bound prices a pull from the build at its on-kill caps (damage.ts pullCeiling), as the run bound does. A long
+// fight of the room's run falls below the stacks it starts with (#441), so the same builds must get no room bound either.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { loadSnapshot } from '../src/data.ts';
+import { scaleTarget } from '../src/engine/bruteforce.ts';
+import { resolveBuild, type Build } from '../src/engine/build.ts';
+import { mostSteadyRoom } from '../src/engine/damage.ts';
+import { missionOptions } from '../src/engine/room.ts';
+
+const snapshot = loadSnapshot();
+const bombard = scaleTarget(snapshot, {}, snapshot.enemies.Bombard, 150);
+const mods = (...names: string[]): { name: string }[] => names.map((name) => ({ name }));
+const mission = missionOptions({ layouts: 1 });
+
+/** The most the build's steady room can score, as far as that is proven: Infinity when nothing is claimed. */
+const most = (input: Build): number => mostSteadyRoom(snapshot, resolveBuild(snapshot, input), bombard, { steadyStatus: true, kills: 10, input, mission });
+
+const ENERVATE = ['Secondary Enervate'];
+const PISTOL = mods('Galvanized Diffusion', 'Lethal Torrent', 'Hornet Strike', 'Primed Pistol Gambit', 'Primed Target Cracker');
+
+void test('no room bound when fewer on-kill stacks than the run starts with fire slower (Gorgon Frenzy counted on)', () => {
+  assert.equal(most({ weapon: 'Gorgon', mods: mods('Serration', 'Gorgon Frenzy', 'Split Chamber'), conditions: { onKill: true } }), Infinity);
+});
+
+void test('no room bound when fewer stacks crit more (Secondary Enervate with Galvanized Diffusion, stack mode max)', () => {
+  assert.equal(most({ weapon: 'Lex Prime', mods: PISTOL, arcanes: ENERVATE, stackMode: 'max' }), Infinity);
+});
+
+void test('no room bound when the crit chance peaks between two stack counts (the same pair on a projectile pistol)', () => {
+  assert.equal(most({ weapon: 'Acrid', mods: PISTOL, arcanes: ENERVATE }), Infinity);
+});
+
+void test('stacks that only raise keep their room bound, whatever the run starts with', () => {
+  const chamber: Build = { weapon: 'Soma Prime', mods: mods('Serration', 'Galvanized Chamber') };
+  for (const input of [chamber, { ...chamber, conditions: { onKill: 2 } }, { ...chamber, stackMode: 'max' as const }]) {
+    assert.ok(most(input) < Infinity, JSON.stringify(input));
+  }
+});
