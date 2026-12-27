@@ -2256,7 +2256,10 @@ Nothing is known to be false, and no step is only measured any more. What is lef
 
 1. **The full test suite and ESLint over the whole project have not been run on this branch** (the laptop's limits forbid the
    suite). Run here: the room bound's four test files (31 tests, the two former slow ones included, now 5 s and 24 s with
-   five mods pinned), `tsc`, and ESLint on the files touched. CI has to run the rest.
+   five mods pinned), the three run-bound files (48 tests), tests/mission-calc.test.ts and tests/pruning.test.ts (85 tests,
+   bound off), and `tsc`. CI has to run the rest. ESLint on the files touched: what the branch adds and leaves is the length
+   of `mostInLayout` (67 lines) and, in the tests, the complexity of `worstOf`, the five parameters of `claimed` and one loop
+   nested five deep.
 2. **The switch itself.** `roomBoundOn` (pruning.ts) still reads `WFCALC_ROOM_BOUND`. Switching on means returning true there
    (a browser has no environment variable), dropping the variable from tests/room-bound.test.ts, and adding a row to
    docs/performance.md.
