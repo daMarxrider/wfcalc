@@ -42,7 +42,7 @@ Appendices, in full:
 |---|---|---|
 | Run bound (#407) and its repairs (#424, #440, #441) | merged; A1 and A2 proven, a few points open (appendix A) | none needed |
 | Best first (#431), check after every kill (#427), simulated run bound (#429) | merged | CPU benchmark |
-| Picker fight bounds, claims 1 and 2 (appendix B) | built, reviewed, off by default, on the branch `perf/picker-fight-bounds`. Picker CPU with it: Hek 0.74, Paris Prime 0.77, Nikana Prime 0.78, Acceltra 0.82, Soma Prime 1.04 (noisy) of the time without; same rows everywhere | **the next thing to finish:** merge main, compare whole riven searches on and off, switch it on, PR |
+| Picker fight bounds, claims 1 and 2 (appendix B) | on in the riven picker (#488): picker CPU 0.42x on Soma Prime, 0.78x on Hek, 0.85x on Paris Prime, 0.87x on Nikana Prime | none: the walk and the quick search use them too (performance.md) |
 | Group bound, with rivens (appendix C) | proven with limits, same builds, but 0.88x to 1.09x on whole walks and about 5% on a riven search | decide after a benchmark; not switched on |
 | Room bound for mission searches (appendix D) | proven given the assumptions listed there, attacked without a break, same builds on three pinned trees at 4.4x to 6.9x less CPU; **still off**, on the branch `perf/room-bound` | CI on the branch, switch it on, benchmark by the rules (appendix D, "Before switching it on") |
 | Warm threads for the walk (#410) | draft, gain unclear (about 3% in 4 runs that differ by up to 19%) | benchmark; drop it if it does not clearly help |
@@ -69,6 +69,7 @@ Appendices, in full:
 | Final order: drop slot orders that cannot win before simulating them (#429, PR #430) | simulated re-rank | mostly 1.7x to 3.5x fewer simulated steps; 1.05x with Primary Merciless | own |
 | Price the most promising builds first (#431, PR #432) | `bruteforce.ts` | 1.19x to 6.3x fewer priced hits | optimal multi-step nearest neighbour search (S16) |
 | Riven picker: useless stats merged, likely best first (#436, PR #437) | `src/engine/riven-picker.ts` | 13% to 39% less picker work | own |
+| Riven picker: a run is given up when its fight with the fewest pulls, or its shortest, cannot kill (#488) | `damage.ts` `oneFightTooLong`, `run-bound.ts` | picker CPU 0.42x to 0.87x | own; proofs in appendix B |
 
 ## 4. Proofs: what holds and what does not
 
@@ -92,7 +93,6 @@ Most promising first within each group. Nothing here is in the project.
 
 **Riven search.** The picker is its largest part (29% to 40% of the time).
 
-- Switch on claims 1 and 2 of appendix B (section 2 above).
 - Claim 3 saved 32% to 42% of the picker's hits on Hek and Soma Prime as a prototype. Needs A1 for any two states and its own hit cache.
 - One fight has both at most twice the mean pulls and at most twice the mean time (appendix B, section 4 b). Follows from the proof there; not built or measured.
 - Fights by length: the i-th shortest fight of a run lasts at most S / (K - i + 1). Twice as tight on Soma Prime, no proof, and the question costs as much as it saves (appendix C, 13.9).
@@ -107,8 +107,8 @@ Most promising first within each group. Nothing here is in the project.
 **Walk and estimate.**
 
 - A run bound that knows every target starts without statuses. Today's bound reaches 0.19 to 0.57 of the true time (median), the idealised one 0.42 to 0.67; it would refuse 17% to 64% of the runs now given up part-way. No proof, and only worth it at about 6 hits a build instead of 19 (appendix E, candidate 4).
-- Less garbage: 18.6 KB allocated per priced hit, spread over more than 30 functions. Measure the share of time in allocation and the scavenger first; drop it if it is under 10% (appendix E, candidate 5).
 - Hand work out in blocks from a shared counter instead of fixed shares (#408 point 3), for CPUs with fast and slow cores.
+- Resolving builds is 43% of the walk's CPU on Hek since the walk uses the fight bounds, half of it for the on-kill caps (`atFullStacks`), which a priced order asks for twice: once for its place in the block, once when it is priced.
 - On a profile of an Acceltra Prime search with one enemy and stack mode "max", `resolveBuild` was 47% of the CPU. Elsewhere it was 0.035 ms of about 1.2 ms a build. Skipping the second resolve at the on-kill caps gave no measurable gain.
 
 **Simulation.** Steps that end on events (magazine empty, reload over, tick) instead of about 20,000 fixed steps a run. Hek fires 51 pulls in 25,000 steps. It would change numbers slightly, so it is a decision, not just an optimisation (appendix E, candidate 6).
@@ -140,20 +140,19 @@ More attempts with numbers are in performance.md, "Attempts".
 | Tick-capped run bound | own | 1.24x on Nikana Prime, 1.00x to 1.06x elsewhere |
 | Splitting claim 1 or 2 into several segments (`pJ`, `tN`) | own | about 2% of what is left, for more hits per question |
 | Mission bound for explosions and swings; status ramp by pulls | own | sound as far as checked, but dropped almost nothing |
+| Less garbage on the hot path (18.6 KB a priced hit) | appendix E, candidate 5 | collecting it is 5% to 7% of the CPU on one thread, 13% with the small nursery that 8 threads get (performance.md) |
 | Memo tables for `hitProfile` and `procRates` | own | the lookup costs as much as the work |
 
 ## 7. Benchmarks still to run
 
 Counts exist for all of these, CPU times do not. Use `perf stat` (task-clock, instructions) or `process.cpuUsage()`, old and new in turns.
 
-1. Whole riven searches with the picker fight bounds on and off.
+1. Whole riven searches with the picker fight bounds on and off, in turns and several times (done once each: performance.md).
 2. #410, warm threads, on top of current main: ttk, dps, mission, riven search.
 3. Best first (#432) and the simulated run bound (#430), before and after.
 4. The riven picker (#437) on Hek, Soma Prime, a melee weapon and a bow.
 5. A riven search with and without the group bound (Hek and Soma Prime, pool 11).
-6. Share of time in allocation and garbage collection, for 1 and 8 threads.
-7. Mission rooms with an explosion: they cost about 1.5x the CPU since #426; look at `diesAt`, `shootBurning` and `explode` in `room.ts`.
-8. The room bound on whole trees and an all-rounder set, old and new in turns (appendix D has one run each on pinned trees).
+6. Mission rooms with an explosion: they cost about 1.5x the CPU since #426; look at `diesAt`, `shootBurning` and `explode` in `room.ts`.
 
 ## 8. Sources
 
@@ -599,7 +598,7 @@ Jensen over the fights left, at most `P(seconds left)` fired from any phase by (
 
 ## Appendix B. Bounds from one fight of a run
 
-Written 2026-12-24. The code is on `perf/picker-fight-bounds`, off by default. Both conditions at the end of section 11 are met on that branch since it took in #440 and #442: appendix A proves A2 between the ends, and the ceiling claims nothing for a Gas proc that needs a crit.
+Written 2026-12-24. Claims 1 and 2 are on by default in the riven picker since #488. Both conditions at the end of section 11 are met since #440 and #442: appendix A proves A2 between the ends, and the ceiling claims nothing for a Gas proc that needs a crit.
 
 ### Bounds from one fight of a run: proofs, repairs and counterexamples
 

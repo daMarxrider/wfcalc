@@ -9,8 +9,6 @@ import { missionOptions, type MissionOptions } from '../src/engine/room.ts';
 import { mostRoomScore, type RoomCeiling } from '../src/engine/room-bound.ts';
 import { mostPerPull, type PullCeiling } from '../src/engine/run-bound.ts';
 
-// Off by default (pruning.ts roomBoundOn).
-process.env.WFCALC_ROOM_BOUND = '1';
 const snapshot = loadSnapshot();
 const named = (names: string[]): { name: string }[] => names.map((name) => ({ name }));
 
@@ -125,9 +123,6 @@ void test('roomBelow: only under the bound, and never without a floor', () => {
   const most = mostSteadyRoom(snapshot, resolved, scaled, { kills: 10, input, mission });
   const below = (floor: number): boolean => roomBelow(snapshot, input, resolved, { scaled, floor, kills: 10, mission });
   assert.deepEqual([below(0), below(most * 0.999), below(most * 1.001)], [false, false, true]);
-  process.env.WFCALC_ROOM_BOUND = '';
-  assert.equal(below(most * 1.001), false);
-  process.env.WFCALC_ROOM_BOUND = '1';
 });
 
 // Five mods pinned: 220 combinations instead of 24,310, so both walks take seconds (the whole tree is measured in

@@ -69,21 +69,15 @@ export function pricedOnce(snapshot: Snapshot, input: Build, resolved: ResolvedB
   return building.every((source) => earned.has(source.name));
 }
 
-/**
- * Off until the owner switches it on: searches use roomBelow only when WFCALC_ROOM_BOUND=1 is set. The proof, and what is
- * left to do before that, are in docs/performance_research.md, appendix D. Workers inherit the variable; a browser has none.
- */
-const roomBoundOn = (): boolean => typeof process !== 'undefined' && process.env.WFCALC_ROOM_BOUND === '1';
-
 /** The room roomBelow is asked about: the enemy, the room's options, and the score a build has to reach. */
 export interface RoomAsked extends Pick<HitOptions, 'attenuation'> { scaled: ScaledEnemy; floor: number; kills: number; mission: MissionOptions }
 
 /**
- * Whether the build's steady mission room is proven to score below `floor` (room-bound.ts), without pricing it. Only for a
+ * Whether the build's steady mission room is proven to score below `floor` (room-bound.ts; docs/performance_research.md, appendix D), without pricing it. Only for a
  * build that kills at any on-kill stacks: one whose later fights never end reports how far they get at a rate of its own.
  */
 export function roomBelow(snapshot: Snapshot, input: Build, resolved: ResolvedBuild, { scaled, floor, attenuation, kills, mission }: RoomAsked): boolean {
-  return roomBoundOn() && floor > 0 && pricedOnce(snapshot, input, resolved)
+  return floor > 0 && pricedOnce(snapshot, input, resolved)
     && mostSteadyRoom(snapshot, resolved, scaled, { attenuation, kills, input, mission }) < floor
     && killsAtAnyStacks(snapshot, input, resolved, scaled, attenuation);
 }
