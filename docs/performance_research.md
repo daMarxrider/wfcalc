@@ -42,7 +42,7 @@ Appendices, in full:
 |---|---|---|
 | Run bound (#407) and its repairs (#424, #440, #441) | merged; A1 and A2 proven, a few points open (appendix A) | none needed |
 | Best first (#431), check after every kill (#427), simulated run bound (#429) | merged | CPU benchmark |
-| Picker fight bounds, claims 1 and 2 (appendix B) | built, reviewed, off by default, on the branch `perf/picker-fight-bounds`. Picker CPU with it: Hek 0.74, Paris Prime 0.77, Nikana Prime 0.78, Acceltra 0.82, Soma Prime 1.04 (noisy) of the time without; same rows everywhere | **the next thing to finish:** merge main, compare whole riven searches on and off, switch it on, PR |
+| Picker fight bounds, claims 1 and 2 (appendix B) | on in the riven picker (#488): picker CPU 0.42x on Soma Prime, 0.78x on Hek, 0.85x on Paris Prime, 0.87x on Nikana Prime | none: the walk and the quick search use them too (performance.md) |
 | Group bound, with rivens (appendix C) | proven with limits, same builds, but 0.88x to 1.09x on whole walks and about 5% on a riven search | decide after a benchmark; not switched on |
 | Room bound for mission searches (appendix D) | **not fully proven, must stay off** | close the open points of appendix H, then measure again |
 | Warm threads for the walk (#410) | draft, gain unclear (about 3% in 4 runs that differ by up to 19%) | benchmark; drop it if it does not clearly help |
@@ -69,6 +69,7 @@ Appendices, in full:
 | Final order: drop slot orders that cannot win before simulating them (#429, PR #430) | simulated re-rank | mostly 1.7x to 3.5x fewer simulated steps; 1.05x with Primary Merciless | own |
 | Price the most promising builds first (#431, PR #432) | `bruteforce.ts` | 1.19x to 6.3x fewer priced hits | optimal multi-step nearest neighbour search (S16) |
 | Riven picker: useless stats merged, likely best first (#436, PR #437) | `src/engine/riven-picker.ts` | 13% to 39% less picker work | own |
+| Riven picker: a run is given up when its fight with the fewest pulls, or its shortest, cannot kill (#488) | `damage.ts` `oneFightTooLong`, `run-bound.ts` | picker CPU 0.42x to 0.87x | own; proofs in appendix B |
 
 ## 4. Proofs: what holds and what does not
 
@@ -92,7 +93,6 @@ Most promising first within each group. Nothing here is in the project.
 
 **Riven search.** The picker is its largest part (29% to 40% of the time).
 
-- Switch on claims 1 and 2 of appendix B (section 2 above).
 - Claim 3 saved 32% to 42% of the picker's hits on Hek and Soma Prime as a prototype. Needs A1 for any two states and its own hit cache.
 - One fight has both at most twice the mean pulls and at most twice the mean time (appendix B, section 4 b). Follows from the proof there; not built or measured.
 - Fights by length: the i-th shortest fight of a run lasts at most S / (K - i + 1). Twice as tight on Soma Prime, no proof, and the question costs as much as it saves (appendix C, 13.9).
@@ -147,7 +147,7 @@ More attempts with numbers are in performance.md, "Attempts".
 
 Counts exist for all of these, CPU times do not. Use `perf stat` (task-clock, instructions) or `process.cpuUsage()`, old and new in turns.
 
-1. Whole riven searches with the picker fight bounds on and off.
+1. Whole riven searches with the picker fight bounds on and off, in turns and several times (done once each: performance.md).
 2. #410, warm threads, on top of current main: ttk, dps, mission, riven search.
 3. Best first (#432) and the simulated run bound (#430), before and after.
 4. The riven picker (#437) on Hek, Soma Prime, a melee weapon and a bow.
@@ -599,7 +599,7 @@ Jensen over the fights left, at most `P(seconds left)` fired from any phase by (
 
 ## Appendix B. Bounds from one fight of a run
 
-Written 2026-12-24. The code is on `perf/picker-fight-bounds`, off by default. Both conditions at the end of section 11 are met on that branch since it took in #440 and #442: appendix A proves A2 between the ends, and the ceiling claims nothing for a Gas proc that needs a crit.
+Written 2026-12-24. Claims 1 and 2 are on by default in the riven picker since #488. Both conditions at the end of section 11 are met since #440 and #442: appendix A proves A2 between the ends, and the ceiling claims nothing for a Gas proc that needs a crit.
 
 ### Bounds from one fight of a run: proofs, repairs and counterexamples
 
