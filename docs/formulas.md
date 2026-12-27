@@ -827,7 +827,7 @@ less), nor against an enemy with damage attenuation. `tests/run-bound.test.ts` c
 Until 2026-12-23 the 0.1% was taken off the weighted cost: a Stug against a level 5 Corrupted Heavy Gunner with
 13,372 Overguard runs two kills in 127.622 s, and 127.639 s were "proven".
 
-**A room that cannot be good enough (unfinished: off unless `WFCALC_ROOM_BOUND=1`; full proof and its open points in docs/room-bound.md).** Before the first fight of a
+**A room that cannot be good enough (not switched on yet: off unless `WFCALC_ROOM_BOUND=1`; full proof and what is left open in docs/performance_research.md, appendix D).** Before the first fight of a
 mission room is priced, the most the room can score is compared with the last build worth keeping (`src/engine/room-bound.ts`,
 `mostSteadyRoom` in `damage.ts`, `roomBelow` in `pruning.ts`). The run bound above does not carry over: a room reads each fight off
 the curve that began at the nearest phase of the magazine cycle, and when all kills of the run fit in one magazine no curve

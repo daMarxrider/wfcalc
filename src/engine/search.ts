@@ -566,6 +566,13 @@ class ModSearch {
     return { attenuation: this.request.attenuation, kills: killsFor(this.setup.objective, this.request.kills, DEFAULT_KILLS), targets: this.setup.objective === 'group' ? GROUP_SIZE : undefined, mission: this.setup.mission };
   }
 
+  /** Whether the build's mission room is proven to score under `bar` before any of its fights is priced (pruning.ts roomBelow). */
+  roomBelowBar(build: Build, resolved: ResolvedBuild, bar: number, options: HitOptions): boolean {
+    const { mission, scaled } = this.setup;
+    if (!this.prunes || mission === undefined) return false;
+    return roomBelow(this.snapshot, build, resolved, { scaled, floor: bar, attenuation: options.attenuation, kills: options.kills ?? 1, mission });
+  }
+
   /**
    * The score of the mods in this order. A build proven to score under `bar` comes back as -Infinity:
    * its run of kills is given up once it is too long to reach the bar (pruning.ts), so a caller that
@@ -594,9 +601,7 @@ class ModSearch {
       const options: HitOptions = { ...this.hitOptions(), steadyStatus: this.request.simulate, input: build };
       const giveUpSeconds = this.prunes ? secondsAllowed(this.setup.objective, options.kills ?? 1, bar) : Infinity;
       if (Number.isFinite(giveUpSeconds) && pricedOnce(this.snapshot, build, resolved)) options.giveUpSeconds = giveUpSeconds;
-      const { mission } = this.setup;
-      const below = this.prunes && mission !== undefined && roomBelow(this.snapshot, build, resolved, this.setup.scaled, { floor: bar, attenuation: options.attenuation, kills: options.kills ?? 1, mission });
-      const hit = below ? null : hitEnemy(this.snapshot, resolved, this.setup.scaled, options);
+      const hit = this.roomBelowBar(build, resolved, bar, options) ? null : hitEnemy(this.snapshot, resolved, this.setup.scaled, options);
       if (!hit || hit.gaveUp) {
         this.under.set(key, bar);
         return -Infinity;

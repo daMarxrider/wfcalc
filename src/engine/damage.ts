@@ -707,10 +707,10 @@ export function mostSteadyRoom(snapshot: Snapshot, build: ResolvedBuild, scaled:
   return ceiling ? mostRoomScore(ceiling) : Infinity;
 }
 
-/** What mostSteadyRoom adds up (room-bound.ts RoomCeiling); null where nothing is proven. Exported for the tests of each step of the proof (docs/room-bound.md). */
+/** What mostSteadyRoom adds up (room-bound.ts RoomCeiling); null where nothing is proven. Exported for the tests of each step of the proof (docs/performance_research.md, appendix D). */
 export function steadyRoomCeiling(snapshot: Snapshot, build: ResolvedBuild, scaled: ScaledEnemy, options: HitOptions & { mission: MissionOptions }): RoomCeiling | null {
   // Swings and explosions hit so many enemies at full strength that the bound says next to nothing; what arcanes and kitguns add is not covered.
-  if (swingOf(build) || build.influence || explosionsOf(build).length || hasExtras(build) || !(scaled.health > 0)) return null;
+  if (swingOf(build) || build.influence || explosionsOf(build).length || hasExtras(build) || Number.isNaN(scaled.health) || scaled.health <= 0) return null;
   const ceiling = pullCeiling({ snapshot, build, scaled, options }, ROOM_SECONDS);
   if (!ceiling) return null;
   const { most, hit, pulls } = ceiling;
@@ -728,7 +728,7 @@ export function steadyRoomCeiling(snapshot: Snapshot, build: ResolvedBuild, scal
 
 /**
  * What the procs of one pull deal those around the target at most: the Electricity, Gas and Blast entries of the ceiling's hit
- * (docs/room-bound.md, step 5). `dot` is the hit with every status at its cap, so each entry's `dps / pulls` is the most one
+ * (docs/performance_research.md appendix D, step 5). `dot` is the hit with every status at its cap, so each entry's `dps / pulls` is the most one
  * pull's procs of that type deal over all their ticks.
  */
 function spreadCeilings(build: ResolvedBuild, dot: DotEntry[], { pulls, health }: { pulls: number; health: number }): SpreadCeiling[] {

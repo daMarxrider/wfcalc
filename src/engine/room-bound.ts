@@ -12,7 +12,7 @@ import { GAS_CAP } from './dot.ts';
 export interface SpreadCeiling {
   radius: number;
   perPull: number;
-  /** What every fight may add once, whatever its pulls: a fight that a burn ends before its first pull is over still bursts one whole pull's Blast (docs/room-bound.md, step 5). */
+  /** What every fight may add once, whatever its pulls: a fight that a burn ends before its first pull is over still bursts one whole pull's Blast (docs/performance_research.md appendix D, step 5). */
   perFight?: number;
   /** Which status it is (tests). */
   source?: 'electricity' | 'gas' | 'blast';
@@ -78,7 +78,8 @@ function layoutOf(options: MissionOptions, seed: number, count: number): Layout 
   let layout = layoutCache.get(key);
   if (!layout) {
     if (layoutCache.size >= 128) layoutCache.clear();
-    layoutCache.set(key, layout = new Layout(options, seed, count));
+    layout = new Layout(options, seed, count);
+    layoutCache.set(key, layout);
   }
   return layout;
 }
@@ -110,7 +111,7 @@ function chained(chain: RoomChain, inSphere: number): number {
 
 function mostInLayout(ceiling: RoomCeiling, seed: number, perPull: (length: number) => number): number {
   const { options, trigger, falloff, reach, chain, spreads } = ceiling;
-  // The spread of a kill is read for a fight of at least one pull's time: the trigger must fire a whole pull in it (docs/room-bound.md, step 5).
+  // The spread of a kill is read for a fight of at least one pull's time: the trigger must fire a whole pull in it (docs/performance_research.md appendix D, step 5).
   if (trigger.sustained * (1 / trigger.fireRate + trigger.idle) < 1 - 1e-9) return Infinity;
   const envelope = (seconds: number): number => Math.min(trigger.fireRate * seconds, trigger.sustained * (seconds + trigger.idle));
   /** The most a pull takes off a target at falloff `share`: in a fight just long enough to kill it whole, since no more than that is there to take. */
@@ -138,10 +139,13 @@ function mostInLayout(ceiling: RoomCeiling, seed: number, perPull: (length: numb
       if (falloff && distance > reach) return;
       const share = falloff ? falloff(distance) : 1;
       let own = byShare.get(share);
-      if (own === undefined) byShare.set(share, own = direct(share));
+      if (own === undefined) {
+        own = direct(share);
+        byShare.set(share, own);
+      }
       // Nothing is said where a pull's worth is unknown (NaN included).
-      if (!(own < Infinity)) known.all = false;
-      if (!(own > 0)) return;
+      if (Number.isNaN(own) || own === Infinity) known.all = false;
+      if (Number.isNaN(own) || own <= 0) return;
       const spread = share * spreads.reduce((sum, { perPull: each }, source) => sum + each * near[source][i], 0);
       best = Math.max(best, spread);
       once = Math.max(once, share * spreads.reduce((sum, { perFight = 0 }, source) => sum + perFight * near[source][i], 0));

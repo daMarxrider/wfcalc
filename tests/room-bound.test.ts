@@ -123,16 +123,19 @@ void test('roomBelow: only under the bound, and never without a floor', () => {
   const resolved = resolveBuild(snapshot, input);
   const mission = missionOptions({ layouts: 2 });
   const most = mostSteadyRoom(snapshot, resolved, scaled, { kills: 10, input, mission });
-  const below = (floor: number): boolean => roomBelow(snapshot, input, resolved, scaled, { floor, kills: 10, mission });
+  const below = (floor: number): boolean => roomBelow(snapshot, input, resolved, { scaled, floor, kills: 10, mission });
   assert.deepEqual([below(0), below(most * 0.999), below(most * 1.001)], [false, false, true]);
   process.env.WFCALC_ROOM_BOUND = '';
   assert.equal(below(most * 1.001), false);
   process.env.WFCALC_ROOM_BOUND = '1';
 });
 
-// UNFINISHED: this one took 179 s on two busy CPUs and the next never finished a run; both need smaller trees.
+// Five mods pinned: 220 combinations instead of 24,310, so both walks take seconds (the whole tree is measured in
+// docs/performance_research.md, appendix D).
+const PINNED = ['Serration', 'Split Chamber', 'Vital Sense', 'Point Strike', 'Hellfire'];
+
 void test('a mission walk gives builds up and keeps the same ones', () => {
-  const plan = planBruteForce(snapshot, { weapon: 'Soma Prime', enemy: 'Corrupted Heavy Gunner', level: 150, pool: 11, objective: 'mission' });
+  const plan = planBruteForce(snapshot, { weapon: 'Soma Prime', enemy: 'Corrupted Heavy Gunner', level: 150, pool: 11, objective: 'mission', fixed: PINNED });
   const pruned = runShard(snapshot, plan, { limit: 5 });
   const full = runShard(snapshot, plan, { limit: 5, prune: false });
   assert.deepEqual(pruned.top, full.top);
@@ -141,6 +144,6 @@ void test('a mission walk gives builds up and keeps the same ones', () => {
 
 void test('verifyPruning passes on a mission search over several enemies', async () => {
   const enemies = [{ enemy: 'Corrupted Heavy Gunner', level: 100 }, { enemy: 'Corpus Tech', level: 100 }];
-  const result = await bruteForce(snapshot, { weapon: 'Soma Prime', objective: 'mission', pool: 10, limit: 2, simulate: true, rerank: 3, workers: 1, verifyPruning: true, enemies });
+  const result = await bruteForce(snapshot, { weapon: 'Soma Prime', objective: 'mission', pool: 10, limit: 2, simulate: true, rerank: 3, workers: 1, verifyPruning: true, enemies, fixed: PINNED });
   assert.ok(result.builds.length > 0);
 });

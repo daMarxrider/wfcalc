@@ -1,4 +1,4 @@
-// The room bound's proof, step by step (docs/room-bound.md): each step is an inequality about what the room reads off one
+// The room bound's proof, step by step (docs/performance_research.md, appendix D): each step is an inequality about what the room reads off one
 // fight curve, checked here against the curves real rooms are priced from. A whole room is often 2x under its bound, so a
 // broken step can hide there; these checks are tight (a plain fight reaches 99.9% of its ceiling).
 import test from 'node:test';

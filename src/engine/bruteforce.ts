@@ -1276,7 +1276,7 @@ function makePricer(snapshot: Snapshot, weapon: string, base: Partial<Build>, ta
     let once: boolean | undefined;
     const scoredByFirstRun = (): boolean => (once ??= mode === 'simulate' ? simulatedOnce(resolved) : pricedOnce(snapshot, input, resolved));
     const on: BuildPricer = (enemy, least = 0) => {
-      if (mission && mode === 'steady' && roomBelow(snapshot, input, resolved, enemy, { floor: least, attenuation, kills, mission })) return null;
+      if (mission && mode === 'steady' && roomBelow(snapshot, input, resolved, { scaled: enemy, floor: least, attenuation, kills, mission })) return null;
       const giveUpSeconds = mode === 'plain' ? Infinity : secondsAllowed(objective, kills, least, poolsOf(enemy));
       if (Number.isFinite(giveUpSeconds) && scoredByFirstRun()) {
         const hit = hitEnemy(snapshot, resolved, enemy, { ...hitOptions, giveUpSeconds });
