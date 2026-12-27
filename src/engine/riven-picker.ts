@@ -84,7 +84,7 @@ export interface RivenPickerRequest {
   swaps?: boolean;
   /** Give hopeless runs of kills up early (pruning.ts); default true. The answer is the same either way. */
   prune?: boolean;
-  /** Also give them up by one fight of the run (docs/performance_research.md, appendix B); default: as `prune`. The answer is the same either way. */
+  /** Also give them up by one fight of the run (docs/performance_research.md, appendix B); default: as `prune`. The answer is the same either way; with a `shortlist`, every row it can read is. */
   fightBounds?: boolean | MoreFightBounds;
 }
 
