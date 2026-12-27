@@ -107,8 +107,8 @@ Most promising first within each group. Nothing here is in the project.
 **Walk and estimate.**
 
 - A run bound that knows every target starts without statuses. Today's bound reaches 0.19 to 0.57 of the true time (median), the idealised one 0.42 to 0.67; it would refuse 17% to 64% of the runs now given up part-way. No proof, and only worth it at about 6 hits a build instead of 19 (appendix E, candidate 4).
-- Less garbage: 18.6 KB allocated per priced hit, spread over more than 30 functions. Measure the share of time in allocation and the scavenger first; drop it if it is under 10% (appendix E, candidate 5).
 - Hand work out in blocks from a shared counter instead of fixed shares (#408 point 3), for CPUs with fast and slow cores.
+- Resolving builds is 43% of the walk's CPU on Hek since the walk uses the fight bounds, half of it for the on-kill caps (`atFullStacks`), which a priced order asks for twice: once for its place in the block, once when it is priced.
 - On a profile of an Acceltra Prime search with one enemy and stack mode "max", `resolveBuild` was 47% of the CPU. Elsewhere it was 0.035 ms of about 1.2 ms a build. Skipping the second resolve at the on-kill caps gave no measurable gain.
 
 **Simulation.** Steps that end on events (magazine empty, reload over, tick) instead of about 20,000 fixed steps a run. Hek fires 51 pulls in 25,000 steps. It would change numbers slightly, so it is a decision, not just an optimisation (appendix E, candidate 6).
@@ -140,6 +140,7 @@ More attempts with numbers are in performance.md, "Attempts".
 | Tick-capped run bound | own | 1.24x on Nikana Prime, 1.00x to 1.06x elsewhere |
 | Splitting claim 1 or 2 into several segments (`pJ`, `tN`) | own | about 2% of what is left, for more hits per question |
 | Mission bound for explosions and swings; status ramp by pulls | own | sound as far as checked, but dropped almost nothing |
+| Less garbage on the hot path (18.6 KB a priced hit) | appendix E, candidate 5 | collecting it is 5% to 7% of the CPU on one thread, 13% with the small nursery that 8 threads get (performance.md) |
 | Memo tables for `hitProfile` and `procRates` | own | the lookup costs as much as the work |
 
 ## 7. Benchmarks still to run
@@ -151,9 +152,8 @@ Counts exist for all of these, CPU times do not. Use `perf stat` (task-clock, in
 3. Best first (#432) and the simulated run bound (#430), before and after.
 4. The riven picker (#437) on Hek, Soma Prime, a melee weapon and a bow.
 5. A riven search with and without the group bound (Hek and Soma Prime, pool 11).
-6. Share of time in allocation and garbage collection, for 1 and 8 threads.
-7. Mission rooms with an explosion: they cost about 1.5x the CPU since #426; look at `diesAt`, `shootBurning` and `explode` in `room.ts`.
-8. The room bound again after its repair, only once it is proven.
+6. Mission rooms with an explosion: they cost about 1.5x the CPU since #426; look at `diesAt`, `shootBurning` and `explode` in `room.ts`.
+7. The room bound again after its repair, only once it is proven.
 
 ## 8. Sources
 

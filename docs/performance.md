@@ -427,6 +427,28 @@ Simulated steps of the final order, 40 kept builds, three enemies (Corrupted Bom
 
 Without the bound of the section above (only giving up between kills) the saving would be smaller: both act here. `tests/set-rows-order.test.ts` compares the rows with every order valued whole.
 
+## One fight of a run, in the walk and the quick search too (2026-12-27, laptop, one thread)
+
+The riven picker's two bounds from one fight of a run (appendix B of [performance_research.md](performance_research.md)) hold for any run of kills with a time limit, so every such run now asks them: up to two more hits for a run that is not given up by them.
+
+One shard of the tree of 16 or 17 candidates (Bombard 150, 8 slots, 200 kept over all shards), bounds off and on in turns in one process, CPU time, median ratio of 4 to 6 pairs with the spread; hits count the bounds' own. The kept builds and scores were the same everywhere:
+
+| Weapon | ttk: hits | ttk: CPU | dps: CPU | kpm: CPU |
+|---|---|---|---|---|
+| Hek | 0.55 | 0.78 (0.76-0.79) | 0.80 (0.74-0.82) | 0.79 (0.73-0.81) |
+| Nikana Prime | 0.33 | 0.69 (0.57-0.74) | 0.67 (0.58-0.68) | 0.75 (0.67-0.90) |
+| Paris Prime | 0.65 | 0.83 (0.75-0.84) | 0.90 (0.72-0.96) | 0.80 (0.70-1.02) |
+| Soma Prime | 0.85 | 0.94 (0.71-1.09) | 0.87 (0.80-0.88) | 0.98 (0.80-1.02) |
+| Ignis Wraith (Heat) | 0.81 | 0.97 (0.85-1.02) | 0.92 (0.90-0.94) | |
+| Tonkor (Blast) | 0.81 | 0.96 (0.76-0.98) | | 0.98 (0.81-0.99) |
+
+- Hek with 20 candidates: 0.82 (0.76-0.85). The CPU falls less than the hits: resolving the builds is 43% of what is left on Hek.
+- 12 candidates, 200 kept (walks of 0.3 to 1.1 s): hits 0.79 to 1.00, CPU 0.82 on Nikana Prime and 0.87 to 1.14 on the others, where two runs of the same walk differ by as much.
+- An all-rounder set of five enemies: hits 0.96 (Hek) and 0.98 (Soma Prime) on the whole tree; CPU 0.98 on Hek. An enemy's limit is loose there, so most runs are far from it. Asking only once #407's bound reaches half the limit gave 0.96, not worth a rule. For one enemy a rule gave nothing.
+- The quick search (`search`, ttk): CPU 0.89 on Hek, 0.98 on Soma Prime, 0.54 on Nikana Prime, 0.75 on Paris Prime, 0.94 on Tonkor; same builds and the same count of evaluations.
+
+Garbage collection takes 5% to 7% of the walk's CPU on one thread, and 13% with the 2 MB nursery that 8 threads and more get (also measured on one thread), so nothing was changed there.
+
 ## Attempts
 
 | Idea | Baseline → result | Verdict | Why |
