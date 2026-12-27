@@ -10,7 +10,7 @@ import { resolveBuild, type Build } from '../src/engine/build.ts';
 import { hitEnemy, type CollectedFight, type EnemyHit } from '../src/engine/damage.ts';
 import { pricedOnce } from '../src/engine/pruning.ts';
 import { cannotKill, GRID_SECONDS, killSlack, tickSecondsBy, type FightCeiling } from '../src/engine/run-bound.ts';
-import { rivenPicker, type RivenPickerRequest } from '../src/engine/riven-picker.ts';
+import { rivenPicker, setKey, type RivenPickerRequest } from '../src/engine/riven-picker.ts';
 import { RIVEN_ATTRIBUTES } from '../src/engine/riven.ts';
 import type { EnemyData } from '../src/types.ts';
 import { defined } from './builders.ts';
@@ -190,3 +190,29 @@ for (const { what, request } of PICKS) {
     assert.equal((await pick(request)).work, on.work);
   });
 }
+
+/** The rows a shortlist of `sets` sets of positives can read: down to the best row of the last set. */
+function readable(rows: { stats: string[]; score: number }[], sets: number): unknown[] {
+  const best = new Map<string, number>();
+  for (const { stats, score } of rows) {
+    const key = setKey(stats);
+    if (!best.has(key) && best.size < sets) best.set(key, score);
+  }
+  assert.equal(best.size, sets);
+  const floor = Math.min(...best.values());
+  return rows.filter(({ score }) => score >= floor);
+}
+
+void test('the riven search\'s shortlist reads the same rows with the bounds and without, for less work', async () => {
+  const sets = 3;
+  const { request } = PICKS[0];
+  const pick = async (fightBounds: boolean): Promise<{ picks: unknown[]; largest: unknown[]; work: number }> => {
+    const { enemy, work } = countedEnemy('Bombard');
+    const { picks, largest } = await rivenPicker({ ...snapshot, enemies: { ...snapshot.enemies, Bombard: enemy } }, { ...request, limit: 48, largest: 12, shortlist: { sets, ran: [] }, fightBounds });
+    return { picks: readable(picks, sets), largest: readable(defined(largest), sets), work: work() };
+  };
+  const off = await pick(false);
+  const on = await pick(true);
+  assert.deepEqual([on.picks, on.largest], [off.picks, off.largest]);
+  assert.ok(on.work < off.work, `${String(on.work)} of ${String(off.work)}`);
+});
