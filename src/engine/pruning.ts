@@ -78,7 +78,7 @@ export interface RoomAsked extends Pick<HitOptions, 'attenuation'> { scaled: Sca
  */
 export function roomBelow(snapshot: Snapshot, input: Build, resolved: ResolvedBuild, { scaled, floor, attenuation, kills, mission }: RoomAsked): boolean {
   return floor > 0 && pricedOnce(snapshot, input, resolved)
-    && mostSteadyRoom(snapshot, resolved, scaled, { attenuation, kills, input, mission }) < floor
+    && mostSteadyRoom(snapshot, resolved, scaled, { attenuation, kills, input, mission, floor }) < floor
     && killsAtAnyStacks(snapshot, input, resolved, scaled, attenuation);
 }
 

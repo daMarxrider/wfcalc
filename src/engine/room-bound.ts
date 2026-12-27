@@ -42,43 +42,55 @@ const ROUNDS = 6;
 /** Kills assumed at first, and the number past which nothing is said: such a room is no candidate for giving up. */
 const FIRST_KILLS = 32;
 const MOST_KILLS = 512;
+/** A layout is worked out while it may score at most this many times the floor. */
+const FLOOR_ROOM = 1.5;
 
 /** No Gas cloud is bigger than ten stacks'. */
 export const CLOUD_RADIUS = cloudRadius(GAS_CAP);
 
 const distanceBetween = (a: Spot, b: Spot): number => Math.hypot(a.x - b.x, a.y - b.y);
 
-/** The first `count` spawn spots of a layout and what lies around each, kept between builds: every build of a search asks for the same few. */
+/** The spawn spots of a layout and what lies around each, kept between builds: every build of a search asks for the same few. */
 class Layout {
-  readonly spots: Spot[];
-  readonly distances: number[];
-  private readonly counts = new Map<number, number[]>();
+  readonly #spots: Spot[];
+  readonly #distances: number[];
+  /** By radius: for each spot the others within it, in the order they spawn. */
+  readonly #near = new Map<number, number[][]>();
 
-  constructor(options: MissionOptions, seed: number, count: number) {
-    this.spots = roomSpots(seed, count, packsOf(options));
-    this.distances = this.spots.map((spot) => distanceBetween(spot, ROOM_PLAYER));
+  constructor(options: MissionOptions, seed: number, size: number) {
+    this.#spots = roomSpots(seed, size, packsOf(options));
+    this.#distances = this.#spots.map((spot) => distanceBetween(spot, ROOM_PLAYER));
   }
 
-  /** For each spot how many others are within `radius` m of it. */
-  around(radius: number): number[] {
-    let found = this.counts.get(radius);
-    if (!found) {
-      const { spots } = this;
-      found = spots.map((a) => spots.filter((b) => a !== b && distanceBetween(a, b) <= radius * (1 + 1e-9)).length);
-      if (this.counts.size >= 64) this.counts.clear();
-      this.counts.set(radius, found);
+  get size(): number { return this.#spots.length; }
+
+  /** How far the first `count` spots are from the player. */
+  distances(count: number): number[] { return this.#distances.slice(0, count); }
+
+  /** For each of the first `count` spots how many others of them are within `radius` m of it. */
+  around(radius: number, count: number): number[] {
+    let near = this.#near.get(radius);
+    if (!near) {
+      const spots = this.#spots;
+      near = spots.map((a) => spots.flatMap((b, i) => (a !== b && distanceBetween(a, b) <= radius * (1 + 1e-9) ? [i] : [])));
+      if (this.#near.size >= 16) this.#near.clear();
+      this.#near.set(radius, near);
     }
-    return found;
+    return near.slice(0, count).map((others) => {
+      const later = others.findIndex((other) => other >= count);
+      return later < 0 ? others.length : later;
+    });
   }
 }
 
 const layoutCache = new Map<string, Layout>();
+/** A layout with at least `count` spots. A spot is the same whatever their number, so one layout serves every count; it doubles when it is too small. */
 function layoutOf(options: MissionOptions, seed: number, count: number): Layout {
-  const key = [seed, options.pack, options.packRadius, count].join('|');
+  const key = [seed, options.pack, options.packRadius].join('|');
   let layout = layoutCache.get(key);
-  if (!layout) {
-    if (layoutCache.size >= 128) layoutCache.clear();
-    layout = new Layout(options, seed, count);
+  if (!layout || layout.size < count) {
+    if (layoutCache.size >= 64) layoutCache.clear();
+    layout = new Layout(options, seed, 2 ** Math.ceil(Math.log2(Math.max(64, count))));
     layoutCache.set(key, layout);
   }
   return layout;
@@ -87,13 +99,21 @@ function layoutOf(options: MissionOptions, seed: number, count: number): Layout 
 /** Fight lengths `perPull` is asked at. */
 const LENGTHS = Array.from({ length: 40 }, (_, k) => ROOM_SECONDS * 1.2 ** (k - 39));
 
-/** The score no room of this ceiling exceeds: the mean over the layouts, as runRoom's. Infinity: nothing is said. */
-export function mostRoomScore(ceiling: RoomCeiling): number {
+/**
+ * The score no room of this ceiling exceeds: the mean over the layouts, as runRoom's. Infinity: nothing is said.
+ *
+ * `floor`: only an answer below it is of use. A layout that may well score more is then not worked out any further, and
+ * nothing is said: most builds of an easy room are such, and the whole answer costs more than pricing them.
+ */
+export function mostRoomScore(ceiling: RoomCeiling, floor = Infinity): number {
   const { layouts, seed } = ceiling.options;
   const asked: number[] = [];
   const perPull = (k: number): number => (asked[k] ??= ceiling.perPull(LENGTHS[k]));
   let sum = 0;
-  for (let i = 0; i < layouts && sum < Infinity; i++) sum += mostInLayout(ceiling, seed + i, perPull);
+  for (let i = 0; i < layouts; i++) {
+    sum += mostInLayout(ceiling, seed + i, { perPull, floor });
+    if (sum >= layouts * floor || sum === Infinity) return Infinity;
+  }
   // A room with a kill in any layout scores at least 1 / layouts (room.ts roomScore).
   return Math.max(sum / layouts, 1 / layouts) * HEADROOM;
 }
@@ -109,7 +129,7 @@ function chained(chain: RoomChain, inSphere: number): number {
   return sphere + (1 + sphere) * hops;
 }
 
-function mostInLayout(ceiling: RoomCeiling, seed: number, perPull: (length: number) => number): number {
+function mostInLayout(ceiling: RoomCeiling, seed: number, { perPull, floor }: { perPull: (length: number) => number; floor: number }): number {
   const { options, trigger, falloff, reach, chain, spreads } = ceiling;
   // The spread of a kill is read for a fight of at least one pull's time: the trigger must fire a whole pull in it (docs/performance_research.md appendix D, step 5).
   if (trigger.sustained * (1 / trigger.fireRate + trigger.idle) < 1 - 1e-9) return Infinity;
@@ -127,15 +147,15 @@ function mostInLayout(ceiling: RoomCeiling, seed: number, perPull: (length: numb
   };
   /** The most the room loses to `pulls` pulls in `fights` fights when at most `kills` enemies are replaced. */
   const taken = (kills: number, pulls: number, fights: number): number => {
-    // In steps of 16, so a layout is found again.
-    const layout = layoutOf(options, seed, options.count + (options.respawn === null ? 0 : Math.ceil(kills / 16) * 16));
-    const near = spreads.map((spread) => layout.around(spread.radius));
-    const inSphere = layout.around(chain?.sphere ?? 0);
+    const count = options.count + (options.respawn === null ? 0 : Math.ceil(kills));
+    const layout = layoutOf(options, seed, count);
+    const near = spreads.map((spread) => layout.around(spread.radius, count));
+    const inSphere = chain ? layout.around(chain.sphere, count) : [];
     const byShare = new Map<number, number>();
     let best = 0;
     let once = 0;
     const offers: Offer[] = [];
-    layout.distances.forEach((distance, i) => {
+    layout.distances(count).forEach((distance, i) => {
       if (falloff && distance > reach) return;
       const share = falloff ? falloff(distance) : 1;
       let own = byShare.get(share);
@@ -169,10 +189,12 @@ function mostInLayout(ceiling: RoomCeiling, seed: number, perPull: (length: numb
   const charged = (fights: number): number => Math.min(nonStop, trigger.sustained * (ROOM_SECONDS + fights * trigger.idle)) + fights * KILL_STEPS * trigger.fireRate;
   // Assumed to replace at most `kills` enemies, the room kills fewer than that: then it does (the kill that would pass the
   // number is still paid with the enemies spawned by then).
-  let kills = FIRST_KILLS;
+  // With a floor one number is tried: well above it (a layout may score more than the mean), and no answer if the room may reach it.
+  let kills = Number.isFinite(floor) ? Math.max(FIRST_KILLS, Math.ceil(FLOOR_ROOM * floor)) : FIRST_KILLS;
+  if (kills > MOST_KILLS) return Infinity;
   let most = taken(kills, charged(kills + 1), kills + 1);
   while (most >= kills) {
-    if (!known.all || kills >= MOST_KILLS) return Infinity;
+    if (!known.all || kills >= MOST_KILLS || kills >= FLOOR_ROOM * floor) return Infinity;
     kills *= 2;
     most = taken(kills, charged(kills + 1), kills + 1);
   }

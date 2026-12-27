@@ -753,11 +753,11 @@ export function fewestRunSeconds(snapshot: Snapshot, build: ResolvedBuild, scale
 /**
  * The highest score the steady mission room of a build can have (docs/formulas.md section 14, "A room that cannot be good
  * enough"), known before any fight is priced; Infinity where nothing is proven. For a build whose first run is its score
- * (pruning.ts pricedOnce).
+ * (pruning.ts pricedOnce). `floor`: only an answer below it is of use (mostRoomScore).
  */
-export function mostSteadyRoom(snapshot: Snapshot, build: ResolvedBuild, scaled: ScaledEnemy, options: HitOptions & { mission: MissionOptions }): number {
+export function mostSteadyRoom(snapshot: Snapshot, build: ResolvedBuild, scaled: ScaledEnemy, { floor, ...options }: HitOptions & { mission: MissionOptions; floor?: number }): number {
   const ceiling = steadyRoomCeiling(snapshot, build, scaled, options);
-  return ceiling ? mostRoomScore(ceiling) : Infinity;
+  return ceiling ? mostRoomScore(ceiling, floor) : Infinity;
 }
 
 /** What mostSteadyRoom adds up (room-bound.ts RoomCeiling); null where nothing is proven. Exported for the tests of each step of the proof (docs/performance_research.md, appendix D). */
