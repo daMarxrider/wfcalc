@@ -468,12 +468,11 @@ const killsOf = (options: HitOptions): number => Math.min(MAX_KILLS, Math.max(1,
 /**
  * The run of kills of fightLengthHit. On-kill stacks the run earns (runKillSources, #357): each
  * kill starts with what the last one left plus its own stack; inside a fight one is lost per
- * timer, priced at the fight's mean stacks. With `tooLong` (runCeiling) it is given up as soon as
+ * timer, priced at the fight's mean stacks. With a ceiling (runCeiling) it is given up as soon as
  * the kills left are proven not to fit in the seconds left (docs/formulas.md, section 14).
  */
 function fightRun(snapshot: Snapshot, build: ResolvedBuild, scaled: ScaledEnemy, options: HitOptions, ceiling?: RunCeiling): EnemyHit {
   const kills = killsOf(options);
-  const tooLong = ceiling?.tooLong;
   const from = options.runFrom ?? options.input;
   const run = kills > 1 && from ? runKillSources(snapshot, from, build) : [];
   const fight = runFight({ snapshot, build, scaled, options }, from, run);
@@ -482,9 +481,8 @@ function fightRun(snapshot: Snapshot, build: ResolvedBuild, scaled: ScaledEnemy,
   // A trigger that never reloads fights every kill alike, unless the run earns stacks.
   const oneFight = kills === 1 || (!Number.isFinite(cycle) && !run.length);
   const allowed = oneFight ? Infinity : options.giveUpSeconds ?? Infinity;
-  const floor = runFloor({ snapshot, build, scaled, options }, oneFight ? null : ceiling?.floorFrom, run, allowed / kills);
-  if (ceiling && floor.tooHigh) return gaveUp(ceiling.hit);
-  const first = fight(stacks, undefined, allowed, floor.ofFirst);
+  const floor = runFloor({ snapshot, build, scaled, options }, ceiling, run, allowed / kills);
+  const first = floor.first((ofFirst) => fight(stacks, undefined, allowed, ofFirst));
   if (oneFight || first.timeToKill === null || first.timeToKill <= 0) return first;
   // No fight of the run is shorter than this (FightFloor).
   const least = floor.least();
@@ -495,7 +493,7 @@ function fightRun(snapshot: Snapshot, build: ResolvedBuild, scaled: ScaledEnemy,
   let phase = seconds % cycle;
   let last = first.timeToKill;
   for (let kill = 1; kill < kills; kill++) {
-    if (seconds + (kills - kill) * least > allowed || tooLong?.(kills - kill, allowed - seconds)) return gaveUp(first);
+    if (floor.tooLong(kills - kill, allowed - seconds)) return gaveUp(first);
     const left = stacks;
     stacks = run.map((source, i) => nextKillStacks(source, left[i], last));
     const next = fight(stacks, Number.isFinite(cycle) ? phase : undefined, allowed - seconds - (kills - kill - 1) * least);
@@ -574,15 +572,24 @@ function sameGridBelow(build: ResolvedBuild, run: BuildUpSource[]): boolean {
   return procsHeat && run.every((source) => source.stacks <= 0);
 }
 
-/** What fightRun knows of its floor. `ofFirst`: for the run's first fight to raise, when that is the fight at the caps. `tooHigh`: the fight priced for it already proves the run too slow. `least`: the seconds every fight takes at least, 0 with nothing known. */
-interface RunFloor { ofFirst?: FightFloor; tooHigh: boolean; least: () => number }
+/**
+ * What fightRun knows of its run from the ceiling. `first`: the run's first fight, handed the floor to raise when it is
+ * the fight at the caps; or, when the fight priced for the floor already proves the run too slow, the hit that gives it
+ * up. `least`: the seconds every fight takes at least, 0 with nothing known. `tooLong`: the kills left do not fit in the
+ * seconds left, by that least or by the ceiling; with neither, only once no seconds are left.
+ */
+interface RunFloor { first: (fight: (floor?: FightFloor) => EnemyHit) => EnemyHit; least: () => number; tooLong: TooLong }
 
 /** The floor of a run's fights, of `each` seconds a kill on average, from the build at its on-kill caps (RunCeiling.floorFrom). */
-function runFloor(input: FightInput, from: ResolvedBuild | null | undefined, run: BuildUpSource[], each: number): RunFloor {
-  if (!from) return { tooHigh: false, least: () => 0 };
-  const floor = fightFloorOf(from, { each, sameGrid: sameGridBelow(input.build, run), probe: from !== input.build });
-  const tooHigh = floor.probe && probedFloorTooHigh({ ...input, build: from }, floor);
-  return { ofFirst: floor.probe ? undefined : floor, tooHigh, least: () => leastSeconds(floor) };
+function runFloor(input: FightInput, ceiling: RunCeiling | undefined, run: BuildUpSource[], each: number): RunFloor {
+  const from = Number.isFinite(each) ? ceiling?.floorFrom : null;
+  const floor = from ? fightFloorOf(from, { each, sameGrid: sameGridBelow(input.build, run), probe: from !== input.build }) : null;
+  const least = (): number => (floor ? leastSeconds(floor) : 0);
+  const tooLong: TooLong = (kills, seconds) => kills * least() > seconds || ceiling?.tooLong(kills, seconds) === true;
+  if (!ceiling || !from || !floor) return { first: (fight) => fight(), least, tooLong };
+  if (!floor.probe) return { first: (fight) => fight(floor), least, tooLong };
+  const tooHigh = probedFloorTooHigh({ ...input, build: from }, floor);
+  return { first: (fight) => (tooHigh ? gaveUp(ceiling.hit) : fight()), least, tooLong };
 }
 
 /**
