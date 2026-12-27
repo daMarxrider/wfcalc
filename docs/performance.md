@@ -427,7 +427,7 @@ Simulated steps of the final order, 40 kept builds, three enemies (Corrupted Bom
 
 Without the bound of the section above (only giving up between kills) the saving would be smaller: both act here. `tests/set-rows-order.test.ts` compares the rows with every order valued whole.
 
-## One fight of a run, in the walk and the quick search too (2026-12-27, laptop, one thread)
+## #490: one fight of a run, in the walk and the quick search too (2026-12-27, laptop, one thread)
 
 The riven picker's two bounds from one fight of a run (appendix B of [performance_research.md](performance_research.md)) hold for any run of kills with a time limit, so every such run now asks them: up to two more hits for a run that is not given up by them.
 
