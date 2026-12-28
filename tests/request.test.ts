@@ -73,20 +73,20 @@ void test('a numeric string combo count becomes a number', () => {
   assert.equal(parse({ comboHits: '40' }).comboHits, 40);
 });
 
-void test('an unknown hit zone is ignored', () => {
-  assert.equal(parse({ hit: 'neck' }).hit, undefined);
+void test('an unknown hit zone is refused by name', () => {
+  assert.throws(() => parse({ hit: 'neck' }), /^InputError: hit must be one of/);
 });
 
-void test('an unknown stack mode is ignored', () => {
-  assert.equal(parse({ stackMode: 'turbo' }).stackMode, undefined);
+void test('an unknown stack mode is refused by name', () => {
+  assert.throws(() => parse({ stackMode: 'turbo' }), /^InputError: stackMode must be one of/);
 });
 
 void test('each known stack mode passes through', () => {
   assert.deepEqual(['none', 'max', 'custom'].map((stackMode) => parse({ stackMode }).stackMode), ['none', 'max', 'custom']);
 });
 
-void test('an unknown Chromatic Blade element is ignored', () => {
-  assert.equal(parse({ chromaticElement: 'plasma' }).chromaticElement, undefined);
+void test('an unknown Chromatic Blade element is refused by name', () => {
+  assert.throws(() => parse({ chromaticElement: 'plasma' }), /^InputError: chromaticElement must be one of/);
 });
 
 void test('per-source stacks keep numbers and numeric strings and drop the rest', () => {
