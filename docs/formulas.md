@@ -865,8 +865,8 @@ trigger pulls the run can take are compared with the pulls the trigger fires in 
    also has to beat the best order of its own set; one whose minimum rules that out is not priced either. Orders
    nothing is proven for are priced after those.
    For time to kill and kills per minute a cheaper and lower minimum stands in front (`leaf-ceiling.ts`, #507), read
-   from the sums of the mods' bonuses without resolving the build. Orders are sorted by it, and the exact minimum is
-   only worked out for an order once it comes up as the lowest.
+   from the sums of the mods' bonuses without resolving the build. An order that has it is
+   sorted by it and priced by it; the exact minimum is only worked out for orders without one (#522).
    The order of pricing cannot change what is kept. An order is only dropped when its score is proven below the
    floor or below another order of its set. The floor is never above the score of the last build kept at the
    end. A set is in the list once, by its best order, and of equal orders by the first in the set's own sequence,
