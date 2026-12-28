@@ -114,6 +114,12 @@ export function attackFactsFrom(modules: Record<string, unknown>[]): Map<string,
       if (facts.size) out.set(weapon, facts);
     }
   }
+  // An archgun's beam reaches as far as on the ground (#470): Larkspur 40 m, in space 160.
+  for (const [row, facts] of [...out].filter(([name]) => name.endsWith(' (Atmosphere)'))) {
+    const own = out.get(row.replace(' (Atmosphere)', '')) ?? new Map<string, AttackFacts>();
+    for (const [attack, { range }] of facts) if (range) own.set(attack, { ...own.get(attack), range });
+    if (own.size) out.set(row.replace(' (Atmosphere)', ''), own);
+  }
   return out;
 }
 

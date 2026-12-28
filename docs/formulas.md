@@ -21,6 +21,9 @@ element        = (innate_i + base_total × element_bonus) × (1 + damage_bonus)
 
 Consequences worth remembering:
 
+- **Archguns are calculated for the ground** (heavy weapon), not for Archwing: damage, reload, multishot, falloff and
+  explosion radius come from the wiki's "(Atmosphere)" rows (`tools/lib/archgun-ground.ts`, #470). Imperator Vandal: 100
+  damage and a 2 s reload, in space 50 and 4.15 s. Corvas still has its space stats: the patch notes and the wiki disagree.
 - Damage mods (Serration +165%) multiply **everything**, including elements and IPS bonuses.
 - Elemental mods add a share of the **unmodded total**, then get multiplied by the
   damage bonus. Verified by test: 100 base + Serration + Hellfire → 90 heat × 2.65.
