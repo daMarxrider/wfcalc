@@ -130,6 +130,17 @@ for (const [weapon, mods] of WEAPONS) {
   });
 }
 
+// Heat counts for the seconds of the run asked about, not for those of the limit: far more seconds allowed prove no less.
+void test('a longer limit does not loosen the minimum of a slow Heat build', () => {
+  const build = resolveBuild(snapshot, { weapon: 'Ignis Wraith', mods: ['Hellfire', 'Serration', 'Split Chamber'].map((name) => ({ name })) });
+  const scaled = scaleTarget(snapshot, {}, snapshot.enemies.Bombard, 150);
+  const least = (limit: number): number => fewestRunSeconds(snapshot, build, scaled, { steadyStatus: true, kills: 10, limit });
+  const proven = least(16384);
+  // Past the seconds one Heat proc ticks for in each kill, where the Heat of a pull grows with the fight.
+  assert.ok(proven > 10 * 10 && proven < 5000, `${String(proven)} s`);
+  assert.ok(Math.abs(least(1.5 * proven) - proven) < 0.01, `${String(least(1.5 * proven))} and ${String(proven)} s`);
+});
+
 // Shields worth as much as the health, and Toxin that walks past them: the kill pays for no shields.
 // The bound once charged for them and "proved" 122 s for a run of 10.4 s (Torid, first entry).
 const PAST_SHIELDS: [string, string[], { enemy: string; level: number }][] = [

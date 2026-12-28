@@ -157,6 +157,16 @@ export function fewestPulls(most: PullCeiling, kills: number, seconds: number): 
 }
 
 /**
+ * `fewestPulls` of one run for many times, to the same bits: it only moves with the seconds where the Heat of a pull (or the
+ * step simulation's damage a second) ticks for longer than its own `heatSeconds`, so elsewhere it is worked out once.
+ */
+export function fewestPullsAt(most: PullCeiling, kills: number): (seconds: number) => number {
+  const settled = fewestPulls(most, kills, 0);
+  const cold = !most.stepped && most.heatPerSecond.shield === 0 && most.heatPerSecond.health === 0;
+  return (seconds) => (cold || seconds / kills <= most.heatSeconds ? settled : fewestPulls(most, kills, seconds));
+}
+
+/**
  * The most of one enemy (every pool, 1: all of it) that one pull can take in a fight of at most `seconds`, for the mission
  * room, where a fight may end anywhere in the pools (docs/formulas.md section 14, "A room that cannot be good enough").
  * Infinity where nothing can be said.
