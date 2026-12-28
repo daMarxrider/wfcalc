@@ -22,7 +22,7 @@ import { BEAM_DECAY_DELAY, BEAM_DECAY_TIME, BEAM_RAMP_TIME, beamStart, simulateK
 import { OVERSPHERE, spawnsOverspheres } from './exalted.ts';
 import { marrowNote } from './marrow.ts';
 import { chainOf, gasCloudOf, KnotCurve, knotScales, LinearCurve, movementOf, NO_PULL, nextPhase, rangeOf, roomOf, statusSeconds, swingOf, TraceCurve, type CurveFight, type RoomInput, type TracePoint } from './room-fight.ts';
-import { cannotKill, creditedPulls, fewestPulls, GRID_SECONDS, killSlack, mostPerPull, tickSecondsBy, type FightCeiling, type PullCeiling } from './run-bound.ts';
+import { cannotKill, creditedPulls, fewestPulls, fewestPullsAt, GRID_SECONDS, killSlack, mostPerPull, tickSecondsBy, type FightCeiling, type PullCeiling } from './run-bound.ts';
 import { CLOUD_RADIUS, mostRoomScore, type RoomCeiling, type SpreadCeiling } from './room-bound.ts';
 import { influenceChances } from './influence.ts';
 import { blendRoom, ROOM_SECONDS, type FightCurve, type MissionOptions, type MissionResult, type PullDamage, type RoomSetup } from './room.ts';
@@ -556,12 +556,16 @@ function oneFightTooLong(input: FightInput, capped: ResolvedBuild): TooLong {
 const fromFullMagazine = (build: ResolvedBuild): ResolvedBuild => ({ ...build, startPhase: 0 });
 
 /**
- * Whether `kills` kills need more pulls than the trigger fires in `seconds`. `fresh` starts from a full magazine
+ * The most pulls the trigger is credited with for `kills` kills in `seconds`. `fresh` starts from a full magazine
  * (fromFullMagazine), the best start: no other point of the magazine cycle fires more in the same time, so it also
  * holds for the rest of a run.
  */
+const pullsFired = (fresh: ResolvedBuild, kills: number, seconds: number): number =>
+  creditedPulls(pullsBy(fresh, seconds), { fireRate: fresh.fireRate, kills, seconds });
+
+/** Whether `kills` kills need more pulls than the trigger fires in `seconds`. */
 const runTooLong = (most: PullCeiling, fresh: ResolvedBuild, kills: number, seconds: number): boolean =>
-  fewestPulls(most, kills, seconds) > creditedPulls(pullsBy(fresh, seconds), { fireRate: fresh.fireRate, kills, seconds });
+  fewestPulls(most, kills, seconds) > pullsFired(fresh, kills, seconds);
 
 /**
  * The build with the run's on-kill stacks at their caps, when that is at least as strong as every
@@ -760,11 +764,12 @@ export function fewestRunSeconds(snapshot: Snapshot, build: ResolvedBuild, scale
   const fresh = fromFullMagazine(build);
   if (runTooLong(ceiling.most, fresh, kills, limit)) return limit;
   // A longer run needs fewer pulls and has more: the time where the two meet, from below.
+  const needed = fewestPullsAt(ceiling.most, kills);
   let low = 0;
   let high = limit;
   for (let i = 0; i < 24; i++) {
     const middle = (low + high) / 2;
-    if (runTooLong(ceiling.most, fresh, kills, middle)) low = middle;
+    if (needed(middle) > pullsFired(fresh, kills, middle)) low = middle;
     else high = middle;
   }
   return low;

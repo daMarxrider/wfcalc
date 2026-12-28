@@ -1271,13 +1271,14 @@ function makePricer(snapshot: Snapshot, weapon: string, base: Partial<Build>, ta
     const input = { ...base, weapon, mods: exilus ? [...mods, exilus] : mods };
     const resolved = resolveBuild(snapshot, input);
     if (requireStatus.some((type) => !isPositive(resolved.damage.perProjectile[type] ?? 0))) return null;
-    const tie = 1 - 1e-9 * tiePenalty(snapshot, mods);
     // Arcane stacks build up in the fight, as the reported build and /api/calc do (#143): the
     // simulated final order step by step, the ranking at the stacks halfway through the kill.
     const hitOptions = mode === 'plain' ? options : { ...options, input };
     let once: boolean | undefined;
     const scoredByFirstRun = (): boolean => (once ??= mode === 'simulate' ? simulatedOnce(resolved) : pricedOnce(snapshot, input, resolved));
+    let tie: number | undefined;
     const on: BuildPricer = (enemy, least = 0) => {
+      tie ??= 1 - 1e-9 * tiePenalty(snapshot, mods);
       if (mission && mode === 'steady' && roomBelow(snapshot, input, resolved, { scaled: enemy, floor: least, attenuation, kills, mission })) return null;
       const giveUpSeconds = mode === 'plain' ? Infinity : secondsAllowed(objective, kills, least, poolsOf(enemy));
       if (Number.isFinite(giveUpSeconds) && scoredByFirstRun()) {
