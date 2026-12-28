@@ -190,6 +190,18 @@ function directCeiling(target: CaseTarget, s: Scalars, { typed }: CaseDamage, ra
   };
 }
 
+/** A type's guaranteed procs per pull: those of every hit, and those of the hits that crit. */
+function forcedOf(s: Scalars, type: number, crits: number): { always: number; onCrits: number } {
+  let always = 0;
+  let onCrits = 0;
+  for (const proc of s.forced) {
+    if (proc.type !== type) continue;
+    if (proc.crit) onCrits += s.multishot * proc.chance * crits;
+    else always += s.multishot * proc.chance;
+  }
+  return { always, onCrits };
+}
+
 /**
  * dot.ts computeDot: the most one pull's procs deal over their ticks, by the layer the ticks land
  * on, and Heat apart as damage per second of the fight (run-bound.ts).
@@ -205,13 +217,7 @@ function dotCeiling(target: CaseTarget, s: Scalars, { typed, procs }: CaseDamage
     const at = typeIndex(type);
     const whole = typed[at] > 0 ? multishot * s.statusChance : 0;
     const natural = whole * procs.share(at);
-    let always = 0;
-    let onCrits = 0;
-    for (const proc of s.forced) {
-      if (proc.type !== at) continue;
-      if (proc.crit) onCrits += multishot * proc.chance * raised.crits;
-      else always += multishot * proc.chance;
-    }
+    const { always, onCrits } = forcedOf(s, at, raised.crits);
     if (whole + always + onCrits <= 0) return;
     const element = (BASE_ELEMENTS as readonly string[]).indexOf(type);
     const scale = TICK_COEFFICIENT[type] * Math.max(0, 1 + (element >= 0 ? s.pools[P.heat + element] : 0)) * s.statusDamage * s.faction;
