@@ -450,6 +450,10 @@ class KillSimulation {
   waitLeft = 0;
   /** When the last reload ended (-Infinity: none yet), and the on-reload buffs' seconds (initial.reloadBuffSeconds). */
   reloadedAt = -Infinity;
+  /** The shots of every step so far while the magazine lasts (RunFights); null once the fight waited, or where a reload changes the build. */
+  spent: { seconds: number[]; rate: number[] } | null = { seconds: [], rate: [] };
+  /** The magazine the fight started with. */
+  readonly startMagazine: number;
   readonly reloadSeconds: number[];
 
   // ---- Heat chain: when it began, everything it accumulated, and the strip left when it ended
@@ -555,6 +559,8 @@ class KillSimulation {
     // start of each magazine, counted as time without fire) and the reload. Pulls left in the
     // magazine and seconds left without fire carry across steps and build changes.
     this.ammoLeft = this.magazine;
+    this.startMagazine = this.magazine;
+    if (this.reloadSeconds.length) this.spent = null;
     if (options.trigger) {
       this.ammoLeft = Math.min(this.magazine, options.trigger.ammoLeft);
       this.waitLeft = options.trigger.waitLeft;
@@ -660,6 +666,7 @@ class KillSimulation {
     let seconds = 0;
     while (left > 1e-12) {
       if (this.waitLeft > 0) {
+        this.spent = null;
         const wait = Math.min(this.waitLeft, left);
         this.waitLeft -= wait;
         left -= wait;
@@ -674,6 +681,8 @@ class KillSimulation {
       const rate = Math.max(0.01, this.build.fireRate);
       const fire = Math.min(left, this.ammoLeft / rate);
       seconds += fire;
+      this.spent?.seconds.push(fire);
+      this.spent?.rate.push(rate);
       this.ammoLeft -= fire * rate;
       left -= fire;
       if (this.ammoLeft <= 1e-9) this.reload();
@@ -682,6 +691,7 @@ class KillSimulation {
   }
 
   reload(): void {
+    this.spent = null;
     this.waitLeft = Math.max(0, this.build.spoolSeconds) + Math.max(0, this.build.reloadTime);
     this.ammoLeft = this.waitLeft > 0 ? 0 : this.magazine;
   }
@@ -1260,6 +1270,50 @@ class KillSimulation {
 
 export function simulateKill(snapshot: Snapshot, initial: ResolvedBuild, scaled: ScaledEnemy, options: SimulationOptions): SimulationResult {
   return new KillSimulation(snapshot, initial, scaled, options).run();
+}
+
+/**
+ * The fights of one run, each stepped once. A fight whose magazine lasts to its end is, step for step, the fight of every
+ * other target shot at with the same stacks and without a wait, as long as the magazine lasts there too: only the shots
+ * left differ, and nothing but the reload reads them. So a later kill takes the earlier fight's shots out of its own
+ * magazine in the same order and has its result, to the bit.
+ */
+export class RunFights {
+  readonly #snapshot: Snapshot;
+  readonly #build: ResolvedBuild;
+  readonly #scaled: ScaledEnemy;
+  readonly #known: { stacks: string; fight: KillSimulation; result: SimulationResult }[] = [];
+
+  constructor(snapshot: Snapshot, build: ResolvedBuild, scaled: ScaledEnemy) {
+    this.#snapshot = snapshot;
+    this.#build = build;
+    this.#scaled = scaled;
+  }
+
+  /** The next kill's fight. Between the calls of one run only the trigger and the stacks of `options` may change. */
+  next(options: SimulationOptions): SimulationResult {
+    const stacks = options.buildUp?.sources.map((source) => source.stacks).join() ?? '';
+    for (const { stacks: at, fight, result } of this.#known) {
+      const trigger = at === stacks && options.trigger ? triggerAfter(fight, options.trigger) : null;
+      if (trigger) return { ...result, trigger };
+    }
+    const fight = new KillSimulation(this.#snapshot, this.#build, this.#scaled, options);
+    const result = fight.run();
+    if (fight.spent) this.#known.push({ stacks, fight, result });
+    return result;
+  }
+}
+
+/** The trigger after `fight` when it starts as `from`; null when its magazine would run dry in it, or it starts with a wait. */
+function triggerAfter({ spent, startMagazine, t, dt }: KillSimulation, from: TriggerState): TriggerState | null {
+  if (!spent || from.waitLeft !== 0) return null;
+  let ammoLeft = Math.min(startMagazine, from.ammoLeft);
+  // As KillSimulation.firing takes them: while shots are left after a step, it fired to its end.
+  for (const [i, seconds] of spent.seconds.entries()) {
+    ammoLeft -= seconds * spent.rate[i];
+    if (ammoLeft <= 1e-9) return null;
+  }
+  return { ammoLeft, waitLeft: 0, reloadedAgo: t + dt + (from.reloadedAgo ?? Infinity) };
 }
 
 /**
