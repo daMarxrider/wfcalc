@@ -470,7 +470,7 @@ One shard of the tree of 16 or 17 candidates (Bombard 150, 8 slots), before and 
 
 All-rounder sets of five enemies gain little, because each build is resolved for all of them and then fought five times: 0.98 (0.94-1.08) on Hek, 1.00 (0.95-1.05) on Soma Prime; with Primary Merciless 0.96 (0.88-1.03) on Acceltra Prime and 0.95 (0.87-1.06) on Hek. All four are inside the noise.
 
-Whole searches on one thread, planning and simulated final order included, gave the same builds and numbers on ten requests (six weapons, Primary Merciless, an Incarnon form, a fixed riven, a riven search, two enemies). Acceltra Prime with Primary Merciless took 0.88 of the CPU (four runs of each); the others were timed once each, too few for a ratio.
+Whole searches on one thread, planning and simulated final order included, gave the same builds and numbers on nine requests (six weapons, Primary Merciless, an Incarnon form, a fixed riven, a riven search, two enemies). Acceltra Prime with Primary Merciless took 0.88 of the CPU (four runs of each); the others were timed once each, too few for a ratio.
 
 Passes of `resolveOnce` for each slot order: Hek for dps 4.17 before, 3.27 after. Unchanged for ttk (Hek 3.27, Nikana Prime 1.65, Paris Prime 1.06, Soma Prime 1.04) and for builds without on-kill mods.
 
@@ -515,8 +515,8 @@ With a shortlist the picker can return fewer rows than before, all below the las
 | Kill-time root: bisect after 3 tries without a bracket (2026-12-23) | roots left unsolved after 16 tries 131 → 23 on 1,680 random builds, 3% fewer tries | not built | of the 58 changed builds simulated, 29 came closer to the simulation and 29 moved away |
 | Kill-time root: modAB instead of Illinois (2026-12-23) | 3.96 against 4.00 tries on average | dropped | no gain; needed up to 40 tries on roots without a bracket |
 | Coarse time steps for the simulated re-rank (2026-12-23) | median error 0.02-0.2% at 4x, but up to 4.0%; up to 13.6% at 8x | not built | where the kill falls near a reload the time jumps, so no small margin is safe |
-| Keep the builds a block's slot orders were resolved to until they are priced (2026-12-28) | walk CPU 1.08x (0.92-1.26) on Hek, 1.09x (0.88-1.53) on Nikana Prime, 1.13x (0.93-1.23) on Soma Prime, 6 pairs each | dropped | 3.8 KB for each build and thread, and slower: most orders are never priced, so most kept builds are not used |
-| Share a build's on-kill stack counts between the enemies of a set (2026-12-28) | sets with Primary Merciless: 6% to 16% fewer resolves, CPU 0.98 (0.89-1.06) on Acceltra Prime and 0.98 (0.92-1.11) on Hek, 20 pairs each | dropped | 2%, not worth a class and an option |
+| Keep the builds a block's slot orders were resolved to until they are priced (2026-12-28) | walk CPU 1.08x (0.92-1.26) on Hek, 1.09x (0.88-1.53) on Nikana Prime, 1.13x (0.93-1.23) on Soma Prime, 6 pairs each | dropped | 3.8 KB for each build and thread, and no gain: most orders are never priced, so most kept builds are not used |
+| Share a build's on-kill stack counts between the enemies of a set (2026-12-28) | sets with Primary Merciless: 8% to 16% fewer resolves, CPU 0.98 (0.89-1.06) on Acceltra Prime and 0.98 (0.92-1.11) on Hek, 20 pairs each | dropped | 2%, not worth a class and an option |
 
 ## Open leads (measured, not yet done)
 
