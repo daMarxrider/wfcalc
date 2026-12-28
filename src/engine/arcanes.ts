@@ -219,11 +219,12 @@ const CURATED: Record<string, (r: number, context: ArcaneContext) => Effect[]> =
   },
   // Amp arcanes (wiki: Virtuos/Eternal Arcanes). The Virtuos converters turn the amp's Void into
   // an element, which then combines with other elements like a mod would.
+  // Max rank is 96%, "not 98% as shown in-game" (wiki); two share the damage (build.ts combineElements).
   // shortcut: converts every damage type, not only Void; amp attacks are all Void except the
   // Dissic/Exard scaffolds' small Impact direct hit.
   ...Object.fromEntries(([['Forge', 'heat'], ['Spike', 'puncture'], ['Surge', 'electricity'], ['Trojan', 'viral']] as const).map(([name, element]) => [
     `Virtuos ${name}`,
-    (r: number) => [effect('element', [0.24, 0.48, 0.72, 0.98][r], `On Hit: converts ${pct([0.24, 0.48, 0.72, 0.98][r])} Void Damage to ${element}`, { op: 'convert', element: 'void', convertsTo: element })],
+    (r: number) => [effect('element', 0.24 * (r + 1), `On Hit: converts ${pct(0.24 * (r + 1))} Void Damage to ${element}`, { op: 'convert', element: 'void', convertsTo: element })],
   ])),
   'Eternal Eradicate': (r) => [effect('baseDamage', 0.1 * (r + 1), `On Operator Ability: +${pct(0.1 * (r + 1))} Damage to Amps for 8s`, { condition: 'onAbilityCast' })],
   'Eternal Logistics': (r) => [effect('ammoEfficiency', 0.125 * (r + 1), `On Void Sling: +${pct(0.125 * (r + 1))} Amp Ammo Efficiency for 8s`, { condition: 'onVoidSling' })],

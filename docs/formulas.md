@@ -413,8 +413,12 @@ hits >= 20       -> min(12, 2 + floor((hits - 20) / 20))     (2x at 20, 12x at 2
 
 The wiki is explicit: **the combo multiplier does not scale normal melee attacks**. It
 scales heavy attacks (which spend the counter) and combo-scaling effects. The exception is the
-pseudo-exalted "ability combo" of Landslide Fists and Shadow Clones: there the multiplier scales
-every hit (1.0x per tier, up to 12x), and those two cannot heavy attack. Combo-scaling effects:
+pseudo-exalted "ability combo" of Whipclaw, Shattered Lash, Landslide Fists and Shadow Clones (wiki
+`Whipclaw`, `Shattered_Lash`, `Landslide`, `Blade_Storm`): there the multiplier scales every hit (1.0x per
+tier, up to 12x), and those four cannot heavy attack. Whipclaw, 150 damage at 100% Ability Strength, deals
+1,800 at 220 hits. Their counter is never below the equipped mods' Initial Combo (Corrupt Charge +30,
+Galvanized Reflex +20 per stack); on other melee weapons Initial Combo is not read, so include it in the
+combo count. Combo-scaling effects:
 
 - Blood Rush: `+40% critical chance × (multiplier − 1)` — at 12x that is +440%.
 - Weeping Wounds: same shape for status chance.
@@ -483,6 +487,23 @@ damage both land correctly:
 - `Increase Base Damage by +51` → flat base damage, distributed over the weapon's damage
   composition and then multiplied by damage mods (verified: Torid 140 Toxin + Serration
   + 51 flat = 506.15 per projectile).
+
+- `Increase Base Status Chance by +12%` → added to the weapon's own stat, before mods multiply it (`base`).
+  Sybaris and Despair leave out the word "Base" and mean the same (Sybaris page, patch 37.0.4: "Increased base
+  Status Chance").
+- `+10% Critical Chance` with the note "Bonuses are added after mods as a flat value" (Phenmor, Laetum, Felarx,
+  Onos) → added after mods, like Arcane Avenger (`op: "flat"`): Phenmor's 20% with Survivor's Edge and Point Strike
+  is 20% x 2.5 + 10% = 60%.
+- Spiteful Defilement → +1x after crit damage mods, while the target has fewer than 3 status types
+  (`statusTypesBelow`): the build's own types count, as for Condition Overload. It has to be switched on.
+
+Status chance is per projectile. A line "for Incarnon Form" is the form's own value and replaces the plain one
+there, shared by the form's projectiles (Strun and Boar fire one: Strun Prime 46% + 136% = 182%). A bonus the notes
+call "divided" is shared by the projectiles of each mode: Vasto's +10% is +1.67% for each of the form's 6, Felarx's
++10% is +2.5% for each of 4 pellets and all of it in the form. Boltor's and Lato's forms fire more than one
+projectile too, but their pages say nothing about dividing, so they keep the full value.
+
+The data build stops when a perk's text still holds a placeholder ("+Yx").
 
 Perks whose text describes a mechanic (chaining beams, ammo pooling) are stored as text
 and shown in the UI/CLI, but not applied.
@@ -580,6 +601,10 @@ Verified: Kuva Bramma at the centre 2718.9 per projectile, at 4 m 1754.6, at 9 m
   not `30% × 1.45 = 43.5%`.
 - **Warframe arcanes** go through the same effect pipeline as mods, so their conditions
   (`on_damaged`, `on_critical_hit`, `onWeakPointHit`) use the same stack toggles.
+- **Virtuos Forge, Surge, Spike and Trojan** (wiki `Virtuos_Forge`) convert 24 / 48 / 72 / 96% of an amp's
+  Void damage by rank; the 98% shown in-game at max rank is wrong. Several share the damage, at most 98%
+  together: `base × share / Σ shares × min(Σ shares, 98%)`. On 1,000 Void, Forge and Surge at max rank make
+  980 Radiation and leave 20 Void; Forge at max rank with Trojan at rank 2 makes 560 Heat and 420 Viral.
 - **Molt Augmented** grants Ability Strength, which is computed *before* buffs are
   resolved, so it raises Roar/Eclipse automatically.
 - **Crit spread** (display only, the maths stays on expectations):

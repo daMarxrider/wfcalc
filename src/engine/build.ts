@@ -551,8 +551,6 @@ export const ARCANE_SLOTS: Record<string, string[]> = {
 
 /** Arcane slots of a weapon: zaws and kitguns add a slot of their own (wiki: Arcane Enhancement). */
 export function arcaneSlotsOf(weapon: WeaponData): string[] {
-  // Exalted weapons take no arcanes (wiki: Exalted Weapon), except those marked `arcanes` (Regulators, Corecracker).
-  if (weapon.exalted && !lookup(EXALTED, weapon.exalted.family)?.arcanes) return [];
   // The Arquebex is an Archgun without Arcane Enhancement slots (wiki: Arquebex).
   if (weapon.name === 'Arquebex') return [];
   const own = ARCANE_SLOTS[weapon.category] ?? [];
@@ -857,10 +855,30 @@ function innateProcsOf(snapshot: Snapshot, weapon: WeaponData, mode: WeaponMode 
  * Per the wiki it does NOT scale normal attacks (except the ability combo, hasAbilityCombo); it scales heavy attacks and combo-scaling mods
  * (Blood Rush, Weeping Wounds). Venka Prime reaches 13x, Dex Nikana steps every 11 hits up to 11x (traits.ts).
  */
-function comboMultiplierOf(weapon: WeaponData, build: Build): number {
-  const comboHits = Math.max(0, build.comboHits ?? 0);
+function comboMultiplierOf(snapshot: Snapshot, weapon: WeaponData, build: Build): number {
+  const comboHits = Math.max(0, build.comboHits ?? 0, hasAbilityCombo(weapon) ? initialComboOf(snapshot, weapon, build) : 0);
   const combo = lookup(COMBO, weapon.name) ?? { hitsPerStep: 20, max: 12 };
   return comboHits < combo.hitsPerStep ? 1 : Math.min(combo.max, 2 + Math.floor((comboHits - combo.hitsPerStep) / combo.hitsPerStep));
+}
+
+/**
+ * Initial Combo of the equipped mods (Corrupt Charge +30): the counter never stands below it. The ability combo
+ * takes it (wiki: Whipclaw, "Initial Combo does provide the corresponding damage multiplier").
+ * shortcut: ability combo weapons only; for other melee the player's combo count has to include it.
+ */
+function initialComboOf(snapshot: Snapshot, weapon: WeaponData, build: Build): number {
+  const fits = modFitter(weapon);
+  let hits = 0;
+  for (const entry of build.mods) {
+    const { name, rank } = typeof entry === 'string' ? { name: entry, rank: undefined } : entry;
+    const mod = byExactName(snapshot.mods, name);
+    if (!mod || !fits(mod)) continue;
+    const context = { mode: build.stackMode ?? 'custom', override: build.sourceStacks?.[mod.name], hit: hitZoneOf(build) };
+    for (const effect of mod.effects) {
+      if (effect.target === 'initialCombo') hits += effect.value * rankScale(mod, rank) * conditionStacks(effect, build.conditions ?? {}, context);
+    }
+  }
+  return hits;
 }
 
 /** The weapon's own swing: no named mode other than "Normal Attack", no Incarnon form. */
@@ -882,7 +900,7 @@ function heavyMultiplierOf(weapon: WeaponData): number {
  */
 function useHeavyAttack(r: Resolving, throwing: boolean): string | null {
   const { weapon } = r;
-  // Landslide Fists, Shadow Clones: the ability combo multiplies every hit (wiki), no heavy attack needed.
+  // Whipclaw, Landslide Fists...: the ability combo multiplies every hit (wiki), no heavy attack needed.
   const abilityCombo = hasAbilityCombo(weapon);
   if ((!r.build.heavyAttack && !abilityCombo) || r.spectralForm) return null;
   const normalAttack = !throwing && isNormalAttack(r);
@@ -931,7 +949,7 @@ function startResolving(snapshot: Snapshot, build: Build, weapon: WeaponData, ex
     incarnonLines: [],
     collected: emptyCollected(),
     sources: [],
-    comboMultiplier: comboMultiplierOf(weapon, build),
+    comboMultiplier: comboMultiplierOf(snapshot, weapon, build),
     windUp: 0,
     directShare: 1,
     setPieces: new Map(),
@@ -1044,6 +1062,15 @@ function addModSources(r: Resolving): void {
   }
 }
 
+/** The arcanes of its type an exalted weapon cannot equip (wiki: Akimbo Slip Shot, Whipclaw, Shattered Lash, Landslide, Blade Storm), and why. */
+function exaltedArcaneMisfit(weapon: WeaponData, arcane: string): string | null {
+  if (!weapon.exalted) return null;
+  if (arcane === 'Akimbo Slip Shot') return 'an exalted weapon';
+  if (arcane === 'Melee Animosity' && hasAbilityCombo(weapon)) return 'no heavy attacks';
+  if (arcane === 'Melee Crescendo' && weapon.tags?.includes('NO_FINISHER')) return 'no finishers';
+  return null;
+}
+
 /** Why a weapon arcane cannot go on this weapon, if it cannot: the game will not equip it, so it adds nothing. */
 function arcaneMisfit(weapon: WeaponData, arcane: ArcaneData, allowed: string[]): string | null {
   if (!allowed.length) return `${weapon.name} takes no arcanes; ${arcane.name} ignored`;
@@ -1051,6 +1078,8 @@ function arcaneMisfit(weapon: WeaponData, arcane: ArcaneData, allowed: string[])
   if ((arcane.slot === 'bow' && weapon.type !== 'Bow') || (arcane.slot === 'shotgun' && weapon.type !== 'Shotgun')) {
     return `${arcane.name} is a ${arcane.slot} arcane and does not fit a ${weapon.type}; ignored`;
   }
+  const barred = exaltedArcaneMisfit(weapon, arcane.name);
+  if (barred) return `${arcane.name} cannot go on ${weapon.name} (${barred}); ignored`;
   // Update 45: "This Arcane cannot be equipped on battery weapons, such as the Haalvu."
   if (arcane.name === 'Primary Plated Round' && isBatteryWeapon(weapon.name)) return `${arcane.name} cannot go on a battery weapon (${weapon.name}); ignored`;
   return null;
@@ -1453,6 +1482,9 @@ function inactiveReason(r: Resolving, source: Source, effect: Effect, stacks: nu
   if (effect.form && (effect.form === 'incarnon') !== r.incarnonFormActive) {
     return `${source.name}: ${effect.raw} (${effect.form === 'incarnon' ? 'Incarnon form only' : 'not in the Incarnon form'})`;
   }
+  if (effect.statusTypesBelow !== undefined && statusTypesOf(r.conditions) >= effect.statusTypesBelow) {
+    return `${source.name}: ${effect.raw} (the target has ${String(effect.statusTypesBelow)} or more status types)`;
+  }
   return null;
 }
 
@@ -1663,14 +1695,16 @@ function collectEffect(r: Resolving, conditional: Map<string, ConditionalSource>
   const { condition } = effect;
   if (condition) noteConditional(r, conditional, source, { effect: { ...effect, condition }, stacks });
   const reason = inactiveReason(r, source, effect, stacks);
+  // A status-type limit reads the count when it closes the gate too: the count decides again on the next pass.
+  const readsStatusTypes = stacks > 0 && effect.statusTypesBelow !== undefined;
   if (reason !== null) {
     r.collected.inactive.push(reason);
-    return false;
+    return readsStatusTypes;
   }
   if (effect.timed) r.collected.timed ??= { name: source.name, ...effect.timed };
   if (spectralIgnores(r, source, effect)) r.collected.inactive.push(`${source.name}: ${effect.raw} (spectral hits ignore melee damage)`);
   else routeEffect(r, source, effect, scaledEffectValue(r, source, effect, stacks));
-  return Boolean(effect.perStatusType);
+  return Boolean(effect.perStatusType) || readsStatusTypes;
 }
 
 type Bonus = (target: string) => number;
@@ -1919,27 +1953,33 @@ function innateElements(r: Resolving, scale: DamageScale, convertedShare: number
   return innate;
 }
 
+/** The most the Virtuos arcanes, the only converters routeEffect collects, convert together (wiki: Virtuos Forge). */
+const MOST_CONVERTED = 0.98;
+
 /**
  * Elemental combination (wiki: Damage → Elemental Damage Combinations): mods in slot order, each
  * element placed where it first appears and every later source of it merged there; innate
  * elements go last, in Heat > Cold > Electricity > Toxin order, unless a mod already placed that
  * element. "X% of Damage converted into <element>" (rare, mostly augments): that share of the
- * total stops being physical damage and becomes the target element instead.
+ * total stops being physical damage and becomes the target element instead. Several converters split the
+ * converted share by their own shares (wiki: Virtuos Forge): 96% + 72% convert 98%, 56% to the first and 42% to the second.
  */
 function combineElements(damage: Damage, r: Resolving, scale: DamageScale, shardElectricity: number): void {
   const { baseTotal, damageBonus } = scale;
   const conversions = r.collected.conversions.filter((c) => c.share > 0);
-  const convertedShare = Math.min(1, conversions.reduce((sum, c) => sum + c.share, 0));
+  const asked = conversions.reduce((sum, c) => sum + c.share, 0);
+  const convertedShare = Math.min(MOST_CONVERTED, asked);
   if (convertedShare > 0) {
     for (const key of Object.keys(damage) as DamageType[]) damage[key] = (damage[key] ?? 0) * (1 - convertedShare);
   }
   const innate = innateElements(r, scale, convertedShare, shardElectricity);
   const fromMods: ElementAmount[] = [];
   for (const conversion of conversions) {
+    const amount = baseTotal * (conversion.share / asked) * convertedShare * damageBonus;
     if ((BASE_ELEMENTS as readonly string[]).includes(conversion.to)) {
-      fromMods.push({ element: conversion.to as BaseElement, amount: baseTotal * conversion.share * damageBonus });
+      fromMods.push({ element: conversion.to as BaseElement, amount });
     } else {
-      damage[conversion.to] = (damage[conversion.to] ?? 0) + baseTotal * conversion.share * damageBonus;
+      damage[conversion.to] = (damage[conversion.to] ?? 0) + amount;
     }
   }
   for (const entry of r.collected.elementBonuses) fromMods.push({ element: entry.element, amount: baseTotal * entry.amount * damageBonus });
@@ -2358,7 +2398,7 @@ function resolveOnce(snapshot: Snapshot, build: Build, explosion?: ExplosionAtta
   const weapon = lookup(snapshot.weapons, build.weapon);
   if (!weapon) throw new InputError(`unknown weapon: ${build.weapon}`, 'unknown_weapon');
   checkDuplicateMods(snapshot, build);
-  // Landslide Fists, Shadow Clones (wiki): no heavy attack; the ability combo multiplies every hit instead.
+  // Whipclaw, Landslide Fists... (wiki): no heavy attack; the ability combo multiplies every hit instead.
   const abilityCombo = hasAbilityCombo(weapon);
   const noHeavy = abilityCombo && build.heavyAttack;
   const { r, innateProcs, elementBonus } = startResolving(snapshot, noHeavy ? { ...build, heavyAttack: false } : build, weapon, explosion);

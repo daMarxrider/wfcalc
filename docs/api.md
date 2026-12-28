@@ -293,7 +293,9 @@ The finish request may be up to 24 MB (every other route: 1 MB).
   the frame and its augments) scale with `abilityStrength`. The frame's augments go in `augments`
   (`[{ "name": "Chromatic Blade", "rank": 3 }]`), not `frameMods`, which replace `abilityStrength` with
   their own total. `chromaticElement` (`heat`, `cold`, `electricity`, `toxin`; default `heat`) is
-  Chromatic Blade's element. Exalted weapons take no arcanes or riven.
+  Chromatic Blade's element. They take the arcanes of their type (wiki `Exalted_Weapon`, Update 38.5) but no
+  riven. Refused with a warning, as in the game: Akimbo Slip Shot on all of them, Melee Crescendo on Whipclaw,
+  Shattered Lash and Landslide Fists, Melee Animosity on those three and Shadow Clones. The Arquebex has no arcane slot.
 - `riven` is resolved against the weapon's own disposition; `roll` (0.9-1.1) and `rank` (0-8) are optional.
 - `incarnon` picks evolution tiers (`"EVO2:0"` = first option of tier EVO2, or `"EVO2:Name"`; see
   `GET /api/incarnons`). Perks also work untransformed; add `"form"` to switch to the transformed

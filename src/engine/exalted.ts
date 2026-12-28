@@ -17,7 +17,7 @@ import { lookup } from '../lookup.ts';
 type StrengthRule = 'linear' | { perStrength: number; offset: number };
 
 /** Weapon family (the wiki's `Family`) -> its ability, the frame that casts it, and its rule. */
-export const EXALTED: Record<string, { ability: string; frame: string; strength: StrengthRule; arcanes?: boolean; abilityCombo?: boolean; fixedRate?: boolean; note?: string }> = {
+export const EXALTED: Record<string, { ability: string; frame: string; strength: StrengthRule; abilityCombo?: boolean; fixedRate?: boolean; note?: string }> = {
   'Artemis Bow': { ability: 'Artemis Bow', frame: 'Ivara', strength: 'linear' },
   Lizzie: { ability: 'Exalted Solo', frame: 'Temple', strength: { perStrength: 1.25, offset: -1 } },
   Neutralizer: { ability: 'Neutralize', frame: 'Cyte-09', strength: { perStrength: 1.25, offset: -1 } },
@@ -25,29 +25,27 @@ export const EXALTED: Record<string, { ability: string; frame: string; strength:
   'Dex Pixia': { ability: 'Razorwing', frame: 'Titania', strength: 'linear' },
   Glory: { ability: 'Glory on High', frame: 'Jade', strength: 'linear' },
   Noctua: { ability: 'Noctua', frame: 'Dante', strength: 'linear' },
-  // Regulators take secondary arcanes (wiki: Peacemaker), the other exalted weapons none.
-  Regulators: { ability: 'Peacemaker', frame: 'Mesa', strength: { perStrength: 1.5, offset: 0 }, arcanes: true },
+  Regulators: { ability: 'Peacemaker', frame: 'Mesa', strength: { perStrength: 1.5, offset: 0 } },
   // Wiki (Corecracker): 1.25x x Ability Strength, "multiplicative with damage bonuses like Hornet Strike",
   // already in the stored base. ninjase's Overframe guide (overframe.gg/build/1097210) calls it additive.
-  // Secondary arcanes: assumed from ninjase's Corecracker build (overframe.gg/build/1097312), which lists them.
-  // Both wait for the in-game checks in #202.
+  // Waits for the in-game check in #202.
   Corecracker: {
-    ability: 'Corecracker', frame: 'Brysko', strength: 'linear', arcanes: true,
+    ability: 'Corecracker', frame: 'Brysko', strength: 'linear',
     note: 'Strength rule unverified: the wiki says multiplicative with damage mods, an Overframe guide says additive (#202)',
   },
   'Desert Wind': { ability: 'Serene Storm', frame: 'Baruuk', strength: 'linear' },
   Diwata: { ability: 'Razorwing', frame: 'Titania', strength: 'linear' },
   'Exalted Blade': { ability: 'Exalted Blade', frame: 'Excalibur', strength: 'linear' },
   'Iron Staff': { ability: 'Primal Fury', frame: 'Wukong', strength: 'linear' },
-  // abilityCombo (wiki: Landslide, Blade Storm): the pseudo-exalted "Ability Combo" multiplies every hit,
-  // 1.0x per combo tier up to 12x, on the melee combo's 20-hit tiers.
+  // abilityCombo (wiki: Landslide, Blade Storm, Shattered Lash, Whipclaw): the pseudo-exalted "Ability Combo" multiplies every hit,
+  // 1.0x per combo tier up to 12x, on the melee combo's 20-hit tiers. None of them can heavy attack.
   'Landslide Fists': { ability: 'Landslide', frame: 'Atlas', strength: 'linear', abilityCombo: true },
   'Shadow Claws': { ability: 'Exalted Shadow', frame: 'Sevagoth', strength: 'linear' },
   // fixedRate: 2 clone attacks per second whatever the attack speed (wiki: Blade Storm); the data has no NO_ATTACK_SPEED tag.
   'Shadow Clones': { ability: 'Blade Storm', frame: 'Ash', strength: 'linear', abilityCombo: true, fixedRate: true },
-  'Shattered Lash': { ability: 'Shattered Lash', frame: 'Gara', strength: 'linear' },
+  'Shattered Lash': { ability: 'Shattered Lash', frame: 'Gara', strength: 'linear', abilityCombo: true },
   'Valkyr Talons': { ability: 'Hysteria', frame: 'Valkyr', strength: 'linear' },
-  Whipclaw: { ability: 'Whipclaw', frame: 'Khora', strength: 'linear' },
+  Whipclaw: { ability: 'Whipclaw', frame: 'Khora', strength: 'linear', abilityCombo: true },
 };
 
 /**
@@ -75,7 +73,8 @@ export function exaltedInfo(weapon: WeaponData): { frame: string; ability: strin
   const augments = Object.entries(EXALTED_AUGMENTS)
     .filter(([, augment]) => augment.family === weapon.exalted?.family)
     .map(([name, augment]) => ({ name, text: augment.text }));
-  return { frame: rule.frame, ability: rule.ability, arcanes: Boolean(rule.arcanes), augments };
+  // `arcanes`: the UI hides its arcane field without it. Every exalted weapon has the slot since Update 38.5 (wiki: Exalted Weapon).
+  return { frame: rule.frame, ability: rule.ability, arcanes: true, augments };
 }
 
 /**
