@@ -584,8 +584,8 @@ process, median ratio of 8 pairs with the spread. The output was the same as tex
 | Hek | 1,151 ms | 837 ms | 0.73 (0.71-0.84) |
 | Paris Prime | 2,628 ms | 2,652 ms | 1.01 (0.96-1.04) |
 
-- Whole small searches (12 mods to choose from, one run each): Nikana Prime 37.1 → 14.4 s, Tonkor 10.4 → 8.8 s, Soma Prime on the
-  Steel Path 16.3 → 16.0 s, same builds. Only the final order gains, not the walk before it.
+- Whole small searches (12 mods to choose from, two runs each, alone): Nikana Prime 17.4 → 7.1 s, Ignis Wraith 9.3 → 6.7 s, Tonkor
+  5.3 → 4.5 s, Hek 12.9 → 11.5 s, Soma Prime on the Steel Path 8.0 → 8.0 s, same builds. Only the final order gains, not the walk.
 - Melee never waits, so without on-kill stacks nine of ten kills repeat. A bow reloads after every shot and starts each kill at another
   point of the reload: nothing repeats. Stacks that grow with every kill (Primary Merciless) leave nothing to reuse either.
 - 194 random runs (weapons, mods, arcanes, enemies, 2 to 50 kills) and 125 random rooms gave the same result to the bit.
