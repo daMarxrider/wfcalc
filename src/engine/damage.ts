@@ -1585,7 +1585,8 @@ export function pulledWithin(build: ResolvedBuild, seconds: number, life: number
  */
 export function beamShare(build: ResolvedBuild, from: number, to = Infinity): number {
   const start = beamStart(build);
-  if (start === null) return 1;
+  // A beam that starts at full damage (Furis's Incarnon form) has no ramp to average: 0 / 0 below.
+  if (start === null || start >= 1) return 1;
   const fireTime = magazineFireTime(build);
   const reload = Math.max(0, build.reloadTime) + Math.max(0, build.spoolSeconds);
   const restart = Math.max(start, 1 - ((1 - start) * Math.max(0, reload - BEAM_DECAY_DELAY)) / BEAM_DECAY_TIME);
