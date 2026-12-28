@@ -5,6 +5,10 @@ default). It is meant for the web UI and for programs that speak HTTP; **an AI a
 the CLI**, which is cheaper per question (`--brief`, `--brief=answer`, `wfcalc batch`) and has
 no schema round-trip. Same inputs and engine either way.
 
+In every request body, `null`, `""` and a missing field mean "not set". Yes/no fields take `true`/`false`, also
+as text or `1`/`0`. A number that is not one, or a value outside a field's fixed list, is refused with 400
+`invalid_argument` and the field's name.
+
 ## `GET /api/weapons`
 
 ```json
@@ -303,8 +307,8 @@ The finish request may be up to 24 MB (every other route: 1 MB).
   weapon with neither warns.
 - `attenuation` applies boss caps (`"archon"`, `"eidolon"`, `"none"`) or a custom object
   `{ "id": "custom", "mdpi": 460000, "mdps": 935000, "flatDr": 0.2, "statusDr": 0.5 }`.
-  `mdpt`/`mdps`/`flatDr`/`statusDr` at the top level are shorthand for a custom profile
-  (`flatDr`/`statusDr` in percent). Eidolons apply theirs automatically.
+  `mdpt`/`mdps`/`flatDr`/`statusDr` at the top level (`flatDr`/`statusDr` in percent) change the
+  named profile, or make a custom one on their own. Eidolons apply theirs automatically.
 - `aoeDistance` (metres) applies the weapon's own AoE falloff; omitted means blast centre.
 - `comboHits` drives the melee combo multiplier; `heavyAttack` fires a heavy attack: the weapon's heavy attack damage (wiki HeavyAttack) x the combo multiplier, at the wind-up rate (docs/formulas.md, section 7).
 - `frame` is optional: it validates Helminth availability of the requested buffs. When it names a

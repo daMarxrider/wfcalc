@@ -449,6 +449,16 @@ One shard of the tree of 16 or 17 candidates (Bombard 150, 8 slots, 200 kept ove
 
 Garbage collection takes 5% to 7% of the walk's CPU on one thread, and 13% with the 2 MB nursery that 8 threads and more get (also measured on one thread), so nothing was changed there.
 
+## Three calculations that were repeated (#502)
+
+The same numbers with less work, found while looking for a cheaper run bound:
+
+- `fewestRunSeconds` asks 24 times how many pulls a run needs at least. The answer only moves with the seconds where Heat ticks for longer than its own duration (`fewestPullsAt`), so it is worked out once elsewhere.
+- The simulated fight wrote a text key in every step to see whether an arcane's stacks or a reload buff had moved. It now compares the numbers and writes the key only when one did.
+- The tie penalty is only worked out for slot orders that are priced.
+
+CPU, new / old, median of 10 pairs in turns, each run alone (control: the same code twice, 1.02): simulated runs of ten kills with Primary Merciless 0.77 (Hek) and 0.81 (Soma Prime), without such an arcane 0.98; walks 0.93 (Nikana Prime), 0.96 (Hek), 0.97 (Soma Prime), 0.98 (Tonkor). The walk figures other than Nikana Prime are within the noise. 744 random fights, simulated and bounded, are the same to the bit.
+
 ## #498: a fight's steps are priced from what the whole fight shares (2026-12-28, laptop, one thread)
 
 The steady estimate prices a fight in time steps, and `hitOnce` worked out everything again at each one. During a fight only a few numbers move: the status windows, the crit Puncture and Cold add, armour, Viral and Magnetic, and the share of the ticks that has landed. `StepRates` (`src/engine/step-rates.ts`) works out the rest once for each on-kill stack count of a run. `hitOnce` still prices the steps where more moves: Tau procs, a crit-only proc next to Puncture, damage attenuation, Cascadia Empowered, groups and rooms.
