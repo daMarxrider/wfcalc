@@ -567,6 +567,31 @@ runs each, three searches at a time; Amprex four runs each, alone). The builds w
 - It gains where most builds cannot keep up (high levels). In easy rooms nothing is given up and asking costs about 3%.
 - The first version cost up to 4.8x there: it worked the whole answer out for every build and counted the neighbours of every spot again.
 
+## #507: a slot order is judged by its mods' sums first (2026-12-28, laptop, Ryzen 9 6900HS, one thread)
+
+The walk worked out the exact time limit of every slot order, which needs the whole build resolved, although most orders lose. A cheaper
+proven limit now comes first (`src/engine/leaf-ceiling.ts`): it adds up what the mods give and never says more seconds than the run takes.
+An order gets its exact limit only when the cheap one could still win. Proof: performance_research.md, appendix C.
+
+One shard of a walk (Bombard 150, 10 kills, ttk; Nikana Prime as melee, Paris Prime as bow), before and after in turns in one process,
+CPU time, median ratio of 10 pairs with the spread. The kept builds were the same:
+
+| Weapon | New / old |
+|---|---|
+| Soma Prime | 0.57 (0.47-0.76) |
+| Paris Prime | 0.77 (0.58-0.93) |
+| Nikana Prime | 0.83 (0.59-1.01) |
+| Hek | 0.93 (0.73-1.11) |
+
+Whole small searches (12 mods to choose from) spend most of their time outside the walk (two or three runs each, alone): Hek 13.0 → 12.9 s,
+Nikana Prime 17.4 → 17.4 s, Soma Prime 8.1 → 7.6 s. The gain grows with the number of mods to choose from.
+Eight whole searches (six weapons, ttk, kpm and dps, two with a riven search) gave the same builds.
+
+- Covered: time to kill and kills per minute over more than one kill, without arcanes, buffs, shards or an Incarnon form. Anything else
+  is searched as before.
+- The first version made a small search 5% slower, in code it did not touch: a new object spread for every order went into a shared
+  armour function, which then ran slower for every caller. The armour is now worked out once for each search.
+
 ## #509: a simulated run steps a repeated fight once (2026-12-28, laptop, Ryzen 9 6900HS, one thread)
 
 The final order simulates ten kills a build, and many of them are the same fight again. A fight reads its trigger only through the

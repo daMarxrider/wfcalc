@@ -299,7 +299,7 @@ function madeUpSets(random: () => number, count: number): MadeUpOrder[][] {
 }
 
 /** A block's walk over made-up sets (a set is named by its index). The scorer gives a run up, some of the time, when it is longer than the floor allows: never otherwise. */
-function madeUpWalk(sets: MadeUpOrder[][], random: () => number, kept: KeptBuilds, keepAbove: number): BlockWalk {
+function madeUpWalk(sets: MadeUpOrder[][], random: () => number, { kept, keepAbove, asked }: { kept: KeptBuilds; keepAbove: number; asked?: { exact: number } }): BlockWalk {
   const byMods = new Map(sets.flat().map((order) => [order.mods, order]));
   const orderOf = (mods: { name: string }[]): MadeUpOrder => {
     const order = byMods.get(mods);
@@ -320,7 +320,15 @@ function madeUpWalk(sets: MadeUpOrder[][], random: () => number, kept: KeptBuild
       }
       return score;
     },
-    bound: { secondsAllowed: allowedAt, fewestSeconds: (mods, _exilus, limit) => (orderOf(mods).score === null ? null : Math.min(limit, orderOf(mods).fewest)) },
+    bound: {
+      secondsAllowed: allowedAt,
+      fewestSeconds: (mods, _exilus, limit) => {
+        if (asked) asked.exact++;
+        return orderOf(mods).score === null ? null : Math.min(limit, orderOf(mods).fewest);
+      },
+      // With `asked`: a ceiling that says nothing of some sets and some orders, and can be above the exact minimum's answer.
+      ceiling: asked && ((orders, _exilus, limit) => (random() < 0.1 ? null : orders.map((mods) => Math.min(limit, orderOf(mods).seconds * [1, 1 - 1e-12, 0.95, 0.9, random(), 0][Math.floor(random() * 6)])))),
+    },
   };
 }
 
@@ -340,26 +348,32 @@ void test('pricing blocks best first keeps what scoring every order keeps: made-
   const random = seeded(20261223);
   let unpriced = 0;
   let orders = 0;
+  let withCeiling = 0;
+  const asked = { exact: 0 };
   for (let round = 0; round < 400; round++) {
     const sets = madeUpSets(random, 3 + Math.floor(random() * 60));
     const keep = 1 + Math.floor(random() * 12);
     const keepAbove = random() < 0.3 ? (1 + Math.floor(random() * 24)) / 8 : -Infinity;
     const shards = 1 + Math.floor(random() * 3);
     const block = 1 + Math.floor(random() * sets.length);
+    // Every other round has a cheap ceiling in front of the minimums (RunBounds.ceiling).
+    const ceiling = round % 2 === 1 ? asked : undefined;
     const floor = SharedFloor.buffer(shards);
     const kept = Array.from({ length: shards }, (_, shard) => new KeptBuilds({ shard, limit: keep, floor: shards > 1 ? floor : undefined }));
     // Blocks of consecutive sets, dealt to the shards in turn.
     for (let start = 0, turn = 0; start < sets.length; start += block, turn++) {
       const indices = sets.slice(start, start + block).map((_, i) => [start + i]);
-      const counts = priceBlock(madeUpWalk(sets, random, kept[turn % shards], keepAbove), indices, () => undefined);
+      const counts = priceBlock(madeUpWalk(sets, random, { kept: kept[turn % shards], keepAbove, asked: ceiling }), indices, () => undefined);
       assert.equal(counts.orders, indices.reduce((total, [set]) => total + sets[set].length, 0));
       unpriced += counts.unpriced;
       orders += counts.orders;
+      if (ceiling) withCeiling += counts.orders;
     }
     const label = `round ${String(round)}: ${String(sets.length)} sets, keep ${String(keep)}, bar ${String(keepAbove)}, ${String(shards)} shards, blocks of ${String(block)}`;
     assert.deepEqual(mergeTop(kept.map((shard) => ({ top: shard.top })), keep), keptInFull(sets, keep, keepAbove), label);
   }
   assert.ok(unpriced > orders / 10, `${String(unpriced)} of ${String(orders)} orders were never priced: the stop hardly acted`);
+  assert.ok(asked.exact < 0.8 * withCeiling, `${String(asked.exact)} exact minimums for ${String(withCeiling)} orders: the ceiling hardly acted`);
 });
 
 /** Every set of `size` of the mods, in list order. */

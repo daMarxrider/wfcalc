@@ -640,8 +640,9 @@ const sameProcs = (a: ResolvedBuild, b: ResolvedBuild): boolean =>
  * A crit multiplier under 1x is read as 1x (docs/performance_research.md, appendix B, section 6): a hit only rises with
  * the multiplier at any crit chance, so each step deals at most what it would at 1x, and from 1x on more crits never
  * deal less. Only a run without on-kill stacks comes here with one (atFullStacks, `onlyAdds`).
+ * Exported with pullCeiling for the tests of the leaf ceiling.
  */
-function cappedBuild({ snapshot, build: own, scaled, options }: FightInput): ResolvedBuild | null {
+export function cappedBuild({ snapshot, build: own, scaled, options }: FightInput): ResolvedBuild | null {
   const profile = options.attenuation === undefined ? automaticAttenuation(scaled.enemy) : options.attenuation;
   if (resolveAttenuation(profile, scaled.health)) return null;
   const from = options.runFrom ?? options.input;
@@ -657,7 +658,7 @@ function cappedBuild({ snapshot, build: own, scaled, options }: FightInput): Res
  * once. They only ever add damage (cappedBuild): Viral and Magnetic amplify, Corrosive and Heat strip armour,
  * Puncture, Cold and Tau raise crit chance, crit damage and status chance.
  */
-function pullCeiling({ snapshot, scaled, options }: FightInput, capped: ResolvedBuild, allowed: number, mostPulls = Infinity): FightCeiling & { hit: EnemyHit; pulls: number } {
+export function pullCeiling({ snapshot, scaled, options }: FightInput, capped: ResolvedBuild, allowed: number, mostPulls = Infinity): FightCeiling & { hit: EnemyHit; pulls: number } {
   const top = withStatusCaps(capped, allowed, mostPulls);
   const plain: HitOptions = { attenuation: options.attenuation };
   const hit = hitOnce(snapshot, top, scaled, plain);
@@ -702,7 +703,7 @@ function pullCeiling({ snapshot, scaled, options }: FightInput, capped: Resolved
 const dilutesGasCrits = (build: ResolvedBuild): boolean => build.forcedProcs.some((proc) => proc.requiresCrit && proc.type === 'gas');
 
 /** Seconds of fight past which the statuses' windows are taken whole (withStatusCaps). */
-const WHOLE_WINDOWS = 8;
+export const WHOLE_WINDOWS = 8;
 
 /**
  * The build with every status its procs cause at the most stacks a run of at most `allowed` seconds

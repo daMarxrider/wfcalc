@@ -679,7 +679,8 @@ The budget counts `C(c, n)`, not the sets that exist. The real tree is smaller a
 Units: `R` = one pass of `resolveOnce`; `H` = one `hitOnce`; `B` = the exact run bound of one slot order
 (`makeRunBound` -> `fewestRunSeconds`): one `resolveBuild`, the on-kill caps (up to two more), one `H`, one
 `hitContext` and 24 rounds of arithmetic; `Q` = one quick search, at most 12,000 scored builds (`budget`); `G` = one
-simulated run (17,000 to 25,000 steps, appendix E).
+simulated run (17,000 to 25,000 steps, appendix E). Since #509 a kill that repeats an earlier one of its run
+costs only the replay of its trigger: nine kills of ten for melee without on-kill stacks, about half for most guns, none for bows.
 
 ### 11.1 The operators
 
@@ -1006,7 +1007,11 @@ first (#432, 2026-12-24) and before #494 (read from git). In that walk an order 
 otherwise have been refused by the exact bound "right after the build is resolved", so the mirror saved little,
 and the time was in runs given up part-way. Both have changed: the part-way runs are mostly gone (steps are 4% to
 5% of a Soma Prime walk) and the exact bound is now paid for every order up front. The measurement that set the
-group bound aside is of a walk that no longer exists. Whether it pays now is **not checked**.
+group bound aside is of a walk that no longer exists. Whether it pays now was open when this was written.
+
+**Built (#507, 2026-12-28).** The mirror for finished sets of mods is on main (`src/engine/leaf-ceiling.ts`; proof in
+performance_research.md, appendix C, section 14). It hands out a time, costs 10% to 15% of `B` and reaches 92% to 98%
+of `l2` (medians on Hek, Nikana Prime, Soma Prime and Paris Prime). What the walk gains is in performance.md, #507.
 
 **Count and gain (estimate).** With `s_B` the share of the walk's CPU in resolving and bounding (59% to 68% on Soma
 Prime and Tonkor by the numbers in performance.md #498; not known on Hek, where fights cost more), `f` the share of orders `l1`
@@ -1066,7 +1071,7 @@ name. Not offered on its own.
 
 | # | Idea | Status | Exact? | Gain (estimate unless marked) | Cost and risk |
 |---|---|---|---|---|---|
-| 1 | Cascade of bounds (12.9) | schedule proven; headroom measured on one tree (96% to 98% of exact bounds are for orders never priced; a bound half as sharp still refuses 85% to 91%) | yes, given a proven cheap bound | walk 0.5x to 1.0x on covered single-enemy searches; decided by the cheap bound's cost | needs a cheap proven bound (mirror, a ceiling per set, or class constants); coverage limits |
+| 1 | Cascade of bounds (12.9) | **built (#507)**; schedule proven; headroom measured on one tree (96% to 98% of exact bounds are for orders never priced; a bound half as sharp still refuses 85% to 91%) | yes, given a proven cheap bound | walk 0.5x to 1.0x on covered single-enemy searches; decided by the cheap bound's cost | needs a cheap proven bound (mirror, a ceiling per set, or class constants); coverage limits |
 | 2 | Class shares: status-type count, integer damage vector (12.3) | D1, D2 proven in real numbers; the skip of the counting pass is a conjecture | yes with a guard | 5% to 15% of the walk on Hek and Nikana Prime, 0% to 6% on Soma Prime | one more description of what a mod touches; overlaps S1 |
 | 3 | Widened walk keeps the first walk's bounds (12.10a) | proven | yes | a quarter to a third of the second walk, when there is one | how often is not known; memory |
 | 4 | Shared cache for the planning's quick searches (12.10b) | proven exact; overlap not checked | yes | not known | small |
