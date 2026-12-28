@@ -1215,6 +1215,11 @@ These values date from January 2019 (the module's history), before the melee rew
 from today's ordinary-weapon class values (DE and wiki: 1x for Sword, Staff and Rapier, 2x for the
 other classes zaws use). Kept, since nothing zaw-specific confirms either; open question on #24.
 
+**Amp rates.** A prism's own charge time and burst count in its rate as they do for a weapon:
+`burst / (charge time + 1 / fire rate + burst x burst delay)`. Cantic fires 4.88 shots a second (3 a burst,
+0.08 s apart, fire rate 2.67; the wiki's 14.64 energy a second at 3 a shot), Granmu 2.07, Exard 2.21, and the
+Pencha scaffold 0.77 (0.8 s charge, fire rate 2).
+
 ## Room (mission sim engine, #261 part A)
 
 `src/engine/room.ts` runs a build in a 100 m x 100 m room for 60 s: the player stands in the centre, `count` enemies (default 50) stand on seeded spots (mulberry32, spawn number k always at the same spot), the nearest one is shot first, and a killed enemy is replaced `respawn` seconds later (default 3 s, `null` = never) at the next new spot. The result is the mean of 8 layouts (seeds `seed` ... `seed + 7`). `HitOptions.mission` asks for it (`EnemyHit.mission`); only the `mission` objective reads it, and nothing changes without it. The defaults are the owner's (#271): the community puts the spawn cap at about 30 to 50 live enemies, and the only developer source (Brewer, "Managing Pacing in Procedural Levels in Warframe", Game AI Pro 2021) confirms a cap but gives no number; the respawn delay is unpublished, 3 s being the middle of a 2 to 5 s estimate until it is timed in the game.
