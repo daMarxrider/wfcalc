@@ -12,6 +12,7 @@
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { parseLuaModule } from './parse-lua.ts';
+import { withSplitSword } from './lib/split-sword.ts';
 import { DAMAGE_TYPES, type DamageType, type Snapshot } from '../src/types.ts';
 import { lookup } from '../src/lookup.ts';
 
@@ -57,7 +58,7 @@ export function forcedProcsFromModules(modules: Loose[]): Record<string, Record<
 }
 
 const modules = FILES.map((file) => parseLuaModule(readFileSync(join(ROOT, 'data/raw', file), 'utf8')) as Loose);
-const table = forcedProcsFromModules(modules);
+const table = forcedProcsFromModules(modules.map(withSplitSword));
 const snapshot = JSON.parse(readFileSync(SNAPSHOT, 'utf8')) as Snapshot;
 const unknown = Object.keys(table).filter((name) => !lookup(snapshot.weapons, name));
 for (const name of unknown) delete table[name];

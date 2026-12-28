@@ -21,6 +21,14 @@ element        = (innate_i + base_total × element_bonus) × (1 + damage_bonus)
 
 Consequences worth remembering:
 
+- **Multishot and reload time belong to the attack**, not the weapon (#463; wiki `Module:Weapons/data`, `Multishot` and
+  `Reload` of each attack): Kuva Zarr's Barrage fires 10, its cannon 1; Kuva Hek's alternate fire 28, its normal attack 7.
+  An attack the wiki gives none keeps the weapon's. Cluster bombs (Kuva Bramma, Zarr, Kuva Zarr, Kulstar, Phantasma) are
+  not added to the shot that scatters them; the result says so.
+- **Dark Split-Sword** is the heavy blade (wiki: its form without a stance); "Dark Split-Sword (Dual Swords)" is an entry of its own.
+- **Archguns are calculated for the ground** (heavy weapon), not for Archwing: damage, reload, multishot, falloff and
+  explosion radius come from the wiki's "(Atmosphere)" rows (`tools/lib/archgun-ground.ts`, #470). Imperator Vandal: 100
+  damage and a 2 s reload, in space 50 and 4.15 s. Corvas still has its space stats: the patch notes and the wiki disagree.
 - Damage mods (Serration +165%) multiply **everything**, including elements and IPS bonuses.
 - Elemental mods add a share of the **unmodded total**, then get multiplied by the
   damage bonus. Verified by test: 100 base + Serration + Hellfire → 90 heat × 2.65.
@@ -203,6 +211,13 @@ shield = max(base × 1.1, base × step(x))
 scaling. Armour is unchanged (Update 36 removed the armour multiplier; only the Simulacrum
 and Undercroft still apply it). The mode also adds +100 to a node's level; `--level` is the
 enemy's *actual* level, so for a star-chart node at level L pass `--level L+100`.
+Some bosses also have a flat bonus to their base health there, added before the Eximus increase,
+the level scaling and the ×2.5 (order: the wiki's enemy infobox script): Juggernaut 900 + 1,800,
+Juggernaut Behemoth 1,500 + 3,000, Legacyte 7,500 + 7,500, The Fragmented 50,000 + 150,000.
+
+**Boss health and shields** are Update 40's (patch notes 40.0.0; `tools/lib/boss-stats.ts`), since
+WFCD still has older ones. For the Acolytes the patch notes say 5,500 / 2,500 and the wiki's rows
+2,500 / 1,500: the patch notes are used, not checked in game. Lephantis is its body (3,000; each head 900).
 
 ## 3. Armor damage reduction (`Armor`)
 

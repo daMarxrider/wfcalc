@@ -38,7 +38,7 @@ const leadingWordsShared = (a: string, b: string): number => {
  * AFTERMATH name: explosion, cloud, radial...) the mode right before it. Any other AoE mode, and an
  * "Alt..." one with no shared name, is an attack of its own. Melee slams, Incarnon modes
  * (incarnonFormExtra) and headshot-only explosions stand alone. Without the wiki parent a few are
- * misread (Lenz's Bubble Collapse, Battacor); `parent` fixes them once a data rebuild carries it.
+ * misread (Lenz's Bubble Collapse, Battacor): `parent` puts them right.
  */
 function attackParent(weapon: WeaponData, index: number): WeaponMode | null {
   const mode = lookup(weapon.modes, index);
@@ -108,6 +108,19 @@ export function pairedRadial(weapon: WeaponData, mode: WeaponMode | null): Weapo
   if (category.includes('melee')) return null;
   if (!direct || (mode && mode !== direct) || direct.trigger === 'AoE') return null;
   return radial?.trigger === 'AoE' && radial.falloff ? radial : null;
+}
+
+/**
+ * The cluster bombs an attack scatters after its explosion (wiki: Kuva Bramma's three, 49 + 57 each) are modes of their own, and
+ * no result adds them to the shot, so it says so (#463). They belong to the direct attack listed before them, not to Zarr's Barrage.
+ */
+export function clusterNote(weapon: WeaponData, mode: WeaponMode | null): string | null {
+  const first = weapon.modes.findIndex((candidate) => candidate.name.includes('Cluster Bomb'));
+  if (first < 0 || (mode ?? weapon.modes[0]) !== weapon.modes.slice(0, first).findLast((candidate) => candidate.trigger !== 'AoE')) return null;
+  const bombs = weapon.modes.filter((candidate) => candidate.name.includes('Cluster Bomb'));
+  const total = bombs.reduce((sum, { stats }) => sum + stats.multishot * baseSum(stats), 0);
+  const parts = bombs.map(({ stats }) => [stats.multishot, baseSum(stats)].join(' x ')).join(' + ');
+  return `${weapon.name}'s cluster bombs are not counted in this attack: ${parts} = ${String(total)} base damage`;
 }
 
 /** One explosion of an attack: its own damage, crit and status, and how it fades with the distance. */

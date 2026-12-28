@@ -38,8 +38,16 @@ void test('stacks that only raise keep their room bound, whatever the run starts
   }
 });
 
-/** A melee weapon whose room can have a bound, one on-kill mod and a riven with this negative (percent). */
-const withNegative = (mod: string, malus: string, value: number): Build => ({ weapon: 'Dark Split-Sword', mods: mods(mod), riven: { stats: ['damage', 'crit-chance'], malus, values: { [malus]: value } } });
+/**
+ * A melee weapon whose room can have a bound: no reach or follow-through, no crit chance and 10% status of its own. The
+ * placeholder the export gives Dark Split-Sword was one until #463 gave that weapon its real stats.
+ */
+const skana = snapshot.weapons.Skana;
+const stats = { ...skana.stats, critChance: 0, statusChance: 0.1 };
+snapshot.weapons['Test Blade'] = { ...skana, id: 'Test Blade', name: 'Test Blade', stats, modes: [{ name: 'Normal Attack', stats, trigger: null }] };
+
+/** That weapon, one on-kill mod and a riven with this negative (percent). */
+const withNegative = (mod: string, malus: string, value: number): Build => ({ weapon: 'Test Blade', mods: mods(mod), riven: { stats: ['damage', 'crit-chance'], malus, values: { [malus]: value } } });
 
 void test('no room bound where crits deal less than a normal hit until the on-kill stacks are up', () => {
   assert.ok(most(withNegative('Galvanized Steel', 'crit-damage', -10)) < Infinity);

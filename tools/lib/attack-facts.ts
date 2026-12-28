@@ -1,3 +1,5 @@
+import type { WeaponStats } from '../../src/types.ts';
+
 /**
  * Per-attack facts the WFCD attack list lacks, from the wiki's weapon modules (#188, #196), keyed by
  * weapon name, then attack name:
@@ -23,6 +25,7 @@ export interface AttackFacts { ammoCost?: number; parent?: string; chargeTime?: 
 interface Attack {
   AttackIndex?: number | string; AttackParentIndex?: number | string; AttackName?: string; AmmoCost?: number;
   ChargeTime?: number; FireRate?: number; BurstCount?: number; BurstDelay?: number; Trigger?: string; Range?: number; ShotType?: string; Falloff?: unknown;
+  Multishot?: number; Reload?: number;
 }
 interface Entry { Attacks?: unknown; Magazine?: number; CalcIgnoresFireRate?: boolean; MeleeRange?: number; FollowThrough?: number }
 
@@ -114,6 +117,12 @@ export function attackFactsFrom(modules: Record<string, unknown>[]): Map<string,
       if (facts.size) out.set(weapon, facts);
     }
   }
+  // An archgun's beam reaches as far as on the ground (#470): Larkspur 40 m, in space 160.
+  for (const [row, facts] of [...out].filter(([name]) => name.endsWith(' (Atmosphere)'))) {
+    const own = out.get(row.replace(' (Atmosphere)', '')) ?? new Map<string, AttackFacts>();
+    for (const [attack, { range }] of facts) if (range) own.set(attack, { ...own.get(attack), range });
+    if (own.size) out.set(row.replace(' (Atmosphere)', ''), own);
+  }
   return out;
 }
 
@@ -132,4 +141,31 @@ export function wikiMagazines(modules: Record<string, unknown>[]): Map<string, n
     }
   }
   return out;
+}
+
+/** Stats the wiki lists per attack and the export only for the whole weapon. */
+export type AttackStats = Partial<Pick<WeaponStats, 'multishot' | 'reloadTime'>>;
+
+/**
+ * Multishot (pellets per shot) and reload time of each attack (#463), by weapon and attack name: Kuva Zarr's Barrage fires 10,
+ * its cannon 1; Kuva Kraken's alt-fire reloads in 2 s, its normal attack in 1.5 s. An attack without one keeps the weapon's.
+ */
+export function attackStatsFrom(modules: Record<string, unknown>[]): Map<string, Map<string, AttackStats>> {
+  const out = new Map<string, Map<string, AttackStats>>();
+  for (const module of modules) {
+    const root = (module.Weapons ?? module) as Record<string, Entry | undefined>;
+    for (const [weapon, entry] of Object.entries(root)) {
+      const stats = new Map(attacksOf(entry).map((attack) => [attack.AttackName ?? '', {
+        ...(Number(attack.Multishot) > 0 ? { multishot: Number(attack.Multishot) } : {}),
+        ...(Number(attack.Reload) > 0 ? { reloadTime: Number(attack.Reload) } : {}),
+      }]));
+      out.set(weapon, stats);
+    }
+  }
+  return out;
+}
+
+/** The wiki writes "EFV-5 Jupiter" where the export's name becomes "Efv-5 Jupiter": the exact name, else the same letters in another case. */
+export function byWikiName<T>(table: Map<string, T>, name: string): T | undefined {
+  return table.get(name) ?? [...table].find(([wiki]) => wiki.toLowerCase() === name.toLowerCase())?.[1];
 }
