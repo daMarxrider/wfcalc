@@ -37,10 +37,11 @@ for (const [label, weapon, pool, request] of CASES) {
         const hit = hitEnemy(game, resolveBuild(game, input), scaled, { steadyStatus: true, kills: plan.kills, targets: GROUP_SIZE, input });
         if (hit.timeToKill === null || hit.groupTimeToKill === null) continue;
         assert.ok(hit.groupTimeToKill >= hit.timeToKill * (1 - 1e-12));
-        for (const limit of [16384, 1, 0.5].map((share) => Math.min(16384, share * hit.groupTimeToKill * plan.kills))) {
+        const run = hit.groupTimeToKill * plan.kills;
+        for (const limit of [16384, run, 0.5 * run].map((seconds) => Math.min(16384, seconds))) {
           const fewest = defined(group(orders, null, limit))[at];
           assert.ok(fewest <= limit, `${String(fewest)} s, asked for at most ${String(limit)} s`);
-          assert.ok(fewest > 0 && fewest < hit.groupTimeToKill * plan.kills * (1 + 1e-9), `${JSON.stringify(mods)}: at least ${String(fewest)} s, the clears take ${String(hit.groupTimeToKill * plan.kills)} s`);
+          assert.ok(fewest > 0 && fewest < run * (1 + 1e-9), `${JSON.stringify(mods)}: at least ${String(fewest)} s, the clears take ${String(run)} s`);
         }
         const ratio = defined(group(orders, null, 16384))[at] / defined(single(orders, null, 16384))[at];
         if (hit.groupTimeToKill < hit.timeToKill * GROUP_SIZE * (1 - 1e-9)) {
