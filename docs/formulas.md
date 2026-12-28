@@ -203,6 +203,13 @@ shield = max(base × 1.1, base × step(x))
 scaling. Armour is unchanged (Update 36 removed the armour multiplier; only the Simulacrum
 and Undercroft still apply it). The mode also adds +100 to a node's level; `--level` is the
 enemy's *actual* level, so for a star-chart node at level L pass `--level L+100`.
+Some bosses also have a flat bonus to their base health there, added before the Eximus increase,
+the level scaling and the ×2.5 (order: the wiki's enemy infobox script): Juggernaut 900 + 1,800,
+Juggernaut Behemoth 1,500 + 3,000, Legacyte 7,500 + 7,500, The Fragmented 50,000 + 150,000.
+
+**Boss health and shields** are Update 40's (patch notes 40.0.0; `tools/lib/boss-stats.ts`), since
+WFCD still has older ones. For the Acolytes the patch notes say 5,500 / 2,500 and the wiki's rows
+2,500 / 1,500: the patch notes are used, not checked in game. Lephantis is its body (3,000; each head 900).
 
 ## 3. Armor damage reduction (`Armor`)
 

@@ -180,7 +180,9 @@ export function scaleEnemy(
   const shieldCurve = SHIELD_CURVES[faction] ?? SHIELD_CURVES.default;
 
   // An Eximus raises its base health/shields before the faction curve scales them.
-  const baseHealth = options.eximus ? eximusBaseHealth(enemy.health, level, enemy.shield > 0 || enemy.armor > 0) : enemy.health;
+  // Some bosses have more base health on the Steel Path, before anything scales it (patch notes 40.0.0; order: the wiki's infobox script).
+  const ownHealth = enemy.health + (options.steelPath ? enemy.steelPathHealthBonus ?? 0 : 0);
+  const baseHealth = options.eximus ? eximusBaseHealth(ownHealth, level, enemy.shield > 0 || enemy.armor > 0) : ownHealth;
   const baseShield = options.eximus ? eximusBaseShield(enemy.shield, level) : enemy.shield;
   const steelPath = options.steelPath ? STEEL_PATH_MULTIPLIER : 1;
   const health = baseHealth * curveMultiplier(healthCurve, q) * steelPath;

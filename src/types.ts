@@ -96,6 +96,8 @@ export interface EnemyData {
   toxinBypassesShields: boolean;
   /** A boss (wiki categories Boss, Boss Enemies): at most 4 Cold stacks, never frozen. */
   boss?: boolean;
+  /** Added to the base health on the Steel Path, before level scaling and the x2.5 (Juggernaut: 1,800). */
+  steelPathHealthBonus?: number;
   /** Innate damage reduction of the shields alone (Treasurer: 0.99). */
   shieldDamageReduction?: number;
   /** Damage types that do nothing to the shields (and do not bypass them either). */

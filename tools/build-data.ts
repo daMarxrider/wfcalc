@@ -23,6 +23,7 @@ import { mergeRivenStats, parseRivenStats, rivenStatsFromExport } from './lib/ri
 import { heavyAttacksFrom } from './lib/heavy-attacks.ts';
 import { PUBLIC_EXPORT_FILES, PUBLIC_EXPORT_INDEX, readExportList, rowsByName, type ExportRow } from './lib/public-export.ts';
 import { addAssumedModifiers, proxyEnemies } from './lib/new-factions.ts';
+import { applyBossStats } from './lib/boss-stats.ts';
 import { weaponFromWiki } from './build-exalted.ts';
 import { attackFactsFrom, wikiBuiltFacts, wikiMagazines, type AttackFacts } from './lib/attack-facts.ts';
 import { addWikiOnlyWarframes } from './lib/wiki-warframes.ts';
@@ -974,6 +975,7 @@ function wikiEnemies(known: Set<string>): EnemyData[] {
         baseLevel: Math.max(1, Number(stats.BaseLevel) || 1),
         health: amount(stats.Health), shield: amount(stats.Shield), armor: amount(stats.Armor), pools,
         toxinBypassesShields: !/^(Treasurer|Hound)$/i.test(name),
+        ...(amount(stats.SteelPathHealthBonus) > 0 ? { steelPathHealthBonus: amount(stats.SteelPathHealthBonus) } : {}),
       });
     }
   }
@@ -1024,6 +1026,7 @@ function buildEnemies(healthTypes: Record<string, HealthPool['category']>): Reco
   // Stand-ins for the all-rounder set until the sub-factions have units of their own (#191).
   for (const proxy of proxyEnemies(out)) out[proxy.name] = proxy;
   if (out.Treasurer) Object.assign(out.Treasurer, { shieldDamageReduction: 0.99, shieldIgnores: ['toxin', 'true'] });
+  applyBossStats(out);
   console.log(`enemies from the wiki modules: ${String(fromWiki.length)}`);
   console.log(`enemies: ${String(Object.keys(out).length)} (${String(Object.values(out).filter((enemy) => enemy.boss).length)} bosses)`);
   return out;
