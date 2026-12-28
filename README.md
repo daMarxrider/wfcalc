@@ -111,7 +111,8 @@ wfcalc calc "Soma Prime" --mod Serration --enemy Bombard --level 150 --brief=ans
 wfcalc batch builds.jsonl --brief=answer                                           # one process, one line each
 ```
 
-`batch` reads JSONL (the same fields as `POST /api/calc`, plus `label` and `ability`); a bad
+`batch` reads JSONL (the same fields as `POST /api/calc`, plus `label` and `ability`; without `level` it uses 100 like the
+other commands, the API 150); a bad
 record is reported on its own line and does not stop the rest. `npm run eval` runs ten pinned
 agent cases (best build, strip, melee Incarnon, errors, batch) and fails if an answer moves.
 
@@ -235,7 +236,7 @@ current state, the working method and what is left to do.
 | `--viral 10`, `--corrosive 10` | Status stacks kept up on the target |
 | `--incarnon "EVO2:0,EVO4:1"` | Incarnon evolutions per tier (see `wfcalc incarnon`) |
 | `--incarnon form` | Transformed profile with no evolution perks |
-| `--eximus` / `--overguard N` | Add level-scaled Eximus Overguard, or an explicit amount |
+| `--eximus` / `--overguard N` | An Eximus: its health, shields and level-scaled Overguard. `--overguard` sets the amount, with or without `--eximus` |
 | `--targets N` | Group report: abilities hit N enemies at full damage; Torid chains; an AoE weapon adds the radial share for the extras |
 | `--ability-distance N` | Distance from the cast point for abilities with falloff (Discharge) |
 | `--attenuation archon\|eidolon` | Boss damage caps; Eidolons are automatic |
