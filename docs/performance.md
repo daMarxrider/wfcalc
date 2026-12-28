@@ -449,6 +449,33 @@ One shard of the tree of 16 or 17 candidates (Bombard 150, 8 slots, 200 kept ove
 
 Garbage collection takes 5% to 7% of the walk's CPU on one thread, and 13% with the 2 MB nursery that 8 threads and more get (also measured on one thread), so nothing was changed there.
 
+## Resolving a build costs less (2026-12-28, laptop, one thread)
+
+`resolveBuild` was 41% to 50% of the walk's CPU after #490. A profile showed work that is the same for every build, and it is no longer repeated: the rules for which mods fit the weapon (worked out once for each mod), the names of the bonus pools (put together for every damage type of every build), the search for the element two others make, and the pairings of a set's elements (now kept by the elements, which are four names and depend on no data). The question whether a run can still be fast enough copied the whole build each time; it now copies it once.
+
+For dps, a build that starts without on-kill stacks is no longer resolved a second time without them.
+
+One shard of the tree of 16 or 17 candidates (Bombard 150, 8 slots), before and after in turns in one process, CPU time, median ratio of 8 pairs with the spread. The kept builds and scores were the same everywhere:
+
+| Weapon | ttk | dps | kpm |
+|---|---|---|---|
+| Hek | 0.77 (0.74-0.81) | 0.71 (0.64-0.79) | 0.76 (0.73-0.79) |
+| Soma Prime | 0.78 (0.75-0.81) | 0.79 (0.64-0.83) | 0.76 (0.64-0.86) |
+| Nikana Prime | 0.75 (0.68-0.86) | 0.74 (0.65-0.83) | 0.70 (0.63-0.82) |
+| Paris Prime | 0.76 (0.67-0.89) | 0.70 (0.62-0.99) | 0.73 (0.65-0.90) |
+| Tonkor (Blast) | 0.76 (0.66-0.92) | | |
+| Ignis Wraith (Heat) | | 0.71 (0.60-0.78) | |
+| Acceltra Prime, Primary Merciless, stack mode "max" | 0.81 (0.74-0.84) | | |
+| Hek, Primary Merciless | 0.80 (0.72-1.02) | | |
+
+All-rounder sets of five enemies gain little, because each build is resolved for all of them and then fought five times: 0.98 (0.94-1.08) on Hek, 1.00 (0.95-1.05) on Soma Prime; with Primary Merciless 0.96 (0.88-1.03) on Acceltra Prime and 0.95 (0.87-1.06) on Hek. All four are inside the noise.
+
+Whole searches on one thread, planning and simulated final order included, gave the same builds and numbers on ten requests (six weapons, Primary Merciless, an Incarnon form, a fixed riven, a riven search, two enemies). Acceltra Prime with Primary Merciless took 0.88 of the CPU (four runs of each); the others were timed once each, too few for a ratio.
+
+Passes of `resolveOnce` for each slot order: Hek for dps 4.17 before, 3.27 after. Unchanged for ttk (Hek 3.27, Nikana Prime 1.65, Paris Prime 1.06, Soma Prime 1.04) and for builds without on-kill mods.
+
+Peak memory is the same: 138 and 139 MB for a Hek walk (139 and 140 before), 142 MB for a set (141 before).
+
 ## #488: the riven picker gives a run up by one of its fights (2026-12-27, laptop, Ryzen 9 6900HS)
 
 Some fight of a run fires at most the mean number of pulls, and some fight lasts at most the mean time. If that fight
@@ -488,6 +515,8 @@ With a shortlist the picker can return fewer rows than before, all below the las
 | Kill-time root: bisect after 3 tries without a bracket (2026-12-23) | roots left unsolved after 16 tries 131 → 23 on 1,680 random builds, 3% fewer tries | not built | of the 58 changed builds simulated, 29 came closer to the simulation and 29 moved away |
 | Kill-time root: modAB instead of Illinois (2026-12-23) | 3.96 against 4.00 tries on average | dropped | no gain; needed up to 40 tries on roots without a bracket |
 | Coarse time steps for the simulated re-rank (2026-12-23) | median error 0.02-0.2% at 4x, but up to 4.0%; up to 13.6% at 8x | not built | where the kill falls near a reload the time jumps, so no small margin is safe |
+| Keep the builds a block's slot orders were resolved to until they are priced (2026-12-28) | walk CPU 1.08x (0.92-1.26) on Hek, 1.09x (0.88-1.53) on Nikana Prime, 1.13x (0.93-1.23) on Soma Prime, 6 pairs each | dropped | 3.8 KB for each build and thread, and slower: most orders are never priced, so most kept builds are not used |
+| Share a build's on-kill stack counts between the enemies of a set (2026-12-28) | sets with Primary Merciless: 6% to 16% fewer resolves, CPU 0.98 (0.89-1.06) on Acceltra Prime and 0.98 (0.92-1.11) on Hek, 20 pairs each | dropped | 2%, not worth a class and an option |
 
 ## Open leads (measured, not yet done)
 
