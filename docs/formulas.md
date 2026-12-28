@@ -21,6 +21,11 @@ element        = (innate_i + base_total × element_bonus) × (1 + damage_bonus)
 
 Consequences worth remembering:
 
+- **Multishot and reload time belong to the attack**, not the weapon (#463; wiki `Module:Weapons/data`, `Multishot` and
+  `Reload` of each attack): Kuva Zarr's Barrage fires 10, its cannon 1; Kuva Hek's alternate fire 28, its normal attack 7.
+  An attack the wiki gives none keeps the weapon's. Cluster bombs (Kuva Bramma, Zarr, Kuva Zarr, Kulstar, Phantasma) are
+  not added to the shot that scatters them; the result says so.
+- **Dark Split-Sword** is the heavy blade (wiki: its form without a stance); "Dark Split-Sword (Dual Swords)" is an entry of its own.
 - **Archguns are calculated for the ground** (heavy weapon), not for Archwing: damage, reload, multishot, falloff and
   explosion radius come from the wiki's "(Atmosphere)" rows (`tools/lib/archgun-ground.ts`, #470). Imperator Vandal: 100
   damage and a 2 s reload, in space 50 and 4.15 s. Corvas still has its space stats: the patch notes and the wiki disagree.
