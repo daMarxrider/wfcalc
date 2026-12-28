@@ -69,6 +69,7 @@ Appendices, in full:
 | Final order: drop slot orders that cannot win before simulating them (#429, PR #430) | simulated re-rank | mostly 1.7x to 3.5x fewer simulated steps; 1.05x with Primary Merciless | own |
 | Price the most promising builds first (#431, PR #432) | `bruteforce.ts` | 1.19x to 6.3x fewer priced hits | optimal multi-step nearest neighbour search (S16) |
 | Riven picker: useless stats merged, likely best first (#436, PR #437) | `src/engine/riven-picker.ts` | 13% to 39% less picker work | own |
+| A fight's steps priced from what the whole fight shares (#498) | `src/engine/step-rates.ts` | walk 0.75x to 0.83x the CPU on three of six weapons, no change on the others | own, from [damage-as-formula.md](damage-as-formula.md) (S2) |
 | Crit multiplier under 1 read as 1 in the ceiling, so rivens with negative Critical Damage get the bounds too | `damage.ts` `cappedBuild` | whole riven search 0.93x the CPU on Hek, no gain on three others; walk with such a riven 0.77x to 0.80x | own; proof in appendix B, section 6 |
 | Riven picker: a run is given up when its fight with the fewest pulls, or its shortest, cannot kill (#488) | `damage.ts` `oneFightTooLong`, `run-bound.ts` | picker CPU 0.42x to 0.87x | own; proofs in appendix B |
 | Resolving a build repeats less work | `build.ts`, `element-orders.ts`, `damage.ts` `fromFullMagazine` | walk CPU 0.70x to 0.81x, sets 0.95x to 1.00x (noise) | own profile |

@@ -8,7 +8,8 @@ import { loadSnapshot } from '../src/data.ts';
 import { KeptBuilds, makeRunBound, makeScorer, planBruteForce, priceBlock, runShard, scaleTarget, slotOrdersOf, type BruteForcePlan, type BruteForceRequest, type ScorerTarget } from '../src/engine/bruteforce.ts';
 import { planSet } from '../src/engine/enemy-set.ts';
 import type { Snapshot } from '../src/types.ts';
-import { countedEnemy, defined } from './builders.ts';
+import { defined } from './builders.ts';
+import { countedEnemy } from './counted-enemy.ts';
 
 const snapshot = loadSnapshot();
 const KEEP = 5;

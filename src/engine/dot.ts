@@ -140,8 +140,8 @@ export function corrosiveArmorMultiplier(stacks: number): number {
   return 1 - strip;
 }
 
-/** Effective armour after Corrosive procs. */
-export function effectiveArmor(armor: number, context: DotContext): number {
+/** Armour after everything but the statuses: the flat drains, then the additive percentage strips. */
+export function armorBeforeStatus(armor: number, context: DotContext): number {
   // Shattering Impact works on base armour, which is the level-1 value the enemy scaled from,
   // so its removal grows with the same factor the armour did.
   const scale = context.armorBase && context.armorBase > 0 ? armor / context.armorBase : 1;
@@ -150,8 +150,18 @@ export function effectiveArmor(armor: number, context: DotContext): number {
   // base), then the additive percentage strips, then corrosive procs on what is left.
   const afterFlat = Math.max(0, armor - (context.armorStripFlat ?? 0) - fromBase);
   const fraction = Math.max(0, Math.min(1, context.armorStrip ?? 0));
-  const heat = Math.max(0, Math.min(0.5, context.heatStrip ?? 0));
-  return Math.max(0, afterFlat * (1 - fraction) * corrosiveArmorMultiplier(context.corrosiveStacks ?? 0) * (1 - heat));
+  return afterFlat * (1 - fraction);
+}
+
+/** `before` (armorBeforeStatus) after Corrosive procs and Heat's strip. */
+export function armorAfterStatus(before: number, corrosiveStacks: number, heatStrip: number): number {
+  const heat = Math.max(0, Math.min(0.5, heatStrip));
+  return Math.max(0, before * corrosiveArmorMultiplier(corrosiveStacks) * (1 - heat));
+}
+
+/** Effective armour after Corrosive procs. */
+export function effectiveArmor(armor: number, context: DotContext): number {
+  return armorAfterStatus(armorBeforeStatus(armor, context), context.corrosiveStacks ?? 0, context.heatStrip ?? 0);
 }
 
 /** The base statuses each combined status is made of (wiki: Elemental Damage). */
@@ -405,14 +415,6 @@ interface DotShared {
   debilitated: Partial<Record<DamageType, number>>;
 }
 
-/** Health type and armour against one tick type: [to shields, to health]. */
-function tickTaken(shared: DotShared, dotType: DamageType): [number, number] {
-  const dr = dotType === 'true' ? 0 : armorDamageReduction(shared.armor);
-  const healthMod = dotType === 'true' ? 0 : healthModifier(shared.snapshot, dotType, shared.scaled.enemy.healthClass);
-  const toShield = shared.hit.location * (1 + healthMod);
-  return [toShield, toShield * (1 - dr) * shared.viral];
-}
-
 /**
  * Every type is seeded by the hit's modded base damage, all types summed, before physical and
  * elemental mods (wiki: Damage/Calculation); that type's elemental mods multiply after:
@@ -428,47 +430,75 @@ function tickScale(shared: DotShared, type: DamageType): number {
   return TICK_COEFFICIENT[type] * (1 + elementalBonus) * shared.statusDamageBonus * typeBonus * shared.factionMultiplier;
 }
 
-/** A type's procs per second, and the same weighted by the crit multiplier each carries; null when it never procs. */
-function procsOf(shared: DotShared, type: DamageType): { procsPerSecond: number; critWeighted: number } | null {
+/**
+ * What one damage type's DoT is before the target's state and the crits of the hits that seed it. Nothing here moves
+ * during a fight whose proc rates stay the same (step-rates.ts).
+ */
+export interface FixedDot {
+  type: DamageType;
+  procsPerSecond: number;
+  /** Procs per second that carry the average crit, and those only a crit causes. */
+  average: number;
+  onCrit: number;
+  rawTick: number;
+  /** One stack ticking alone, +1 included (the wiki's examples), before the target. */
+  loneTick: number;
+  ticks: number;
+  kept: number;
+  plusOne: number;
+  /** To shields: location and health type. To health the armour and Viral come on top, Slash (true damage) without the armour. */
+  toShield: number;
+  armored: boolean;
+}
+
+/** One damage type's DoT without the target's state, or null when the build never procs it. */
+function fixedDot(shared: DotShared, type: DamageType): FixedDot | null {
+  const { build, factionMultiplier } = shared;
   // Proc share: the status roll is weighted by each type's damage share.
-  const share = (shared.build.damage.perProjectile[type] ?? 0) / shared.perProjectileTotal;
+  const share = (build.damage.perProjectile[type] ?? 0) / shared.perProjectileTotal;
   // A purely forced, Encumber or Debilitate proc (no damage of that type on the weapon) still deals its DoT.
   const extra = shared.debilitated[type] ?? 0;
   const { natural, forced } = shared.rates(type);
   if (share <= 0 && forced <= 0 && extra <= 0) return null;
   const onCrit = shared.critOnly(type).forced;
-  return {
-    procsPerSecond: natural + forced + extra,
-    critWeighted: (natural + extra + forced - onCrit) * shared.hit.averageCrit + onCrit * shared.hit.critOnCrit,
-  };
-}
-
-/** One damage type's DoT, or null when the build never procs it. */
-function dotEntry(shared: DotShared, type: DamageType): DotEntry | null {
-  const { build, factionMultiplier } = shared;
-  const ticks = type === 'blast' ? TICK_COUNT.blast : dotTicks(shared.durationScale);
-
-  const procs = procsOf(shared, type);
-  if (!procs) return null;
-  const { procsPerSecond, critWeighted } = procs;
+  const procsPerSecond = natural + forced + extra;
 
   const seed = build.dotSeed;
   // Faction damage scales the seed itself and is then applied again, exactly as the wiki's
   // worked examples do it: ((seed x faction) + 1) x C x (1 + element bonus) x status x faction.
   const scale = tickScale(shared, type);
   const merged = MERGED_TICKS.has(type);
-  // Blast is one hit, not a DoT: no +1 (wiki: Blast).
-  const rawTick = ((seed * factionMultiplier) + (merged || type === 'blast' ? 0 : 1)) * scale;
-  const [toShield, toHealth] = tickTaken(shared, TICK_DAMAGE_TYPE[type]);
-  // One stack ticking alone, +1 included (the wiki's examples).
-  const tickDamage = ((seed * factionMultiplier) + 1) * scale * toHealth;
-
+  const dotType = TICK_DAMAGE_TYPE[type];
+  const healthMod = dotType === 'true' ? 0 : healthModifier(shared.snapshot, dotType, shared.scaled.enemy.healthClass);
   // Stacks on the target at once: procs per second x seconds each lasts.
   const active = procsPerSecond * 6 * shared.durationScale;
-  const kept = type === 'gas' && active > GAS_CAP ? GAS_CAP / active : 1;
-  // Merged stacks add one +1 per tick (no crit) while any stack is up: P(at least one) on random procs.
-  const plusOne = merged ? (1 - Math.exp(-active)) * scale : 0;
-  const attacker = critWeighted * rawTick * ticks * kept + plusOne;
+  return {
+    type, procsPerSecond, onCrit,
+    average: natural + extra + forced - onCrit,
+    // Blast is one hit, not a DoT: no +1 (wiki: Blast).
+    rawTick: ((seed * factionMultiplier) + (merged || type === 'blast' ? 0 : 1)) * scale,
+    loneTick: ((seed * factionMultiplier) + 1) * scale,
+    ticks: type === 'blast' ? TICK_COUNT.blast : dotTicks(shared.durationScale),
+    kept: type === 'gas' && active > GAS_CAP ? GAS_CAP / active : 1,
+    // Merged stacks add one +1 per tick (no crit) while any stack is up: P(at least one) on random procs.
+    plusOne: merged ? (1 - Math.exp(-active)) * scale : 0,
+    toShield: shared.hit.location * (1 + healthMod),
+    armored: dotType !== 'true',
+  };
+}
+
+/** A DoT's damage per second before the target's state, its procs carrying the crits of the hits that seed them. */
+export const dotAttack = (dot: FixedDot, averageCrit: number, critOnCrit: number): number =>
+  (dot.average * averageCrit + dot.onCrit * critOnCrit) * dot.rawTick * dot.ticks * dot.kept + dot.plusOne;
+
+/** What a DoT's damage is multiplied by on health, at `dr` armour damage reduction and Viral's multiplier. */
+export const dotToHealth = (dot: FixedDot, dr: number, viral: number): number => dot.toShield * (1 - (dot.armored ? dr : 0)) * viral;
+
+function dotEntry(shared: DotShared, dot: FixedDot): DotEntry {
+  const { type, procsPerSecond, ticks } = dot;
+  const toHealth = dotToHealth(dot, armorDamageReduction(shared.armor), shared.viral);
+  const tickDamage = dot.loneTick * toHealth;
+  const attacker = dotAttack(dot, shared.hit.averageCrit, shared.hit.critOnCrit);
   const dps = attacker * toHealth;
   return {
     type,
@@ -478,7 +508,7 @@ function dotEntry(shared: DotShared, type: DamageType): DotEntry | null {
     // Average over this type's procs, crits included.
     damagePerProc: procsPerSecond > 0 ? dps / procsPerSecond : tickDamage * ticks,
     dps,
-    shieldDps: attacker * toShield,
+    shieldDps: attacker * dot.toShield,
   };
 }
 
@@ -486,11 +516,23 @@ function dotEntry(shared: DotShared, type: DamageType): DotEntry | null {
  * Computes the sustained damage per second from status procs alone.
  * `factionMultiplier` is the faction bonus already resolved by the caller.
  */
-export function computeDot(
-  snapshot: Snapshot,
-  build: ResolvedBuild,
-  target: { scaled: ScaledEnemy; context: DotContext; factionMultiplier: number },
-): DotEntry[] {
+export function computeDot(snapshot: Snapshot, build: ResolvedBuild, target: DotTarget): DotEntry[] {
+  const shared = dotShared(snapshot, build, target);
+  return DOT_TYPES.flatMap((type) => {
+    const dot = fixedDot(shared, type);
+    return dot ? dotEntry(shared, dot) : [];
+  });
+}
+
+/** Every DoT of a build without the target's state (FixedDot), in computeDot's order. */
+export function fixedDots(snapshot: Snapshot, build: ResolvedBuild, target: DotTarget): FixedDot[] {
+  const shared = dotShared(snapshot, build, target);
+  return DOT_TYPES.flatMap((type) => fixedDot(shared, type) ?? []);
+}
+
+interface DotTarget { scaled: ScaledEnemy; context: DotContext; factionMultiplier: number }
+
+function dotShared(snapshot: Snapshot, build: ResolvedBuild, target: DotTarget): DotShared {
   const { scaled, context } = target;
   const pullsPerSecond = sustainedPulls(build);
 
@@ -504,7 +546,7 @@ export function computeDot(
   // Forced procs (Hunter Munitions): extra proc rate of a type, sometimes gated on crits. A
   // crit-only one carries a critical hit's multiplier, every other proc the average one.
   const rates = procRates(build, pullsPerSecond, pCrit);
-  const shared: DotShared = {
+  return {
     snapshot, build, scaled, hit, rates,
     factionMultiplier: target.factionMultiplier,
     armor: effectiveArmor(scaled.armor, context),
@@ -515,9 +557,7 @@ export function computeDot(
     critOnly: procRates({ ...build, forcedProcs: build.forcedProcs.filter((proc) => proc.requiresCrit) }, pullsPerSecond, pCrit),
     debilitated: arcaneProcRates(build, pullsPerSecond, (type) => rates(type).natural + rates(type).forced),
   };
-  return DOT_TYPES.flatMap((type) => dotEntry(shared, type) ?? []);
 }
-
 
 /**
  * One guaranteed status proc, as an ability applies it.
