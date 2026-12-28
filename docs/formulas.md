@@ -219,6 +219,16 @@ Juggernaut Behemoth 1,500 + 3,000, Legacyte 7,500 + 7,500, The Fragmented 50,000
 WFCD still has older ones. For the Acolytes the patch notes say 5,500 / 2,500 and the wiki's rows
 2,500 / 1,500: the patch notes are used, not checked in game. Lephantis is its body (3,000; each head 900).
 
+**Permanent Overguard** (wiki `Overguard` and the units' pages, #482): Nox (base 5) and Scaldra Dedicant (base 22, as an
+Eximus 24) have it without being Eximus units, scaled like the Eximus amount: a level 150 Nox has 117,444. As an Eximus
+a Nox has the usual 12. In the game, breaking the Nox's helmet or the Dedicant's ampule removes it; `--overguard 0`
+(API: `overguard: 0`) does that here. Thrax Centurion and Legatus, Dax Malleus and Kuva Trokarian also have it but are
+not in the data, and for the Corpus Cestra, Sniper, Supra and Trencher Targets the wiki names no value: they have none here.
+
+**Corrected units** (`tools/lib/unit-stats.ts`, same source): the four Shield Lancers have 40 health since Update 36 and
+Nox 500 armour. All Amalgams, the Machinist and the Vapos units are Corpus Amalgams and grow as Corpus; the Vapos Aquila
+and Condor dropships are plain Corpus.
+
 ## 3. Armor damage reduction (`Armor`)
 
 ```

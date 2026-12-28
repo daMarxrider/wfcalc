@@ -8,11 +8,11 @@
  */
 import type { EnemyData, HealthPool } from '../../src/types.ts';
 
-type BossStats = Partial<Pick<EnemyData, 'health' | 'shield' | 'steelPathHealthBonus'>>;
+export type StatFixes = Partial<Pick<EnemyData, 'health' | 'shield' | 'armor' | 'steelPathHealthBonus' | 'overguard'>>;
 
-const ACOLYTE: BossStats = { health: 5500, shield: 2500 };
+const ACOLYTE: StatFixes = { health: 5500, shield: 2500 };
 
-export const BOSS_STATS: Record<string, BossStats> = {
+export const BOSS_STATS: Record<string, StatFixes> = {
   Angst: ACOLYTE,
   Malice: ACOLYTE,
   Mania: ACOLYTE,
@@ -36,14 +36,15 @@ export const BOSS_STATS: Record<string, BossStats> = {
 };
 
 /** WFCD has no Protector Stalker. Armour 300 and the faction are the Stalker's; the 2,000 Overshields it starts with are left out. */
-const PROTECTOR_STALKER: BossStats = { health: 1100, shield: 500 };
+const PROTECTOR_STALKER: StatFixes = { health: 1100, shield: 500 };
 
-function withStats(enemy: EnemyData, stats: BossStats): EnemyData {
+export function withStats(enemy: EnemyData, stats: StatFixes): EnemyData {
   const next = { ...enemy, ...stats };
   // By amount, not by category: the Thumpers' health pool is typed Alloy Armor.
   const amountOf = (pool: HealthPool): number => {
     if (pool.category === 'shield') return next.shield;
-    return pool.amount === enemy.health ? next.health : pool.amount;
+    if (pool.amount === enemy.health) return next.health;
+    return pool.amount === enemy.armor ? next.armor : pool.amount;
   };
   return { ...next, pools: enemy.pools.map((pool) => ({ ...pool, amount: amountOf(pool) })) };
 }

@@ -24,6 +24,7 @@ import { heavyAttacksFrom } from './lib/heavy-attacks.ts';
 import { PUBLIC_EXPORT_FILES, PUBLIC_EXPORT_INDEX, readExportList, rowsByName, type ExportRow } from './lib/public-export.ts';
 import { addAssumedModifiers, proxyEnemies } from './lib/new-factions.ts';
 import { applyBossStats } from './lib/boss-stats.ts';
+import { applyUnitStats, isCorpusAmalgam } from './lib/unit-stats.ts';
 import { onTheGround } from './lib/archgun-ground.ts';
 import { weaponFromWiki } from './build-exalted.ts';
 import { unfilledPerks } from './fetch-incarnon.ts';
@@ -902,7 +903,7 @@ function factionFromPath(uniqueName: string): string | null {
 /** The Damage 3.0 class, including the sub-factions the wiki splits off by name. */
 function healthClassFor(name: string, faction: string | null): string {
   if (faction === 'grineer' && name.startsWith("Kuva ")) return 'Kuva Grineer';
-  if (faction === 'corpus' && name.startsWith("Amalgam ")) return 'Corpus Amalgam';
+  if (isCorpusAmalgam(name)) return 'Corpus Amalgam';
   // Update 45 (#191): the Drowner units, should WFCD list them as plain Sentients.
   if (faction === 'sentient' && /^(Drowner|Fornax) /.test(name)) return 'Fornax Drowners';
   return HEALTH_CLASS[faction ?? ''] ?? 'Object';
@@ -986,6 +987,8 @@ function wikiEnemies(known: Set<string>): EnemyData[] {
         health: amount(stats.Health), shield: amount(stats.Shield), armor: amount(stats.Armor), pools,
         toxinBypassesShields: !/^(Treasurer|Hound)$/i.test(name),
         ...(amount(stats.SteelPathHealthBonus) > 0 ? { steelPathHealthBonus: amount(stats.SteelPathHealthBonus) } : {}),
+        ...(amount(stats.Overguard) > 0 ? { overguard: amount(stats.Overguard) } : {}),
+        ...(amount(stats.EximusOverguard) > 0 ? { eximusOverguard: amount(stats.EximusOverguard) } : {}),
       });
     }
   }
@@ -1008,7 +1011,8 @@ function buildEnemies(healthTypes: Record<string, HealthPool['category']>): Reco
       pools.push({ type, category: healthTypes[type] ?? 'health', amount });
     }
 
-    const faction = FACTION_NAMES[String(enemy.type ?? '').toLowerCase()]
+    // An Amalgam grows as Corpus, also where WFCD's type says Sentient.
+    const faction = isCorpusAmalgam(name) ? 'corpus' : FACTION_NAMES[String(enemy.type ?? '').toLowerCase()]
       ?? factionFromPath(String(enemy.uniqueName ?? ''));
 
     out[name] = {
@@ -1037,6 +1041,7 @@ function buildEnemies(healthTypes: Record<string, HealthPool['category']>): Reco
   for (const proxy of proxyEnemies(out)) out[proxy.name] = proxy;
   if (out.Treasurer) Object.assign(out.Treasurer, { shieldDamageReduction: 0.99, shieldIgnores: ['toxin', 'true'] });
   applyBossStats(out);
+  applyUnitStats(out);
   console.log(`enemies from the wiki modules: ${String(fromWiki.length)}`);
   console.log(`enemies: ${String(Object.keys(out).length)} (${String(Object.values(out).filter((enemy) => enemy.boss).length)} bosses)`);
   return out;
