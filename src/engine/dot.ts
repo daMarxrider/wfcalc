@@ -89,7 +89,7 @@ export interface DotEntry {
   ticks: number;
   /** Damage per second contributed by this status. */
   dps: number;
-  /** The same ticks against shields (no armour or Viral; Magnetic not modelled). */
+  /** The same ticks against shields (no armour or Viral; Magnetic comes on top in damage.ts dotRates). */
   shieldDps: number;
   /** Total damage of one proc. */
   damagePerProc: number;
