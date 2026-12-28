@@ -6,10 +6,10 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { loadSnapshot } from '../src/data.ts';
 import { resolveBuild, type Build, type ResolvedBuild } from '../src/engine/build.ts';
-import { scaleEnemy } from '../src/engine/enemy.ts';
 import { uncovered } from '../src/engine/leaf-ceiling.ts';
 import { parseEvolutions, unfilledPerks } from '../tools/fetch-incarnon.ts';
 import { close, defined } from './builders.ts';
+import { checkShape, planOf, scaledFor } from './leaf-ceiling-check.ts';
 
 const snapshot = loadSnapshot();
 const FEWER_THAN_THREE = 'enemies_suffering_from_fewer_than_3_status_effects_will_receive';
@@ -91,11 +91,26 @@ void test('Spiteful Defilement: +1x after Vital Sense, only below 3 status types
   close(crit({ conditions: {} }), 4.4);
 });
 
-void test('the ceiling of the brute force does not follow a build with evolutions', () => {
-  const enemy = Object.values(snapshot.enemies)[0];
-  const plan = { weapon: 'Phenmor', kills: 10, base: { incarnon: ['EVO5:Spiteful Defilement'], conditions: { [FEWER_THAN_THREE]: true } } };
-  assert.equal(uncovered(snapshot, plan as unknown as Parameters<typeof uncovered>[1], scaleEnemy(snapshot, enemy, 100)), 'the base sets incarnon');
+// The brute force drops builds by the leaf ceiling: it must know the flat amounts and refuse the perk that reads the status types.
+void test('the ceiling of the brute force does not follow Spiteful Defilement once it is switched on', () => {
+  const plan = (conditions: Record<string, boolean>) => ({ ...planOf('Phenmor', []), base: { incarnon: ['Spiteful Defilement', 'form'], conditions } });
+  const why = (conditions: Record<string, boolean>): string | null => uncovered(snapshot, plan(conditions), scaledFor(plan(conditions)));
+  assert.equal(why({ [FEWER_THAN_THREE]: true }), 'a per-status effect outside the mods');
+  assert.equal(why({}), null);
 });
+
+for (const [index, [weapon, incarnon, always]] of ([
+  ['Phenmor', ["Survivor's Edge"], ['Point Strike']],
+  ['Phenmor', ["Survivor's Edge", 'form'], ['Point Strike']],
+  ['Laetum', ['Elemental Excess', 'form'], ['Hornet Strike']],
+  ['Sybaris Prime', ['Elemental Dominance', 'form'], ['Vital Sense']],
+  ['Latron', ['Critical Parallel', 'form'], ['Vital Sense']],
+  ['Vasto', ["Survivor's Edge", 'form'], ['Hornet Strike']],
+] as [string, string[], string[]][]).entries()) {
+  void test(`no number of the ceiling is below the build's own: ${weapon} with ${incarnon.join(' and ')}`, () => {
+    checkShape({ weapon, request: { enemy: 'Bombard', level: 100, base: { incarnon } }, always, tight: 0 }, index + 301);
+  });
+}
 
 void test('every stored "Incarnon Form" mode has the multishot of the form', () => {
   for (const { name, modes, incarnonForm } of Object.values(snapshot.weapons)) {
