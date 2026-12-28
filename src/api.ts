@@ -6,7 +6,6 @@
 import { findEnemy, findWeapon, loadSnapshot, modsForWeapon } from './data.ts';
 import { arcaneSlotsOf, attackModes, fireModeChoices, hasBonusElement, resolveBuild, type Build, type BuildMod } from './engine/build.ts';
 import { enemyWarnings, scaleEnemy } from './engine/enemy.ts';
-import type { AttenuationProfile } from './engine/attenuation.ts';
 import { hitEnemy, statusProcs } from './engine/damage.ts';
 import { availableBuffs } from './engine/buffs.ts';
 import { isMovementEffect } from './engine/frame-stats.ts';
@@ -21,7 +20,7 @@ import { rivenGpuModel, rivenPicker, type RivenPickerRequest } from './engine/ri
 import { SHARD_BONUSES } from './engine/shards.ts';
 import { RIVEN_ATTRIBUTES } from './engine/riven.ts';
 import { abilityCast } from './engine/ability.ts';
-import { asBody, buildFromJson, isList, text, type JsonBody } from './request.ts';
+import { asBody, buildFromJson, enemyFrom, flagField, isList, numberField, text, type JsonBody } from './request.ts';
 import { InputError } from './errors.ts';
 import { capacityOf } from './engine/capacity.ts';
 import { exaltedInfo } from './engine/exalted.ts';
@@ -94,7 +93,6 @@ function asList(value: unknown): string[] {
   return typeof value === 'string' ? value.split(',').map((v) => v.trim()).filter(Boolean) : [];
 }
 
-const numberOr = <T>(value: unknown, fallback: T): number | T => (value !== undefined ? Number(value) : fallback);
 const isObject = (value: unknown): value is object => Boolean(value) && typeof value === 'object';
 /** A Build's fields: under `base` when the body has one, else the body itself (the shape /api/calc accepts). */
 const baseSourceOf = (body: JsonBody): unknown => (isObject(body.base) ? body.base : body);
@@ -113,35 +111,6 @@ function incarnonWithForm(weapon: WeaponData, body: JsonBody, perks: string[]): 
   return body.form === 'incarnon' ? [...picks, 'form'] : picks;
 }
 
-/** A custom attenuation profile from the body's mdpt/mdps fields, when it has either. */
-function customAttenuation(body: JsonBody): AttenuationProfile | undefined {
-  if (body.mdpt === undefined && body.mdps === undefined) return undefined;
-  const percent = (value: unknown): number | undefined => (value !== undefined ? Number(value) / 100 : undefined);
-  return {
-    id: 'custom',
-    mdpi: numberOr(body.mdpt, undefined),
-    mdps: numberOr(body.mdps, undefined),
-    flatDr: percent(body.flatDr),
-    statusDr: percent(body.statusDr),
-  };
-}
-
-/** Boss attenuation: the body's own, or a custom profile from its mdpt/mdps fields. */
-const attenuationFrom = (body: JsonBody): SearchRequest['attenuation'] =>
-  (body.attenuation !== undefined ? (body.attenuation as SearchRequest['attenuation']) : customAttenuation(body));
-
-/** The target a request describes, read the same way by Calc, Search, Find and Riven. */
-function enemyFrom(body: JsonBody) {
-  return {
-    enemy: (body.enemy ?? 'Bombard') as string,
-    level: numberOr(body.level, 150),
-    steelPath: Boolean(body.steelPath),
-    eximus: Boolean(body.eximus),
-    overguard: numberOr(body.overguard, undefined),
-    attenuation: attenuationFrom(body),
-  };
-}
-
 interface NotFound { error: string; suggestions: string[] }
 
 /** One enemy of an all-rounder set: a name, or an entry with its own level, Steel Path, weight and known best. */
@@ -151,9 +120,9 @@ function enemyEntryFrom(value: unknown): EnemyEntry {
   const best = isObject(entry.best) ? asBody(entry.best) : null;
   return {
     enemy: text(entry.enemy),
-    level: numberOr(entry.level, undefined),
-    steelPath: entry.steelPath === undefined ? undefined : Boolean(entry.steelPath),
-    weight: numberOr(entry.weight, undefined),
+    level: numberField(entry, 'level', undefined),
+    steelPath: entry.steelPath === undefined ? undefined : flagField(entry, 'steelPath'),
+    weight: numberField(entry, 'weight', undefined),
     best: best ? { ranking: Number(best.ranking), final: Number(best.final) } : undefined,
   };
 }
@@ -162,7 +131,7 @@ function enemyEntryFrom(value: unknown): EnemyEntry {
 function enemySetFrom(body: JsonBody): Pick<BruteForceRequest, 'enemies' | 'allRounder' | 'weights' | 'aggregate'> {
   return {
     enemies: isList(body.enemies) ? body.enemies.map(enemyEntryFrom) : asList(body.enemies),
-    allRounder: body.allRounder === true,
+    allRounder: flagField(body, 'allRounder'),
     weights: body.weights === undefined ? undefined : asList(body.weights).map(Number),
     aggregate: body.aggregate === undefined ? undefined : text(body.aggregate) as Aggregate,
   };
@@ -173,7 +142,8 @@ function bruteForceRequestFrom(body: JsonBody): BruteForceRequest | NotFound {
   const { item: weapon, suggestions } = findWeapon(snapshot, text(body.weapon));
   if (!weapon) return { error: `weapon not found: ${text(body.weapon)}`, suggestions };
   // Mods are searched; everything else (buffs, Incarnon, arcanes, riven) is the player's input.
-  const base = { ...buildFromJson(snapshot, baseSourceOf(body), weapon.name), mods: [] };
+  // `riven: "search"` asks for the riven search; it is not the build's riven.
+  const base = { ...buildFromJson(snapshot, baseSourceOf(body.riven === 'search' ? { ...body, riven: undefined } : body), weapon.name), mods: [] };
   const fixed = isList(body.fixed)
     ? body.fixed.map((entry) => (typeof entry === 'string' ? { name: entry } : entry)) as BuildMod[]
     : asList(body.fixed).map((name) => ({ name }));
@@ -183,22 +153,22 @@ function bruteForceRequestFrom(body: JsonBody): BruteForceRequest | NotFound {
     objective: objectiveOf(body.objective),
     ...missionFieldsFrom(body),
     ...enemyFrom(body),
-    capacity: numberOr(body.capacity, 60),
-    maxForma: body.maxForma === null ? null : numberOr(body.maxForma, null),
+    capacity: numberField(body, 'capacity', 60),
+    maxForma: body.maxForma === null ? null : numberField(body, 'maxForma', null),
     fixed,
     exclude: asList(body.exclude),
     requireStatus: asList(body.requireStatus),
-    factionMods: body.factionMods === true,
+    factionMods: flagField(body, 'factionMods'),
     ...enemySetFrom(body),
     pool: clamp(body.pool, 1, 40),
     maxEvaluations: clamp(body.maxEvaluations, 1, 50_000_000),
-    allCombinations: body.allCombinations === true,
+    allCombinations: flagField(body, 'allCombinations'),
     ...(body.riven === 'search' ? { riven: 'search' as const, rivenRuns: clamp(body.rivenRuns, 1, 64), rivenRounds: clamp(body.rivenRounds, 1, 10), ...rivenExclusionFrom(body) } : {}),
-    simulate: body.simulate !== false,
-    kills: numberOr(body.kills, undefined),
+    simulate: flagField(body, 'simulate', true),
+    kills: numberField(body, 'kills', undefined),
     limit: clamp(body.limit, 1, 1000) ?? 5,
-    chooseArcane: body.chooseArcane === true,
-    bestMode: body.bestMode === true,
+    chooseArcane: flagField(body, 'chooseArcane'),
+    bestMode: flagField(body, 'bestMode'),
     base,
   };
 }
@@ -225,16 +195,17 @@ function rivenRequestFrom(body: JsonBody): RivenPickerRequest | NotFound {
     weapon: weapon.name,
     mods: mods.filter((mod) => mod.name && mod.name !== 'Riven'),
     // A weapon takes one riven: with one in the build, the new riven can only take its slot (#358).
-    replaceRiven: body.replaceRiven === true || mods.some((mod) => mod.name === 'Riven'),
+    replaceRiven: flagField(body, 'replaceRiven') || mods.some((mod) => mod.name === 'Riven'),
     fixed: fixedModsFrom(body.fixed),
     base: { ...build, incarnon, mods: [] },
     ...pick(enemyFrom(body), ['enemy', 'level', 'steelPath', 'eximus']),
     objective: rivenObjectiveOf(body.objective),
+    kills: numberField(body, 'kills', undefined),
     limit: body.limit !== undefined ? Math.max(1, Math.min(1000, Number(body.limit))) : 200,
     stats: isList(body.stats) ? body.stats.map(String).slice(0, 3) : undefined,
     malus: typeof body.malus === 'string' && body.malus ? body.malus : undefined,
     ...rivenExclusionFrom(body),
-    bestMode: body.bestMode === true,
+    bestMode: flagField(body, 'bestMode'),
   };
 }
 
@@ -258,11 +229,11 @@ function targetOf(body: JsonBody, build: Build, resolved: Resolved) {
   // The room is priced over at least 10 kills, as the searches price it; the rest of the reply keeps the kills asked for.
   const hit = hitWithRoom((priced) => hitEnemy(snapshot, resolved, scaled, {
     attenuation,
-    targets: numberOr(body.targets, undefined),
-    simulate: body.simulate !== false,
+    targets: numberField(body, 'targets', undefined),
+    simulate: flagField(body, 'simulate', true),
     input: build,
     ...priced,
-  }), numberOr(body.kills, undefined), mission);
+  }), numberField(body, 'kills', undefined), mission);
   hit.warnings.push(...enemyWarnings(enemy));
   return { target: { name: enemy.name, faction: enemy.faction, pools: scaled.pools, ...hit }, warnings: hit.warnings };
 }
@@ -291,13 +262,8 @@ function contributionsOf(build: Build, resolved: Resolved) {
 
 /** The build, resolved, as the input error reply on bad input. */
 function resolveFromBody(body: JsonBody, weapon: WeaponData): { build: Build; resolved: Resolved } | { error: string; code?: string } {
-  let build: Build;
   try {
-    build = buildFromJson(snapshot, body, weapon.name);
-  } catch (error) {
-    return { error: messageOf(error) };
-  }
-  try {
+    const build = buildFromJson(snapshot, body, weapon.name);
     // `form` reads the same as on the search endpoints (#142); without it the incarnon list decides,
     // which is what the Calculator tab sends.
     if (weapon.incarnonForm && body.form !== undefined) build.incarnon = incarnonWithForm(weapon, body, build.incarnon ?? []);
@@ -316,7 +282,7 @@ function calculate(body: JsonBody) {
   const built = resolveFromBody(body, weapon);
   if ('error' in built) return built;
   const { build, resolved } = built;
-  const capacity = capacityOf(snapshot, weapon, build.mods, { capacity: numberOr(body.capacity, 60), riven: build.riven });
+  const capacity = capacityOf(snapshot, weapon, build.mods, { capacity: numberField(body, 'capacity', 60), riven: build.riven });
   const against = targetOf(body, build, resolved);
   if ('error' in against) return against;
 
@@ -395,23 +361,23 @@ const weaponSummary = (w: WeaponData) => ({
 
 /** Everything of a /api/search body except the weapon; /api/part-search takes the same. */
 function searchOptions(body: JsonBody, base: Build): Omit<SearchRequest, 'weapon'> {
-  const chooseIncarnon = Boolean(body.chooseIncarnon) || body.incarnon === 'auto';
+  const chooseIncarnon = flagField(body, 'chooseIncarnon') || body.incarnon === 'auto';
   return {
     objective: objectiveOf(body.objective),
     ...missionFieldsFrom(body),
     ...enemyFrom(body),
-    capacity: numberOr(body.capacity, 60),
-    maxForma: body.maxForma === null ? null : numberOr(body.maxForma, undefined),
+    capacity: numberField(body, 'capacity', 60),
+    maxForma: body.maxForma === null ? null : numberField(body, 'maxForma', undefined),
     exclude: asList(body.exclude),
-    factionMods: body.factionMods === true,
+    factionMods: flagField(body, 'factionMods'),
     mustInclude: asList(body.mustInclude ?? body.must),
     limit: clamp(body.limit, 1, 1000) ?? 3,
     budget: clamp(body.budget, 1, 1_000_000),
     chooseIncarnon,
-    chooseArcane: Boolean(body.chooseArcane) || body.arcane === 'auto',
-    bestMode: body.bestMode === true,
-    simulate: body.simulate !== false,
-    kills: numberOr(body.kills, undefined),
+    chooseArcane: flagField(body, 'chooseArcane') || body.arcane === 'auto',
+    bestMode: flagField(body, 'bestMode'),
+    simulate: flagField(body, 'simulate', true),
+    kills: numberField(body, 'kills', undefined),
     // Choosing perks keeps the player's form switch.
     base: chooseIncarnon ? { ...base, incarnon: (base.incarnon ?? []).filter((choice) => choice.toLowerCase() === 'form') } : base,
   };
@@ -478,6 +444,7 @@ function searchRoute({ body }: ApiRequest): ApiReply {
   try {
     base = { ...buildFromJson(snapshot, baseSourceOf(body), weapon.name), mods: [] };
   } catch (error) {
+    if (error instanceof InputError) throw error;
     return reply(400, { error: messageOf(error) });
   }
   return reply(200, search(snapshot, { weapon: weapon.name, ...searchOptions(body, base) }));
@@ -523,7 +490,7 @@ async function gpuFinishRoute(api: ApiRequest): Promise<ApiReply> {
     combinations: Number(gpu.combinations) || 0,
     elapsedMs,
     adapter,
-    drift: numberOr(gpu.drift, undefined),
+    drift: numberField(gpu, 'drift', undefined),
   }));
 }
 

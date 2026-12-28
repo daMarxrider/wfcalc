@@ -441,7 +441,9 @@ class KillSimulation {
   readonly upStacks: number[];
   readonly statusProcs = new Map<string, number>();
   readonly builds = new Map<string, ResolvedBuild>();
-  buildKey = '';
+  /** What `build` was resolved at: each source's stacks in 40ths of its most, and whether each reload buff is up (1) or not (0). */
+  readonly upSteps: number[] = [];
+  readonly reloadUp: number[] = [];
 
   // ---- the trigger: pulls left in the magazine and seconds left without fire
   ammoLeft: number;
@@ -615,20 +617,36 @@ class KillSimulation {
     this.magazine = ammoCost > 1e-9 ? Math.max(1, build.magazineSize) / ammoCost : Infinity;
   }
 
+  /** The most stacks of a build-up source. In 40ths of the most the source reaches: a source a run of kills feeds can start at 0 (#357). */
+  mostStacks(i: number): number {
+    return this.buildUp[i].cap ?? this.buildUp[i].stacks;
+  }
+
+  /** Whether a build-up source or a reload buff has moved since the build was resolved, and to where. Asked every step and rarely true, so it allocates nothing. */
+  stepsMoved(reloadedAgo: number): boolean {
+    let moved = false;
+    for (let i = 0; i < this.upStacks.length; i++) {
+      const most = this.mostStacks(i);
+      const step = most > 0 ? Math.round((this.upStacks[i] / most) * 40) : 0;
+      if (step !== this.upSteps[i]) { this.upSteps[i] = step; moved = true; }
+    }
+    for (let i = 0; i < this.reloadSeconds.length; i++) {
+      const up = reloadedAgo < this.reloadSeconds[i] ? 1 : 0;
+      if (up !== this.reloadUp[i]) { this.reloadUp[i] = up; moved = true; }
+    }
+    return moved;
+  }
+
   /** The build at the build-up arcanes' current stacks (cached per 1/40th of each cap) and the reload buffs that are up. */
   rebuild(): void {
-    // In 40ths of the most the source reaches: a source a run of kills feeds can start at 0 (#357).
-    const most = (i: number): number => this.buildUp[i].cap ?? this.buildUp[i].stacks;
-    const steps = this.upStacks.map((stacks, i) => (most(i) > 0 ? Math.round((stacks / most(i)) * 40) : 0));
     const reloadedAgo = this.t - this.reloadedAt;
-    const key = `${steps.join(',')}|${this.reloadSeconds.map((seconds) => (reloadedAgo < seconds ? 1 : 0)).join('')}`;
-    if (key === this.buildKey) return;
-    this.buildKey = key;
+    if (!this.stepsMoved(reloadedAgo)) return;
+    const key = `${this.upSteps.join(',')}|${this.reloadUp.join('')}`;
     let next = this.builds.get(key);
     if (!next) {
       const resolveAt = this.options.buildUp?.resolveAt;
       if (!resolveAt) throw new Error('build-up arcanes without a resolver');
-      next = resolveAt(Object.fromEntries(this.buildUp.map((source, i) => [source.name, (steps[i] / 40) * most(i)])),
+      next = resolveAt(Object.fromEntries(this.buildUp.map((source, i) => [source.name, (this.upSteps[i] / 40) * this.mostStacks(i)])),
         this.reloadSeconds.length ? reloadedAgo : undefined);
       this.builds.set(key, next);
     }
