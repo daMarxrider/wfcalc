@@ -12,6 +12,7 @@ import { beamShare, hitEnemy, type HitOptions } from '../src/engine/damage.ts';
 import { pullsBy, sustainedPulls } from '../src/engine/dot.ts';
 import { StepRates } from '../src/engine/step-rates.ts';
 import { missionOptions } from '../src/engine/room.ts';
+import type { EnemyData } from '../src/types.ts';
 import { defined } from './builders.ts';
 
 const snapshot = loadSnapshot();
@@ -39,21 +40,32 @@ const CASES: Record<string, Case> = {
   'a ramping beam that reloads': { build: { weapon: 'Ignis Wraith', mods: mods('Serration', 'Thermite Rounds', 'Continuous Misery') }, enemy: 'Bombard', change: { magazineSize: 12 } },
   'a magazine of one, from inside the cycle': { build: { weapon: 'Paris Prime', mods: mods('Serration') }, enemy: 'Bombard', change: { startPhase: 0.3 } },
   'stacks and strips the player brings': { build: { weapon: 'Soma Prime', mods: mods('Serration') }, enemy: 'Bombard', change: { debuffs: { viralStacks: 4, corrosiveStacks: 3, armorStrip: 0.4, armorStripFlat: 50 } } },
+  'shields that take less, and nothing of some types': { build: { weapon: 'Soma Prime', mods: mods('Infected Clip') }, enemy: 'Treasurer', change: { statusChance: 1 } },
+  'more damage to Overguard': { build: { weapon: 'Soma Prime', mods: mods('Serration') }, enemy: 'Bombard', overguard: 0.5, change: { overguardDamageMultiplier: 1.5 } },
+  'procs an arcane adds': { build: { weapon: 'Lex Prime', mods: mods('Hornet Strike') }, enemy: 'Bombard', change: { encumberChance: 0.3, cryogenicStacks: 2 } },
+  'base armour stripped': { build: { weapon: 'Soma Prime', mods: mods('Serration') }, enemy: 'Bombard', change: { debuffs: { armorStripBaseFlat: 60 } } },
   'a faction bonus and Status Damage': { build: { weapon: 'Soma Prime', mods: mods('Primed Bane of Grineer', 'Thermite Rounds') }, enemy: 'Bombard', change: { statusDamageBonus: 0.9 } },
 };
+
+/** Shields that hold Toxin off: in the game data only the Treasurer's, which take no Toxin at all. */
+const HOLDS_TOXIN = 'Toxin that shields hold off';
+CASES[HOLDS_TOXIN] = CASES['Toxin past the shields'];
 
 /** Ends of the steps to price: the first ones, across each delay and Heat's strip, in the reload, and late. */
 const STEPS: [number, number][] = [[0, 0.05], [0.05, 0.13], [0.4, 0.75], [0.9, 1], [1, 1.5], [1.5, 1.75], [2.5, 3], [6, 6.5], [9, 9.5], [20, 22.5]];
 
-function open({ build: input, enemy, level = 100, overguard = 0, change = {} }: Case, boss = false): { build: ResolvedBuild; scaled: ReturnType<typeof scaleTarget> } {
+/** What a case changes on its enemy. */
+const TRAITS: Record<string, Partial<EnemyData> | undefined> = { 'Cold on a boss': { boss: true }, [HOLDS_TOXIN]: { toxinBypassesShields: false } };
+
+function open({ build: input, enemy, level = 100, overguard = 0, change = {} }: Case, traits: Partial<EnemyData> = {}): { build: ResolvedBuild; scaled: ReturnType<typeof scaleTarget> } {
   const plain = scaleTarget(snapshot, {}, snapshot.enemies[enemy], level);
-  const scaled = { ...plain, overguard: plain.health * overguard, enemy: boss ? { ...plain.enemy, boss: true } : plain.enemy };
+  const scaled = { ...plain, overguard: plain.health * overguard, enemy: { ...plain.enemy, ...traits } };
   return { build: { ...resolveBuild(snapshot, input), ...change }, scaled };
 }
 
 for (const [name, one] of Object.entries(CASES)) {
   void test(`a step from the fight's shared part is the step priced from scratch: ${name}`, () => {
-    const { build, scaled } = open(one, name === 'Cold on a boss');
+    const { build, scaled } = open(one, TRAITS[name]);
     const rates = defined(StepRates.of(snapshot, build, scaled, STEADY), 'the shared part');
     for (const [a, b] of STEPS) {
       for (const coldBonus of [undefined, 0.27]) {
@@ -116,4 +128,15 @@ void test('a run of kills works out the shared part once, and a fight that recor
   hitEnemy(snapshot, build, scaled, { ...STEADY, kills: 5, targets: 5 });
   hitEnemy(snapshot, build, scaled, { ...STEADY, kills: 5, collect: [] });
   assert.equal(steps.callCount(), 0);
+});
+
+void test('a run whose on-kill stacks change is the run priced step by step from scratch', (t) => {
+  const input: Build = { weapon: 'Soma Prime', mods: mods('Serration', 'Galvanized Chamber', 'Infected Clip') };
+  const { build, scaled } = open({ build: input, enemy: 'Bombard' });
+  const options = { ...STEADY, kills: 10, input };
+  const run = hitEnemy(snapshot, build, scaled, options);
+  const of = t.mock.method(StepRates, 'of', () => null).mock;
+  assert.deepStrictEqual(run, hitEnemy(snapshot, build, scaled, options));
+  // Asked once for each stack count the run passes through.
+  assert.ok(of.callCount() > 1, String(of.callCount()));
 });
