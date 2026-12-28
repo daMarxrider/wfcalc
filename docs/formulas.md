@@ -827,8 +827,9 @@ trigger pulls the run can take are compared with the pulls the trigger fires in 
    steady run with a time limit uses the first two (`oneFightTooLong`): the brute force's walk, the quick search and
    the riven picker. `HitOptions.fightBounds: false` turns them off.
 
-Nothing is claimed for a build with a crit multiplier under 1 or a bonus for not critting (more crits could deal
-less), nor against an enemy with damage attenuation. `tests/run-bound.test.ts` checks the claim against real runs.
+A crit multiplier under 1 (a riven with negative Critical Damage) is read as 1: a hit never falls when the multiplier
+rises. Nothing is claimed for such a build in a run with on-kill stacks, for a bonus for not critting (more crits could
+deal less), nor against an enemy with damage attenuation. `tests/run-bound.test.ts` checks the claim against real runs.
 Until 2026-12-23 the 0.1% was taken off the weighted cost: a Stug against a level 5 Corrupted Heavy Gunner with
 13,372 Overguard runs two kills in 127.622 s, and 127.639 s were "proven".
 

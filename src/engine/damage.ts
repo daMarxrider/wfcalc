@@ -629,15 +629,21 @@ const sameProcs = (a: ResolvedBuild, b: ResolvedBuild): boolean =>
 
 /**
  * The build a run's ceiling is read from (pullCeiling): its on-kill stacks at their caps. Null where more
- * stacks of a status could deal less (a crit below 1x, a bonus for not critting, a
- * Gas proc only a crit causes) or nothing is shown (damage attenuation).
+ * stacks of a status could deal less (a bonus for not critting, a Gas proc only a crit causes) or nothing is
+ * shown (damage attenuation).
+ *
+ * A crit multiplier under 1x is read as 1x (docs/performance_research.md, appendix B, section 6): a hit only rises with
+ * the multiplier at any crit chance, so each step deals at most what it would at 1x, and from 1x on more crits never
+ * deal less. Only a run without on-kill stacks comes here with one (atFullStacks, `onlyAdds`).
  */
 function cappedBuild({ snapshot, build: own, scaled, options }: FightInput): ResolvedBuild | null {
   const profile = options.attenuation === undefined ? automaticAttenuation(scaled.enemy) : options.attenuation;
   if (resolveAttenuation(profile, scaled.health)) return null;
   const from = options.runFrom ?? options.input;
   const build = atFullStacks(snapshot, own, from, from ? runKillSources(snapshot, from, own) : []);
-  return !build || build.critMultiplier < 1 || build.nonCritBonus !== 0 || dilutesGasCrits(build) ? null : build;
+  if (!build) return null;
+  if (build.nonCritBonus !== 0 || dilutesGasCrits(build)) return null;
+  return build.critMultiplier < 1 ? { ...build, critMultiplier: 1 } : build;
 }
 
 /**

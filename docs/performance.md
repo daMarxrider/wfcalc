@@ -449,6 +449,22 @@ One shard of the tree of 16 or 17 candidates (Bombard 150, 8 slots, 200 kept ove
 
 Garbage collection takes 5% to 7% of the walk's CPU on one thread, and 13% with the 2 MB nursery that 8 threads and more get (also measured on one thread), so nothing was changed there.
 
+## Crits under 1x get a bound too (2026-12-28, laptop, one thread)
+
+A riven with negative Critical Damage can push the crit multiplier under 1. Such a run had no least time and no fight bounds, so it was priced to the end. Its ceiling is now read with the multiplier at 1 (`cappedBuild`; proof in performance_research.md, appendix B section 6). Runs with on-kill stacks still get none. Results were the same everywhere below.
+
+CPU time, new / main, in turns in one process after a warm-up:
+
+| What | Hek | Paris Prime | Soma Prime | No riven (Hek) |
+|---|---|---|---|---|
+| One picker request, shortlist (4 pairs) | 0.80 | 0.84 | | |
+| One picker request, all rows (4 pairs) | 0.83 | 0.85 | | |
+| Walk with one such riven fixed, pool 8 (2 pairs) | 0.80 | | 0.77 | 1.00 |
+
+Before #494 was merged in, the picker requests of Soma Prime and Nikana Prime priced exactly as many hits as main: no gain there.
+
+Whole riven searches gain less. Hek 73.7 to 68.4 s (0.93, two runs each); Paris Prime 187.2 to 186.9 s, Soma Prime 135.1 to 135.2 s and Nikana Prime 135.4 to 135.9 s (one run each) do not gain. On Paris Prime the picker as a whole did not get faster either (27.2 to 27.9 s), although the single request above did; why was not looked into.
+
 ## #494: Resolving a build costs less (2026-12-28, laptop, one thread)
 
 `resolveBuild` was 41% to 50% of the walk's CPU after #490. A profile showed work that is the same for every build, and it is no longer repeated: the rules for which mods fit the weapon (worked out once for each mod), the names of the bonus pools (put together for every damage type of every build), the search for the element two others make, and the pairings of a set's elements (now kept by the elements, which are four names and depend on no data). The question whether a run can still be fast enough copied the whole build each time; it now copies it once.

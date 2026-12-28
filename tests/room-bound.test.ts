@@ -131,12 +131,14 @@ void test('spread by Electricity, Gas and Blast, and kills short of a magazine, 
   }
 });
 
-void test('nothing is said of swings, explosions, boss attenuation or a crit below 1x', () => {
+void test('nothing is said of swings, explosions or a bonus for not critting', () => {
   const mission = missionOptions({ layouts: 1 });
   const most = (input: Build, enemy = 'Corrupted Heavy Gunner', change: Partial<ResolvedBuild> = {}): number => claimed(input, enemy, 100, mission, change).most;
   assert.equal(most({ weapon: 'Nikana Prime', mods: [] }), Infinity);
   assert.equal(most({ weapon: 'Kuva Bramma', mods: [] }), Infinity);
-  assert.equal(most({ weapon: 'Soma Prime', mods: [] }, 'Corrupted Heavy Gunner', { critMultiplier: 0.5 }), Infinity);
+  assert.equal(most({ weapon: 'Soma Prime', mods: [] }, 'Corrupted Heavy Gunner', { critMultiplier: 0.5, nonCritBonus: 1 }), Infinity);
+  // Crits under 1x are read as 1x (tests/crit-clamp.test.ts).
+  assert.ok(most({ weapon: 'Soma Prime', mods: [] }, 'Corrupted Heavy Gunner', { critMultiplier: 0.5 }) < Infinity);
   assert.ok(most({ weapon: 'Soma Prime', mods: [] }) < Infinity);
 });
 

@@ -192,7 +192,7 @@ void test('more health never dies sooner, reloads included', () => {
   }
 });
 
-void test('nothing is proven for one kill, without a limit, against damage attenuation, or where more crits can deal less', () => {
+void test('nothing is proven for one kill, without a limit, against damage attenuation, or with a bonus for not critting', () => {
   const input: Build = { weapon: 'Soma Prime', mods: [{ name: 'Serration' }] };
   const build = resolveBuild(snapshot, input);
   const scaled = scaleTarget(snapshot, {}, snapshot.enemies.Bombard, 150);
@@ -202,7 +202,8 @@ void test('nothing is proven for one kill, without a limit, against damage atten
   assert.equal(least(build, { kills: 1 }), 0);
   assert.equal(least(build, { limit: Infinity }), 0);
   assert.equal(least(build, { attenuation: 'archon' }), 0);
-  assert.equal(least({ ...build, critMultiplier: 0.5 }, {}), 0);
+  // Crits under 1x are read as 1x (tests/crit-clamp.test.ts).
+  assert.equal(least({ ...build, critMultiplier: 0.5 }, {}), 1);
   assert.equal(least({ ...build, nonCritBonus: 1 }, {}), 0);
 });
 
