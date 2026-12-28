@@ -98,6 +98,10 @@ export interface EnemyData {
   boss?: boolean;
   /** Added to the base health on the Steel Path, before level scaling and the x2.5 (Juggernaut: 1,800). */
   steelPathHealthBonus?: number;
+  /** Base Overguard the unit always has, scaled by level (Nox: 5). A request's `overguard: 0` switches it off. */
+  overguard?: number;
+  /** Base Overguard as an Eximus, when it is not the usual 12 (Scaldra Dedicant: 24). */
+  eximusOverguard?: number;
   /** Innate damage reduction of the shields alone (Treasurer: 0.99). */
   shieldDamageReduction?: number;
   /** Damage types that do nothing to the shields (and do not bypass them either). */

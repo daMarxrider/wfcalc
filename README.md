@@ -236,7 +236,7 @@ current state, the working method and what is left to do.
 | `--viral 10`, `--corrosive 10` | Status stacks kept up on the target |
 | `--incarnon "EVO2:0,EVO4:1"` | Incarnon evolutions per tier (see `wfcalc incarnon`) |
 | `--incarnon form` | Transformed profile with no evolution perks |
-| `--eximus` / `--overguard N` | An Eximus: its health, shields and level-scaled Overguard. `--overguard` sets the amount, with or without `--eximus` |
+| `--eximus` / `--overguard N` | An Eximus: its health, shields and level-scaled Overguard. `--overguard` sets the amount, with or without `--eximus`; `0` removes a Nox's or Scaldra Dedicant's own |
 | `--targets N` | Group report: abilities hit N enemies at full damage; Torid chains; an AoE weapon adds the radial share for the extras |
 | `--ability-distance N` | Distance from the cast point for abilities with falloff (Discharge) |
 | `--attenuation archon\|eidolon` | Boss damage caps; Eidolons are automatic |
@@ -669,8 +669,9 @@ concrete enemy. Calibration against 35 pinned public builds (seven arsenal stats
 
 - **Ability statuses** are modelled for the abilities whose wiki page states them: Inferno's
   guaranteed Heat, Miasma's Viral and Shuriken's Bleed. Other abilities' status effects are not.
-- **Overguard** is modelled for Eximus (`--eximus`) and for a known amount (`--overguard N`):
-  base 12, wiki level scaling, Void +50%, no armour. Only direct damage is credited while it is
+- **Overguard** is modelled for Eximus (`--eximus`, base 12), for Nox and Scaldra Dedicant, which always
+  have it, and for a known amount (`--overguard N`; `0` switches it off, as breaking the Nox's helmet does;
+  the riven searches and the web app have no such switch): wiki level scaling, Void +50%, no armour. Only direct damage is credited while it is
   up (status DoT and Magnetic's status amplification are not modelled).
 - **Ability shields**: a cast now removes shields before health, using the shield type's damage
   modifiers (Toxin bypasses them as usual). Overguard, shield and health casts are counted
@@ -694,6 +695,7 @@ concrete enemy. Calibration against 35 pinned public builds (seven arsenal stats
   joints/invulnerability phases and Lich ranks are also not modelled.
 - **Ability distance falloff**: Discharge falls linearly to 50% at max range; use
   `--ability-distance N`. Other abilities have no documented distance falloff.
+- **Enemy shield regeneration** and the status immunities of single enemies.
 - Stance modifiers, companions, Archwing and Necramech.
 
 `docs/plan.md` keeps the full list, the evidence for each gap, and the order to close them.
