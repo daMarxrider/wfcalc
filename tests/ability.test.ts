@@ -49,7 +49,7 @@ void test('an unarmoured target takes the full modified damage', () => {
   const cast = abilityCast(snapshot, 'Rhino Stomp', { enemy: 'Crewman', level: 1 });
   assert.ok(cast.target);
   assert.equal(cast.target.armorReduction, 0);
-  assert.ok(Math.abs(cast.target.perCast - cast.scaledDamage * cast.target.healthMultiplier) < 1e-6);
+  assert.ok(Math.abs(cast.target.perCast - cast.totalDamage * cast.target.healthMultiplier) < 1e-6);
 });
 
 void test('the ability list is data, not guesses', () => {
@@ -82,8 +82,10 @@ void test('armour strip: percentage scales with strength and caps at the whole a
   assert.ok(Math.abs((polarize.armorStrip?.points ?? 0) - 800) < 1e-9);
 });
 
-void test('effective armour applies the flat drain first, then the percentage', () => {
-  assert.equal(effectiveArmor(500, { armorStripFlat: 400, armorStrip: 0.6 }), 40);
+void test('percentage strips count from the full armour, and a flat drain comes off on top (wiki Armor)', () => {
+  // "Most armor strip effects removes a percentage of the maximum value": 2,700 - 18% (486) - Polarize 400.
+  assert.ok(Math.abs(effectiveArmor(2700, { armorStripFlat: 400, armorStrip: 0.18 }) - 1814) < 1e-9);
+  assert.equal(effectiveArmor(500, { armorStripFlat: 400, armorStrip: 0.6 }), 0, 'never below 0');
   assert.equal(effectiveArmor(500, { armorStrip: 1 }), 0);
   assert.equal(effectiveArmor(0, { armorStrip: 1 }), 0);
   // Without any strip the armour is untouched.
@@ -107,6 +109,16 @@ void test('Shattering Impact removes base armour, so its effect grows with level
   assert.ok(Math.abs(hit - (scaledArmor - 60 * (scaledArmor / base))) < 1e-9);
   // The same hits at level 1, where no scaling applies, remove exactly 60.
   assert.equal(effectiveArmor(base, { armorStripBaseFlat: 60, armorBase: base }), base - 60);
+});
+
+void test('Polarize with a Corrosive Projection leaves a weapon 1,814 of 2,700 armour, Shattering Impact lowers the full armour first', () => {
+  const scaled = scaleEnemy(snapshot, snapshot.enemies.Bombard, 150);
+  const debuffs = resolveStrip(snapshot, { stripFrom: 'Polarize', corrosiveProjections: 1 });
+  const hit = hitEnemy(snapshot, resolveBuild(snapshot, { weapon: 'Soma Prime', mods: [], debuffs }), scaled, {});
+  assert.ok(Math.abs(hit.armor - 1814) < 1e-6, String(hit.armor));
+  // Wiki Armor, Flat Value From Base Armor: "This will affect the total armor an enemy will have."
+  const chipped = effectiveArmor(2700, { armorStripBaseFlat: 60, armorBase: 500, armorStrip: 0.6 });
+  assert.ok(Math.abs(chipped - (2700 - 324) * 0.4) < 1e-9);
 });
 
 void test('a strip is worth more to the weapon than the ability itself', () => {
@@ -141,10 +153,10 @@ void test('an ability that ticks is not priced as a single hit', () => {
   assert.ok(Math.abs(inferno.totalDamage - expected) < 1e-6);
 
   // A plain nuke is unaffected: one hit, no ticks.
-  const stomp = abilityCast(snapshot, 'Rhino Stomp');
-  assert.equal(stomp.perSecond, false);
-  assert.equal(stomp.ticks, null);
-  assert.equal(stomp.totalDamage, stomp.scaledDamage);
+  const crush = abilityCast(snapshot, 'Crush');
+  assert.equal(crush.perSecond, false);
+  assert.equal(crush.ticks, null);
+  assert.equal(crush.totalDamage, crush.scaledDamage);
 });
 
 void test('ticks make a damage ability kill in fewer casts', () => {
@@ -188,13 +200,13 @@ void test('Miasma applies one Viral stack and doubles its health damage', () => 
   assert.ok((stacked.target?.perCast ?? 0) > (cast.target?.perCast ?? 0));
 });
 
-void test('Shuriken guarantees one Bleed, which ignores armour', () => {
+void test('Shuriken guarantees one Bleed per shuriken, which ignores armour', () => {
   const cast = abilityCast(snapshot, 'Shuriken', { enemy: 'Bombard', level: 150 });
   const proc = cast.target?.statusProcs.find((entry) => entry.type === 'slash');
-  assert.equal(proc?.stacks, 1);
+  assert.equal(proc?.stacks, 5);
   assert.equal(proc?.damageType, 'true');
-  // (750 + 1) x 0.35 x 6 ticks = 1,577.1 True damage.
-  assert.ok(Math.abs((proc?.total ?? 0) - 1577.1) < 1e-6);
+  // (750 + 1) x 0.35 x 6 ticks = 1,577.1 True damage for each of the 5 shuriken (wiki Shuriken).
+  assert.ok(Math.abs((proc?.total ?? 0) - 5 * 1577.1) < 1e-6);
   assert.ok((cast.target?.statusPerCast ?? 0) > 1500);
 });
 
@@ -232,8 +244,9 @@ void test('Inferno splits its direct damage into Impact and Heat', () => {
   assert.deepEqual(cast.damageComponents.map((component) => component.type), ['impact', 'heat']);
   assert.deepEqual(cast.damageComponents.map((component) => component.amount), [1250, 1250]);
   // Damage 3.0: Grineer takes +50% Impact and is neutral to Heat, so the Impact half lands
-  // harder than the Heat half instead of the other way round.
-  assert.ok(Math.abs((cast.target?.directPerCast ?? 0) - 1362.5) < 1e-6);
+  // harder than the Heat half instead of the other way round. The ring adds 350 x 15 s (wiki
+  // Inferno, no Immolation heat): (1,250 x 1.5 + 1,250 + 5,250) x 10% through 2,700 armour.
+  assert.ok(Math.abs((cast.target?.directPerCast ?? 0) - 837.5) < 1e-6);
 });
 
 void test('Fireball counts its direct and area Heat and guarantees a Heat proc', () => {
@@ -247,7 +260,8 @@ void test('Thermal Sunder has a Heat mode with its own damage and guaranteed pro
   const cold = abilityCast(snapshot, 'Thermal Sunder', { enemy: 'Bombard', level: 150 });
   assert.equal(cold.mode, null);
   assert.equal(cold.damageType, 'cold');
-  assert.equal(cold.totalDamage, 6000);
+  // The cast hits once; the damage per second of the area has no number (wiki Thermal Sunder).
+  assert.equal(cold.totalDamage, 750);
   const heat = abilityCast(snapshot, 'Thermal Sunder', { enemy: 'Bombard', level: 150, mode: 'heat' });
   assert.equal(heat.mode, 'heat');
   assert.equal(heat.damageType, 'heat');
@@ -263,9 +277,10 @@ void test('Spores ramps Corrosive and reports the armour strip it gives the weap
   assert.ok(cast.notes.some((line) => line.includes('price the weapon with --corrosive 10')));
 });
 
-void test('Discharge falls off to 50% at its maximum range', () => {
-  const at0 = abilityCast(snapshot, 'Discharge', { enemy: 'Bombard', level: 150 });
-  const at20 = abilityCast(snapshot, 'Discharge', { enemy: 'Bombard', level: 150, distance: 20 });
+void test('Discharge falls off to 50% at its maximum range, damage and stun duration alike', () => {
+  // In a group, so that the 4.5 s delay of a lone target plays no part.
+  const at0 = abilityCast(snapshot, 'Discharge', { enemy: 'Bombard', level: 150, targets: 2 });
+  const at20 = abilityCast(snapshot, 'Discharge', { enemy: 'Bombard', level: 150, targets: 2, distance: 20 });
   assert.equal(at20.distanceFactor, 0.5);
-  assert.ok(Math.abs((at20.target?.perCast ?? 0) - (at0.target?.perCast ?? 0) * 0.5) < 1e-9);
+  assert.ok(Math.abs((at20.target?.perCast ?? 0) - (at0.target?.perCast ?? 0) * 0.25) < 1e-9);
 });

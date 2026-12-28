@@ -12,7 +12,8 @@
  */
 import { armorDamageReduction, scaleEnemy, type ScaledEnemy } from './enemy.ts';
 import { corrosiveArmorMultiplier, statusProcDamage, viralMultiplier } from './dot.ts';
-import type { DamageAbilityData, DamageType, EnemyData, Snapshot } from '../types.ts';
+import { shardAbilityDamage, type ShardSpec } from './shards.ts';
+import type { AbilityComponent, DamageAbilityData, DamageType, EnemyData, Snapshot } from '../types.ts';
 import { lookup } from '../lookup.ts';
 
 export interface AbilityCastOptions {
@@ -30,10 +31,16 @@ export interface AbilityCastOptions {
   viralStacks?: number;
   /** Enemies hit by one cast, all inside the radius (default 1). */
   targets?: number;
-  /** Alternative mode (Thermal Sunder's "heat"), when the ability has one. */
+  /** Alternative mode (Thermal Sunder's "heat", Miasma's "spores"), when the ability has one. */
   mode?: string;
-  /** Distance from the cast point, for abilities with distance falloff (Discharge). */
+  /** Distance from the cast point, for abilities with distance falloff (Discharge) or a close hit (Rhino Stomp). */
   distance?: number;
+  /** Nidus's Mutation stacks (Virulence). */
+  mutation?: number;
+  /** Archon Shards; their Ability Damage bonuses count for the `statuses` the target has. */
+  shards?: ShardSpec[];
+  /** Statuses on the target before the cast. Only those a shard bonus asks for are known: ABILITY_DAMAGE_STATUSES. */
+  statuses?: string[];
 }
 
 export interface AbilityCast {
@@ -46,13 +53,13 @@ export interface AbilityCast {
   /** Damage at 100% Ability Strength. 0 when the ability deals none. */
   baseDamage: number;
   strength: number;
-  /** Base damage scaled by Ability Strength, per hit or per second as the ability does. */
+  /** Base damage scaled by Ability Strength (and level, Mutation, shards where they count): the first hit, or the first second. */
   scaledDamage: number;
   /** True when scaledDamage is per second. */
   perSecond: boolean;
   /** Seconds the effect lasts, when it does. */
   durationSeconds: number | null;
-  /** Everything a single cast deals, ticks included, at 100% accuracy against nothing. */
+  /** Everything a single cast deals to one target, every hit and tick included, before the target's defences. */
   totalDamage: number;
   /** Direct damage split across types, scaled by Ability Strength. */
   damageComponents: { type: DamageType; amount: number }[];
@@ -68,6 +75,8 @@ export interface AbilityCast {
    * build benefits from, so it is reported here rather than buried in the ability.
    */
   armorStrip: { mode: 'percent' | 'flat'; fraction: number | null; points: number | null } | null;
+  /** Fraction of the shields this cast removes (Psychic Bolts); reported only, weapon builds do not take it. */
+  shieldStrip: number | null;
   target: {
     enemy: string;
     level: number;
@@ -109,6 +118,34 @@ const healthModifier = (snapshot: Snapshot, type: DamageType, healthType: string
 type ActiveAbility = DamageAbilityData;
 interface Component { type: DamageType; amount: number }
 
+/** The statuses an Ability Damage shard asks for (wiki Archon_Shard). */
+const ABILITY_DAMAGE_STATUSES = ['corrosive', 'electricity', 'radiation'];
+
+const levelOf = (options: AbilityCastOptions): number => options.level ?? 30;
+const targetsOf = (options: AbilityCastOptions): number => Math.max(1, Math.floor(options.targets ?? 1));
+
+/** What multiplies the ability's own number: strength, and what the ability or the shards add. */
+function powerOf(active: ActiveAbility, options: AbilityCastOptions): number {
+  const statuses = options.statuses ?? [];
+  const unknown = statuses.find((status) => !ABILITY_DAMAGE_STATUSES.includes(status));
+  if (unknown !== undefined) throw new Error(`unknown target status: ${unknown} (known: ${ABILITY_DAMAGE_STATUSES.join(', ')})`);
+  return ((options.strength ?? 100) / 100)
+    * (active.perEnemyLevel ? levelOf(options) : 1)
+    * (active.perMutation ? 1 + Math.max(0, options.mutation ?? 0) : 1)
+    * (1 + shardAbilityDamage(options.shards, statuses));
+}
+
+/**
+ * How many times the first hit one cast deals to one target, and the average hit in first hits.
+ * Blaze Artillery's nine shots grow by 100% each: 1 + 2 + ... + 9 = 45 times the first, 5 on average.
+ */
+function hitsOf(active: ActiveAbility, seconds: number): { total: number; average: number } {
+  const { hits = 1, hitGrowth = 0, perSecond } = active;
+  const [copies, length] = perSecond ? [hits, seconds] : [1, hits];
+  const average = 1 + (hitGrowth * Math.max(0, length - 1)) / 2;
+  return { total: copies * length * average, average };
+}
+
 /** The ability by name, case-insensitive; an error listing a few known ones otherwise. */
 function findAbility(snapshot: Snapshot, abilityName: string): DamageAbilityData {
   const wanted = abilityName.trim().toLowerCase();
@@ -137,12 +174,12 @@ function distanceFactorOf(falloff: ActiveAbility['distanceFalloff'], distance: n
   return 1 - falloff.reduction * ((distance - falloff.start) / (falloff.end - falloff.start));
 }
 
-/** The direct damage by type, scaled by strength, duration and distance. */
-function componentsOf(active: ActiveAbility, strength: number, seconds: number, distanceFactor: number): Component[] {
-  let base: Component[] = [];
+/** The direct damage of all hits by type, scaled by `scale`; a part that reaches less far than `distance` misses. */
+function componentsOf(active: ActiveAbility, scale: number, distance: number): Component[] {
+  let base: AbilityComponent[] = [];
   if (active.damageComponents?.length) base = active.damageComponents;
   else if (active.damageType && active.baseDamage) base = [{ type: active.damageType, amount: active.baseDamage }];
-  return base.map((component) => ({ type: component.type, amount: component.amount * (strength / 100) * seconds * distanceFactor }));
+  return base.filter(({ within = Infinity }) => distance <= within).map(({ type, amount }) => ({ type, amount: amount * scale }));
 }
 
 /** Armour this cast removes, scaled by Ability Strength. */
@@ -155,6 +192,8 @@ function armorStripOf(entry: DamageAbilityData, strength: number): AbilityCast['
     points: mode === 'flat' ? value * (strength / 100) : null,
   };
 }
+
+const shieldStripOf = ({ entry, armorStrip }: Pick<Cast, 'entry' | 'armorStrip'>): number | null => (entry.armorStrip?.shields ? armorStrip?.fraction ?? null : null);
 
 function stripNote(strip: NonNullable<AbilityCast['armorStrip']>): string {
   return strip.mode === 'percent'
@@ -169,10 +208,12 @@ interface Cast {
   active: ActiveAbility;
   options: AbilityCastOptions;
   strength: number;
+  /** powerOf. */
+  power: number;
+  /** The average hit, in first hits (hitsOf). */
+  averageHit: number;
   scaledDamage: number;
   durationSeconds: number | null;
-  /** Seconds the per-second number is dealt for (1 for a single hit). */
-  seconds: number;
   distance: number;
   distanceFactor: number;
   components: Component[];
@@ -189,31 +230,39 @@ interface Cast {
 function castTiming(active: ActiveAbility, options: AbilityCastOptions) {
   const durationSeconds = active.durationSeconds ?? null;
   const distance = Math.max(0, options.distance ?? 0);
+  const distanceFactor = distanceFactorOf(active.distanceFalloff, distance);
+  const lasts = (durationSeconds ?? 0) * (active.distanceFalloff?.duration ? distanceFactor : 1);
+  const delay = targetsOf(options) > 1 ? 0 : active.loneDelaySeconds ?? 0;
   return {
     durationSeconds,
-    seconds: active.perSecond && durationSeconds ? durationSeconds : 1,
+    /** Seconds the per-second number is dealt for (1 for a single hit). */
+    seconds: active.perSecond && durationSeconds ? Math.max(0, lasts - delay) : 1,
     distance,
-    distanceFactor: distanceFactorOf(active.distanceFalloff, distance),
+    distanceFactor,
   };
 }
 
 function castOf(snapshot: Snapshot, entry: DamageAbilityData, active: ActiveAbility, options: AbilityCastOptions): Cast {
   const strength = options.strength ?? 100;
-  const { seconds, distanceFactor } = castTiming(active, options);
-  const components = componentsOf(active, strength, seconds, distanceFactor);
+  const { seconds, ...timing } = castTiming(active, options);
+  const power = powerOf(active, options);
+  const hits = hitsOf(active, seconds);
+  const components = componentsOf(active, power * hits.total * timing.distanceFactor, timing.distance);
   const ticks = active.extraDot
-    ? { perSecond: active.extraDot.perSecond * (strength / 100), damageType: active.extraDot.damageType, seconds: active.extraDot.seconds }
+    ? { perSecond: active.extraDot.perSecond * power, damageType: active.extraDot.damageType, seconds: active.extraDot.seconds }
     : null;
   const mainTotal = components.reduce((sum, component) => sum + component.amount, 0);
   const armorStrip = armorStripOf(entry, strength);
   const notes = [active.baseDamage
     ? 'Ability damage is flat: it does not crit, use multishot or roll status, and mods on the weapon do not apply.'
     : `${entry.ability} deals no damage of its own; it is here for its armour strip.`];
-  if (armorStrip) notes.push(stripNote(armorStrip));
+  if (active.note) notes.push(active.note);
+  if (armorStrip) notes.push(stripNote(armorStrip) + (entry.armorStrip?.shields ? ' Shields lose the same share.' : ''));
   return {
-    ...castTiming(active, options),
-    snapshot, entry, active, options, strength, components, ticks, armorStrip, notes,
-    scaledDamage: (active.baseDamage ?? 0) * (strength / 100),
+    ...timing,
+    snapshot, entry, active, options, strength, power, components, ticks, armorStrip, notes,
+    averageHit: hits.average,
+    scaledDamage: (active.baseDamage ?? 0) * power,
     totalDamage: mainTotal + (ticks ? ticks.perSecond * ticks.seconds : 0),
   };
 }
@@ -253,15 +302,20 @@ interface CastTarget {
   viralStacks: number;
 }
 
+/** The part of `amount` a target with `pool` shields or armour takes: Polarize deals no more than it drains. */
+const drained = (cast: Cast, amount: number, pool: number): number => (cast.active.drainsDefenses ? Math.min(amount, pool) : amount);
+
 /** Direct damage per cast to health: each component keeps its own damage type and modifiers. */
 function directDamage(cast: Cast, target: CastTarget): { dealt: number; healthMod: number; dr: number } {
   const { snapshot, ticks } = cast;
   const viral = viralMultiplier(target.viralStacks);
-  const against = (type: DamageType, amount: number): { dealt: number; healthMod: number; dr: number } => {
+  const against = (type: DamageType, full: number): { dealt: number; healthMod: number; dr: number } => {
+    const amount = drained(cast, full, target.scaled.armor);
     const healthMod = healthModifier(snapshot, type, target.scaled.enemy.healthClass);
-    const dr = target.armor ? armorDamageReduction(target.ramp.armor) : 0;
+    // True damage ignores armour (wiki: Damage/True Damage).
+    const dr = target.armor && type !== 'true' ? armorDamageReduction(target.ramp.armor) : 0;
     // Same floor rule as weapons: on an armoured target every damage type deals at least 1.
-    return { dealt: Math.max(amount * (1 + healthMod) * (1 - dr) * viral, target.armor ? 1 : 0), healthMod, dr };
+    return { dealt: Math.max(amount * (1 + healthMod) * (1 - dr) * viral, target.armor && amount > 0 ? 1 : 0), healthMod, dr };
   };
   const main = cast.components.reduce(
     (total, component) => {
@@ -279,8 +333,8 @@ function statusProcsOf(cast: Cast, target: CastTarget): NonNullable<AbilityCast[
   return (cast.active.statusProcs ?? []).map((proc) => {
     if (proc.type === 'viral') return { type: proc.type, stacks: proc.stacks, damageType: proc.type, total: 0 };
     const seed = proc.seed !== undefined
-      ? proc.seed * (cast.strength / 100) * cast.seconds
-      : cast.scaledDamage * (proc.seedFraction ?? 1);
+      ? proc.seed * cast.power
+      : cast.scaledDamage * cast.averageHit * (proc.seedFraction ?? 1);
     const dot = statusProcDamage(cast.snapshot, { type: proc.type, seed }, target.scaled, { armorBase: target.armor?.amount, viralStacks: target.viralStacks });
     return { type: proc.type, stacks: proc.stacks, damageType: dot?.damageType ?? proc.type, total: (dot?.total ?? 0) * proc.stacks };
   });
@@ -290,6 +344,7 @@ function statusProcsOf(cast: Cast, target: CastTarget): NonNullable<AbilityCast[
 function castsToKillOf(scaled: ScaledEnemy, perCast: { health: number; shield: number; overguard: number }, bypassesShield: boolean): number | null {
   if (scaled.overguard > 0 && perCast.overguard <= 0) return null;
   if (scaled.shield > 0 && !bypassesShield && perCast.shield <= 0) return null;
+  if (perCast.health <= 0) return null;
   const castsFor = (pool: number, per: number): number => (pool > 0 && per > 0 ? Math.ceil(pool / per) : 0);
   const shieldCasts = bypassesShield ? 0 : castsFor(scaled.shield, perCast.shield);
   const casts = castsFor(scaled.overguard, perCast.overguard) + shieldCasts + castsFor(scaled.health, perCast.health);
@@ -313,9 +368,12 @@ function damageNotes(cast: Cast, target: CastTarget, result: NonNullable<Ability
     notes.push(`Damage split: ${split.join(' + ')}.`);
   }
   if (active.statusProcs?.length) {
-    const lines = result.statusProcs.map((proc) => (proc.total > 0
-      ? `${String(proc.stacks)}x ${proc.type}: ${String(Math.round(proc.total))} damage per cast`
-      : `${String(proc.stacks)}x ${proc.type}: no direct damage, health damage x${viralMultiplier(target.viralStacks).toFixed(2)}`));
+    const viral = `, health damage x${viralMultiplier(target.viralStacks).toFixed(2)}`;
+    const lines = result.statusProcs.map((proc) => {
+      const what = `${String(proc.stacks)}x ${proc.type}`;
+      if (proc.total > 0) return `${what}: ${String(Math.round(proc.total))} damage per cast`;
+      return `${what}: no damage of its own${proc.type === 'viral' ? viral : ''}`;
+    });
     notes.push(`Guaranteed status: ${lines.join('; ')}.`);
   }
 }
@@ -345,9 +403,11 @@ function castTarget(cast: Cast, target: CastTarget): NonNullable<AbilityCast['ta
   // Shields are a pool of their own: no armour, and the faction modifier applies to them too.
   // Toxin is the documented shield-bypassing type (the same rule weapons use).
   const shieldMod = (type: DamageType): number => (target.shieldType ? healthModifier(snapshot, type, scaled.enemy.healthClass) : 0);
-  const shieldPerCast = target.shieldType ? sumOver(cast, (type, amount) => amount * (1 + shieldMod(type))) : 0;
+  const shieldPerCast = target.shieldType ? sumOver(cast, (type, amount) => drained(cast, amount, scaled.shield) * (1 + shieldMod(type))) : 0;
   const bypassesShield = cast.active.damageType === 'toxin';
-  const targets = Math.max(1, Math.floor(cast.options.targets ?? 1));
+  const targets = targetsOf(cast.options);
+  // A drain ends with the armour: whatever health is left then, further casts deal nothing.
+  const health = cast.active.drainsDefenses && scaled.armor * viralMultiplier(target.viralStacks) < scaled.health ? 0 : perCast;
   const result = {
     enemy: target.enemy.name,
     level: target.level,
@@ -355,7 +415,7 @@ function castTarget(cast: Cast, target: CastTarget): NonNullable<AbilityCast['ta
     armorReduction: direct.dr,
     perCast,
     targets,
-    totalPerCast: perCast * targets,
+    totalPerCast: cast.active.hitsShared ? perCast : perCast * targets,
     directPerCast: direct.dealt,
     statusPerCast,
     viralStacks: target.viralStacks,
@@ -367,7 +427,7 @@ function castTarget(cast: Cast, target: CastTarget): NonNullable<AbilityCast['ta
     statusProcs,
     overguard: scaled.overguard,
     overguardPerCast,
-    castsToKill: castsToKillOf(scaled, { health: perCast, shield: shieldPerCast, overguard: overguardPerCast }, bypassesShield),
+    castsToKill: castsToKillOf(scaled, { health, shield: shieldPerCast, overguard: overguardPerCast }, bypassesShield),
   };
   damageNotes(cast, target, result);
   layerNotes(cast, scaled, result);
@@ -379,7 +439,7 @@ function targetOf(cast: Cast, enemyName: string): CastTarget {
   const { snapshot, options } = cast;
   const enemy = lookup(snapshot.enemies, enemyName);
   if (!enemy) throw new Error(`enemy not found: ${enemyName}`);
-  const level = options.level ?? 30;
+  const level = levelOf(options);
   const scaled = scaleEnemy(snapshot, enemy, level, { eximus: options.eximus, overguard: options.overguard, steelPath: options.steelPath });
   // A pool's `amount` is its level-1 value: the scaled totals live on the enemy itself.
   const armor = scaled.pools.find((pool) => pool.category === 'armor');
@@ -427,6 +487,7 @@ export function abilityCast(snapshot: Snapshot, abilityName: string, options: Ab
     ticks: cast.ticks,
     radius: entry.radius ?? null,
     armorStrip: cast.armorStrip,
+    shieldStrip: shieldStripOf(cast),
     target,
     notes: cast.notes,
   };
@@ -439,6 +500,6 @@ function noDamageCast(cast: Cast): AbilityCast {
     frame: entry.frame, ability: entry.ability, mode: cast.options.mode ?? null, damageType: active.damageType,
     baseDamage: 0, strength: cast.strength, scaledDamage: cast.scaledDamage, perSecond: Boolean(active.perSecond),
     durationSeconds: cast.durationSeconds, totalDamage: cast.totalDamage, ticks: cast.ticks, damageComponents: [], distance: cast.distance,
-    distanceFactor: cast.distanceFactor, radius: entry.radius ?? null, armorStrip: cast.armorStrip, target: null, notes: cast.notes,
+    distanceFactor: cast.distanceFactor, radius: entry.radius ?? null, armorStrip: cast.armorStrip, shieldStrip: shieldStripOf(cast), target: null, notes: cast.notes,
   };
 }

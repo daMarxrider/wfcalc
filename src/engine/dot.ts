@@ -140,17 +140,20 @@ export function corrosiveArmorMultiplier(stacks: number): number {
   return 1 - strip;
 }
 
-/** Armour after everything but the statuses: the flat drains, then the additive percentage strips. */
+/**
+ * Armour after everything but the statuses. The percentage strips count from the full armour (wiki
+ * Armor: "a percentage of the maximum value"), so points drained by Polarize come off on top of them.
+ */
 export function armorBeforeStatus(armor: number, context: DotContext): number {
   // Shattering Impact works on base armour, which is the level-1 value the enemy scaled from,
   // so its removal grows with the same factor the armour did.
   const scale = context.armorBase && context.armorBase > 0 ? armor / context.armorBase : 1;
   const fromBase = (context.armorStripBaseFlat ?? 0) * scale;
-  // Flat drains come off first (Polarize takes armour points, Shattering Impact chips at the
-  // base), then the additive percentage strips, then corrosive procs on what is left.
-  const afterFlat = Math.max(0, armor - (context.armorStripFlat ?? 0) - fromBase);
+  // Less base armour is less total armour (wiki, Flat Value From Base Armor), so the full armour
+  // the percentages count from is the one after Shattering Impact.
+  const full = Math.max(0, armor - fromBase);
   const fraction = Math.max(0, Math.min(1, context.armorStrip ?? 0));
-  return afterFlat * (1 - fraction);
+  return Math.max(0, full * (1 - fraction) - (context.armorStripFlat ?? 0));
 }
 
 /** `before` (armorBeforeStatus) after Corrosive procs and Heat's strip. */

@@ -529,11 +529,13 @@ export interface AbilityData {
 }
 
 /** One choice inside an Incarnon evolution tier. */
+export interface AbilityComponent { type: DamageType; amount: number; within?: number }
+
 /** An ability that deals damage on its own, from the wiki's infobox. */
 export interface AbilityModeData {
   damageType: DamageType | null;
   baseDamage: number | null;
-  damageComponents?: { type: DamageType; amount: number }[] | null;
+  damageComponents?: AbilityComponent[] | null;
   statusProcs?: { type: DamageType; stacks: number; seedFraction?: number; seed?: number }[] | null;
   /** Alternative modes (Thermal Sunder tap/hold), keyed by the mode name. */
   modes?: Record<string, AbilityModeData> | null;
@@ -553,14 +555,14 @@ export interface DamageAbilityData {
   damageType: DamageType | null;
   /** Damage at 100% Ability Strength, max rank. Null when the ability deals none. */
   baseDamage: number | null;
-  /** Direct damage split across types when one type is not enough (Inferno, Fireball). */
-  damageComponents?: { type: DamageType; amount: number }[] | null;
+  /** Direct damage split across types or hits (Inferno, Fireball); `within`: only that close to the cast point, in metres (Rhino Stomp). */
+  damageComponents?: AbilityComponent[] | null;
   radius: number | null;
   /**
    * Armour strip at 100% Ability Strength: a fraction of the total, or a flat number of points.
-   * Ability Strength scales both, and it is the weapon that benefits, not the ability.
+   * Ability Strength scales both, and it is the weapon that benefits, not the ability. `shields`: shields lose the same percentage.
    */
-  armorStrip?: { mode: 'percent' | 'flat'; value: number } | null;
+  armorStrip?: { mode: 'percent' | 'flat'; value: number; shields?: boolean } | null;
   /** True when the base damage is per second rather than per cast (Miasma, Thermal Sunder). */
   perSecond?: boolean;
   /** How long the effect lasts, in seconds: ticks for a per-second ability, ring lifetime. */
@@ -577,8 +579,24 @@ export interface DamageAbilityData {
   modes?: Record<string, AbilityModeData> | null;
   /** A status that ramps over the cast (Spores' Corrosive), with expected procs per second. */
   statusRamp?: { type: DamageType; procsPerSecond: number; maxStacks: number } | null;
-  /** Damage falloff with distance from the cast point (Discharge: 50% at max range). */
-  distanceFalloff?: { start: number; end: number; reduction: number } | null;
+  /** Damage falloff with distance from the cast point (Discharge: 50% at max range); `duration`: the seconds fall off alike. */
+  distanceFalloff?: { start: number; end: number; reduction: number; duration?: boolean } | null;
+  /** Hits one cast lands on one target (Aquablades 3, Shuriken 5); of a per-second ability, the copies ticking at once (3 spores). */
+  hits?: number;
+  /** Share of the first hit that each further hit (each further second of a per-second ability) deals on top (Blaze Artillery 1, Spores 0.2). */
+  hitGrowth?: number;
+  /** The hits seek targets one by one, so more targets share them instead of each taking all (Shuriken, Null Star). */
+  hitsShared?: boolean;
+  /** Damage is multiplied by the enemy's level (Grasp of Lohk). */
+  perEnemyLevel?: boolean;
+  /** Damage is multiplied by 1 + Nidus's Mutation stacks (Virulence). */
+  perMutation?: boolean;
+  /** Seconds before a target with no other enemy near takes damage (Discharge). */
+  loneDelaySeconds?: number;
+  /** The damage is what the cast drains: no more than the target's shields, or its armour once they are gone (Polarize). */
+  drainsDefenses?: boolean;
+  /** What the numbers count or leave out, shown with every cast. */
+  note?: string;
 }
 
 export interface IncarnonOption {

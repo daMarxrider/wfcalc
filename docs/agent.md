@@ -75,7 +75,10 @@ Flags:
 | `--eximus` | Target is an Eximus: add its level-scaled Overguard (base 12) |
 | `--overguard N` | Explicit Overguard amount instead of the Eximus formula |
 | `--targets N` | Group report: ability targets, Torid chain links, or AoE weapon targets (radial share) |
-| `--ability-distance N` | Distance from the cast point (Discharge's falloff) |
+| `--ability-distance N` | Distance from the cast point (Discharge's falloff, Rhino Stomp's first hit) |
+| `--ability-mode heat` | Another version of an ability: Thermal Sunder `heat`, `helminth`, `helminth-heat`; Miasma `spores` (enemy has Spores, 4x); Inferno `full-heat` |
+| `--mutation N` | Nidus's Mutation stacks (Virulence) |
+| `--shards "emerald:abilityDamage" --target-status corrosive` | Ability Damage shards (+10%, Tauforged +15%); they count only for a status you say the target has |
 | `--attenuation archon\|eidolon` | Boss damage caps; Eidolons apply theirs automatically |
 | `--mdpt N --mdps N` | Explicit caps per hit and per second (Archons use 460k/935k) |
 | `--flat-dr 20 --status-dr 50` | Extra flat and status-only damage reduction, in percent |
@@ -85,7 +88,8 @@ Flags:
 | `--shattering-impact 30` | Melee hits that chipped the target's base armour, 6 each |
 
 Percentage strips from abilities, `--armor-strip` and Corrosive Projection are **additive**:
-Terrify at 60% plus one aura at 18% leaves 22% of the armour, not 33%. Shattering Impact works
+Terrify at 60% plus one aura at 18% leaves 22% of the armour, not 33%. They count from the full
+armour, and Polarize's points come off on top: 2,700 with one aura and Polarize leave 1,814. Shattering Impact works
 on base armour, so its effect scales with the enemy's level. The effective armour after all of
 it is returned as `armor`, so show it.
 
@@ -128,9 +132,11 @@ wfcalc ability Avalanche --strength 200 --brief
 ```
 
 Ability damage is **flat**: no crit, no multishot, no status, ignores the weapon and its mods.
-Against a level 150 Bombard most of it is lost to armour (Rhino Stomp: 160 of 1,600). Ticking
+Against a level 150 Bombard most of it is lost to armour (Rhino Stomp: 320 of its two hits of 1,600). Ticking
 abilities are summed over their duration: Miasma's `totalDamage` is 900 at 100% strength;
-Inferno's 26,000 at 200% is a direct hit plus fifteen seconds of ring fire.
+Inferno's 15,500 at 200% is a direct hit plus fifteen seconds of ring fire (26,000 with
+`--ability-mode full-heat`). An ability with several hits is one cast with all of them on one target
+(9 Blaze Artillery shots, 5 shuriken, 72 Grasp of Lohk shots); the `notes` say what is counted.
 
 **Armour strip is the point of most damage abilities.** `Avalanche` at 200% removes 100% of
 armour (60% at 100%). Feed that to a weapon with `--strip-from`: a Soma Prime against a level
@@ -197,10 +203,12 @@ State these when they matter instead of guessing:
   damage inside the radius; Torid's Incarnon chains to up to five at 75% per link; an AoE weapon
   gives the primary target the whole profile and the extras only the radial share at the same
   distance. All assume the same target profile. Discharge's distance falloff is modelled with
-  `--ability-distance N` (linear to 50% at 20 m); other abilities have no documented falloff.
+  `--ability-distance N` (damage and stun duration linear to 50% at 20 m). Rhino Stomp's first hit
+  reaches 5 m; its own falloff is not on the wiki.
 - **Ability statuses are modelled only where the wiki states them**: Inferno's and Fireball's
   guaranteed Heat, Thermal Sunder's Heat mode, Miasma's Viral (one stack, doubling health
-  damage), Shuriken's Bleed and Spores' Corrosive ramp (~1.5/s, 10 stacks, 80% strip; the note
+  damage), Shuriken's and Aquablades' Bleed, Blaze Artillery's Heat, Null Star's Blast, Shock's
+  Electricity, Avalanche's Cold and Spores' Corrosive ramp (~1.5/s, 10 stacks, 80% strip; the note
   says to price the weapon with `--corrosive 10`). Inferno's direct damage is split 1,250 Impact
   + 1,250 Heat; Fireball's 800 direct and 300 area are both Heat. Pass `--ability-mode heat` to
   cast Thermal Sunder's Hold version (1,500 Heat + proc). `target.statusPerCast`, `target.statusProcs` and `target.viralStacks`

@@ -37,13 +37,13 @@ import { capacityOf } from './engine/capacity.ts';
 import { attenuationProfile, withOverrides, type AttenuationProfile } from './engine/attenuation.ts';
 import { abilityCast } from './engine/ability.ts';
 import { resolveStrip, type StripDebuff } from './engine/strip.ts';
-import { buildFromJson, enemyFrom, flagField, numberField } from './request.ts';
+import { buildFromJson, enemyFrom, flagField, numberField, shardsFrom } from './request.ts';
 import { InputError } from './errors.ts';
 import { enemyWarnings, scaleEnemy } from './engine/enemy.ts';
 import { DEFAULT_KILLS, hitEnemy } from './engine/damage.ts';
 import { BUFFS, availableBuffs } from './engine/buffs.ts';
 import { RIVEN_ATTRIBUTES, type RivenSpec } from './engine/riven.ts';
-import { SHARD_BONUSES, type ShardColor, type ShardSpec } from './engine/shards.ts';
+import { shardsFromText, type ShardSpec } from './engine/shards.ts';
 import type { ModularKind, Snapshot } from './types.ts';
 import { lookup } from './lookup.ts';
 import { hitWithRoom, missionAsked, type MissionFields, type MissionRow, type Objective } from './engine/mission.ts';
@@ -169,17 +169,15 @@ function parseSourceStacks(snapshot: Snapshot, args: Args): Record<string, numbe
 
 /** `--shards "crimson:primaryStatus,violet:primaryElectricity:tau"`: Archon Shards, up to five. */
 function parseShards(args: Args): ShardSpec[] | undefined {
-  const entries = flagAll(args, 'shards').flatMap((entry) => entry.split(',')).map((entry) => entry.trim()).filter(Boolean);
-  if (!entries.length) return undefined;
-  return entries.map((entry) => {
-    const [color, bonus = 'other', tau] = entry.split(':').map((part) => part.trim());
-    const colour = color.toLowerCase() as ShardColor;
-    const known = lookup(SHARD_BONUSES, colour);
-    if (!known) throw new CliError(`unknown shard colour: ${color} (${Object.keys(SHARD_BONUSES).join(', ')})`, 'invalid_argument');
-    if (!(bonus in known)) throw new CliError(`unknown ${colour} shard bonus: ${bonus} (${Object.keys(known).join(', ')})`, 'invalid_argument');
-    return { color: colour, bonus, tauforged: /^(tau|tauforged)$/i.test(tau ?? '') };
-  });
+  try {
+    const shards = shardsFromText(flagAll(args, 'shards').join(','));
+    return shards.length ? shards : undefined;
+  } catch (error) {
+    throw new CliError((error as Error).message, 'invalid_argument');
+  }
 }
+
+const listOf = (text: string): string[] => text.split(',').map((entry) => entry.trim().toLowerCase()).filter(Boolean);
 
 /** `--hit head|body`, or the `--headshot` / `--bodyshot` shorthands. */
 function parseHitZone(args: Args): HitZone {
@@ -1121,6 +1119,9 @@ async function main(): Promise<void> {
           targets: flag(args, 'targets') ? Number(flag(args, 'targets')) : undefined,
           mode: flag(args, 'ability-mode'),
           distance: flag(args, 'ability-distance') ? Number(flag(args, 'ability-distance')) : undefined,
+          mutation: flag(args, 'mutation') ? Number(flag(args, 'mutation')) : undefined,
+          shards: parseShards(args),
+          statuses: listOf(flagAll(args, 'target-status').join(',')),
           ...targetScale(args),
         });
       } catch (error) {
@@ -1140,13 +1141,10 @@ async function main(): Promise<void> {
       console.log(`${result.frame} — ${result.ability} (${damageTypes.length ? damageTypes.join('+') : result.damageType ?? 'no damage'})${result.mode ? ` · ${result.mode} mode` : ''}`);
       const per = result.perSecond ? '/s' : '';
       console.log(`  ${num(result.baseDamage, 0)}${per} at 100% strength -> ${num(result.scaledDamage, 0)}${per} at ${String(result.strength)}%`);
-      if (result.perSecond && result.durationSeconds) {
-        console.log(`  ticks for ${String(result.durationSeconds)}s: ${num(result.scaledDamage * result.durationSeconds, 0)} in total`);
-      }
       if (result.ticks) {
         console.log(`  plus ${num(result.ticks.perSecond, 0)}/s ${result.ticks.damageType ?? ''} for ${String(result.ticks.seconds)}s: ${num(result.ticks.perSecond * result.ticks.seconds, 0)}`);
-        console.log(`  full cast: ${num(result.totalDamage, 0)}`);
       }
+      if (result.totalDamage !== result.scaledDamage) console.log(`  full cast: ${num(result.totalDamage, 0)}`);
       if (result.target) {
         console.log(`  vs ${result.target.enemy} level ${String(result.target.level)}: ${num(result.target.perCast, 0)} per cast`);
         console.log(`  health modifier x${result.target.healthMultiplier.toFixed(2)}, armour removes ${(result.target.armorReduction * 100).toFixed(1)}%`);
@@ -1251,6 +1249,9 @@ async function main(): Promise<void> {
                 targets: record.targets !== undefined ? Number(record.targets) : undefined,
                 mode: record.abilityMode,
                 distance: record.distance !== undefined ? Number(record.distance) : undefined,
+                mutation: record.mutation !== undefined ? Number(record.mutation) : undefined,
+                shards: shardsFrom(record.shards),
+                statuses: listOf(String(record.targetStatus ?? '')),
                 eximus: flagField(record, 'eximus'),
                 overguard: numberField(record, 'overguard', undefined),
                 steelPath: flagField(record, 'steelPath'),
@@ -1392,8 +1393,12 @@ Ability options:
          --strength N          Ability Strength (100 = unmodded)
          --viral N             Viral stacks already on the target
          --targets N           enemies hit by one ability cast (default 1)
-         --ability-mode heat   alternative ability mode (Thermal Sunder)
-         --ability-distance N  distance from the cast point (Discharge falloff)
+         --ability-mode heat   alternative ability mode (Thermal Sunder: heat, helminth, helminth-heat;
+                               Miasma: spores; Inferno: full-heat)
+         --ability-distance N  distance from the cast point (Discharge falloff, Rhino Stomp's first hit)
+         --mutation N          Nidus's Mutation stacks (Virulence)
+         --target-status corrosive,electricity,radiation   statuses on the target before the cast, for the
+                               Ability Damage bonus of --shards "emerald:abilityDamage"
          --enemy NAME --level N  apply the target's modifiers and armour
 
 Search options:
