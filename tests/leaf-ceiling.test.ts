@@ -4,24 +4,11 @@
  */
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { loadSnapshot } from '../src/data.ts';
-import { makeRunBound, planBruteForce, runShard, scaleTarget, slotOrdersOf, type BruteForcePlan, type BruteForceRequest, type ScorerTarget } from '../src/engine/bruteforce.ts';
-import { resolveBuild, type Build, type BuildMod, type ResolvedBuild } from '../src/engine/build.ts';
-import { cappedBuild, fewestRunSeconds, hitEnemy, pullCeiling } from '../src/engine/damage.ts';
-import { pullsBy } from '../src/engine/dot.ts';
-import { makeLeafCeiling, orderCeilings, uncovered, type OrderCeiling } from '../src/engine/leaf-ceiling.ts';
-import { pricedOnce } from '../src/engine/pruning.ts';
+import { makeRunBound, runShard, type BruteForcePlan, type BruteForceRequest, type ScorerTarget } from '../src/engine/bruteforce.ts';
+import type { Build, BuildMod } from '../src/engine/build.ts';
+import { makeLeafCeiling, orderCeilings } from '../src/engine/leaf-ceiling.ts';
 import { perfectRiven, rivenLayout, type RivenSpec } from '../src/engine/riven.ts';
-import type { PullCeiling } from '../src/engine/run-bound.ts';
-
-const game = loadSnapshot();
-
-/** A plan over exactly these mods, with no Exilus and no shortlist. */
-function planOf(weapon: string, mods: string[], request: Partial<BruteForceRequest> = {}, snapshot = game): BruteForcePlan {
-  const fixed = planBruteForce(snapshot, { weapon, enemy: 'Bombard', level: 150, pool: 8, ...request, maxEvaluations: 1 });
-  return { ...fixed, exilus: null, candidates: mods };
-}
-const scaledFor = (plan: BruteForcePlan, snapshot = game): ReturnType<typeof scaleTarget> => scaleTarget(snapshot, plan, snapshot.enemies[plan.enemy], plan.level);
+import { checkSet, game, planOf, scaledFor, type Checked } from './leaf-ceiling-check.ts';
 
 const RIFLE = ['Galvanized Chamber', 'Galvanized Aptitude', 'Serration', 'Split Chamber', 'Point Strike', 'Vital Sense', 'Primed Cryo Rounds', 'Infected Clip', 'Malignant Force', 'Vile Acceleration', 'Hunter Munitions'];
 const SHOTGUN = ['Galvanized Hell', 'Galvanized Savvy', 'Primed Point Blank', "Hell's Chamber", 'Primed Ravage', 'Toxic Barrage', 'Frigid Blast', 'Shotgun Barrage', 'Primed Charged Shell', 'Scattering Inferno'];
@@ -35,59 +22,6 @@ const TARGETS: Partial<BruteForceRequest>[] = [{ enemy: 'Bombard', level: 150 },
 function setsOf(mods: string[], size: number): string[][] {
   if (size === 0) return [[]];
   return mods.flatMap((name, i) => setsOf(mods.slice(i + 1), size - 1).map((rest) => [name, ...rest]));
-}
-
-const LAYERS = ['health', 'shield'] as const;
-/** The numbers of a pull ceiling, each of which has to be at least the build's own. */
-const numbersOf = (most: PullCeiling): number[] => [
-  most.direct.overguard, most.direct.shield, most.direct.health, most.direct.bypass, most.heatSeconds,
-  ...LAYERS.flatMap((layer) => [most.dot[layer], most.heatPerSecond[layer]]),
-];
-
-/** The slot orders checked, those with an exact minimum (fewestRunSeconds), and those whose ceiling is over three quarters of it. */
-interface Checked { orders: number; proven: number; tight: number }
-
-/** Checks slot orders of one set (every one, when none are given) against their real runs, and number by number against their own pull ceilings (#407). */
-function checkSet(plan: BruteForcePlan, names: string[], checked: Checked, { snapshot = game, given }: { snapshot?: typeof game; given?: BuildMod[][] } = {}): void {
-  const scaled = scaledFor(plan, snapshot);
-  const orders = given ?? slotOrdersOf(snapshot, plan)([...plan.fixed, ...names.map((name) => ({ name }))]);
-  const ceiling = makeLeafCeiling(snapshot, plan, scaled);
-  const numbers = orderCeilings(snapshot, plan, scaled);
-  assert.ok(ceiling && numbers, String(uncovered(snapshot, plan, scaled)));
-  for (const [at, order] of orders.entries()) {
-    const input: Build = { ...plan.base, weapon: plan.weapon, mods: order };
-    const build = resolveBuild(snapshot, input);
-    assert.ok(pricedOnce(snapshot, input, build), 'the ceiling may only cover builds whose first run is their score');
-    const options = { attenuation: plan.attenuation, steadyStatus: true, kills: plan.kills, input };
-    const hit = hitEnemy(snapshot, build, scaled, options);
-    const run = hit.timeToKill === null ? Infinity : hit.timeToKill * plan.kills;
-    const label = `${plan.weapon} vs ${plan.enemy} [${order.map((mod) => mod.name).join(' > ')}]`;
-    // Asked as the walk asks: with no floor yet, and with the seconds a floor allows, above and below the run.
-    for (const limit of [16384, 1.5 * run, run, 0.5 * run].filter((seconds) => Number.isFinite(seconds))) {
-      const fewest = ceiling(orders, null, limit)?.[at];
-      assert.ok(fewest !== undefined && fewest < run, `${label}: "at least ${String(fewest)} s" at limit ${String(limit)}, the run takes ${String(run)} s`);
-    }
-    checked.orders++;
-    checkSharpness(ceiling(orders, null, 16384)?.[at] ?? 0, fewestRunSeconds(snapshot, build, scaled, { ...options, limit: 16384 }), checked, label);
-    const capped = cappedBuild({ snapshot, build, scaled, options });
-    if (capped && Number.isFinite(run)) checkNumbers(numbers(orders, null, 1.5 * run)?.[at], pullCeiling({ snapshot, build, scaled, options }, capped, 1.5 * run).most, { build, run, label });
-  }
-}
-
-/** The ceiling's numbers are the build's or larger, so it cannot prove more than the exact minimum does (0.002 s: 2 x 16384 / 2^24, both roots' rounding). */
-function checkSharpness(fewest: number, exact: number, checked: Checked, label: string): void {
-  if (exact <= 0) return;
-  assert.ok(fewest <= exact * (1 + 1e-6) + 0.002, `${label}: "at least ${String(fewest)} s", the exact minimum is ${String(exact)} s`);
-  checked.proven++;
-  if (fewest > 0.75 * exact) checked.tight++;
-}
-
-/** Every number of the ceiling is at least the build's own, and its trigger fires at least the build's pulls. */
-function checkNumbers(mine: OrderCeiling | undefined, own: PullCeiling, { build, run, label }: { build: ResolvedBuild; run: number; label: string }): void {
-  assert.ok(mine);
-  assert.ok(pullsBy(mine.firing, run) >= pullsBy({ ...build, startPhase: 0 }, run) * (1 - 1e-9), `${label}: fewer pulls than the build fires`);
-  const real = numbersOf(own);
-  numbersOf(mine.most).forEach((number, i) => { assert.ok(number >= real[i] * (1 - 1e-9), `${label}: number ${String(i)} is ${String(number)}, the build has ${String(real[i])}`); });
 }
 
 for (const [weapon, mods] of WEAPONS) {
@@ -133,17 +67,6 @@ for (const [weapon, mods] of [['Soma Prime', RIFLE], ['Dread', RIFLE], ['Hek', S
     assert.ok(checked.tight > 0.7 * checked.proven && checked.tight > 30, JSON.stringify(checked));
   });
 }
-
-void test('the ceiling names what it does not cover', () => {
-  const plan = planOf('Soma Prime', RIFLE);
-  const why = (weapon: string, over: Partial<BruteForcePlan> = {}): string | null => uncovered(game, { ...plan, weapon, ...over }, scaledFor(plan));
-  assert.equal(why('Soma Prime'), null);
-  assert.equal(why('Soma Prime', { base: { headshot: true } }), null);
-  assert.equal(why('Soma Prime', { base: { arcanes: ['Primary Merciless'] } }), 'the base sets arcanes');
-  assert.equal(why('Soma Prime', { base: { buffs: ['roar'] } }), 'the base sets buffs');
-  assert.equal(why('Soma Prime', { kills: 1 }), 'a single kill');
-  assert.equal(why('Artemis Bow'), 'an exalted weapon');
-});
 
 void test('only a time score without a required status asks the ceiling', () => {
   const plan = planOf('Soma Prime', RIFLE);
