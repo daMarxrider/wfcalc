@@ -590,7 +590,7 @@ function foldAnchored(seeds: string[][], entries: AnchoredEntry[]): AnchoredFoun
   return { plain: [...found.values()], twin: [...foundByTwin].filter(([key]) => !found.has(key)).map(([, set]) => set) };
 }
 
-type ModScorer = (mods: BuildMod[], exilus: BuildMod | null) => number;
+type ModScorer = ReturnType<typeof makeScorer>;
 
 /** Whether the mods fit next to the fixed ones and the riven with an Exilus drain of `drain`, within the Forma budget. */
 function setFits(context: PlanContext, set: string[], drain: number): boolean {
@@ -607,17 +607,24 @@ function setFits(context: PlanContext, set: string[], drain: number): boolean {
 function pickExilus(context: PlanContext, seedSets: string[][], scoreOf: ModScorer, excluded: Set<string>): BuildMod | null {
   const { snapshot, weapon, maxForma, fixed } = context;
   const fitsWith = (set: string[], drain: number): boolean => setFits(context, set, drain);
-  const bestWith = (candidate: BuildMod | null): number => Math.max(...seedSets
+  const bestWith = (candidate: BuildMod | null, above?: number): number => bestScore(scoreOf, seedSets
     .filter((set) => fitsWith(set, exilusCost(snapshot, weapon, candidate, maxForma).drain))
-    .map((set) => scoreOf([...fixed, ...set.map((name) => ({ name }))], candidate)));
+    .map((set) => [...fixed, ...set.map((name) => ({ name }))]), candidate, above);
   let best = bestWith(null);
   let picked: BuildMod | null = null;
   for (const mod of searchableMods(snapshot, weapon, excluded, { exilus: true, factionMods: context.request.factionMods })) {
     const candidate: BuildMod = { name: mod.name, rank: mod.maxRank };
-    const score = bestWith(candidate);
+    const score = bestWith(candidate, best);
     if (score > best) [best, picked] = [score, candidate];
   }
   return picked;
+}
+
+/** The best score of some builds, at least `above`: one proven below the best so far is given up, which leaves the maximum as it is. */
+export function bestScore(scoreOf: ModScorer, builds: BuildMod[][], exilus: BuildMod | null, above = -Infinity): number {
+  const floor: ScoreFloor = { score: above, givenUp: 0 };
+  for (const mods of builds) floor.score = Math.max(floor.score, scoreOf(mods, exilus, floor));
+  return floor.score;
 }
 
 /** A seed set with `name` added, or swapped into each of its slots when it is full. */
@@ -633,10 +640,8 @@ function rankInSeeds(context: PlanContext, all: ModData[], seedSets: string[][],
 /** What each mod is worth in the seeds' company: the best score of a seed with it swapped in (each mod on its own, so any slice of the mods can be valued apart). */
 function rankValues(context: PlanContext, mods: ModData[], seedSets: string[][], scoreOf: ModScorer): [string, number][] {
   return mods.map((mod): [string, number] => {
-    let best = -Infinity;
     const trials = seedSets.flatMap((set) => trialsOf(set, mod.name, context.freeSlots)).filter((trial) => new Set(trial).size === trial.length);
-    for (const trial of trials) best = Math.max(best, scoreOf([...context.fixed, ...trial.map((name) => ({ name }))], context.exilus));
-    return [mod.name, best];
+    return [mod.name, bestScore(scoreOf, trials.map((trial) => [...context.fixed, ...trial.map((name) => ({ name }))]), context.exilus)];
   });
 }
 

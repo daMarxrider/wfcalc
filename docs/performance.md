@@ -617,6 +617,26 @@ process, median ratio of 8 pairs with the spread. The output was the same as tex
 - The first version kept every step of every fight and made the bow 1.7x and Hek 1.3x slower. Steps that fire the same seconds are now
   counted, not listed.
 
+## #515: ranking the candidates with a running floor (2026-12-28, laptop, Ryzen 9 6900HS, one thread)
+
+The ranking values each candidate by its best trial in the greedy builds, and the Exilus pick keeps the best build per mod. The best score so far
+is now the scorer's floor (`bestScore`). A trial proven below it returns -Infinity instead of its score, which leaves the maximum the same float.
+
+CPU of the whole planning (Bombard 150, 10 kills, ttk, 16 mods), main and this version in turns in one process, first round left out, means of 4 rounds
+(mission: 2, first included). The plans were equal in every row:
+
+| Search | Before | After | Ratios |
+|---|---|---|---|
+| Hek | 0.51 s | 0.42 s | 0.67 to 1.00 |
+| Soma Prime | 1.71 s | 0.84 s | 0.44 to 0.54 |
+| Nikana Prime | 0.64 s | 0.48 s | 0.61 to 0.94 |
+| Hek, three enemies | 2.16 s | 0.99 s | 0.40 to 0.49 |
+| Ignis Wraith, dps | 0.44 s | 0.33 s | 0.62 to 0.89 |
+| Soma Prime, mission | 2.28 s | 2.26 s | 0.93, 1.05 |
+
+This is planning only. The walk and the final order take most of a search and do not change, so a whole search gains a few percent at most. When the
+search picks its own pool size, the extra greedy searches dominate the planning and the gain is smaller still (not measured here).
+
 ## Attempts
 
 | Idea | Baseline → result | Verdict | Why |
