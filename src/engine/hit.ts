@@ -65,7 +65,8 @@ export function hitProfile(build: ResolvedBuild, faction: string | null | undefi
   return profile;
 }
 
-function profileOf(build: ResolvedBuild, faction: string | null | undefined): HitProfile {
+/** The profile at a crit chance and multiplier of its own: a step of a fight raises them (step-rates.ts). */
+export function profileOf(build: ResolvedBuild, faction: string | null | undefined, critChanceAt = build.critChance, critMultiplierAt = build.critMultiplier): HitProfile {
   const head = build.hitZone === 'head';
   // Radial damage gets no headshot bonus (Update 32): only the direct share of a head shot is a headshot.
   const share = head ? build.headShare : 0;
@@ -73,10 +74,10 @@ function profileOf(build: ResolvedBuild, faction: string | null | undefined): Hi
   const headLocation = ((build.weakPointOverride || weakPointBase(faction)) + 1.5 * build.weakPointDamageBonus) * (1 + build.headshotMultiplierBonus) * build.headshotFactor;
   const location = share * headLocation + (1 - share) * body;
   const headWeight = location > 0 ? (share * headLocation) / location : share;
-  const critChanceHead = Math.max(0, build.critChance + build.weakPointCritChance);
-  const critChanceBody = Math.max(0, build.critChance);
+  const critChanceHead = Math.max(0, critChanceAt + build.weakPointCritChance);
+  const critChanceBody = Math.max(0, critChanceAt);
   // Not below zero (build.ts): under 1x a crit deals less than a plain hit, and at 0 or less nothing.
-  const critDamage = Math.max(0, build.critMultiplier);
+  const critDamage = Math.max(0, critMultiplierAt);
   const critHeadshot = head && !NO_CRIT_HEADSHOT.has((faction ?? '').toLowerCase());
   // profileCrit's numbers, worked out without its intermediate objects: this runs several times a
   // step of the steady estimate, and the garbage slows parallel search threads down (#374).
