@@ -34,10 +34,10 @@ import { bruteForce, type BruteForceBuild, type BruteForceRequest, type BruteFor
 import { enemyLabel } from './engine/enemy-set.ts';
 import { critAverages } from './engine/hit.ts';
 import { capacityOf } from './engine/capacity.ts';
-import { attenuationProfile, type AttenuationProfile } from './engine/attenuation.ts';
+import { attenuationProfile, withOverrides, type AttenuationProfile } from './engine/attenuation.ts';
 import { abilityCast } from './engine/ability.ts';
 import { resolveStrip, type StripDebuff } from './engine/strip.ts';
-import { buildFromJson } from './request.ts';
+import { buildFromJson, enemyFrom, flagField, numberField } from './request.ts';
 import { InputError } from './errors.ts';
 import { enemyWarnings, scaleEnemy } from './engine/enemy.ts';
 import { DEFAULT_KILLS, hitEnemy } from './engine/damage.ts';
@@ -64,9 +64,10 @@ function parseArgs(argv: string[]): Args {
       positional.push(arg);
       continue;
     }
-    const [rawKey, inlineValue] = arg.slice(2).split('=');
-    const key = rawKey;
-    const value = inlineValue ?? (argv[i + 1] && !argv[i + 1].startsWith('--') ? argv[++i] : 'true');
+    // Only the first "=" splits: the value can hold more (--stacks=onKill=5).
+    const split = arg.indexOf('=');
+    const key = arg.slice(2, split < 0 ? undefined : split);
+    const value = split >= 0 ? arg.slice(split + 1) : (argv[i + 1] && !argv[i + 1].startsWith('--') ? argv[++i] : 'true');
     flags.set(key, [...(flags.get(key) ?? []), value]);
   }
   return { command: positional.shift() ?? 'help', positional, flags };
@@ -387,16 +388,16 @@ function bruteForceHeader(result: BruteForceResult, target: string): string {
   return `${weaponLabel(result)} vs ${target}  —  hp ${num(result.health, 0)}  shields ${num(result.shield, 0)}  armor ${num(result.armor, 0)}${overguard}`;
 }
 
-/** `--eximus` / `--overguard N`: the target's extra layer. `--steel-path`: health and shields x2.5. */
+/** `--eximus`: the Eximus's health, shields and Overguard; `--overguard N`: this much Overguard instead. `--steel-path`: health and shields x2.5. */
 function targetScale(args: Args): { eximus?: boolean; overguard?: number; steelPath?: boolean } {
-  const steelPath = args.flags.has('steel-path') ? { steelPath: true } : {};
+  const scale = { ...(args.flags.has('eximus') ? { eximus: true } : {}), ...(args.flags.has('steel-path') ? { steelPath: true } : {}) };
   const raw = flag(args, 'overguard');
-  if (raw === undefined) return { ...(args.flags.has('eximus') ? { eximus: true } : {}), ...steelPath };
+  if (raw === undefined) return scale;
   const value = Number(raw);
   if (!Number.isFinite(value) || value < 0) {
     throw new CliError('--overguard expects a non-negative number', 'invalid_argument');
   }
-  return { overguard: value, ...steelPath };
+  return { ...scale, overguard: value };
 }
 
 /** Damage types with a non-zero share: the status types a build can put on a target. */
@@ -428,12 +429,7 @@ function attenuationFromArgs(args: Args): string | AttenuationProfile | null | u
   };
   const hasOverrides = Object.values(overrides).some((value) => value !== undefined);
   if (preset && !hasOverrides) return preset.id;
-  const profile: AttenuationProfile = {
-    ...(preset ?? { id: 'custom' }),
-    ...overrides,
-    id: preset?.id ?? 'custom',
-  };
-  return profile;
+  return withOverrides(preset, overrides);
 }
 
 /** The one-line calculation summary, shared by `calc`/`compare` and `batch`. */
@@ -747,7 +743,7 @@ function searchOptionsFromArgs(snapshot: Snapshot, args: Args): Omit<SearchReque
   return {
     objective: objectiveFromArgs(args),
     ...missionFieldsFromArgs(args),
-    enemy: flag(args, 'enemy') ?? 'Bombard',
+    enemy: resolveEnemy(snapshot, args).enemy.name,
     level: flag(args, 'level') ? Number(flag(args, 'level')) : 150,
     capacity: flag(args, 'capacity') ? Number(flag(args, 'capacity')) : 60,
     maxForma: flag(args, 'forma') ? Number(flag(args, 'forma')) : null,
@@ -1222,8 +1218,9 @@ async function main(): Promise<void> {
       const emitError = (label: string, error: unknown): void => {
         failed++;
         const message = error instanceof Error ? error.message : String(error);
-        const code = error instanceof CliError ? error.code : 'error';
-        const suggestions = error instanceof CliError ? error.suggestions : [];
+        const known = error instanceof CliError || error instanceof InputError;
+        const code = known ? error.code : 'error';
+        const suggestions = known ? error.suggestions : [];
         if (jsonOut) {
           console.log(JSON.stringify({ label, error: { code, message, ...(suggestions.length ? { suggestions } : {}) } }));
         } else {
@@ -1254,9 +1251,9 @@ async function main(): Promise<void> {
                 targets: record.targets !== undefined ? Number(record.targets) : undefined,
                 mode: record.abilityMode,
                 distance: record.distance !== undefined ? Number(record.distance) : undefined,
-                eximus: Boolean(record.eximus),
-                overguard: record.overguard !== undefined ? Number(record.overguard) : undefined,
-                steelPath: Boolean(record.steelPath),
+                eximus: flagField(record, 'eximus'),
+                overguard: numberField(record, 'overguard', undefined),
+                steelPath: flagField(record, 'steelPath'),
               });
             } catch (error) {
               const message = (error as Error).message;
@@ -1277,31 +1274,19 @@ async function main(): Promise<void> {
           const weapon = requireWeapon(snapshot, String(record.weapon ?? ''));
           const build = buildFromJson(snapshot, record, weapon.name);
           const resolved = resolveBuild(snapshot, build);
-          const enemyName = String(record.enemy ?? 'Bombard');
+          const { enemy: asked, level, eximus, overguard, steelPath, attenuation } = enemyFrom(record, 100);
+          const enemyName = String(asked);
           const { item: enemy, suggestions } = findEnemy(snapshot, enemyName);
           if (!enemy) throw new CliError(`enemy not found: ${enemyName}`, 'enemy_not_found', suggestions);
-          const level = record.level === undefined ? 100 : Number(record.level);
-          const hit = hitEnemy(snapshot, resolved, scaleEnemy(snapshot, enemy, level, {
-            eximus: Boolean(record.eximus),
-            overguard: record.overguard !== undefined ? Number(record.overguard) : undefined,
-            steelPath: Boolean(record.steelPath),
-          }), {
-            simulate: record.simulate !== false,
+          const hit = hitEnemy(snapshot, resolved, scaleEnemy(snapshot, enemy, level, { eximus, overguard, steelPath }), {
+            simulate: flagField(record, 'simulate', true),
             input: build,
-            kills: record.kills !== undefined ? Number(record.kills) : DEFAULT_KILLS,
-            targets: record.targets !== undefined ? Number(record.targets) : undefined,
-            attenuation: record.attenuation ?? (record.mdpt !== undefined || record.mdps !== undefined
-              ? {
-                  id: 'custom',
-                  mdpi: record.mdpt !== undefined ? Number(record.mdpt) : undefined,
-                  mdps: record.mdps !== undefined ? Number(record.mdps) : undefined,
-                  flatDr: record.flatDr !== undefined ? Number(record.flatDr) : undefined,
-                  statusDr: record.statusDr !== undefined ? Number(record.statusDr) : undefined,
-                }
-              : undefined),
+            kills: numberField(record, 'kills', DEFAULT_KILLS),
+            targets: numberField(record, 'targets', undefined),
+            attenuation,
           });
           hit.warnings.push(...enemyWarnings(enemy));
-          const fit = capacityOf(snapshot, resolved.weapon, build.mods, { capacity: record.capacity === undefined ? 60 : Number(record.capacity), riven: build.riven });
+          const fit = capacityOf(snapshot, resolved.weapon, build.mods, { capacity: numberField(record, 'capacity', 60), riven: build.riven });
           if (jsonOut) {
             // Rounded on purpose: a batch line is for comparing, and full float noise costs
             // tokens without adding information.

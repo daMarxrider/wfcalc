@@ -50,6 +50,12 @@ export function attenuationProfile(id: string): AttenuationProfile | null {
   return PROFILES[key] ?? null;
 }
 
+/** A profile with the caller's own caps and reductions on top; a custom one without a preset. `undefined` leaves the preset's value. */
+export function withOverrides(preset: AttenuationProfile | null, overrides: Record<'mdpi' | 'mdps' | 'flatDr' | 'statusDr', number | undefined>): AttenuationProfile {
+  const given = Object.fromEntries(Object.entries(overrides).filter(([, value]) => value !== undefined));
+  return { id: 'custom', ...preset, ...given };
+}
+
 /** The profile with the health-relative caps resolved to numbers. */
 export function resolveAttenuation(
   profile: AttenuationProfile | string | null | undefined,
