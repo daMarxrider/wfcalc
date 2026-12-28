@@ -517,7 +517,8 @@ function runCeiling(snapshot: Snapshot, build: ResolvedBuild, scaled: ScaledEnem
   if (!capped) return null;
   const { most, hit } = pullCeiling(input, capped, allowed);
   const oneFight = options.fightBounds === false ? null : oneFightTooLong(input, capped);
-  return { hit, tooLong: (kills, seconds) => runTooLong(most, build, kills, seconds) || oneFight?.(kills, seconds) === true };
+  const fresh = fromFullMagazine(build);
+  return { hit, tooLong: (kills, seconds) => runTooLong(most, fresh, kills, seconds) || oneFight?.(kills, seconds) === true };
 }
 
 /**
@@ -526,7 +527,7 @@ function runCeiling(snapshot: Snapshot, build: ResolvedBuild, scaled: ScaledEnem
  * unless the kills left have more pulls or seconds each than they were asked for.
  */
 function oneFightTooLong(input: FightInput, capped: ResolvedBuild): TooLong {
-  const fresh = { ...input.build, startPhase: 0 };
+  const fresh = fromFullMagazine(input.build);
   const { fireRate } = fresh;
   const idle = Math.max(0, fresh.spoolSeconds) + Math.max(0, fresh.reloadTime);
   let byPulls: { pulls: number; ceiling: FightCeiling } | undefined;
@@ -550,12 +551,16 @@ function oneFightTooLong(input: FightInput, capped: ResolvedBuild): TooLong {
   return (kills, seconds) => seconds > 0 && (fewestPullsFight(kills, seconds) || shortestFight(kills, seconds));
 }
 
+/** The build with its trigger at the start of a full magazine. A copy of some 80 fields: take it once, not for each question. */
+const fromFullMagazine = (build: ResolvedBuild): ResolvedBuild => ({ ...build, startPhase: 0 });
+
 /**
- * Whether `kills` kills need more pulls than the trigger fires in `seconds`. A full magazine is the best start: no
- * other point of the magazine cycle fires more in the same time, so it also holds for the rest of a run.
+ * Whether `kills` kills need more pulls than the trigger fires in `seconds`. `fresh` starts from a full magazine
+ * (fromFullMagazine), the best start: no other point of the magazine cycle fires more in the same time, so it also
+ * holds for the rest of a run.
  */
-const runTooLong = (most: PullCeiling, build: ResolvedBuild, kills: number, seconds: number): boolean =>
-  fewestPulls(most, kills, seconds) > creditedPulls(pullsBy({ ...build, startPhase: 0 }, seconds), { fireRate: build.fireRate, kills, seconds });
+const runTooLong = (most: PullCeiling, fresh: ResolvedBuild, kills: number, seconds: number): boolean =>
+  fewestPulls(most, kills, seconds) > creditedPulls(pullsBy(fresh, seconds), { fireRate: fresh.fireRate, kills, seconds });
 
 /**
  * The build with the run's on-kill stacks at their caps, when that is at least as strong as every
@@ -745,13 +750,14 @@ export function fewestRunSeconds(snapshot: Snapshot, build: ResolvedBuild, scale
   const capped = cappedBuild(input);
   if (!capped) return 0;
   const ceiling = pullCeiling(input, capped, limit);
-  if (runTooLong(ceiling.most, build, kills, limit)) return limit;
+  const fresh = fromFullMagazine(build);
+  if (runTooLong(ceiling.most, fresh, kills, limit)) return limit;
   // A longer run needs fewer pulls and has more: the time where the two meet, from below.
   let low = 0;
   let high = limit;
   for (let i = 0; i < 24; i++) {
     const middle = (low + high) / 2;
-    if (runTooLong(ceiling.most, build, kills, middle)) low = middle;
+    if (runTooLong(ceiling.most, fresh, kills, middle)) low = middle;
     else high = middle;
   }
   return low;

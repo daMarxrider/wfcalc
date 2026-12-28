@@ -70,6 +70,7 @@ Appendices, in full:
 | Price the most promising builds first (#431, PR #432) | `bruteforce.ts` | 1.19x to 6.3x fewer priced hits | optimal multi-step nearest neighbour search (S16) |
 | Riven picker: useless stats merged, likely best first (#436, PR #437) | `src/engine/riven-picker.ts` | 13% to 39% less picker work | own |
 | Riven picker: a run is given up when its fight with the fewest pulls, or its shortest, cannot kill (#488) | `damage.ts` `oneFightTooLong`, `run-bound.ts` | picker CPU 0.42x to 0.87x | own; proofs in appendix B |
+| Resolving a build repeats less work | `build.ts`, `element-orders.ts`, `damage.ts` `fromFullMagazine` | walk CPU 0.70x to 0.81x, sets 0.95x to 1.00x (noise) | own profile |
 
 ## 4. Proofs: what holds and what does not
 
@@ -108,8 +109,7 @@ Most promising first within each group. Nothing here is in the project.
 
 - A run bound that knows every target starts without statuses. Today's bound reaches 0.19 to 0.57 of the true time (median), the idealised one 0.42 to 0.67; it would refuse 17% to 64% of the runs now given up part-way. No proof, and only worth it at about 6 hits a build instead of 19 (appendix E, candidate 4).
 - Hand work out in blocks from a shared counter instead of fixed shares (#408 point 3), for CPUs with fast and slow cores.
-- Resolving builds is 43% of the walk's CPU on Hek since the walk uses the fight bounds, half of it for the on-kill caps (`atFullStacks`), which a priced order asks for twice: once for its place in the block, once when it is priced.
-- On a profile of an Acceltra Prime search with one enemy and stack mode "max", `resolveBuild` was 47% of the CPU. Elsewhere it was 0.035 ms of about 1.2 ms a build. Skipping the second resolve at the on-kill caps gave no measurable gain.
+- Resolving builds is still 43% of the walk's CPU on Hek and Nikana Prime after the repeated work in `resolveBuild` was removed (walks 0.70x to 0.81x, performance.md). What is left is spread out: collecting the effects 11% to 14%, the damage 6%, gathering the sources 6%, no other step above 5%. On Hek the on-kill caps (`atFullStacks`) are half of the resolving. A priced order is resolved twice, once for its place in the block and once for its price; keeping the first result gave no gain (section 6).
 
 **Simulation.** Steps that end on events (magazine empty, reload over, tick) instead of about 20,000 fixed steps a run. Hek fires 51 pulls in 25,000 steps. It would change numbers slightly, so it is a decision, not just an optimisation (appendix E, candidate 6).
 
@@ -140,6 +140,8 @@ More attempts with numbers are in performance.md, "Attempts".
 | Tick-capped run bound | own | 1.24x on Nikana Prime, 1.00x to 1.06x elsewhere |
 | Splitting claim 1 or 2 into several segments (`pJ`, `tN`) | own | about 2% of what is left, for more hits per question |
 | Mission bound for explosions and swings; status ramp by pulls | own | sound as far as checked, but dropped almost nothing |
+| Keeping a block's resolved builds from the bound to the price | own | 1.08x to 1.13x the CPU, 3.8 KB a build: few orders are ever priced (performance.md) |
+| Sharing on-kill stack counts between the enemies of a set | own | 8% to 16% fewer resolves, but 2% of the CPU (performance.md) |
 | Less garbage on the hot path (18.6 KB a priced hit) | appendix E, candidate 5 | collecting it is 5% to 7% of the CPU on one thread, 13% with the small nursery that 8 threads get (performance.md) |
 | Memo tables for `hitProfile` and `procRates` | own | the lookup costs as much as the work |
 
