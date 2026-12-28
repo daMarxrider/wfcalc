@@ -301,15 +301,6 @@ void test('Toxic Lash adds Toxin that participates in elemental combination', ()
   close(resolved.damage.perProjectile.toxin ?? 0, 0);
 });
 
-void test('Accelerant multiplies only Heat damage', () => {
-  const snap = snapshot([weapon({ heat: 100, slash: 100 })], [], [], {
-    abilities: [ability('Accelerant', 'Ember', 2.5, 'damage multiplier')],
-  });
-  const resolved = resolveBuild(snap, { weapon: 'Test Weapon', mods: [], buffs: ['accelerant'] });
-  close(resolved.damage.perProjectile.heat ?? 0, 250);
-  close(resolved.damage.perProjectile.slash ?? 0, 100);
-});
-
 void test('Sonar raises the weak-point multiplier', () => {
   const snap = snapshot([weapon({ impact: 100 })], [], [], {
     abilities: [ability('Sonar', 'Banshee', 5), ability('Eclipse', 'Mirage', 0, 'damage bonus')],

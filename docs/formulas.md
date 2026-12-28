@@ -305,9 +305,8 @@ describes in prose and therefore lives in a curated registry (`src/engine/buffs.
 | `damage` | Shares the damage-mod bucket with Serration | Vex Armor +275%, Resupply +25% |
 | `multiplier` | Its own final multiplier; status ticks inherit it (wiki: Eclipse, Damage over Time) | Eclipse +200% |
 | `faction` | Faction damage bonus, multiplicative with everything, applied against the target's faction | Roar +50% |
-| `element` | Adds a damage type worth N% of base damage; participates in elemental combination | Toxic Lash +30% Toxin, Nourish +250% Viral, Xata's Whisper +26% Void, the elemental augments +100% |
-| `elementMultiplier` | Multiplies one existing damage type | Accelerant ×2.5 Heat |
-| `speed` | Fire rate / attack speed | Warcry +50% |
+| `element` | Adds a damage type worth N% of base damage; participates in elemental combination | Toxic Lash +30% Toxin, Nourish +75% Viral, Xata's Whisper +26% Void, the elemental augments +100% |
+| `speed` | Fire rate / attack speed | Warcry +50% (melee only), Haste Mote +30% fire rate and +20% melee attack speed |
 | `weakPoint` | Replaces the weak-point multiplier (default ×2) | Sonar ×5 |
 | `maduraiPhysical` | Physical damage worth 30% of the whole base damage (elements included), added after physical mods and split over the physical types by their modded weight (wiki `Focus/Madurai`) | Phoenix Talons (`--buff phoenix-talons`) |
 
@@ -316,6 +315,25 @@ Notes:
 - Roar is documented as "considered Faction Damage Bonus, additive with other sources of
   Faction Damage, multiplicative with other types of bonus of damage", so it lands in the
   same bucket as Bane of Grineer and is applied *after* armour.
+- **Helminth values** (wiki: the "Helminth" section of each ability's page). On a Warframe that does not
+  own the ability (Prime and Umbra variants count as the owner) the max-rank value is lower:
+
+  | Ability | Own Warframe | Through the Helminth | Wiki |
+  |---|---|---|---|
+  | Roar | 50% | 30% | https://wiki.warframe.com/w/Roar |
+  | Eclipse | 200% | 30% | https://wiki.warframe.com/w/Eclipse |
+  | Warcry | 50% | 30% | https://wiki.warframe.com/w/Warcry |
+  | Nourish | 75% | 45% | https://wiki.warframe.com/w/Nourish |
+
+  Example: Eclipse at 200% Ability Strength is ×5 on Mirage and ×1.6 on Volt. Xata's Whisper, Shock
+  Trooper (Shock) and Smite Infusion (Smite) are not reduced (https://wiki.warframe.com/w/Helminth
+  lists what is altered). With no Warframe chosen the full value counts and a warning says so.
+- **Nourish** adds +75% Viral, "additive with existing elemental and IPS mods"; the 250 in its infobox is
+  the damage of the explosion when the Warframe is hit.
+- **Warcry** raises melee attack speed only, and **Haste Mote** (https://wiki.warframe.com/w/Reservoirs)
+  "melee Attack Speed by 20% and Fire Rate by 30%".
+- **Void Strike** "does not work on Archguns" (https://wiki.warframe.com/w/Focus/Madurai).
+- Accelerant is gone: Immolation replaced it in Update 26 (https://wiki.warframe.com/w/Accelerant).
 - Sonar's ×5 is a replacement, not a multiplier on the base ×2 (which would be ×10).
 - Elemental infusions add to base damage *after* damage mods, exactly like an elemental
   mod, so `Serration + Toxic Lash` scales the Toxin too.
@@ -572,7 +590,8 @@ P(at least one)  = 1 - (1 - critChance)^pellets
 ```
 
 - **Helminth**: the ability dataset carries a `Subsumable` flag; asking for a buff the
-  chosen frame cannot have produces a warning instead of a silent wrong answer.
+  chosen frame cannot have produces a warning instead of a silent wrong answer. The lower values of a
+  transferred ability are in section 5.
 
 ## 12. Kuva and Tenet elemental bonus
 
@@ -590,9 +609,12 @@ Cold mod into Blast — and that changes which element the build actually ends u
 ## 13. Harrow's Covenant (Retaliation)
 
 ```
-bonus = (5% + 1.50% × damage_prevented/100) × strength     as FLAT crit chance
-cap   = 50% on body shots, 200% on weak-point hits         (the page's 4x weak-point factor)
+bonus = (5% + 1.50% × damage_prevented/100) × strength     as FLAT crit chance, ×4 on weak-point hits
+cap   = 50% on body shots, 200% on weak-point hits
 ```
+
+Source: https://wiki.warframe.com/w/Covenant ("the combined critical chance percentage is multiplied by
+4 on weak point hits"). 1,000 damage prevented is +20% on the body and +80% on a weak point.
 
 Flat means it is added after mods: `10% base × (1 + Point Strike 150%) + 200%`. The
 damage prevented is the player's input (`--covenant-damage`); the calculator cannot know it.

@@ -37,7 +37,6 @@ const ABILITIES: { page: string; frame: string; ability: string; kind: 'ability'
   { page: 'Covenant', frame: 'Harrow', ability: 'Covenant', kind: 'ability' },
   { page: 'Sonar', frame: 'Banshee', ability: 'Sonar', kind: 'ability' },
   { page: 'Warcry', frame: 'Valkyr', ability: 'Warcry', kind: 'ability' },
-  { page: 'Accelerant', frame: 'Ember', ability: 'Accelerant', kind: 'ability' },
   { page: 'Resupply', frame: 'Cyte-09', ability: 'Resupply', kind: 'ability' },
   { page: 'Electric_Shield', frame: 'Volt', ability: 'Electric Shield', kind: 'ability' },
 ];
@@ -51,14 +50,15 @@ const stripTemplates = (text: string): string => text.replace(/\{\{[^{}]*\}\}/g,
  * Reads every `| key = value` of an ability infobox. Multi-mote abilities
  * (Wisp's Reservoirs) repeat `strength` once per tab, and each tab is a buff.
  */
-function templateParam(wikitext: string, key: string): string | null {
+export function templateParam(wikitext: string, key: string): string | null {
   const values = templateParamAll(wikitext, key);
   // Keep the <br> separators: they delimit one stat per mote/tab.
   return values.length ? values.join('<br>') : null;
 }
 
 function templateParamAll(wikitext: string, key: string): string[] {
-  const re = new RegExp(`\\|\\s*${key}\\s*=\\s*([^\\n|]+)`, 'gi');
+  // A template inside the value has pipes of its own (`{{D|Viral}}`): they do not end it.
+  const re = new RegExp(`\\|\\s*${key}\\s*=\\s*((?:\\{\\{[^{}\\n]*\\}\\}|[^\\n|])+)`, 'gi');
   return [...wikitext.matchAll(re)].map((match) => match[1].trim());
 }
 
@@ -71,7 +71,7 @@ interface Segment {
 }
 
 /** Splits `a / b / c % (label)<br>d / e % (other label)` into labelled segments. */
-function parseSegments(raw: string): Segment[] {
+export function parseSegments(raw: string): Segment[] {
   return raw
     .split(/<br\s*\/?>/i)
     .map((part) => stripTemplates(part))
@@ -211,4 +211,4 @@ async function main(): Promise<void> {
   console.log(`\n${String(out.length)} entries -> data/raw/ability-stats.json${failures ? `, ${String(failures)} failed` : ''}`);
 }
 
-await main();
+if (import.meta.main) await main();
