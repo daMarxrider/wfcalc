@@ -1404,47 +1404,6 @@ interface BoundOrder { set: number; order: number; seconds: number }
 
 const lowestFirst = (a: BoundOrder, b: BoundOrder): number => a.seconds - b.seconds || a.set - b.set || a.order - b.order;
 
-/** The orders whose exact minimum is known, the lowest on top (a binary heap). */
-class MinimumFirst {
-  readonly #heap: BoundOrder[] = [];
-
-  get size(): number {
-    return this.#heap.length;
-  }
-
-  first(): BoundOrder | undefined {
-    return lookup(this.#heap, 0);
-  }
-
-  add(entry: BoundOrder): void {
-    const heap = this.#heap;
-    let at = heap.push(entry) - 1;
-    while (at > 0) {
-      const parent = (at - 1) >> 1;
-      if (lowestFirst(heap[parent], entry) <= 0) break;
-      heap[at] = heap[parent];
-      at = parent;
-    }
-    heap[at] = entry;
-  }
-
-  removeFirst(): void {
-    const heap = this.#heap;
-    const last = heap.pop();
-    if (!last || !heap.length) return;
-    let at = 0;
-    for (;;) {
-      let child = 2 * at + 1;
-      if (child >= heap.length) break;
-      if (child + 1 < heap.length && lowestFirst(heap[child + 1], heap[child]) < 0) child++;
-      if (lowestFirst(last, heap[child]) <= 0) break;
-      heap[at] = heap[child];
-      at = child;
-    }
-    heap[at] = last;
-  }
-}
-
 /** What pricing a block takes from its walk: the scorer and its run bound, the slot orders of a set, the builds kept and the bar (ShardOptions.keepAbove). */
 export interface BlockWalk {
   ordersOf: (chosen: number[]) => BuildMod[][];
@@ -1458,8 +1417,8 @@ export interface BlockWalk {
 /**
  * Prices the slot orders of a block of sets best first (runShard): every order gets its proven fewest run seconds, and
  * they are priced in that order until one's minimum is past what the floor allows. Every later one is too slow as well.
- * Where the search has a cheap ceiling (RunBounds.ceiling), the exact minimum is only worked out once an order's ceiling
- * comes up as the lowest: most never do (docs/damage-as-formula.md, section 12.9).
+ * An order with a cheap ceiling (RunBounds.ceiling) goes by that one. Its exact minimum is not worked out: nearly every order
+ * whose ceiling comes up gets priced, and the scorer starts with the same question (#522).
  * Kept as scoreSet keeps them: a set by its best slot order, the first of equals, and an order has to beat its set's
  * best so far. Returns the orders counted and how many of them were never priced; `report` gets the share done.
  */
@@ -1467,22 +1426,8 @@ export function priceBlock({ ordersOf, scoreOf, exilus, bound, kept, keepAbove }
   // Best first only runs with pruning, so there is a floor.
   const floorNow = (): ScoreFloor => kept.floorNow(keepAbove) ?? { score: 0, givenUp: 0 };
   const best = new Map<number, { build: ScoredCombination; order: number }>();
-  /** The seconds an order may still take: the floor's, and those of its own set's best order. No minimum past them is of use: they only fall. */
-  const allowedFor = (set: number): number => bound.secondsAllowed(Math.max(floorNow().score, best.get(set)?.build.score ?? 0));
-  // Every order with a minimum, the lowest first: `rough` ones have only the ceiling's, `proven` ones the exact one.
-  const rough: BoundOrder[] = [];
-  const proven = new MinimumFirst();
+  const proven: BoundOrder[] = [];
   const unproven: BoundOrder[] = [];
-  /** Works out the exact minimum of an order. */
-  const prove = ({ set, order, seconds }: BoundOrder, slots: BuildMod[], limit: number): void => {
-    const exact = bound.fewestSeconds(slots, exilus, Math.min(limit, LONGEST_RUN));
-    // null: the order never scores.
-    if (exact === null) return;
-    // The exact minimum says nothing (0) for a build that is priced twice; the ceiling's still holds.
-    const least = Math.max(exact, seconds);
-    if (least > 0) proven.add({ set, order, seconds: least });
-    else unproven.push({ set, order, seconds: 0 });
-  };
   const limit = Math.min(bound.secondsAllowed(floorNow().score), LONGEST_RUN);
   let orders = 0;
   for (const [set, chosen] of sets.entries()) {
@@ -1490,14 +1435,15 @@ export function priceBlock({ ordersOf, scoreOf, exilus, bound, kept, keepAbove }
     const ceilings = bound.ceiling?.(slotOrders, exilus, limit);
     for (const [order, slots] of slotOrders.entries()) {
       orders++;
-      const entry = { set, order, seconds: ceilings?.[order] ?? 0 };
-      if (entry.seconds > 0) rough.push(entry);
-      else prove(entry, slots, limit);
+      const cheap = ceilings?.[order] ?? 0;
+      const seconds = cheap > 0 ? cheap : bound.fewestSeconds(slots, exilus, limit);
+      // null: the order never scores.
+      if (seconds !== null) (seconds > 0 ? proven : unproven).push({ set, order, seconds });
     }
     // The bounds are the first half of the block's work, the pricing the second (a guess: it depends on the tree).
     if (set % 4096 === 4095) report(set / sets.length / 2);
   }
-  rough.sort(lowestFirst);
+  proven.sort(lowestFirst);
   const total = orders;
 
   let unpriced = 0;
@@ -1518,24 +1464,12 @@ export function priceBlock({ ordersOf, scoreOf, exilus, bound, kept, keepAbove }
     best.set(set, { build, order });
   };
   // A run takes at least its proven minimum, and one longer than the floor allows scores below the floor.
-  for (let at = 0; ;) {
-    const next = lookup(rough, at);
-    const ready = proven.first();
-    const first = ready && (!next || lowestFirst(ready, next) <= 0) ? ready : next;
-    if (!first) break;
+  for (const [at, first] of proven.entries()) {
     if (first.seconds >= bound.secondsAllowed(floorNow().score)) {
-      unpriced += rough.length - at + proven.size;
+      unpriced += proven.length - at;
       break;
     }
-    if (first === ready) {
-      proven.removeFirst();
-      price(ready);
-      continue;
-    }
-    at++;
-    const allowed = allowedFor(first.set);
-    if (first.seconds >= allowed) unpriced++;
-    else prove(first, ordersOf(sets[first.set])[first.order], allowed);
+    price(first);
   }
   // An order nothing is proven for is priced last, when the floor gives its run up soonest.
   for (const entry of unproven) price(entry);

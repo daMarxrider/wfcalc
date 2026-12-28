@@ -571,7 +571,7 @@ runs each, three searches at a time; Amprex four runs each, alone). The builds w
 
 The walk worked out the exact time limit of every slot order, which needs the whole build resolved, although most orders lose. A cheaper
 proven limit now comes first (`src/engine/leaf-ceiling.ts`): it adds up what the mods give and never says more seconds than the run takes.
-An order gets its exact limit only when the cheap one could still win. Proof: performance_research.md, appendix C.
+An order got its exact limit only when the cheap one could still win (since #522 it gets none). Proof: performance_research.md, appendix C.
 
 One shard of a walk (Bombard 150, 10 kills, ttk; Nikana Prime as melee, Paris Prime as bow), before and after in turns in one process,
 CPU time, median ratio of 10 pairs with the spread. The kept builds were the same:
@@ -658,6 +658,30 @@ The last one gains nothing: the limit has to assume full stacks from the first k
 Whole searches (12 mods to choose from, one run each, same builds): Soma Prime with Primary Frostbite 32.6 → 23.4 s, a riven search on Torid's
 Incarnon form 35.0 → 28.1 s, that form without a riven 5.4 → 4.7 s, Lex Prime with Secondary Merciless 14.6 → 14.2 s, Hek with a shard and Roar
 7.9 → 8.2 s. The last two are within the noise.
+
+## #522: no exact limit behind the cheap one (2026-12-29, laptop, Ryzen 9 6900HS, one thread)
+
+An order whose cheap limit came up as the lowest still got its exact limit before it was priced. Of those orders 91% to 97% were priced anyway
+(eight weapons), and the scorer starts with the same question, so the build was resolved twice. Now such an order is priced straight away. The
+heap that kept the exact limits in order is gone: all limits are known before the first order is priced, so one sorted list does.
+
+Walks (Bombard 150, 10 kills, ttk, 18 mods, 800 kept), CPU time, main and this version in turns in one process, planned by a third copy of the
+code. The kept builds were the same in every row:
+
+| Search | New / old |
+|---|---|
+| Hek, a fifth of the walk | 0.79 (0.78-0.80) |
+| Nikana Prime, a quarter | 0.83 (0.76-0.89) |
+| Paris Prime, a sixth | 0.91 (0.90-0.92) |
+| Soma Prime, a ninth | 0.92 (0.85-0.99) |
+| Torid, Incarnon form, 1/23 | 0.79 (0.71-0.83) |
+| Soma Prime, default number of mods, 1/414 | 0.91 (0.86-0.94) |
+| Hek, default number of mods, 1/455 | 0.97 (0.87-1.04) |
+| Soma Prime, Primary Merciless from no stacks, 1/141 | 0.97 (0.83-1.10) |
+| Not covered by the cheap limit: Soma Prime with Eclipse, Ignis Wraith dps | 0.97, 0.99 (0.92-1.03) |
+
+Small slices show less, because pricing is most of the work until the list of kept builds is full. Whole small searches: 4.6 → 4.0 s, 23.3 → 22.4 s
+and 8.2 → 7.8 s (one run each, same builds).
 
 ## Attempts
 

@@ -1012,6 +1012,7 @@ group bound aside is of a walk that no longer exists. Whether it pays now was op
 **Built (#507, 2026-12-28).** The mirror for finished sets of mods is on main (`src/engine/leaf-ceiling.ts`; proof in
 performance_research.md, appendix C, section 14). It hands out a time, costs 10% to 15% of `B` and reaches 92% to 98%
 of `l2` (medians on Hek, Nikana Prime, Soma Prime and Paris Prime). What the walk gains is in performance.md, #507.
+Since #522 an order that has it gets no exact bound at all: 91% to 97% of the orders that got one were priced anyway.
 
 **Count and gain (estimate).** With `s_B` the share of the walk's CPU in resolving and bounding (59% to 68% on Soma
 Prime and Tonkor by the numbers in performance.md #498; not known on Hek, where fights cost more), `f` the share of orders `l1`
