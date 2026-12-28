@@ -449,7 +449,7 @@ One shard of the tree of 16 or 17 candidates (Bombard 150, 8 slots, 200 kept ove
 
 Garbage collection takes 5% to 7% of the walk's CPU on one thread, and 13% with the 2 MB nursery that 8 threads and more get (also measured on one thread), so nothing was changed there.
 
-## Resolving a build costs less (2026-12-28, laptop, one thread)
+## #494: Resolving a build costs less (2026-12-28, laptop, one thread)
 
 `resolveBuild` was 41% to 50% of the walk's CPU after #490. A profile showed work that is the same for every build, and it is no longer repeated: the rules for which mods fit the weapon (worked out once for each mod), the names of the bonus pools (put together for every damage type of every build), the search for the element two others make, and the pairings of a set's elements (now kept by the elements, which are four names and depend on no data). The question whether a run can still be fast enough copied the whole build each time; it now copies it once.
 
@@ -470,7 +470,7 @@ One shard of the tree of 16 or 17 candidates (Bombard 150, 8 slots), before and 
 
 All-rounder sets of five enemies gain little, because each build is resolved for all of them and then fought five times: 0.98 (0.94-1.08) on Hek, 1.00 (0.95-1.05) on Soma Prime; with Primary Merciless 0.96 (0.88-1.03) on Acceltra Prime and 0.95 (0.87-1.06) on Hek. All four are inside the noise.
 
-Whole searches on one thread, planning and simulated final order included, gave the same builds and numbers on nine requests (six weapons, Primary Merciless, an Incarnon form, a fixed riven, a riven search, two enemies). Acceltra Prime with Primary Merciless took 0.88 of the CPU (four runs of each); the others were timed once each, too few for a ratio.
+Whole searches on one thread, planning and simulated final order included, gave the same builds and numbers on nine requests (six weapons, Primary Merciless, an Incarnon form, a fixed riven, a riven search, two enemies). Acceltra Prime with Primary Merciless took 0.88 of the CPU (two rounds in turns); the others were timed once each, too few for a ratio.
 
 Passes of `resolveOnce` for each slot order: Hek for dps 4.17 before, 3.27 after. Unchanged for ttk (Hek 3.27, Nikana Prime 1.65, Paris Prime 1.06, Soma Prime 1.04) and for builds without on-kill mods.
 
