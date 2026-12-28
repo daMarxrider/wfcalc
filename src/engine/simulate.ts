@@ -331,6 +331,9 @@ type ForcedTarget = ProcTarget & { chance: number; requiresCrit?: boolean };
 /** What a build fires with: pulls a second, pulls a magazine, and the seconds without fire after it (reload and spool-up). */
 interface Clip { rate: number; magazine: number; wait: number }
 
+/** Steps in a row that each fired the same seconds with the same clip. Kept so, and not step by step: a run keeps ten fights of thousands of steps. */
+interface Stretch { steps: number; readonly seconds: number; readonly clip: Clip }
+
 /**
  * The trigger: a magazine at the fire rate, then spool-up (traits.ts: shots it costs at the start of each magazine,
  * counted as time without fire) and the reload. Pulls left in the magazine and seconds left without fire carry across
@@ -504,10 +507,11 @@ class KillSimulation {
   readonly upSteps: number[] = [];
   readonly reloadUp: number[] = [];
 
-  // ---- the trigger, and for RunFights what every step so far was fired with and the seconds it fired
+  // ---- the trigger, and what it fired so far (for RunFights)
   readonly trigger: Trigger;
-  readonly clips: Clip[] = [];
-  readonly fired: number[] = [];
+  readonly fired: Stretch[] = [];
+  /** The last of `fired`: a field, because asking the array in every step was 5% of a bow's fight. */
+  stretch: Stretch = { steps: 0, seconds: NaN, clip: this.clip };
   /** The on-reload buffs' seconds (initial.reloadBuffSeconds). */
   readonly reloadSeconds: number[];
 
@@ -785,8 +789,11 @@ class KillSimulation {
   /** The trigger pulls of this step, with Peacemaker's ramp and the beam's. */
   fire(): number {
     const firingSeconds = this.trigger.firing(this.t, this.dt, this.clip);
-    this.clips.push(this.clip);
-    this.fired.push(firingSeconds);
+    if (this.stretch.seconds === firingSeconds && this.stretch.clip === this.clip) this.stretch.steps++;
+    else {
+      this.stretch = { steps: 1, seconds: firingSeconds, clip: this.clip };
+      this.fired.push(this.stretch);
+    }
     let pulls = firingSeconds * this.build.fireRate;
     if (this.peacemaker) {
       pulls *= peacemakerRateShare(this.firedFor);
@@ -1297,7 +1304,7 @@ export class RunFights {
   readonly #snapshot: Snapshot;
   readonly #build: ResolvedBuild;
   readonly #scaled: ScaledEnemy;
-  readonly #known: { stacks: string; fight: KillSimulation; result: SimulationResult }[] = [];
+  readonly #known: { stacks: string; fired: Stretch[]; end: number; result: SimulationResult }[] = [];
 
   constructor(snapshot: Snapshot, build: ResolvedBuild, scaled: ScaledEnemy) {
     this.#snapshot = snapshot;
@@ -1308,27 +1315,29 @@ export class RunFights {
   /** The next kill's fight. Between the calls of one run only the trigger and the stacks of `options` may change. */
   next(options: SimulationOptions): SimulationResult {
     const stacks = options.buildUp?.sources.map((source) => source.stacks).join() ?? '';
-    for (const { stacks: at, fight, result } of this.#known) {
-      const trigger = at === stacks && options.trigger ? triggerAfter(fight, options.trigger) : null;
-      if (trigger) return { ...result, trigger };
+    for (const { stacks: at, fired, end, result } of this.#known) {
+      const trigger = at === stacks && options.trigger ? replayed(fired, result.step, options.trigger) : null;
+      if (trigger) return { ...result, trigger: trigger.after(end) };
     }
     const fight = new KillSimulation(this.#snapshot, this.#build, this.#scaled, options);
     const result = fight.run();
-    if (!fight.reloadSeconds.length) this.#known.push({ stacks, fight, result });
+    if (!fight.reloadSeconds.length) this.#known.push({ stacks, fired: fight.fired, end: fight.t + fight.dt, result });
     return result;
   }
 }
 
-/** The trigger after `fight` when it starts as `from`; null when a step then fires other seconds than the fight's own. */
-function triggerAfter({ clips, fired, t: end, dt }: KillSimulation, from: TriggerState): TriggerState | null {
+/** The trigger that starts as `from`, after a fight that `fired` in steps of `dt`; null when a step then fires other seconds. */
+function replayed(fired: Stretch[], dt: number, from: TriggerState): Trigger | null {
   const trigger = new Trigger(from);
-  trigger.load(clips[0]);
+  trigger.load(fired[0].clip);
   let t = 0;
-  for (const [step, seconds] of fired.entries()) {
-    if (step > 0) t += dt;
-    if (trigger.firing(t, dt, clips[step]) !== seconds) return null;
+  for (const { steps, seconds, clip } of fired) {
+    for (let i = 0; i < steps; i++) {
+      if (trigger.firing(t, dt, clip) !== seconds) return null;
+      t += dt;
+    }
   }
-  return trigger.after(end + dt);
+  return trigger;
 }
 
 /**

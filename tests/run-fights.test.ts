@@ -84,6 +84,37 @@ void test('a fight that starts in a reload, or whose magazine runs dry, is stepp
   assert.deepEqual(late.next({ ...base, trigger: { ammoLeft: 200, waitLeft: 0 } }).timeToKill, first.timeToKill);
 });
 
+void test('a fight with a reload in it is the same fight only from the same trigger', () => {
+  const scaled = scaleTarget(snapshot, {}, snapshot.enemies.Bombard, 60);
+  const base: SimulationOptions = { factionMultiplier: 1, debuffs: {}, estimate: 2 };
+  const fights = new RunFights(snapshot, RIFLE_BUILD, scaled);
+  const next = (trigger: SimulationOptions['trigger']): SimulationResult => {
+    const result = fights.next({ ...base, trigger });
+    assert.deepEqual(result, simulateKill(snapshot, RIFLE_BUILD, scaled, { ...base, trigger }));
+    return result;
+  };
+  for (const trigger of [{ ammoLeft: 3, waitLeft: 0 }, { ammoLeft: 0, waitLeft: 0.2 }]) {
+    const reloading = next(trigger);
+    assert.notEqual(next({ ammoLeft: 200, waitLeft: 0 }).timeline, reloading.timeline);
+    assert.equal(next(trigger).timeline, reloading.timeline);
+  }
+});
+
+void test('stacks that run out in the fight change what the trigger fires with', () => {
+  const scaled = scaleTarget(snapshot, {}, snapshot.enemies.Bombard, 60);
+  const lost: BuildUpSource = { name: 'lost', trigger: 'kill', chance: 1, seconds: 0.2, stacks: 3, cap: 3 };
+  const options: SimulationOptions = {
+    factionMultiplier: 1, debuffs: {}, estimate: 2,
+    buildUp: { sources: [lost], resolveAt: (counts) => ({ ...RIFLE_BUILD, fireRate: RIFLE_BUILD.fireRate * (1 + counts.lost) }) },
+  };
+  const fights = new RunFights(snapshot, RIFLE_BUILD, scaled);
+  const first = fights.next(options);
+  const later = { ...options, trigger: { ammoLeft: 190, waitLeft: 0 } };
+  const second = fights.next(later);
+  assert.equal(second.timeline, first.timeline);
+  assert.deepEqual(second, simulateKill(snapshot, RIFLE_BUILD, scaled, later));
+});
+
 void test('a weapon that never waits repeats its fight at any ammunition, unless a step rounds differently', () => {
   const instant = { ...RIFLE_BUILD, reloadTime: 0, spoolSeconds: 0 };
   const scaled = scaleTarget(snapshot, {}, snapshot.enemies.Bombard, 60);
