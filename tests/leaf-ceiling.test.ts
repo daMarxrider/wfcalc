@@ -68,12 +68,18 @@ function checkSet(plan: BruteForcePlan, names: string[], checked: Checked, { sna
       assert.ok(fewest !== undefined && fewest < run, `${label}: "at least ${String(fewest)} s" at limit ${String(limit)}, the run takes ${String(run)} s`);
     }
     checked.orders++;
-    const exact = fewestRunSeconds(snapshot, build, scaled, { ...options, limit: 16384 });
-    if (exact > 0) checked.proven++;
-    if (exact > 0 && (ceiling(orders, null, 16384)?.[at] ?? 0) > 0.75 * exact) checked.tight++;
+    checkSharpness(ceiling(orders, null, 16384)?.[at] ?? 0, fewestRunSeconds(snapshot, build, scaled, { ...options, limit: 16384 }), checked, label);
     const capped = cappedBuild({ snapshot, build, scaled, options });
     if (capped && Number.isFinite(run)) checkNumbers(numbers(orders, null, 1.5 * run)?.[at], pullCeiling({ snapshot, build, scaled, options }, capped, 1.5 * run).most, { build, run, label });
   }
+}
+
+/** The ceiling's numbers are the build's or larger, so it cannot prove more than the exact minimum does (0.002 s: 2 x 16384 / 2^24, both roots' rounding). */
+function checkSharpness(fewest: number, exact: number, checked: Checked, label: string): void {
+  if (exact <= 0) return;
+  assert.ok(fewest <= exact * (1 + 1e-6) + 0.002, `${label}: "at least ${String(fewest)} s", the exact minimum is ${String(exact)} s`);
+  checked.proven++;
+  if (fewest > 0.75 * exact) checked.tight++;
 }
 
 /** Every number of the ceiling is at least the build's own, and its trigger fires at least the build's pulls. */
@@ -115,6 +121,15 @@ for (const { weapon, mods, riven, rivenSlot, target } of RIVEN_TREES) {
     const plan = planOf(weapon, mods, { ...target, base: { riven, rivenSlot } });
     const checked: Checked = { orders: 0, proven: 0, tight: 0 };
     for (const names of [...setsOf(mods, 3).filter((_, i) => i % 2 === 0), ...setsOf(mods, 6)]) checkSet(plan, names, checked);
+    assert.ok(checked.tight > 0.7 * checked.proven && checked.tight > 30, JSON.stringify(checked));
+  });
+}
+
+for (const [weapon, mods] of [['Soma Prime', RIFLE], ['Dread', RIFLE], ['Hek', SHOTGUN]] as const) {
+  void test(`shots on the head: their crits count double, ${weapon}`, () => {
+    const plan = planOf(weapon, [...mods], { base: { headshot: true } });
+    const checked: Checked = { orders: 0, proven: 0, tight: 0 };
+    for (const names of [...setsOf([...mods], 3).filter((_, i) => i % 4 === 0), ...setsOf([...mods], 7).filter((_, i) => i % 6 === 0)]) checkSet(plan, names, checked);
     assert.ok(checked.tight > 0.7 * checked.proven && checked.tight > 30, JSON.stringify(checked));
   });
 }
