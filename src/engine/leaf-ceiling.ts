@@ -11,7 +11,7 @@
 import type { Build, BuildMod, ResolvedBuild } from './build.ts';
 import { quantizeCritBase, resolveCounted } from './build.ts';
 import type { ScaledEnemy } from './enemy.ts';
-import { healthModifier, pullsBy, shieldTakes } from './dot.ts';
+import { armorBeforeStatus, healthModifier, pullsBy, shieldTakes } from './dot.ts';
 import { hitProfile } from './hit.ts';
 import { overloadMultiplies } from './overload.ts';
 import { isBatteryWeapon, NEXT_SHOT, shellReload } from './traits.ts';
@@ -220,7 +220,7 @@ function targetOf(snapshot: Snapshot, resolved: ResolvedBuild, scaled: ScaledEne
     onOverguard: Float64Array.from(DAMAGE_TYPES, (type) => 1 + healthModifier(snapshot, type, 'Overguard')),
     tickOnShield: DOTS.map(({ type, tick }) => (shielded(type) ? shieldTakes(scaled.enemy, tick) : 0)),
     hasArmor: scaled.pools.some((pool) => pool.category === 'armor'),
-    armorBase: scaled.pools.find((pool) => pool.category === 'armor')?.amount,
+    armor: armorBeforeStatus(scaled.armor, { ...resolved.debuffs, armorBase: scaled.pools.find((pool) => pool.category === 'armor')?.amount }),
     location: profile.location,
     headWeight: profile.headWeight,
     critHeadshot: profile.critHeadshot,

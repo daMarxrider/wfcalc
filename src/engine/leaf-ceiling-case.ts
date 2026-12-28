@@ -9,7 +9,7 @@
 import type { ResolvedBuild } from './build.ts';
 import type { ScaledEnemy } from './enemy.ts';
 import { armorDamageReduction } from './enemy.ts';
-import { dotTicks, effectiveArmor, pullsBy, TICK_COEFFICIENT, viralMultiplier } from './dot.ts';
+import { armorAfterStatus, dotTicks, pullsBy, TICK_COEFFICIENT, viralMultiplier } from './dot.ts';
 import { critTierAverage } from './hit.ts';
 import type { PullCeiling } from './run-bound.ts';
 import { WHOLE_WINDOWS } from './damage.ts';
@@ -37,7 +37,8 @@ export interface CaseTarget {
   /** Per DOTS entry: the share of a tick the shields take. */
   tickOnShield: number[];
   hasArmor: boolean;
-  armorBase: number | undefined;
+  /** The armour left before Corrosive and Heat (dot.ts armorBeforeStatus). Once per search: effectiveArmor given a new object per order made whole searches 5% slower. */
+  armor: number;
   hasShield: boolean;
   bypass: boolean;
   /** hit.ts profileOf: the location multiplier, the head's share of it, and what a head shot does to crits. */
@@ -137,7 +138,7 @@ function statusCaps(target: CaseTarget, s: Scalars, procs: Procs): Raised {
   const given = target.resolved.debuffs as Record<string, number | undefined>;
   const most = (type: number, seconds: number, cap: number, already: number | undefined): number => Math.max(stacks(procs.of(type, crits), seconds * duration, cap), already ?? 0);
   const heatStrip = Math.max(0.5 * (1 - Math.exp(-stacks(procs.of(T.heat, crits), 6 * duration, Infinity))), given.heatStrip ?? 0);
-  const armor = effectiveArmor(target.scaled.armor, { ...target.resolved.debuffs, armorBase: target.armorBase, corrosiveStacks: most(T.corrosive, 8, 10, given.corrosiveStacks), heatStrip });
+  const armor = armorAfterStatus(target.armor, most(T.corrosive, 8, 10, given.corrosiveStacks), heatStrip);
   return {
     critChance, critMultiplier, crits,
     viral: viralMultiplier(most(T.viral, 6, 10, given.viralStacks)),
