@@ -587,7 +587,7 @@ Whole small searches (12 mods to choose from) spend most of their time outside t
 Nikana Prime 17.4 → 17.4 s, Soma Prime 8.1 → 7.6 s. The gain grows with the number of mods to choose from.
 Eight whole searches (six weapons, ttk, kpm and dps, two with a riven search) gave the same builds.
 
-- Covered: time to kill and kills per minute over more than one kill, without arcanes, buffs, shards or an Incarnon form. Anything else
+- Covered: time to kill and kills per minute over more than one kill, without arcanes, buffs, shards or an Incarnon form (see #512). Anything else
   is searched as before.
 - The first version made a small search 5% slower, in code it did not touch: a new object spread for every order went into a shared
   armour function, which then ran slower for every caller. The armour is now worked out once for each search.
@@ -616,6 +616,48 @@ process, median ratio of 8 pairs with the spread. The output was the same as tex
 - 194 random runs (weapons, mods, arcanes, enemies, 2 to 50 kills) and 125 random rooms gave the same result to the bit.
 - The first version kept every step of every fight and made the bow 1.7x and Hek 1.3x slower. Steps that fire the same seconds are now
   counted, not listed.
+
+## #515: ranking the candidates with a running floor (2026-12-28, laptop, Ryzen 9 6900HS, one thread)
+
+The ranking values each candidate by its best trial in the greedy builds, and the Exilus pick keeps the best build per mod. The best score so far
+is now the scorer's floor (`bestScore`). A trial proven below it returns -Infinity instead of its score, which leaves the maximum the same float.
+
+CPU of the whole planning (Bombard 150, 10 kills, ttk, 16 mods), main and this version in turns in one process, first round left out, means of 4 rounds
+(mission: 2, first included). The plans were equal in every row:
+
+| Search | Before | After | Ratios |
+|---|---|---|---|
+| Hek | 0.51 s | 0.42 s | 0.67 to 1.00 |
+| Soma Prime | 1.71 s | 0.84 s | 0.44 to 0.54 |
+| Nikana Prime | 0.64 s | 0.48 s | 0.61 to 0.94 |
+| Hek, three enemies | 2.16 s | 0.99 s | 0.40 to 0.49 |
+| Ignis Wraith, dps | 0.44 s | 0.33 s | 0.62 to 0.89 |
+| Soma Prime, mission | 2.28 s | 2.26 s | 0.93, 1.05 |
+
+This is planning only. The walk and the final order take most of a search and do not change, so a whole search gains a few percent at most. When the
+search picks its own pool size, the extra greedy searches dominate the planning and the gain is smaller still (not measured here).
+
+## #512: the cheap limit covers arcanes, buffs, shards and Incarnon forms (2026-12-28, laptop, Ryzen 9 6900HS, one thread)
+
+#507 gave no answer when the search's base held anything besides the weapon and a riven. Now it does for 43 of 51 weapon arcanes, all shard
+bonuses, most buffs, and Incarnon perks and forms (performance_research.md, appendix C, section 15).
+
+One shard of a walk (Bombard 150, 10 kills, ttk, 16 mods), CPU time, main and this version in turns in one process, median of 6 pairs with the
+spread. The kept builds were the same:
+
+| Base | New / old |
+|---|---|
+| Torid, Incarnon form with two perks | 0.53 (0.50-0.67) |
+| Lex Prime, Secondary Merciless at full stacks | 0.62 (0.49-0.74) |
+| Hek, three Emerald shards and Roar | 0.82 (0.68-0.98) |
+| Soma with two Incarnon perks | 0.94 (0.74-0.98) |
+| Soma Prime, Primary Merciless from no stacks | 1.04 (0.95-1.19) |
+
+The last one gains nothing: the limit has to assume full stacks from the first kill, and the run earns them one by one.
+
+Whole searches (12 mods to choose from, one run each, same builds): Soma Prime with Primary Frostbite 32.6 → 23.4 s, a riven search on Torid's
+Incarnon form 35.0 → 28.1 s, that form without a riven 5.4 → 4.7 s, Lex Prime with Secondary Merciless 14.6 → 14.2 s, Hek with a shard and Roar
+7.9 → 8.2 s. The last two are within the noise.
 
 ## Attempts
 

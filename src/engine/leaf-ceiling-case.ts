@@ -29,6 +29,8 @@ export interface CaseTarget {
   scaled: ScaledEnemy;
   /** The weapon's own damage of all types: what an element mod's share is taken of (build.ts moddedDamage). */
   baseTotal: number;
+  /** Flat base damage (Incarnon perks), which build.ts spreadFlatBase spreads over the types of the finished build. */
+  flatBase: number;
   kills: number;
   /** Per damage type: what a point of it deals on health, shields and Overguard, before armour and statuses. */
   onHealth: Float64Array;
@@ -86,6 +88,13 @@ interface Procs {
   of(type: number, crits: number): number;
 }
 
+/** The least damage of all types together, before the damage bonus: each at most half a rounding step below its amount. */
+function leastOf(target: CaseTarget, least: Float64Array): number {
+  let total = 0;
+  for (const amount of least) total += Math.max(0, amount - target.baseTotal / 64);
+  return total;
+}
+
 /**
  * A type's share of the status rolls is its share of the damage (dot.ts procRates): at most its
  * largest amount over that and the least of every other type, each half a rounding step off
@@ -93,8 +102,7 @@ interface Procs {
  */
 function procsOf(target: CaseTarget, s: Scalars, { typed, least }: CaseDamage): Procs {
   const half = target.baseTotal / 64;
-  let leastTotal = 0;
-  for (const amount of least) leastTotal += Math.max(0, amount - half);
+  const leastTotal = leastOf(target, least);
   const share = (type: number): number => {
     if (typed[type] <= 0) return 0;
     const most = typed[type] + half;
@@ -138,7 +146,7 @@ function statusCaps(target: CaseTarget, s: Scalars, procs: Procs): Raised {
   const given = target.resolved.debuffs as Record<string, number | undefined>;
   const most = (type: number, seconds: number, cap: number, already: number | undefined): number => Math.max(stacks(procs.of(type, crits), seconds * duration, cap), already ?? 0);
   const heatStrip = Math.max(0.5 * (1 - Math.exp(-stacks(procs.of(T.heat, crits), 6 * duration, Infinity))), given.heatStrip ?? 0);
-  const armor = armorAfterStatus(target.armor, most(T.corrosive, 8, 10, given.corrosiveStacks), heatStrip);
+  const armor = armorAfterStatus(target.armor, most(T.corrosive, 8, 10 + target.resolved.corrosiveCapBonus, given.corrosiveStacks), heatStrip);
   return {
     critChance, critMultiplier, crits,
     viral: viralMultiplier(most(T.viral, 6, 10, given.viralStacks)),
@@ -163,30 +171,39 @@ function critOf(target: CaseTarget, s: Scalars, raised: Raised): Crit {
 }
 
 /** damage.ts typeDamage and shotDamage: the most one pull's hits deal on each layer. */
-function directCeiling(target: CaseTarget, s: Scalars, { typed }: CaseDamage, raised: Raised & Crit): PullCeiling['direct'] {
+function directCeiling(target: CaseTarget, s: Scalars, { typed, least: lowest }: CaseDamage, raised: Raised & Crit): PullCeiling['direct'] {
   // Each type rounds to the nearest 1/32 of the base (build.ts quantizeDamage): half a step more at most.
   const half = target.baseTotal / 64;
   let health = 0;
   let shield = 0;
   let overguard = 0;
   let types = 0;
+  const best = { health: 0, shield: 0, overguard: 0 };
   for (let type = 0; type < typed.length; type++) {
     if (typed[type] <= 0) continue;
-    const raw = (typed[type] + half) * s.damageBonus;
+    const raw = typed[type] + half;
     types++;
     health += raw * target.onHealth[type];
     shield += raw * target.onShield[type];
     overguard += raw * target.onOverguard[type];
+    best.health = Math.max(best.health, target.onHealth[type]);
+    best.shield = Math.max(best.shield, target.onShield[type]);
+    best.overguard = Math.max(best.overguard, target.onOverguard[type]);
   }
+  // Flat base damage is spread in proportion to the types, so a point of it does their mean: at most what the best one does,
+  // and at most what all types do at their most over all damage at its least.
+  const flat = target.flatBase * s.seedBonus;
+  const total = leastOf(target, lowest);
+  const withFlat = (sum: number, one: number): number => sum * s.damageBonus + (flat > 0 ? flat * Math.min(one, sum / total) : 0);
   const pellets = raised.average * s.multishot * s.faction;
   const perPull = target.location * pellets;
   // With armour each type deals at least 1 a pellet (damage.ts typeDamage).
   const least = target.hasArmor ? pellets : 0;
-  const toxin = typed[T.toxin] > 0 ? (typed[T.toxin] + half) * s.damageBonus * target.onHealth[T.toxin] : 0;
+  const toxin = typed[T.toxin] > 0 ? withFlat((typed[T.toxin] + half) * target.onHealth[T.toxin], target.onHealth[T.toxin]) : 0;
   return {
-    health: health * perPull * raised.taken * raised.viral + types * least,
-    shield: target.hasShield ? shield * perPull * raised.magnetic : 0,
-    overguard: overguard * perPull * target.resolved.overguardDamageMultiplier * raised.magnetic,
+    health: withFlat(health, best.health) * perPull * raised.taken * raised.viral + types * least,
+    shield: target.hasShield ? withFlat(shield, best.shield) * perPull * raised.magnetic : 0,
+    overguard: withFlat(overguard, best.overguard) * perPull * target.resolved.overguardDamageMultiplier * raised.magnetic,
     bypass: target.bypass && toxin > 0 ? toxin * perPull * raised.taken * raised.viral + least : 0,
   };
 }
@@ -209,7 +226,7 @@ function forcedOf(s: Scalars, type: number, crits: number): { always: number; on
  */
 function dotCeiling(target: CaseTarget, s: Scalars, { typed, procs }: CaseDamage & { procs: Procs }, raised: Raised & Crit): Pick<PullCeiling, 'dot' | 'parts' | 'heatPerSecond' | 'heatSeconds'> {
   const { duration, multishot } = s;
-  const seed = target.baseTotal * s.seedBonus * s.faction;
+  const seed = (target.baseTotal + target.flatBase) * s.seedBonus * s.faction;
   const ticks = dotTicks(duration);
   const heat = { health: 0, shield: 0 };
   // By timing class (damage.ts DOT_TIMING): statuses that tick at other times can land on other layers (run-bound.ts `parts`).
@@ -221,7 +238,8 @@ function dotCeiling(target: CaseTarget, s: Scalars, { typed, procs }: CaseDamage
     const { always, onCrits } = forcedOf(s, at, raised.crits);
     if (whole + always + onCrits <= 0) return;
     const element = (BASE_ELEMENTS as readonly string[]).indexOf(type);
-    const scale = TICK_COEFFICIENT[type] * Math.max(0, 1 + (element >= 0 ? s.pools[P.heat + element] : 0)) * s.statusDamage * s.faction;
+    const scale = TICK_COEFFICIENT[type] * Math.max(0, 1 + (element >= 0 ? s.pools[P.heat + element] : 0)) * s.statusDamage * s.faction
+      * (type === 'toxin' ? 1 + target.resolved.toxinStatusDamageBonus : 1);
     const raw = (seed + (merged || blast ? 0 : 1)) * scale;
     const toShield = target.location * (tick === 'true' ? 1 : target.onHealth[typeIndex(tick)]);
     const toHealth = toShield * (tick === 'true' ? 1 : raised.taken) * raised.viral;
