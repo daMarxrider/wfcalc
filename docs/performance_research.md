@@ -43,7 +43,7 @@ Appendices, in full:
 | Run bound (#407) and its repairs (#424, #440, #441) | merged; A1 and A2 proven, a few points open (appendix A) | none needed |
 | Best first (#431), check after every kill (#427), simulated run bound (#429) | merged | CPU benchmark |
 | Picker fight bounds, claims 1 and 2 (appendix B) | on in the riven picker (#488): picker CPU 0.42x on Soma Prime, 0.78x on Hek, 0.85x on Paris Prime, 0.87x on Nikana Prime | none: the walk and the quick search use them too (performance.md) |
-| Group bound, with rivens (appendix C) | proven with limits, same builds, but 0.88x to 1.09x on whole walks and about 5% on a riven search | decide after a benchmark; not switched on |
+| Group bound, with rivens (appendix C) | for finished sets of mods on main as a cheap ceiling in front of the exact minimum (#507, section 14 there); at the inner nodes of the walk proven with limits, but 0.88x to 1.09x on whole walks: not switched on | cover arcanes, buffs, shards and Incarnon forms |
 | Room bound for mission searches (appendix D) | on in mission searches (#492), proven given the assumptions listed there; whole small searches 0.63x to 1.04x CPU | none: melee, explosions and swings have no bound |
 | Warm threads for the walk (#410) | draft, gain unclear (about 3% in 4 runs that differ by up to 19%) | benchmark; drop it if it does not clearly help |
 | Quick search from missing elements (#404) | draft, unfinished; better builds, at most about 1.8x CPU | see the PR |
@@ -80,7 +80,7 @@ Appendices, in full:
 |---|---|---|
 | **A1:** the ceiling's hit is at least every step's hit | **Proven** in the per-pull form the bounds use, given A2 | A |
 | **A2:** a build at any on-kill stack count is at most the build at the caps | **Was false as the code checked it** (a long fight falls below the stacks it starts with). Repaired in #442, then proven, with one assumed case and two facts about today's data that tests pin | A |
-| One maximum over all status ticks of a pull | **False:** ticks of different timing land on different layers. A run of 6.75 s was "proven" to take 10.02 s. Only a pushed build showed it. Repaired in #440 | A |
+| One maximum over all status ticks of a pull | **False:** ticks of different timing land on different layers. A run of 6.75 s was "proven" to take 10.02 s. Only a pushed build showed it. Repaired in #440, and in the group bound's ceiling in #507 | A, C |
 | Run bound, steps 4 to 6 of formulas.md section 14 (pulls of a run, Jensen, kill credit) | **Proven** | A |
 | Claim 1: some fight of a run fires at most the mean number of pulls | **Proven** | B |
 | Claim 2: some fight of a run lasts at most the mean time | **Prototype refuted** (Heat and Blast ticks counted too low), repaired, then **proven** | B |
@@ -1200,6 +1200,8 @@ set-up moved into `runFloor` (no change in behaviour meant; the tests ran after)
 
 Written 2026-12-23. The code is on `research/group-bound-riven`. The repairs of the bound on one build named here are on main since #425.
 
+**Corrected 2026-12-28 (#507).** The lemma "worth" of section 5 took one maximum over all ticks of a pull, which appendix A had refuted for the bound on one build (#440): it is replaced below. For a node without free slots (one finished set of mods) the ceiling is on main as `src/engine/leaf-ceiling*.ts`, in front of the exact minimum of best first: section 14. The branch's own code still has the old lemma.
+
 ### A ceiling for every build below a node of the walk (#351)
 
 `src/engine/group-bound.ts`, `group-bound-case.ts`, `group-bound-mirror.ts`, `group-bound-riven.ts`.
@@ -1346,21 +1348,31 @@ of fire wherever it starts, and a rest that holds at most min(fire time, rest) s
 #### 5. Part A: layers and weights
 
 Take any weights w. Let, for one pull of B in any state: D_l the most direct damage on layer l,
-bypass the most Toxin on health past shields, Q_l the most damage of all ticks of its procs other
-than Heat on layer l, H_l the most Heat on layer l a second.
+bypass the most Toxin on health past shields, H_l the most Heat on layer l a second, and Q_k,l the
+most damage on layer l of all ticks of its procs of timing class k. The classes are the statuses that
+tick over the same seconds (`damage.ts` `DOT_TIMING`): Electricity and Gas from the proc on, Slash and
+Toxin from 1 s after it, Blast once at 1.5 s.
 
 **Lemma (worth).** The weighted damage a fight books, sum over layers of `w_l x damage on l`, is at
 most
 
     pulls credited x max(D_og x w_og, D_sh x w_sh + bypass x w_he, D_he x w_he)
-      + pulls credited x ( max(Q_sh x w_sh, Q_he x w_he) + T_k x max(H_sh x w_sh, H_he x w_he) ).
+      + pulls credited x ( sum over k of max(Q_k,sh x w_sh, Q_k,he x w_he) + T_k x max(H_sh x w_sh, H_he x w_he) ).
 
 Argument. Direct: in a step the time is split over the layers, so the weighted direct damage is at
 most (pulls of the step) x the largest weighted direct damage of a layer; during the shield phase
 the health loses the bypass as well, which is the middle term. Ticks: status damage is not credited
 on Overguard (`layerRates`: the Overguard rate is direct only). At any moment the ticks land on the
-layer that is up. A pull's other ticks are worth at most max over the layers of Q_l x w_l in total
-(4.2), and its Heat at most T_k x max over the layers of H_l x w_l (4.3).
+layer that is up. In a step every status of a class has the same share of its settled ticks
+(`dotShareAt` reads only the delay and the length), so the class books at most that share times the
+step's seconds times max over the layers of Q_k,l x w_l, and the shares of a class sum to at most the
+pulls fired (4.2). Its Heat is at most T_k x max over the layers of H_l x w_l (4.3).
+
+One maximum for all classes is false, and stood here until 2026-12-28: a pull's Electricity can land
+wholly on the shields and its Slash, a second later, wholly on the health. Example (a made-up mod on a
+Braton against a level 100 Loki Specter, 2 kills): the run takes 7.03 s, one maximum "proved" 10.27 s,
+the sum over the classes proves 5.19 s. `tests/leaf-ceiling.test.ts` has it. No set of real mods was
+found that breaks it.
 
 The two maxima have to be taken apart. A proc can tick on the shields while they last and its Heat
 on the health afterwards. Example: one pull, its proc deals 60 to the shields over its ticks and
@@ -1632,7 +1644,9 @@ Gas keeps at most 10 stacks (`kept <= 1`): ignoring that only raises the ceiling
 
 Natural procs of several types share one status roll. The ceiling takes the smaller of: each type at
 its largest share, and all rolls on the type that does most. Both are upper bounds, because the
-shares sum to at most 1.
+shares sum to at most 1. It does so for each timing class by itself (section 5): the types of a class
+have at most all the rolls too. Where the ticks have only one layer to land on (no shields, or Toxin
+damage past them), one class for all is enough and tighter.
 
 Heat a second (`heatPerSecond`): the procs a pull times the tick with its +1, on each layer.
 `heatSeconds` is the tick count at the longest duration.
@@ -2208,6 +2222,34 @@ Everything of section 10 still applies. On top of it:
 5. **The attacks sample.** As in 11.1.
 
 ---
+
+#### 14. The leaf: a finished set of mods (#507)
+
+`src/engine/leaf-ceiling.ts`, `leaf-ceiling-case.ts`, `leaf-ceiling-mirror.ts`. Best first
+(`priceBlock`) asks it for every slot order before the build is resolved, and works out the exact
+minimum (`fewestRunSeconds`) only for the orders that come up. The schedule and its proof are in
+[damage-as-formula.md](damage-as-formula.md), section 12.9: any proven lower limit may stand in front.
+
+**Claim.** For a covered search, a set of mods and one of its slot orders B, with `limit` seconds: if
+the ceiling says `t`, then B's run of kills takes more than `t` seconds or `t` is 0.
+
+**Proof.** The claim of section 1 with `free = 0`, and three simplifications of the code. (1) No
+candidate can be added, so the suffix tables, the extra elements and `perMod` fall away: the pools are
+the sums over B's own mods. (2) The pairing is read from B's own slot order, the weapon's elements
+last, as `combineElements` does it, instead of being looked for among all pairings: it is the case
+that section 7.13 matches B with. A riven stands in its slot (`rivenSlot`). (3) The answer is a time
+and not yes or no: the ceiling is built for runs of at most `limit` seconds, and `t <= limit` is a point
+where the pulls needed (1 - 1e-6 of them) still exceed the pulls credited. If B's run took `S <= t`
+seconds, the pulls needed at `t` would be at most those needed at `S`, those at most the pulls
+credited at `S`, and those at most the ones at `t`: a contradiction. The bisection needs no
+monotonicity in floating point, since any point where the comparison holds is a valid answer.
+
+**What it does not cover** (no answer, and the order goes the old way): everything `uncovered` names
+(section 2, point 2), a set with an opaque mod, objectives other than time to kill and kills per
+minute, a required status, one kill, and every search without a bound on its runs (groups, missions,
+all-rounder sets).
+
+**Sharpness and cost.** performance.md, #507.
 
 ## Appendix D. The room bound for mission searches
 

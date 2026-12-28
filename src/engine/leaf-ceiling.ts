@@ -1,7 +1,7 @@
 /**
  * A cheap ceiling for one slot order of a finished set of mods, asked before the build is resolved: the fewest seconds its
  * run of kills can take. It costs a tenth of the exact minimum (damage.ts fewestRunSeconds) and says at least 0.85 of it
- * for nine sets of ten, so best first (bruteforce.ts priceBlock) works the exact one out only for orders this one does not
+ * for most sets, so best first (bruteforce.ts priceBlock) works the exact one out only for orders this one does not
  * refuse. Claim, assumptions and proof: docs/performance_research.md, appendix C, for a node without free slots.
  *
  * The ceiling is the pull ceiling of run-bound.ts (#407) with every number replaced by the most it can be, read from the
