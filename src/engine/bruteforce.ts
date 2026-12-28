@@ -1526,14 +1526,21 @@ export function runShard(snapshot: Snapshot, plan: BruteForcePlan, options: Shar
   let unpriced = 0;
   // Progress up to the last block priced. A block's share is what the walk covered while collecting it.
   let reported = 0;
+  // The last share of a block, the block's end and the walk's end can be one count: it is told once.
+  let told = -1;
+  const tell = (done: number): void => {
+    if (done <= told) return;
+    told = done;
+    onProgress?.(done);
+  };
   const scoreBlock = (bound: RunBounds): void => {
     const span = covered - reported;
-    const counts = priceBlock({ ordersOf, scoreOf, exilus: plan.exilus, bound, kept, keepAbove }, waiting, (share) => { onProgress?.(reported + span * share); });
+    const counts = priceBlock({ ordersOf, scoreOf, exilus: plan.exilus, bound, kept, keepAbove }, waiting, (share) => { tell(reported + span * share); });
     evaluated += counts.orders;
     unpriced += counts.unpriced;
     waiting.length = 0;
     reported = covered;
-    onProgress?.(reported);
+    tell(reported);
   };
 
   const walk = (chosen: number[], start: number): void => {
@@ -1564,7 +1571,7 @@ export function runShard(snapshot: Snapshot, plan: BruteForcePlan, options: Shar
   };
   walk([], 0);
   if (bestFirst && waiting.length) scoreBlock(bestFirst);
-  onProgress?.(covered);
+  tell(covered);
   return { top: kept.top, evaluated, givenUp: kept.givenUp + unpriced, combinations: leaf };
 }
 

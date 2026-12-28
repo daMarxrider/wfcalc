@@ -93,6 +93,16 @@ void test('a CPU brute force that re-walks for the simulation reports the first 
   assertQuietRewalks(calls);
 });
 
+void test('a walk that prices the likely best first tells its end once (#526)', () => {
+  const plan = planBruteForce(snapshot, { ...far, objective: 'ttk' });
+  for (const block of [1, 65_536]) {
+    const seen: number[] = [];
+    runShard(snapshot, plan, { limit: 5, block, onProgress: (done) => seen.push(done) });
+    assert.equal(seen.at(-1), plan.plannedCombinations);
+    assert.deepEqual(seen, [...new Set(seen)].toSorted((a, b) => a - b), 'every count once, never backwards');
+  }
+});
+
 void test('the build count never passes the total, even when a thread reports more than it was given', () => {
   const plan = planBruteForce(snapshot, QUICK);
   const seen: number[] = [];
