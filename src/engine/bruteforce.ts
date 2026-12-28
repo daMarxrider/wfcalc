@@ -47,7 +47,7 @@ import { simulateUntilSafe, unprovenNote, type Kept } from './rerank.ts';
 import { isPositive } from '../numbers.ts';
 import { killsFor, missionAssumption, missionFieldsOf, missionFrom, missionRow, missionScoreOf, missionSettings, noScoreReason, swingAssumption, type MissionFields, type MissionRow, type Objective } from './mission.ts';
 import { noKillBelow, ROOM_SECONDS, roomRateScale, type MissionOptions } from './room.ts';
-import { killsAtAnyStacks, pricedOnce, secondsAllowed, simulatedOnce, SharedFloor } from './pruning.ts';
+import { killsAtAnyStacks, pricedOnce, roomBelow, secondsAllowed, simulatedOnce, SharedFloor } from './pruning.ts';
 
 /** The eight standard mod slots. */
 const STANDARD_SLOTS = 8;
@@ -1278,6 +1278,7 @@ function makePricer(snapshot: Snapshot, weapon: string, base: Partial<Build>, ta
     let once: boolean | undefined;
     const scoredByFirstRun = (): boolean => (once ??= mode === 'simulate' ? simulatedOnce(resolved) : pricedOnce(snapshot, input, resolved));
     const on: BuildPricer = (enemy, least = 0) => {
+      if (mission && mode === 'steady' && roomBelow(snapshot, input, resolved, { scaled: enemy, floor: least, attenuation, kills, mission })) return null;
       const giveUpSeconds = mode === 'plain' ? Infinity : secondsAllowed(objective, kills, least, poolsOf(enemy));
       if (Number.isFinite(giveUpSeconds) && scoredByFirstRun()) {
         const hit = hitEnemy(snapshot, resolved, enemy, { ...hitOptions, giveUpSeconds });

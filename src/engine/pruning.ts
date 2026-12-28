@@ -11,6 +11,8 @@
  * Bounds from "a stat only helps" are NOT used: every bucket tried has a counterexample or no
  * proof (docs/formulas.md section 14, "Which stats only ever help").
  *
+ * mission has no such run: its room is bounded as a whole before any fight is priced (roomBelow).
+ *
  * dps has one more case: a build that never kills reports the rate it hits at, not the pools over
  * the time. See killsAtAnyStacks.
  *
@@ -18,9 +20,10 @@
  */
 import { arcaneBuildUp, runKillSources } from './arcanes.ts';
 import { resolveBuild, type Build, type ResolvedBuild } from './build.ts';
-import { hitEnemy, type HitOptions } from './damage.ts';
+import { hitEnemy, mostSteadyRoom, type HitOptions } from './damage.ts';
 import type { ScaledEnemy } from './enemy.ts';
 import type { Objective } from './mission.ts';
+import type { MissionOptions } from './room.ts';
 import type { Snapshot } from '../types.ts';
 
 /** Headroom on the cut, far above the rounding of a sum of 100 kill times. */
@@ -65,6 +68,19 @@ export function pricedOnce(snapshot: Snapshot, input: Build, resolved: ResolvedB
   // Stacks the run earns kill by kill are priced inside the run (damage.ts builtUpHit).
   const earned = new Set(runKillSources(snapshot, input, resolved).map((source) => source.name));
   return building.every((source) => earned.has(source.name));
+}
+
+/** The room roomBelow is asked about: the enemy, the room's options, and the score a build has to reach. */
+export interface RoomAsked extends Pick<HitOptions, 'attenuation'> { scaled: ScaledEnemy; floor: number; kills: number; mission: MissionOptions }
+
+/**
+ * Whether the build's steady mission room is proven to score below `floor` (room-bound.ts; docs/performance_research.md, appendix D), without pricing it. Only for a
+ * build that kills at any on-kill stacks: one whose later fights never end reports how far they get at a rate of its own.
+ */
+export function roomBelow(snapshot: Snapshot, input: Build, resolved: ResolvedBuild, { scaled, floor, attenuation, kills, mission }: RoomAsked): boolean {
+  return floor > 0 && pricedOnce(snapshot, input, resolved)
+    && mostSteadyRoom(snapshot, resolved, scaled, { attenuation, kills, input, mission, floor }) < floor
+    && killsAtAnyStacks(snapshot, input, resolved, scaled, attenuation);
 }
 
 /** pricedOnce for the step simulation: it plays arcane build-up and reload buffs inside the fight, so only ammo and timed buffs price more than one run. */

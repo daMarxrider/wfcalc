@@ -832,6 +832,33 @@ less), nor against an enemy with damage attenuation. `tests/run-bound.test.ts` c
 Until 2026-12-23 the 0.1% was taken off the weighted cost: a Stug against a level 5 Corrupted Heavy Gunner with
 13,372 Overguard runs two kills in 127.622 s, and 127.639 s were "proven".
 
+**A room that cannot be good enough (#492; full proof and its assumptions in docs/performance_research.md, appendix D).** Before the first fight of a
+mission room is priced, the most the room can score is compared with the last build worth keeping (`src/engine/room-bound.ts`,
+`mostSteadyRoom` in `damage.ts`, `roomBelow` in `pruning.ts`). The run bound above does not carry over: a room reads each fight off
+the curve that began at the nearest phase of the magazine cycle, and when all kills of the run fit in one magazine no curve
+has a reload in it. So the damage is added up instead.
+
+1. *Damage taken.* Count every enemy's health as 1. A layout scores `K + p` (kills, and the share dealt of what the last target had
+   left), which is at most the sum of all health taken off anyone, by shots or spread.
+2. *One pull.* A share `x` of an enemy costs at least `x × c`, `c` being the cheapest of the Overguard, the Overguard and shields, or
+   everything, per point of damage (Toxin past the shields: also Overguard and health alone), less the 0.1% a kill may leave.
+   A pull is worth `v(T) = (a + b × T) / c` of an enemy, `a + b × T` as in the run bound, times the range falloff `f`.
+3. *Between steps* the room reads a straight line. Its ends satisfy (2), so it does too, with `T` taken a longest step later and the
+   pulls by a concave bound: `min(fire rate × T, sustained rate × (T + idle seconds of a cycle))`.
+4. *Heat.* A fight takes at most 1 off its target, so `v` at the first length that could kill it whole is enough for every fight.
+5. *Spread.* A pull's procs count whole on every spot in the radius: Electricity 3 m, Blast at 300% 5 m (at the fire rate where the
+   room reads between two fights, and one pull more per fight where a Gas cloud can end a fight early), Gas the largest cloud: the
+   target's ticks, the cloud left behind, and its merged +1. A chaining beam takes a fixed multiple of what its target lost.
+6. *All fights.* `n` fights in 60 s have at most `min(fire rate × 60, sustained rate × (60 + n × idle))` pulls, spent on the best
+   targets first, each until it is dead.
+7. *How many enemies.* Assume at most `N` kills: if the sum over the first `count + N` spots is below `N`, no room passes `N`. The answer
+   bounds `K`, so the sum is taken again with fewer fights and spots.
+   A search only needs to know whether a room stays below the score to beat, so one `N` is tried, 1.5 times that score (32 to 512).
+   If the room may reach it, nothing is said and the build is priced as before.
+
+Nothing is claimed for swings, explosions, Melee Influence, Exodia Force, residual zones, overspheres, Secondary Irradiate, simulated
+or plain rooms, a room without respawns that could be emptied, or where the run bound says nothing.
+
 **A simulated run that cannot be fast enough.** The final order simulates every slot order of a kept build, and an
 order far behind the build's best was still stepped until its seconds ran out (#414). The same count of pulls drops it
 before its first step, with a ceiling read from the simulation itself (`KillSimulation.ceiling` in `simulate.ts`,
