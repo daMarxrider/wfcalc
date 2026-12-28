@@ -219,6 +219,16 @@ Juggernaut Behemoth 1,500 + 3,000, Legacyte 7,500 + 7,500, The Fragmented 50,000
 WFCD still has older ones. For the Acolytes the patch notes say 5,500 / 2,500 and the wiki's rows
 2,500 / 1,500: the patch notes are used, not checked in game. Lephantis is its body (3,000; each head 900).
 
+**Permanent Overguard** (wiki `Overguard` and the units' pages, #482): Nox (base 5) and Scaldra Dedicant (base 22, as an
+Eximus 24) have it without being Eximus units, scaled like the Eximus amount: a level 150 Nox has 117,444. As an Eximus
+a Nox has the usual 12. In the game, breaking the Nox's helmet or the Dedicant's ampule removes it; `--overguard 0`
+(API: `overguard: 0`) does that here. Thrax Centurion and Legatus, Dax Malleus and Kuva Trokarian also have it but are
+not in the data, and for the Corpus Cestra, Sniper, Supra and Trencher Targets the wiki names no value: they have none here.
+
+**Corrected units** (`tools/lib/unit-stats.ts`, same source): the four Shield Lancers have 40 health since Update 36 and
+Nox 500 armour. All Amalgams, the Machinist and the Vapos units are Corpus Amalgams and grow as Corpus; the Vapos Aquila
+and Condor dropships are plain Corpus.
+
 ## 3. Armor damage reduction (`Armor`)
 
 ```
@@ -1207,6 +1217,11 @@ in-game check of a zaw differs from its class.
 These values date from January 2019 (the module's history), before the melee rework, and differ
 from today's ordinary-weapon class values (DE and wiki: 1x for Sword, Staff and Rapier, 2x for the
 other classes zaws use). Kept, since nothing zaw-specific confirms either; open question on #24.
+
+**Amp rates.** A prism's own charge time and burst count in its rate as they do for a weapon:
+`burst / (charge time + 1 / fire rate + burst x burst delay)`. Cantic fires 4.88 shots a second (3 a burst,
+0.08 s apart, fire rate 2.67; the wiki's 14.64 energy a second at 3 a shot), Granmu 2.07, Exard 2.21, and the
+Pencha scaffold 0.77 (0.8 s charge, fire rate 2).
 
 ## Room (mission sim engine, #261 part A)
 

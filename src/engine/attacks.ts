@@ -206,7 +206,7 @@ function shotsPerMagazine(stats: WeaponStats, mode: WeaponMode): WeaponStats {
  * shortcut: a net fire rate malus also slows the burst delay and does not stop at 10x the charge
  * time (the game: neither); only malus builds differ, model it if one is ever searched for.
  */
-function firedRate(weapon: WeaponData, stats: WeaponStats, { chargeTime = 0, burstCount = 1, burstDelay = 0 }: Pick<WeaponMode, 'chargeTime' | 'burstCount' | 'burstDelay'>): WeaponStats {
+export function firedRate(weapon: Pick<WeaponData, 'category' | 'type' | 'modes'>, stats: WeaponStats, { chargeTime = 0, burstCount = 1, burstDelay = 0 }: Pick<WeaponMode, 'chargeTime' | 'burstCount' | 'burstDelay'>): WeaponStats {
   if (weapon.category.includes('melee')) return stats;
   // Only where the data has charge times: a wiki-built bow (Artemis Bow) already fires once per charge.
   const reloadsInstead = weapon.type === 'Bow' && weapon.modes.some((mode) => mode.chargeTime);

@@ -157,7 +157,7 @@ Finds the best eight-slot build for a target. Same options as the CLI's `wfcalc 
 - `chooseArcane` (or `"arcane": "auto"`) tries every arcane whose slot fits and keeps the best
   build. An explicit arcane in `base.arcanes` wins over `auto`.
 - `eximus` adds the wiki's level-scaled Overguard to the target; `overguard` sets an explicit
-  amount instead. The search scores the time to remove it plus shields and health.
+  amount instead. Nox and Scaldra Dedicant always have Overguard; `"overguard": 0` switches it off (left out or `null` keeps it). The search scores the time to remove it plus shields and health.
 - `attenuation` applies the same boss caps as `/api/calc`; the result echoes the resolved
   profile in `attenuation` and its assumptions.
 - `base` fixes everything the search does not choose (arcanes, buffs, frame, riven, debuffs,
@@ -309,7 +309,7 @@ The finish request may be up to 24 MB (every other route: 1 MB).
   search endpoints and overrides `"form"` in `incarnon`; without it the `incarnon` list decides.
 - `elementBonus` is the Kuva/Tenet bonus (`value` as a fraction or a percentage).
 - `conditions.covenantDamage` feeds Harrow's Covenant (damage prevented).
-- `eximus` adds the level-scaled Eximus Overguard; `overguard` sets an explicit amount instead.
+- `eximus` adds the level-scaled Eximus Overguard; `overguard` sets an explicit amount instead, `0` also switches off what a Nox or Scaldra Dedicant always has.
 - `targets` reports a group: abilities hit N enemies at full damage; Torid's Incarnon chains to
   N targets in total (75% per link); an AoE weapon gives the extras only the radial share. A
   weapon with neither warns.

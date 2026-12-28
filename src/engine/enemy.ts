@@ -77,7 +77,7 @@ export interface ScaledEnemy {
   health: number;
   shield: number;
   armor: number;
-  /** Overguard at this level: 0 unless the caller asked for an Eximus or a custom amount. */
+  /** Overguard at this level: 0 unless the unit always has some, or the caller asked for an Eximus or a custom amount. */
   overguard: number;
   /** Steel Path multipliers are applied to health and shields. */
   steelPath: boolean;
@@ -91,7 +91,7 @@ export const poolsOf = (scaled: ScaledEnemy): number => scaled.overguard + scale
 export interface ScaleOptions {
   /** An Eximus unit: base Overguard 12, scaled by level. */
   eximus?: boolean;
-  /** Explicit Overguard amount, used as-is (bosses, Deep Archimedea, a known value). */
+  /** Explicit Overguard amount, used as-is (bosses, Deep Archimedea, a known value); 0 also switches off a unit's own (a Nox with a broken helmet). */
   overguard?: number;
   /**
    * The Steel Path: health and shields x2.5 (wiki: The_Steel_Path). Armour is not multiplied
@@ -158,11 +158,11 @@ export function enemyWarnings(enemy: EnemyData): string[] {
   return enemy.note ? [`${enemy.name}: ${enemy.note}`] : [];
 }
 
-/** Overguard as given, else an Eximus's level-scaled amount, else none. */
-function overguardOf(options: ScaleOptions, level: number): number {
+/** Overguard as given, else the level-scaled amount of an Eximus or of a unit that always has some, else none. */
+function overguardOf(enemy: EnemyData, options: ScaleOptions, level: number): number {
   const explicit = Number(options.overguard);
   if (options.overguard !== undefined && Number.isFinite(explicit)) return Math.max(0, explicit);
-  return options.eximus ? overguardForLevel(level) : 0;
+  return overguardForLevel(level, options.eximus ? enemy.eximusOverguard : enemy.overguard ?? 0);
 }
 
 /** Scales an enemy's pools to the requested level. */
@@ -191,7 +191,7 @@ export function scaleEnemy(
   const armorFromLevel = enemy.armor * curveMultiplier(ARMOR_CURVE, q);
   const armor = armorFromLevel > 0 ? Math.min(2700, Math.max(200, armorFromLevel)) : 0;
 
-  const overguard = overguardOf(options, level);
+  const overguard = overguardOf(enemy, options, level);
 
   const pools: ScaledPool[] = enemy.pools.map((pool) => ({
     ...pool,
