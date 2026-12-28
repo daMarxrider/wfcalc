@@ -114,6 +114,7 @@ for (const [why, weapon, over] of [
 void test('a mod the ceiling does not follow leaves its set without an answer', () => {
   for (const [weapon, known, mods] of [
     ['Soma Prime', 'Serration', ['Comet Rounds', 'Internal Bleeding', 'Primary Acuity', 'Sensate Rounds', 'Spring-Loaded Chamber']],
+    ['Tiberon Prime', 'Serration', ['Measured Burst']],
     ['Hek', 'Primed Point Blank', ['Repeater Clip', 'Kill Switch']],
     ['Lex Prime', 'Hornet Strike', ['Pressurized Magazine', 'Secondary Wind']],
     ['Nikana Prime', 'Primed Pressure Point', ['Berserker Fury', 'Necrophagic Vigor']],

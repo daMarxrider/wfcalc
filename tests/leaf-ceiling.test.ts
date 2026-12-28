@@ -45,6 +45,7 @@ const RIVEN_TREES: { weapon: string; mods: string[]; riven: RivenSpec; rivenSlot
   { weapon: 'Soma Prime', mods: RIFLE.slice(0, 8), riven: rivenOf('Soma Prime', ['damage', 'multishot', 'heat'], 'status-duration'), target: TARGETS[0] },
   { weapon: 'Hek', mods: SHOTGUN.slice(0, 8), riven: rivenOf('Hek', ['heat', 'cold'], 'crit-damage'), rivenSlot: 0, target: TARGETS[1] },
   { weapon: 'Tigris Prime', mods: SHOTGUN.slice(2, 10), riven: rivenOf('Tigris Prime', ['toxin', 'status-chance', 'slash'], 'faction-grineer', 0.9), rivenSlot: 2, target: TARGETS[0] },
+  { weapon: 'Soma Prime', mods: RIFLE.slice(1, 9), riven: { stats: ['crit-damage', 'toxin'], malus: 'multishot', roll: 1.1 }, target: TARGETS[0] },
   { weapon: 'Dread', mods: RIFLE.slice(2, 10), riven: { stats: ['crit-chance', 'electricity', 'puncture'], malus: 'fire-rate', roll: 0.97, rank: 5 }, target: TARGETS[2] },
   { weapon: 'Nikana Prime', mods: MELEE.slice(0, 8), riven: rivenOf('Nikana Prime', ['damage', 'crit-damage'], 'fire-rate'), target: TARGETS[1] },
 ];
