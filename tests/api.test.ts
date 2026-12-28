@@ -112,11 +112,11 @@ void test('GET /api/incarnons: the perk tiers of a weapon that has them, an empt
   assert.equal((await get('/api/incarnons?weapon=zzzz')).status, 404);
 });
 
-void test('GET /api/arcanes: the weapon\'s slot only; every weapon slot without a weapon; none for an exalted melee', async () => {
+void test('GET /api/arcanes: the weapon\'s slot only; every weapon slot without a weapon; an exalted weapon like any other', async () => {
   const slots = async (query: string) => [...new Set(column(list((await get(`/api/arcanes${query}`)).body), 'slot'))].sort(byName);
   assert.deepEqual(await slots('?weapon=Lex'), ['secondary']);
   assert.deepEqual(await slots('?weapon=Skana'), ['melee']);
-  assert.deepEqual(await slots('?weapon=Exalted%20Blade'), []);
+  assert.deepEqual(await slots('?weapon=Exalted%20Blade'), ['melee']);
   assert.deepEqual(await slots('?weapon=Regulators'), ['secondary']);
   const all = await slots('');
   assert.ok(all.includes('primary') && all.includes('secondary') && all.includes('melee'), all.join(', '));

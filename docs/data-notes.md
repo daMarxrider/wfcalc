@@ -87,7 +87,9 @@ Cloudflare. Do not use it.
 
 17. **Incarnon trees are prose in a per-weapon table.** The rows alternate perk names (bolded,
     sometimes a bare percentage) with bullet lists; one bullet can hold several stats. Only
-    "X Incarnon Genesis" pages exist, so incarnon-native weapons have no data.
+    "X Incarnon Genesis" pages have variant columns; Phenmor, Laetum, Felarx and Onos keep the
+    table on their own page, with the notes right after the perk. The notes matter: "added after mods"
+    and "divided" change the value (docs/formulas.md section 8).
 
 18. **`Non-Critical hits deal +240% damage` breaks the "number first" assumption**: the number
     is in the middle of the sentence. Same for "Increase Base Damage by +51". Both need a

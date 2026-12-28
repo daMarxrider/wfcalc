@@ -384,7 +384,8 @@ types (S4). A run source has no condition but `onKill` (`runKillSources`). **F1 
 on-kill effect of a mod, or of an arcane at any rank, whose source has an on-kill effect that lasts "for N s", has
 `op: 'add'`, a value above 0, no `base`, no crit-chance gate, no element, no flat amount but `initialCombo`'s, and one of these targets:
 `baseDamage`, `directDamage`, `multishot`, `critDamage`, `statusChance` (raise), `fireRate`, `reloadSpeed`, `magazine` (the
-trigger), `projectileSpeed`, `beamRange`, `initialCombo` (no `bonus(...)` of the resolve reads them). So each of these pools
+trigger), `projectileSpeed`, `beamRange`, `initialCombo` (no `bonus(...)` of the resolve reads them; on the ability combo weapons,
+Whipclaw and its like, `initialComboOf` raises the combo multiplier with it, #451). So each of these pools
 is non-decreasing in every `s_i`, and no other pool moves.
 
 *S2, pool by pool through `resolveOnce` (proven).*

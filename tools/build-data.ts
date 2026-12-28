@@ -26,6 +26,7 @@ import { addAssumedModifiers, proxyEnemies } from './lib/new-factions.ts';
 import { applyBossStats } from './lib/boss-stats.ts';
 import { onTheGround } from './lib/archgun-ground.ts';
 import { weaponFromWiki } from './build-exalted.ts';
+import { unfilledPerks } from './fetch-incarnon.ts';
 import { attackFactsFrom, attackStatsFrom, byWikiName, wikiBuiltFacts, wikiMagazines, type AttackFacts, type AttackStats } from './lib/attack-facts.ts';
 import { SPLIT_SWORD, SPLIT_SWORD_DUALS, withSplitSword } from './lib/split-sword.ts';
 import { addWikiOnlyWarframes } from './lib/wiki-warframes.ts';
@@ -1277,6 +1278,8 @@ function buildIncarnons(weapons: Record<string, WeaponData>): Record<string, any
       candidate = next;
     }
   }
+  const unfilled = unfilledPerks(raw);
+  if (unfilled.length) throw new Error(`incarnons: perk text without its value, read the wiki page and tools/fetch-incarnon.ts:\n${unfilled.join('\n')}`);
   console.log(`incarnons: ${String(Object.keys(raw).length)} weapon(s) (${String(inherited)} inherited from a base variant)`);
   return raw;
 }

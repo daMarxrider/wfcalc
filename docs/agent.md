@@ -184,7 +184,7 @@ State these when they matter instead of guessing:
   perks, with and without the form (exact: the largest tree has 18). Perks carry the wiki's
   per-variant values, conditions ("On Kill:", "With Critical Chance Below 50%:") and form scope
   ("for Incarnon Form", "does not apply to the Incarnon form"); "Increase Base X" raises the base
-  stat before mods. Perks with no parsed stats are invisible; read the tree with
+  stat before mods; Phenmor, Laetum, Felarx and Onos add theirs after mods. Perks with no parsed stats are invisible; read the tree with
   `wfcalc incarnon <weapon>`. The form's AoE/explosion is a
   second hit on the same shot and **is** included at the blast centre; `--aoe-distance` applies
   its falloff. Direct-only multipliers (Condition Overload, Galvanized Aptitude) are scaled by
