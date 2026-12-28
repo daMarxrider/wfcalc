@@ -1,11 +1,11 @@
-# The damage calculation as one formula, and what shortcuts it allows
+# The brute force as one formula, and what shortcuts it allows
 
 The brute force asks one question millions of times: how much damage does this build deal to this enemy? This note writes
 that calculation as formulas and looks for shortcuts that keep every result the same.
 
-**Status, 2026-12-28.** The theory for one build is finished. It is written from the code as of commit a006c97: what the code
-does, not what the game does. Gains are estimates unless they say "measured". The next part, the whole search as one
-formula, is being worked on.
+**Status, 2026-12-28.** Part one (sections 0 to 9) is the damage of one build, from the code as of a006c97. Part two
+(sections 10 to 17) is the search around it, from 20d35ee. Both say what the code does, not what the game does. Gains are
+estimates unless they say "measured".
 
 **What came of it so far.** The profile asked for in section 7 was taken. In walks over mod combinations, not counting the
 simulated final order, the time steps of a fight are 35% to 48% of the CPU on guns and melee and 14% on Ignis Wraith. Shortcut S2
@@ -45,7 +45,17 @@ Read:
   `docs/formulas.md` section 1 (formulas, crit, floors), 3, 6, 11 and the head of 14.
 - Headers of `gpu-model.ts` and `src/web/gpu-search.js`.
 
-NOT read, so nothing below may be relied on for them:
+**Correction:** the first bullet below no longer holds. Read since, on main at 20d35ee:
+`bruteforce.ts` in full, `search.ts` lines 1 to 960 (`ModSearch` and everything before it; the arcane trials after
+it only by their signatures), `riven-picker.ts` lines 1 to 840, `riven-search.ts`, `rerank.ts`, `pruning.ts`,
+`element-orders.ts`, `enemy-set.ts` and `sort.ts` in full, the headers of `room-bound.ts` and `run-bound.ts` and
+`mostRoomScore`, `build.ts` `resolveBuild` / `resolveGated` / `resolveCounted` / `ownStatusTypes`, `damage.ts`
+`fightRun` and `nextKillStacks`. Of the docs: `formulas.md` section 9 (rivens), section 14 "Which stats only ever
+help" and "Best first", section 20; `performance_research.md` appendix C sections 1 to 3, 7.1 and 12, appendix E
+(work table, candidates, rejected list, "Keep 12,800"), appendix F (counts); `performance.md` #494 and "Bounds on
+whole subtrees". Still not read: the room itself (`room.ts`, `room-fight.ts`), `simulate.ts`, the GPU path.
+
+NOT read (when part one was written):
 
 - `search.ts`, `riven-picker.ts`, `pruning.ts`, `room-bound.ts`: only their call sites of `resolveBuild`, `hitEnemy`
   and the scorers (grep). Section 1.6 covers the walk only.
@@ -179,6 +189,10 @@ at the mean stacks when the fight outlasts a timer (fractional stack counts, so 
 1e-4 relative for ttk, and the scorer a `1 - 1e-9 x tiePenalty`. Scores are compared with `<` and `===`
 (`priceBlock`, `keepTop`), so the last bit of a score can decide which of two builds is kept.
 
+**Correction:** this left the rest of the tie rule out. Two sets with exactly equal scores are
+ordered by their sorted mod names and then by slot order (`sort.ts` `byScore`), so an exact tie is settled by names
+and not by arrival. The full rule is in section 10.5.
+
 ### 1.6 How often (walk only; counts from the docs, not measured here)
 
 Per slot order: `resolveBuild` (1.04 to 3.27 passes of `resolveOnce`), then the run bound: the on-kill caps
@@ -277,6 +291,14 @@ The windows and DoT shares (closed forms over `pullsBy`) stay; they are most of 
 beside resolving on Hek, less the bounds) and a step becomes 2 to 3 times cheaper, the walk takes 0.67x to 0.8x the
 CPU. Both inputs are guesses.
 
+**Correction: the guess of 40% to 50% was wrong for half the weapons.** S2 has been built since
+(#498, measured): walk CPU
+0.83 on Hek, 0.76 on Nikana Prime, 0.75 on Paris Prime, but 0.96 to 1.03 (noise) on Soma Prime, Ignis Wraith and
+Tonkor. The reason given there: on Soma Prime and Tonkor the steps are only 4% to 5% of the walk, resolving is 38%
+and the run bound 21% to 30%. So "S2 first" was right for three weapons and worth nothing for three, and the largest
+part of a walk is what every slot order pays before any fight: its resolve and its bound. Sections 11 and 12.9
+start from that.
+
 **S2b, for all-rounder sets (proven exact, same argument):** the moving list is the same for every enemy of the set
 at the same step, so it is computed once per step and each enemy only does its own 30 or so operations. Sets gained
 nothing from #494 because they are "fought five times"; this is the part that is repeated. Gain not known.
@@ -357,6 +379,11 @@ source that never triggers is zeroed after a first pass.
 (`pairElements`), so a +90% and a -50% entry of one element give +90%, not +40%; and the first appearance fixes
 the pairing. (Whether a riven can carry a negative base element was not checked.) The Tau lead and the timed effect
 are first-wins.
+
+**Correction:** it is settled for rolled rivens. `riven.ts` `rollableStats` leaves every stat marked
+`noMalus` or `spliced` out of the negatives, and `formulas.md` section 9 names the four elements among the
+"positive values only" stats. So the riven picker and the riven search never build one. A riven the player types in
+is not checked, so the case can still reach `pairElements` from there.
 
 **Against "linear in the stack count": found at 0.** With 0 stacks the effect is dropped, not added as 0: no list
 entry, no map key (`bonusTotals` is read by `enervated`). A replay has to drop it the same way.
@@ -445,8 +472,675 @@ multiplier under 1, the gated crit damage (all tail); a gated source (same passe
 
 ## 9. Not settled
 
-- How many candidate mods of a real walk would need S1's fallback.
+- `hitOnce`'s share of the walk's CPU, and so the size of S2's gain. **Settled since:** see the
+  correction under S2 in section 4.
+- How many candidate mods of a real walk would need S1's fallback. **Partly settled:** section 12.1
+  counts the mods with a condition, a set, a per-status-type or a multiplying effect: 3 to 12 of the 26 mods of a
+  shortlist. Whether each of those needs the fallback (rows 5 and 6 of section 3) or only a key was not counted.
 - Whether any weapon and mod put a damage type exactly on a quantization half.
 - Whether the overwrite of a given `magneticStacks` / `heatStrip` debuff in `hitContext` is meant.
 - Whether Magnetic amplifies DoT ticks on shields in the game (the wiki implies yes, does not say it outright).
 - The quick search, the riven picker, the mission room and the simulation were not read; S2 may or may not carry over.
+
+---
+
+# Part two: the whole search (2026-12-28)
+
+Sections 1 to 9 describe one build. From here on the subject is the search around it: which builds exist, in which
+order they are looked at, and how often each piece of sections 1 to 5 runs. Read from main at 20d35ee. The words
+"read", "proven", "conjecture", "not checked" and "estimate" mean what they mean above; **measured** is a count
+from a read-only script (`classify.ts`, `cascade.ts`, not in the repo), or a number quoted from the docs with its place.
+
+Left out on purpose, because other work covers it: one ceiling per mod set over all its slot orders, a cheaper run
+bound, skipping simulated final fights (research still running), and the per-fight constants (S2, #498).
+
+## 10. The search as one optimisation problem
+
+### 10.1 Symbols
+
+| Symbol | Meaning | Where it is set |
+|---|---|---|
+| `W`, `b` | the weapon, and everything the player fixed: buffs, arcanes, Incarnon, riven, debuffs, fire mode | `BruteForceRequest.base` |
+| `F`, `x` | the pinned mods in standard slots, and the Exilus mod | `fixedMods`, `pickExilus` |
+| `n` | free standard slots: `8 - |F| - (1 if b has a riven)` | `rivenSlot` |
+| `M` | the candidate mods: fit the weapon, can change damage, not Exilus, not Conclave, not excluded, not pinned, not clashing with a pinned mod, no plain mod whose Primed version is also there, no aiming-only mod when not aiming, faction mods only on request | `searchableMods`, `searchCandidates`, `aimingOnlyMods` |
+| `N` | `|M|` | |
+| `C` | the shortlist, a subset of `M`, in rank order; `c = |C|` | `shortlist`, `extended`, `addTwins` |
+| `beta` | the combination budget, 2,000,000 unless given | `maxEvaluations` |
+| `S` | a set of candidates, at most `n` | a node of `runShard`'s walk |
+| `L(C)` | the allowed sets (10.2), the leaves of the walk; `Lambda = |L(C)|` | `runShard` |
+| `O(S)` | the slot orders tried for `S` (10.3); `Omega = sum over S of |O(S)|` | `elementalOrders` |
+| `e_1..e_m`, `w_i`, `best_i` | the enemies of a set, their weights and the best score any build reaches on each | `enemy-set.ts` |
+| `K` | kills of a run (default 10) | `HitOptions.kills` |
+| `v(S, o, e)` | the value of slot order `o` of set `S` on enemy `e` by the walk's steady estimate | `makeScorer`, mode `steady` |
+| `u(S, o, e)` | the same build's value by the step simulation | mode `simulate` |
+| `P` | builds simulated per chunk: `max(rerank or max(40 x limit, 200), limit)`; 200 with the default limit of 5 | `rerankPool` |
+| `k` | builds the walk keeps: `limit` without simulation, `P` for an enemy set, `min(12,800, 4 P)` for one simulated enemy | `rerankedOrder`, `simulateUntilSafe` |
+| `rho` | a riven: 2 or 3 positive stats, at most one spliced, with one negative or none | `enumerateRivens` |
+
+### 10.2 The allowed sets (read: `runShard`, `leafScorer`)
+
+`S` is in `L(C)` when all of these hold.
+
+1. **No duplicates.** `S` is a set; the walk adds candidates in rising index only.
+2. **Exclusive mods.** No two mods of `S` name each other in `incompatible` (Serration and Amalgam Serration).
+3. **Drawback twins.** A mod that is another mod plus drawbacks (Heavy Caliber, Vicious Spread) is in `S` only
+   together with its clean mod, unless the clean mod is pinned or not a candidate (`twinRequirements`).
+4. **Capacity and Forma** (`fits`). With `h_m = ceil((baseDrain_m + maxRank_m) / 2)` and the capacity less the Exilus
+   mod's drain: with unlimited Forma, `S` fits exactly when the halved costs of `S`, `F` and the riven add up to at
+   most the capacity (the first test in `fits` implies that one). With a Forma budget, sets between the two quick
+   tests go through `fitMods`: the weapon's polarised slots take matching mods first, the rest pay full or 125%,
+   and Forma is spent where it saves most until the drain fits.
+5. **Full, or cannot grow.** `|S| = n`, or no candidate at all can be added to `S` without breaking 2 or 4
+   (`canGrow`). A set that could take one more mod is not scored.
+6. **Required status.** Where the request names damage types, a build without one of them scores `-Infinity`.
+
+Every candidate is at its top rank; a pinned mod at the rank given. The Exilus mod is not part of `S`.
+
+Consequences that are easy to miss (all read, none new as a bug):
+
+- **Rank is not a variable.** A lower rank that would let a ninth point of capacity fit is not searched.
+- **A smaller set is not searched when a larger one fits** (rule 5). The quick search does try dropping a mod
+  ("sometimes seven mods beat eight", `improveSlot`); the brute force does not. In the four trees counted in 12.8 no
+  leaf was short, so there the rule only says "eight mods".
+- **The rule 3 twins cut a third of the tree** where a twin is on the shortlist: 319,770 of 1,562,275 sets on Hek,
+  319,750 on Paris Prime, none on Nikana Prime (measured, 12.8).
+
+### 10.3 Slot orders (read: `element-orders.ts`)
+
+Let `d(S)` be the number of different base elements among the mods of `F` and `S` (innate elements are not
+counted), and `p(S)` the number of physical types those mods add that the attack has, when a Tau mod is among them.
+
+- `d < 2`: one order, the mods as they come (pinned first, then candidates by rank).
+- `d >= 2`: the elemental mods first, grouped by element, in each order of the elements that gives a different set of
+  combined types once the innate elements follow; then the other mods in their own order. That is 1 order for
+  `d = 2` and 3 for `d = 3` or `4` (proven by listing the pairings: with three or four elements there are three
+  ways to split them into pairs, with two there is one).
+- With Tau and `p >= 2`: each of those orders once more for every other physical type that could lead: times `p`.
+
+So `|O(S)|` is 1, 3, or up to 9 with Tau, and without Tau
+
+`Omega = Lambda + 2 x (number of sets with d >= 3)`.
+
+Measured on four 26-mod shortlists: 1.82 to 2.22 orders a set (11.3).
+
+What the orders do **not** cover (read; consequences not checked): the first timed effect in source order wins (row
+12 of section 3), and every pool is summed in slot order in floating point (row 14). Two orders with the same
+pairing can therefore differ in the last bit, and the search looks at one of them, the first by the candidates'
+rank order. "The best slot order" is exact over pairings and Tau leads, not over all 8! arrangements.
+
+### 10.4 One run as a recursion (read: `fightRun`, `nextKillStacks`)
+
+For a resolved build the run of `K` kills on one enemy is a recursion on a small state: the magazine phase `phi`
+and one stack count `s_i` per on-kill source the run earns.
+
+- `T_j = tau(phi_j, s_j)`: the length of fight `j` (section 1.4), priced again at the fight's mean stacks when it
+  outlasts a stack timer.
+- `phi_{j+1} = (phi_j + T_j) mod cycle`, `s_{j+1,i} = min(cap_i, max(0, s_{j,i} - floor(T_j / timer_i)) + 1)`.
+- `phi_1 = 0`, `s_1` = the stacks the request starts with.
+- A trigger that never reloads and earns no stacks fights one fight and reports it for all `K` (melee, most beams).
+
+The stack counts are not a choice of the search. They are a state of the run. Each different stack vector met costs
+one more resolve of the build (at most `K` of them, plus one for a fight priced at its mean).
+
+### 10.5 The objective and the tie rule (read: `objectiveValue`, `makePricer`, `keepTop`, `byScore`, `priceBlock`)
+
+With `tie(o) = 1 - 1e-9 x sum over the mods of o (pinned and chosen, not the Exilus) of (baseDrain + maxRank + 100 x number of drawback effects)`:
+
+| Objective | `v` on one enemy | Never kills |
+|---|---|---|
+| ttk | `(1 / max(mean T, 1e-9)) x (1 + 1e-4 x min(1, log10(1 + damage per shot on health) / 10)) x tie` | `-Infinity` |
+| kpm | `60 K / sum T x tie` | `-Infinity` |
+| dps | `pools x K / sum T x tie`; for a target that never dies, the rate it is hit at | a rate, not `-Infinity` |
+| group | `tie / mean group clear time` | `-Infinity` |
+| mission | `room score x tie`; a layout's score is kills per minute `x (1 + 1e-4 x idle seconds / room seconds)`, and the room's is built from the mean over the layouts (`roomScore`; `room.ts` was not read beyond these lines) | `-Infinity` when it damages nobody |
+
+For an enemy set: `V(S, o) = 1 / A`, where `A` is the weighted mean (or the largest) of `best_i / v(S, o, e_i)`;
+`-Infinity` when the build fails on any enemy. A set of one enemy scores `v / best`.
+
+**The search problem, walk part.** Find the `k` best sets of `L(C)` by
+
+`V*(S) = max over o in O(S) of V(S, o)`, the first order among equals,
+
+listed by `byScore`: higher score first; exactly equal scores by the sorted mod names, compared name by name by
+code unit; then by the names in slot order. Scores are compared with `<`, `>` and `===` on doubles, with no
+tolerance. A build with a score of `-Infinity`, or below `keepAbove`, is not listed.
+
+**The search problem, final part** (simulated searches). One enemy: take the kept list in that order, a chunk of
+`P` at a time. For each build simulate every slot order and keep the best (`u*`, first of equals, the estimate's
+own order first). Stop when the next estimate times a margin is below the `limit`-th best simulated score so far;
+the margin is `max(1.2, 1.1 x the largest u* / V* seen)`. If the kept list runs out first, walk again once with
+`k = 12,800`. The result is the simulated builds sorted by `u*`, equal scores staying in estimate order, cut to
+`limit`. Enemy set: simulate all `P` kept builds on every enemy, raise each `best_i` to the best value seen, sort
+by the set score.
+
+### 10.6 The riven as a variable (read: `riven-picker.ts`, `riven-search.ts`, `formulas.md` section 9)
+
+A riven is one more mod with its own vector. The space searched: every set of 2 or 3 of the weapon's positive stats
+with at most one spliced stat, with one negative stat not among them or none; each positive at roll 1.1, the
+negative at 0.9 or 1.1; rank 8; drain 16, no polarity. With `a` positive stats of which `a_s` are spliced, and `g`
+stats that can be negative:
+
+`rivens = sum over the allowed sets R of 2 or 3 positives of (1 + number of negatives not in R)`,
+`allowed sets = C(a, 3) + C(a, 2) - (sets with two or more spliced stats)`.
+
+Measured in the docs (performance.md, "#351, riven layouts"): 193,546 rivens in 36,275 effect groups on Soma Prime
+and Hek, 50,757 in 14,963 on Nikana Prime. An **effect group** is a class of rivens whose stats do the same to the
+score here (`damageKeys`: stats that do nothing are dropped from the key), scored once.
+
+The riven search is **not** an optimisation over (riven, mod set) pairs. It is a fixed recipe: the plain brute
+force; then at most `rivenRounds` (2) rounds, each scoring every group in the best build so far (the picker, per
+enemy) and running one brute force with the riven pinned for each of at most `2 x rivenRuns` (16) shortlisted
+rivens, a riven with a base element counting twice (first and last in the elemental order), each with the budget
+`max(1000, ceil(beta / length of the first list))`.
+
+### 10.7 Outer choices
+
+- **Arcanes** (`chooseArcane`): the quick search ranks the arcane sets; the best 3 get a brute force each.
+- **Fire mode** (`bestMode`): one brute force per attack of the weapon. Exact over the modes.
+- **Enemy set**: one single-enemy brute force per enemy whose `best_i` is not known, then the set's own.
+
+### 10.8 Exact and heuristic
+
+| Step | Exact? | Why |
+|---|---|---|
+| Top `k` of `L(C)` by `V*` with the tie rule, given `C`, `x`, `b` | **exact** (proven in the docs: formulas.md section 14, pruning.ts) | every build dropped is proven below the floor or below another order of its own set |
+| Which mods are in `M` | rule | `searchableMods`; Primed versions only; aiming-only mods out |
+| The Exilus mod `x` | **heuristic** | picked once on the greedy seeds (`pickExilus`), not per set |
+| The shortlist `C` when `C(N, n) > beta` | **heuristic** | 10.9 |
+| Rank and "full or cannot grow" (10.2) | restriction | not searched |
+| One order per pairing (10.3) | exact in real numbers over pairings; not over arrangements | timed first-wins and float order are not searched |
+| `v` against `u` | **heuristic** | the steady estimate ranks, the simulation decides only among the builds kept; the margin is learned, not proven |
+| The widened walk and its cap of 12,800 | heuristic | past the cap the order is reported as not confirmed |
+| `best_i` of an enemy set | heuristic, then repaired | from single-enemy searches with their own shortlists; raised when the set search beats it |
+| Arcane sets, riven shortlists and rounds | **heuristic** | the quick search and the picker choose what gets a brute force |
+| Riven rolls | restriction | perfect positives, two rolls of the negative, drain 16 |
+
+### 10.9 The shortlist (read: `planSteps`, `shortlist`, `rankValues`, `extended`)
+
+1. **Seeds.** For each enemy the quick search (greedy fill, local search, 3 restarts; plain model) gives its best 3
+   builds; the distinct ones are the seeds, `s` of them, at most `3 m`.
+2. **Exilus.** The Exilus candidate whose best seed score is highest.
+3. **Rank.** A mod's value is the best score, by the walk's own scorer, of a seed with the mod put into each of its
+   slots in turn (or added, if the seed is short). `M` is sorted by that value.
+4. **Cut.** If `C(N, n) <= beta` the shortlist is all of `M` and the search is exhaustive. Otherwise `c` is the
+   largest size with `C(c, n) <= beta` (26 for `n = 8` and the default budget: `C(26, 8) = 1,562,275`,
+   `C(27, 8) = 2,220,075`), and `C` is the seeds' mods, the two best mods of each base element, and the best-ranked
+   others up to `c`. A given `pool` replaces `c` and ends the planning here.
+5. **Extension.** One quick search in the steady model per enemy, and one per enemy and per left-out mod with that
+   mod forced in (a twin with its clean mod). Of the builds found, the best 3 that beat every seed, and the best 3
+   from twin anchors, add their mods to `C`. The budget does not limit this step.
+6. **Twins.** The clean mod of every twin on the list is added.
+
+The budget counts `C(c, n)`, not the sets that exist. The real tree is smaller and its orders are more (11.3).
+
+## 11. Each phase as an operator, with its count
+
+Units: `R` = one pass of `resolveOnce`; `H` = one `hitOnce`; `B` = the exact run bound of one slot order
+(`makeRunBound` -> `fewestRunSeconds`): one `resolveBuild`, the on-kill caps (up to two more), one `H`, one
+`hitContext` and 24 rounds of arithmetic; `Q` = one quick search, at most 12,000 scored builds (`budget`); `G` = one
+simulated run (17,000 to 25,000 steps, appendix E).
+
+### 11.1 The operators
+
+| Phase | Takes | Gives | How often its unit runs |
+|---|---|---|---|
+| Seeds (`greedySeeds`) | `M`, each enemy | `s <= 3 m` seed sets | `m` `Q` in the plain model |
+| Exilus (`pickExilus`) | the seeds, `X` Exilus candidates | `x` | `(X + 1) x s` scores |
+| Rank (`rankValues`) | `M`, the seeds | an order on `M` | at most `N x s x n` scores, each a whole run with no floor to stop it |
+| Cut (`shortlist`) | the order, `beta` | the first `C` | arithmetic |
+| Extension (`anchoredBuilds`) | the left-out mods (`A` of them, 0 when the seeds fill the list or a `pool` is given) | at most 6 more builds' mods | `m x (1 + A)` `Q` in the steady model |
+| Walk (`runShard`) | `C` | the sets of `L(C)` in blocks of 65,536 | on each of `t` threads, every feasible set of up to `n` mods: at most `t x sum over j <= n of C(c, j)` fit checks |
+| Bound (first loop of `priceBlock`) | a block | a proven least run time for every order | **`Omega` times `B`: every order of every set** |
+| Best first (second loop) | the orders sorted by that time | the kept list | `pi` priced orders, `pi <= Omega`; it stops at the first order whose least time the floor does not allow |
+| Run (`fightRun`) | one priced order | `v`, or "given up" | up to `K` fights; a run priced to the end was 240 to 500 `H` (appendix E) |
+| Re-rank (`simulateUntilSafe`) | the kept list | `u*` for a prefix of it | `J x P` builds, each at most `|O(S)|` `G` (a later order is stopped once it cannot beat the build's best), `J >= 1` chunks |
+| Widened walk | `k = 12,800` | a longer kept list | the whole walk once more, bounds included (appendix E: "repeats the whole walk") |
+| Enemy set | `m` enemies | `best_i`, then the set's builds | `m` whole searches with `limit` 1, then one more whose priced orders fight up to `m` enemies and whose `P` kept builds are simulated on all `m` |
+| Arcanes, fire modes | | | times 3, times the number of modes |
+| Riven picker (`rivenPicker`) | a build, the groups | a row per group | groups `x` rolls of the negative (1 or 2) `x` slots (1 in the riven search, else one per replaceable mod) `x |O|`, plus element swaps |
+| Riven search | | | 1 plain search, then per round `m` pickers and at most 16 searches with a pinned riven; at most 2 rounds |
+
+### 11.2 The walk in one line
+
+`CPU(walk) = Omega x B + (runs priced: 80 to 500 H each) + t x (tree nodes)`,
+
+and after best first (#432), the checks after every kill (#427) and the cheaper resolve (#494) the first term is
+the large one where most orders lose: on Soma Prime and Tonkor resolving is 38% of the walk, the run bound 21% to
+30% and the fight steps 4% to 5% (measured, performance.md #498). Before #432 the first loop did not
+exist: an order was resolved, bounded and priced as the tree came.
+
+This is the fact the rest of this part turns on. **A proven bound is worked out for `Omega` orders so that a few
+thousand of them can be priced.** Appendix E's work table (tree order, before #432) already had 51% to 93% of the
+orders refused before a fight; best first can only raise that share.
+
+### 11.3 Real sizes (measured, `classify.ts`, main at 20d35ee, Bombard 150 Steel Path, ttk, `pool: 26`, capacity 60)
+
+| | Hek | Soma Prime | Nikana Prime | Paris Prime |
+|---|---|---|---|---|
+| Searchable mods (before the Primed rule) | 59 | 55 | 52 | 54 |
+| `C(26, 8)`, what the budget counts | 1,562,275 | 1,562,275 | 1,562,275 | 1,562,275 |
+| Sets the walk scores, `Lambda` | 980,558 | 885,666 | 960,550 | 980,628 |
+| `Lambda / C(26, 8)` | 0.628 | 0.567 | 0.615 | 0.628 |
+| Refused by the twin rule alone | 319,770 | 294,574 | 0 | 319,750 |
+| Sets with 0, 1, 2, 3, 4 mod elements | 2,079 / 59,466 / 320,956 / 450,394 / 147,663 | 7,359 / 108,988 / 355,686 / 334,524 / 79,109 | 13,073 / 149,488 / 405,348 / 325,872 / 66,769 | 9,867 / 130,988 / 399,126 / 358,476 / 82,171 |
+| Slot orders `Omega` (Tau not counted) | 2,176,672 | 1,712,932 | 1,745,832 | 1,861,922 |
+| Orders a set | 2.22 | 1.93 | 1.82 | 1.90 |
+| `Omega / C(26, 8)` | 1.39 | 1.10 | 1.12 | 1.19 |
+| Sets shorter than 8 mods | 0 | 0 | 0 | 0 |
+
+So a default search works out 1.7 to 2.2 million bounds, about the number the budget names, although it visits
+only 57% to 63% of the sets the budget counts. `Omega = Lambda + 2 x (sets with 3 or 4 elements)` holds in all four
+(proven in 10.3, and the numbers agree).
+
+## 12. Structure of the whole search, and what each idea gives
+
+Every idea is held against the rule: the same builds, scores and ties. Each has a statement, a status, the
+counterexample tried first, a count, and where it fails.
+
+### 12.1 A set as a point: which mods enter through one sum
+
+**Statement.** Call a mod **plain** when every effect of it that can change damage is unconditional, adds (`op:
+add`) to a scalar pool (not an `element` entry), is not per status type, not flat, not a base add, not timed, not
+an ammo buff, not scaled by the combo, and the mod belongs to no set. Fix the weapon, the base, the non-plain mods
+of a set and the slot order. Then in real numbers the resolved build is a function of the vector `a(S)`: the sum of
+the plain mods' values, one coordinate per pool.
+
+**Status: proven in real numbers** from 1.1 and 1.2 (a plain mod only adds into `sigma`, and everything after reads
+`sigma`). **False in floating point** (section 5: the order of the additions changes the last bit).
+
+**Count (measured, `classify.ts`).** How the searchable mods and the 26 of a shortlist split:
+
+| Kind | What it is | Hek: all / shortlist | Soma Prime | Nikana Prime | Paris Prime |
+|---|---|---|---|---|---|
+| element | adds a base element (a list entry, section 3 row 11) | 13 / 11 | 11 / 9 | 10 / 8 | 11 / 9 |
+| of all element mods, those also feeding a scalar pool (the 60/60 mods) | | 6 of 13 | 5 of 11 | 4 of 10 | 5 of 11 |
+| shaping | adds a physical or combined type | 10 / 3 | 9 / 1 | 10 / 0 | 9 / 2 |
+| special | a condition, a set, per status type, a multiplier, a forced proc, a conversion, combo scaling | 14 / 3 | 16 / 6 | 19 / 12 | 16 / 5 |
+| plain, one pool | Serration, Split Chamber, Point Strike | 18 / 8 | 15 / 7 | 9 / 4 | 15 / 8 |
+| plain, several pools | Critical Delay, Hammer Shot, Vile Acceleration | 4 / 1 | 4 / 3 | 4 / 2 | 3 / 2 |
+
+The plain mods touch about ten pools (base damage, multishot, crit chance, crit damage, status chance, status
+duration, fire rate, magazine, reload, blast radius).
+
+**What it means.** Only 6 to 10 of the 26 mods of a shortlist are plain. A set is a point in a ten-dimensional
+space only after the other 16 to 20 mods are fixed, and those are the ones that make the tree large: there are at
+most `2^10 = 1,024` different plain parts, against 0.9 to 1.0 million sets. On a melee weapon (Nikana Prime) nearly
+half the shortlist is special. **The picture "a build is a few sums" describes a third of the choice.** Every idea
+below that needs it inherits this limit.
+
+**Where it fails.** The classification is by the effect fields; a mod that looks plain but is read by a tail rule
+(Motovore's wheel, row 7 of section 3) would be misfiled. Not checked mod by mod.
+
+### 12.2 Symmetries and equal sets
+
+**Already used by the code** (read): one slot order per pairing (10.3); rivens merged into effect groups; a twin
+only next to its clean mod; the plain version dropped when the Primed one is a candidate.
+
+**Tried: two different sets with the same sums.** They would score the same in real numbers (12.1), up to the tie
+factor. For that, two groups of plain mods must add up to the same vector. Looked for in the value lists of the
+Hek and Soma Prime (measured; the lists of the other two were not printed): the only equal values inside one pool are the twins (Serration and Heavy Caliber 1.65,
+Point Blank and Vicious Spread 0.9), which rule 3 of 10.2 already handles, and no two values of a pool add up to a
+third. Mods with several pools were not searched. **Verdict: nothing left to merge**, and in floating point two
+such sets would not be bit-equal anyway.
+
+**Tried: relabelling the elements.** No symmetry: each element has its own modifiers, combinations and status.
+
+### 12.3 Decomposition by the type part ("elements first")
+
+**Statement D1 (proven in real numbers, from 1.2).** Let the **type part** `T(S)` be the mods of `S` that change
+which damage types the build has or their proportions: element, physical and combined-type mods, conversions, base
+adds, flat base damage, the Tau lead. For two sets with the same type part in the same slot order, the quantized
+damage vector before the damage scalar is the same integer vector `z(T)` times `q = baseTotal x D / 32`. The two
+builds deal the same mix of types and differ only in scalars.
+
+**Statement D2 (proven in real numbers, given D1).** Within such a class, for the members whose status chance is
+above 0, the set of status types the build causes and each type's share of the status rolls are the same.
+
+**Why it matters.** The docs name two causes for "more of a stat can hurt" (formulas.md section 14): a kill that
+moves to another phase of the magazine, and a new or larger damage type that takes status rolls from the others.
+Inside a class the second cause is gone. This is the cleanest split of the problem that the formula offers.
+
+**Count (from 11.3 and 12.1).** Element and shaping mods on the shortlist: Hek 14, Soma Prime 10, Nikana Prime 8,
+Paris Prime 11. (Special mods that also change the types, such as conversions and forced procs, would split the
+classes further; they were not counted apart.) Type parts from those mods: at most `sum over j <= 8 of C(14, j) = 12,911` on Hek, 1,013 on Soma Prime, 256 on Nikana Prime, 1,981 on
+Paris Prime; so about 76, 874, 3,752 and 495 sets a class on average. Anything that is a function of the class
+could be worked out that many times less often.
+
+**What a class shares, exactly, and what that saves.**
+
+- *The status-type count and the gates.* `resolveCounted` resolves once with a count of 1 only to learn the count,
+  then again with it; `resolveGated` resolves again when a source can never trigger. On Hek that is 3.27 passes a
+  slot order, on Nikana Prime 1.65, on Soma Prime 1.04 (performance.md #494). **Conjecture:** for a class with no
+  arcane procs, the count of the first pass is a function of the class and of the sign of the status chance, so the
+  first pass can be skipped for all members but one. The missing step: per-status-type effects must be shown to
+  change only scalars (base damage, crit, multishot), never a type's presence. **Estimate:** up to one pass in three
+  on Hek, so at most about 10% of the walk there, nothing on Soma Prime.
+- *The pairing and the integer vector `z`.* "The damage" is 6% of the walk (performance_research.md section 5).
+  Reusing `z` gives the same bits only where no type sits within rounding of a half step, which a guard can test
+  once per class (section 1.2 left the data unsearched; still **not checked**).
+
+**Counterexample tried against D1 and D2.** A plain mod with a negative base damage large enough to make the bucket
+0 or less sets `D = 0`: every type vanishes, and with it the status types. So the class invariant needs `D > 0`,
+which is one comparison. A status chance of 0 or less empties the natural types: that is the condition in D2.
+Per-status-type effects feed the count back into the pools: that is the missing step above. Quantization at an
+exact half: the guard.
+
+**Verdict.** Exact, modest (**estimate: 5% to 15% of the walk on Hek and Nikana Prime, 0% to 6% on Soma Prime**),
+and it needs the mods classified by what they touch, which would be one more description of a mod beside
+`build.ts`, the mirror and the GPU model. It overlaps with S1.
+
+### 12.4 The score inside a class: monotone, quasi-concave, bounded?
+
+Fix a class and a slot order; write `Phi(a)` for the score as a function of the plain sums.
+
+**Monotone: conjecture at best, and of little use.** For a run of several kills the docs have counterexamples for
+fire rate, magazine and reload inside what is a class here (phase shifts: up to 6.4% in the estimate). For one fight
+(one kill, or a trigger that never reloads and earns no stacks, 10.4) the survey in formulas.md section 14 found no
+drop for damage, multishot, crit, status chance, fire rate, magazine or reload, "left over: under 0.1%". A leftover
+of 0.1% means the exact statement is false as the code stands, and a rule with a margin of 0.1% would still need a
+proof nobody has. And 12.5 shows what it would buy.
+
+**Quasi-concave: refuted by the formula itself.** Take the simplest model the code contains: burst damage
+`(1 + sigma_D) x (1 + cc (cm - 1))` with `cc = cc0 (1 + sigma_cc)`, `cm = cm0 (1 + sigma_cd)` (formulas.md section
+1). With `cc0 = 0.05`, `cm0 = 2`: the point (damage +35.7%) scores 1.425; the point (crit chance +150%, crit damage
++120%: Point Strike and Vital Sense) scores 1.425; the point halfway between them scores `1.1786 x 1.1925 = 1.4055`,
+which is lower than both. So the set of points at least as good as a given one is not convex, a local search can
+stop between two better builds, and no "climb to the top" argument is exact. The code says the same in words:
+"Vital Sense is worthless alone and essential next to Point Strike" (`planBruteForce`). Worked by hand, not run.
+
+**Bounded variation: no.** A margin of the kind "a build close to a priced one scores within x%" fails on the
+reload: one more reload in a kill moves the time by a whole reload (Soma Prime 18.3 s against 15.8 s, formulas.md
+section 14), and the coarse-step attempt found the same jumps (up to 13.6%).
+
+### 12.5 Dominance between sets, Pareto fronts, convex hulls
+
+**Statement tried.** If `a(S) <= a(S')` in every pool and the rest is equal, then `S` scores at most `S'`.
+
+**Status: it would need 12.4's monotonicity, which is not there. And even granted, it collapses (proven for plain
+mods with one pool each and positive values).** Both sets have `n` mods. If `S'` is at least `S` in every pool, then
+in every pool `S` uses, `S'` has at least as much. Mods of one pool differ only in size, so `S'` is `S` with some
+mods replaced by larger mods of the same pool. That is dominance between mods, which the docs measured at 0 to 2
+mods a weapon.
+
+**Count (measured).** Pairs of plain mods in the same pool, over all searchable mods: Hek 11, Soma Prime 6, Paris
+Prime 6, Nikana Prime 3. Most are a mod and its Primed version (already dropped), a twin pair, or an exclusive
+pair. What is left agrees with the docs' 0 to 2.
+
+**Convex hull.** Only the corners of the hull matter when the objective is linear, or at least quasi-convex, in
+`a`. It is neither (12.4), and with 6 to 10 plain mods there are too few points for a hull to thin out.
+
+**For the group bound's inner nodes** a hull or an exact allocation (how many free slots go to which pool) would be
+tighter than taking every pool at its best at once. **Not worth building (estimate from the docs' own numbers):**
+appendix C section 12 says the questions cost 1 to 2 s of a 40 s walk and "asking at more depths changes nothing".
+A branch refused higher up only saves the leaf questions below it.
+
+### 12.6 The knapsack view
+
+**Statement (proven for an idealised model only).** If the score were a product of one factor per group of pools,
+`Phi = product over g of phi_g(a_g)`, with every mod in one group, then the best set of `n` mods is a resource
+allocation: for each group and each count `j`, the best `j` mods of that group (by trying the subsets of the group
+alone), then a small table over the groups for how many slots each gets. With 26 mods in five groups of about
+five that is 160 group evaluations and a table of `5 x 8^2` steps in place of 1.5 million sets; the best `k` sets
+come out of the same table with a heap. Capacity is a second knapsack dimension.
+
+**Why it is not exact for the real score (each read off the formula):** the status effects couple every group
+(damage over time is damage `x` status chance `x` crit, and Viral or armour strip multiply the direct damage); 4 to
+6 of a weapon's element mods also feed a scalar pool, and 1 to 3 plain mods of a shortlist feed several (12.1); the run of
+kills couples everything through the phase (10.4); quasi-concavity fails even inside one group (12.4).
+
+**Use.** None for the exact walk. It is a model of the kind the GPU pre-filter already is. It could rank mods for
+the shortlist, which is heuristic already, but a different shortlist is a different result and can be worse, so it
+is not offered here.
+
+### 12.7 Meet in the middle
+
+**Statement tried.** Split the candidates into two halves, list the half-sets of each, and combine only the pairs
+that can reach the floor.
+
+**Status: does not work for the score; proven for counting only.** It needs the score, or a bound on it, to be a
+sum (or product) of a term from each half. The real score is not. A proven bound that is monotone in the pools (the
+mirror's) is a function of about ten sums; finding the pairs above a threshold is then a range search in ten
+dimensions over at most a few thousand half-sets, which is no cheaper than forming the pairs. Splitting by pool
+group instead of by index would make a product-form bound separable, but only for mods with one pool, and the
+status terms of the bound are sums of products across groups. For **counting** feasible sets it works, and 12.8 is
+simpler.
+
+### 12.8 Generating functions: counting the tree without walking it
+
+**Statement (proven; standard).** With unlimited Forma a set fits exactly when its halved costs add up to at most
+the capacity left (10.2, rule 4), so the allowed full sets are counted by the coefficient of `z^n` in
+
+`product over components K of ( sum over the valid subsets U of K of z^|U| q^(sum of h_m over U) y^(elements of U) )`,
+
+summed over the powers of `q` up to the capacity. A component is a group of candidates tied by an exclusive pair
+or a twin rule (most are single mods, with the factor `1 + z q^h y^e`); `y` records which of the four base elements
+occur, as a set, so the count comes out split by `d` and `Omega = Lambda + 2 x (count with d >= 3)` follows.
+
+**Checked (measured, `classify.ts`).** The table product gives exactly the walk's numbers, split by `d`, on Hek
+(980,558), Nikana Prime (960,550) and Paris Prime (980,628), in 34,320, 16,189 and 11,463 table steps against about
+a million sets walked. The components were pairs and one triple.
+
+**What it is good for.**
+
+- The budget counts `C(c, n)`. The sets that exist are 57% to 63% of that and the orders 110% to 139% (11.3). With
+  the exact `Omega` known in microseconds, the shortlist could be sized by the work it really causes. That changes
+  which mods are searched, so it is a **decision for the owner**, not an optimisation: a longer shortlist can only
+  add builds to the walk, but it costs time and moves the final simulated order.
+- Each thread walks the whole tree to find its share of the leaves (`t x` tree nodes). The same table gives the
+  number of leaves below any node, so a thread could jump to its share. **Estimate: under 2% of a walk** (the tree
+  is a few million cheap nodes a thread); not measured, not worth it alone.
+- The progress total is already right: the walk credits a pruned branch with its binomial.
+
+**Where it fails.** With a Forma budget the fit is a placement (`fitMods`), not a sum: the table then only gives an
+upper and a lower count. Sets shorter than `n` (rule 5) need their own term; none occurred in the four trees. Tau
+orders are not in it.
+
+### 12.9 A cascade of bounds: do not work out the exact bound for orders a cheaper one refuses
+
+This is the one idea of this part with a large possible gain. It is a schedule, not a new bound.
+
+**Where the work is (measured, `cascade.ts`, one best-first block, Soma Prime, 17 candidates, 17,875 sets, 44,157
+slot orders, ttk, Bombard 150, 10 kills):**
+
+| Kept `k` | Exact bounds worked out | Orders priced | Priced to the end | Given up in the run | Never priced |
+|---|---|---|---|---|---|
+| 20 | 44,157 | 752 (1.7%) | 39 | 713 | 43,405 (98.3%) |
+| 200 | 44,157 | 1,690 (3.8%) | 363 | 1,327 | 42,467 (96.2%) |
+
+Every order gets a full resolve and bound (`B`), and 96% to 98% of those bounds are only ever used to say "not
+this one". (Appendix E has the same tree in tree order with 800 kept, before best first: 38,792 of the 44,157
+orders refused right after their bound. Best first cut the pricing further and moved every bound to the front.)
+
+**How sharp would a cheaper bound have to be?** For each order take its exact bound `l2` and ask whether `r x l2`
+would still be past what the final floor allows:
+
+| `r` (cheap bound / exact bound) | 1 | 0.8 | 0.67 | 0.5 | 0.33 | 0.25 |
+|---|---|---|---|---|---|---|
+| Orders still refused, `k = 20` | 98.3% | 96.7% | 94.9% | 91.1% | 81.6% | 73.5% |
+| Orders still refused, `k = 200` | 96.2% | 93.4% | 91.1% | 84.6% | 72.8% | 63.4% |
+
+So a bound only half as sharp as the exact one would still refuse 85% to 91% of all orders, and one a third as
+sharp 73% to 82%. Most losing builds lose by a wide margin. (One weapon, one tree, a small `k` standing in for the
+800 of 0.9 million that a default search keeps; Hek and a larger tree are **not checked**.)
+
+**Statement.** Let `l1(o)` be any proven lower limit on the run seconds of slot order `o` by the steady estimate,
+and `l2(o)` the exact bound of today (`fewestRunSeconds`). Replace the two loops of `priceBlock` by one queue
+ordered by the best limit known for each order, `l1` at first:
+
+1. Take the order with the smallest limit. If that limit is not below what the floor (or its own set's best order)
+   allows, stop: it and everything left is dropped unpriced.
+2. If the order has only `l1`, work out `l2`, and put it back with `l2` (or drop it if `l2` is already too long).
+3. If it has `l2`, price it as today.
+
+Orders for which nothing is proven are priced at the end, as today.
+
+**Status: proven exact, given that `l1` is a proven lower limit.** The argument is the one in formulas.md section
+14, point 7, with "its minimum" read as "any proven minimum": an order is dropped only when a proven lower limit
+on its run is past what a floor allowed, floors only rise and never pass the final `k`-th score, so the order's
+score is below the last build kept, or below another order of its own set. Every order that is priced is priced
+by the same scorer and gets the same bits. The kept list is ordered by `byScore` and the "first of equals" rule,
+neither of which looks at the order of arrival. Block size, shards and timing already change how much is priced
+and never the result; this is one more such change. The counters `givenUp` and `evaluated` would differ, as they
+already do with thread timing.
+
+**Counterexample tried.** (a) An order with a lower `l1` than another but a higher `l2`: it is refined earlier
+than needed, which costs one `B` and changes no result. (b) An invalid build, or one without a required status
+(`l2` is null): found when refined, or dropped by `l1`; not kept either way. (c) Equal scores across the boundary:
+the allowed seconds carry the factor `1 + 1e-9` and the tie nudge (`secondsAllowed`), so a build scoring exactly
+the floor is not dropped; unchanged from today. (d) A floor of 0 at the start of the first block: nothing is
+dropped until `k` builds are priced, then the queue starts to cut; today's version has the same start but has
+already paid every `B` by then. No counterexample found.
+
+**Where `l1` can come from.** That is not the subject of this part. Three sources exist or are in work: the mirror
+of the group bound at a leaf (`research/group-bound-riven`, proven with the limits of appendix C section 10 and
+13.10); a ceiling per set and a cheaper run bound (research still running); and what 12.1 and 12.3 allow.
+The last deserves one sentence, because it is where the "set as a point" picture is finally usable: **a bound that
+only rejects does not have to reproduce the floating-point order**, so the plain sums can be kept up to date along
+the walk (one addition per pool per tree edge), and everything that depends on the type part can be worked out
+once per class (12.3: 76 to 3,752 sets a class). What is left per leaf is arithmetic on about ten numbers.
+
+**New against the docs.** The group bound was measured at 0.88x to 1.09x and set aside (section 2 and 6 of
+performance_research.md, appendix C section 12). Its branch forks from main at e815233 (2026-12-23), before best
+first (#432, 2026-12-24) and before #494 (read from git). In that walk an order refused by the mirror would
+otherwise have been refused by the exact bound "right after the build is resolved", so the mirror saved little,
+and the time was in runs given up part-way. Both have changed: the part-way runs are mostly gone (steps are 4% to
+5% of a Soma Prime walk) and the exact bound is now paid for every order up front. The measurement that set the
+group bound aside is of a walk that no longer exists. Whether it pays now is **not checked**.
+
+**Count and gain (estimate).** With `s_B` the share of the walk's CPU in resolving and bounding (59% to 68% on Soma
+Prime and Tonkor by the numbers in performance.md #498; not known on Hek, where fights cost more), `f` the share of orders `l1`
+refuses, and `c` the cost of `l1` relative to `B`:
+
+`walk CPU, new / old = 1 - s_B x (f - c)`
+
+(every order pays `c`, the orders not refused pay `B` as before). With `s_B = 0.63` and `f = 0.9`: `c = 0.1` gives
+about 0.5, `c = 0.5` about 0.75, `c = 0.9` nothing, and above that a loss. **The whole gain hangs on the
+cost of the cheap bound.** A warning from the same run: the block took 5.2 s in all for 44,157 orders on a throttled
+core, so one exact bound costs at most about 0.1 ms there (one reading, not a benchmark), while appendix C gives
+the mirror's question as 20 to 120 microseconds on the other PC. On Soma Prime the mirror as it is may be no
+cheaper than what it replaces. On Hek, with 3.27 resolve passes an order, it has more room.
+
+**Where it fails or gives nothing.** Plans the cheap bound does not cover (the mirror refuses a base with arcanes,
+buffs, shards, an Incarnon form, and any set holding a mod it cannot follow); all-rounder sets, group and mission
+(no run bound there: `makeRunBound` returns null); searches without simulation; small trees, where planning and the
+simulated final order dominate. The mirror answers yes or no for a given time; the queue wants a number, or else a
+first sample priced as today to get a floor to ask with. Whether the mirror can hand out its number as cheaply as
+`fewestRunSeconds` does (24 rounds on one ceiling) is **not checked**.
+
+**Source.** The pattern is the "cascading lower bounds" of the UCR suite (Rakthanmanon et al. 2012, section 4.2.4,
+read for this note: bounds from cheap and loose to dear and tight, each used only if the one before fails to
+prune), which is S17 in performance_research.md; the docs took early abandoning and reordering from that paper and
+not this part. The queue form is Seidl and Kriegel's multi-step search (S16) with two filters.
+
+### 12.10 Smaller exact reuse at the level of the search
+
+**(a) The widened walk starts again from nothing.** When the kept list runs out, the tree is walked again with `k =
+12,800` (10.5), and appendix E says it "repeats the whole walk" and costs several times the first one. **Statement
+(proven):** the best 12,800 contain the best `k` of the first walk in the same order; every exact bound of the
+first walk is still valid; every run priced to the end has its score. So the second walk needs no bound again (8
+bytes an order: 14 to 17 MB for 1.7 to 2.2 million orders) and only prices orders that were dropped or given up and
+whose bound is under the new, lower floor. **Estimate:** the second walk loses its whole first loop and the runs
+already priced: a quarter to a third of its cost. How often a search widens was never counted (appendix E says so),
+so the value is **not known**. Fails where memory is the limit, and the threads of the first walk are gone by then
+(the bounds would have to be handed back).
+
+**(b) The planning's quick searches share nothing.** The extension runs `m x (1 + A)` quick searches with the same
+scorer, one forced mod apart (10.9), each with its own cache (`ModSearch.scoreCache`). A build scored in one is
+scored again in the next. **Statement (proven):** a score depends on the mod list, the Incarnon choice and the
+request only, so a cache shared by the searches of one thread returns the same number; a search's own evaluation
+count has to be kept as it is, because the budget stops it. How many builds repeat between anchored searches is
+**not checked**, so no gain is claimed. This is not the dropped memo of `hitProfile`: a hit there is a whole run of
+kills, not a few arithmetic steps.
+
+**(c) and (d)** are the two class shares of 12.3.
+
+**(e) Pool sums along the walk.** The plain mods of a set are added in candidate order, which is the order the walk
+adds them, so for a pool that no elemental mod of the set feeds the running sum along the tree path is bit for bit
+the sum `collectEffects` forms (the same additions in the same order). The sources after the mods (arcanes, riven,
+buffs) still have to be added per leaf, in their order. **Proven for those pools; small** once S1 has removed the
+decisions around each addition, and it is the "Gray code" idea of section 6 of the research doc under another
+name. Not offered on its own.
+
+## 13. Ranking
+
+| # | Idea | Status | Exact? | Gain (estimate unless marked) | Cost and risk |
+|---|---|---|---|---|---|
+| 1 | Cascade of bounds (12.9) | schedule proven; headroom measured on one tree (96% to 98% of exact bounds are for orders never priced; a bound half as sharp still refuses 85% to 91%) | yes, given a proven cheap bound | walk 0.5x to 1.0x on covered single-enemy searches; decided by the cheap bound's cost | needs a cheap proven bound (mirror, a ceiling per set, or class constants); coverage limits |
+| 2 | Class shares: status-type count, integer damage vector (12.3) | D1, D2 proven in real numbers; the skip of the counting pass is a conjecture | yes with a guard | 5% to 15% of the walk on Hek and Nikana Prime, 0% to 6% on Soma Prime | one more description of what a mod touches; overlaps S1 |
+| 3 | Widened walk keeps the first walk's bounds (12.10a) | proven | yes | a quarter to a third of the second walk, when there is one | how often is not known; memory |
+| 4 | Shared cache for the planning's quick searches (12.10b) | proven exact; overlap not checked | yes | not known | small |
+| 5 | Counting the tree by a generating function (12.8) | proven, measured equal on three trees | n/a | no speed; an honest budget (a decision), under 2% from thread jumps | Forma budgets not covered |
+| 6 | Pool sums along the walk (12.10e) | proven for some pools | yes | small after S1 | intricate |
+
+Not on the list because they do not work: dominance between sets, Pareto fronts and hulls (12.5), monotone or
+quasi-concave shape (12.4), the knapsack split (12.6), meet in the middle (12.7), merging equal sets (12.2).
+
+## 14. The cheapest experiments
+
+1. **Finish the count that `cascade.ts` started** (no repo change; `priceBlock`, `makeScorer`, `makeRunBound`,
+   `KeptBuilds` and `slotOrdersOf` are exported, and the script wraps the bound and the scorer it hands in). Same
+   table for Hek and Nikana Prime, for a tree of about 100,000 sets, and with `k = 800`. Add the one number the
+   script left out on purpose: the CPU time of the first loop of `priceBlock` against the second. That gives `s_B`
+   and `f` of 12.9 per weapon, and with them the most any cheap bound can gain. An hour. If `s_B x f` is under
+   about 0.3 on Hek, the cascade is a Soma Prime trick and drops in rank.
+2. **Price the cheap bound** (only if 1 says yes). On `research/group-bound-riven`, for the same tree: per slot
+   order, does the mirror answer at all, what does one answer cost in CPU, and at which allowed time does it stop
+   saying "too slow" (bisect offline) against `l2`. Read `r` off the second table of 12.9. If the mirror answers
+   most orders at `r >= 0.5` for under a fifth of `B`, build the queue around it. If it is sharp but dear, the
+   queue waits for the cheaper bound. If it answers few orders, the limits of appendix C
+   section 10 are the work.
+
+## 15. What does not work at the level of the search, and why
+
+1. **"A set is a point in a small space."** True for a third of the shortlist (12.1); the tree's size comes from
+   the other two thirds. Exact only in real numbers.
+2. **Dominance, Pareto fronts, convex hulls** (12.5): need a monotone score, and even then reduce to dominance
+   between two mods of one pool, of which there are 0 to 2 a weapon.
+3. **Climbing arguments** (12.4): the score is not quasi-concave even in the plainest damage-times-crit model.
+4. **A margin for "nearly the same build"** (12.4): the reload makes the run time jump.
+5. **The knapsack split** (12.6): exact only for a product of independent groups; statuses, 60/60 mods and the run
+   of kills couple the groups.
+6. **Meet in the middle** (12.7): the score has no two halves; a monotone bound in ten sums gives a range search
+   that costs as much as the pairs.
+7. **Merging equal sets** (12.2): beyond what the code merges there are none in the four weapons looked at.
+8. **A tighter group bound at inner nodes** (12.5): capped by the cost of the leaf questions it saves, 1 to 2 s of
+   a 40 s walk by the docs' own numbers.
+9. **Warming the floor from the planning's builds**: the docs rejected warm starts because best first comes within
+   1% to 5% of a perfect floor in priced hits; and a perfect floor does not remove one exact bound (11.2).
+10. **Reordering the candidates so that elemental mods come first**: it would make the walk's path the float order
+    of the sums, but the candidates' order decides the slot order of the plain mods and so the last bits of every
+    score. A changed result.
+
+## 16. Still open
+
+- `s_B` and `f` on Hek, Nikana Prime and a large tree; the time split of `priceBlock` (experiment 1).
+- The mirror's cost, sharpness and coverage at a leaf on today's walk (experiment 2).
+- The missing step of 12.3: that per-status-type effects never change which types a build has.
+- Whether a damage type ever sits on a quantization half (open since section 1.2).
+- How often a search widens to 12,800 (decides 12.10a).
+- How many builds repeat between the planning's quick searches (decides 12.10b).
+- Two slot orders with the same pairing can differ in the last bit and in which timed effect wins (10.3); how often
+  the order the search takes is not the better one was not looked at.
+- Not examined at all: what the `m` single-enemy searches of an all-rounder set and the set's own search share
+  (they resolve many of the same sets); the mission room and the simulation as parts of the search; the GPU path.
+- `formulas.md` sections 2, 4, 5, 7, 8, 10, 12 and 13 were again not compared with the code: they are about one
+  build's damage and no statement of part two rests on them. Compared this time and found to agree: section 9
+  (layouts, weights, rolls, which stats can be negative) with `riven.ts` and `riven-picker.ts`; section 14 "Which
+  stats only ever help" and "Best first" with `pruning.ts` and `priceBlock`; section 20 with `fitMods`.
+
+## 17. Corrections made to sections 0 to 9 after part two
+
+1. Section 0: the list of files not read is out of date; what was read since is listed there.
+2. Section 1.5: the tie rule was incomplete. Exactly equal scores of different sets are ordered by mod names
+   (`byScore`), not by arrival.
+3. Section 4, S2: the guessed share of `hitOnce` (40% to 50%) was wrong for Soma Prime, Ignis Wraith and Tonkor,
+   where the steps are 4% to 5% of the walk. S2 was built and measured since (0.75 to 0.83 on three weapons, noise
+   on three).
+4. Section 5: "whether a riven can carry a negative base element was not checked": a rolled riven cannot
+   (`rollableStats`, formulas.md section 9); a typed-in one is not checked.
+5. Section 9: two of its open points are settled or partly settled, marked there.
+6. Section 6, point 5 ("no stat only helps") stands, with one refinement from 12.3: inside a class of sets with
+   the same type part, one of the two known causes (a new damage type taking status rolls) cannot occur.
+7. Section 1.6 said "`hitOnce` is the part that runs millions of times". True as a count, but by CPU the resolve
+   and the bound of every slot order are the larger part on at least two weapons (11.2).
