@@ -73,7 +73,7 @@ Flags:
 | `--frame Rhino --frame-mods Intensify --buff roar` | Warframe buffs applied to the weapon |
 | `--viral 10 --corrosive 0 --headshot` | Target debuffs and headshots |
 | `--eximus` | Target is an Eximus: add its level-scaled Overguard (base 12) |
-| `--overguard N` | Explicit Overguard amount instead of the Eximus formula |
+| `--overguard N` | Explicit Overguard amount instead of the Eximus formula; `0` removes the Overguard a Nox or Scaldra Dedicant always has |
 | `--targets N` | Group report: ability targets, Torid chain links, or AoE weapon targets (radial share) |
 | `--ability-distance N` | Distance from the cast point (Discharge's falloff) |
 | `--attenuation archon\|eidolon` | Boss damage caps; Eidolons apply theirs automatically |
@@ -206,7 +206,7 @@ State these when they matter instead of guessing:
   cast Thermal Sunder's Hold version (1,500 Heat + proc). `target.statusPerCast`, `target.statusProcs` and `target.viralStacks`
   carry the detail. Shields are a separate phase in `castsToKill` (Toxin bypasses them), so the
   Corpus figure is no longer optimistic.
-- **Overguard** is modelled for Eximus (`--eximus`) and custom amounts (`--overguard N`):
+- **Overguard** is modelled for Eximus (`--eximus`), Nox and Scaldra Dedicant (always) and custom amounts (`--overguard N`, `0` for none):
   a separate layer before shields/health, neutral except Void (+50%), no armour. Only direct
   damage is credited while it is up; status DoT and Magnetic's status amplification are not
   modelled. Ability `castsToKill` includes the casts needed to break it.
