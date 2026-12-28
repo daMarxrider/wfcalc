@@ -414,6 +414,8 @@ export interface Effect {
   form?: 'incarnon' | 'normal';
   /** "With Critical Chance Below 50%": applies only while the build's crit chance is under this. */
   critChanceBelow?: number;
+  /** "Enemies suffering from fewer than 3 Status Effects": applies only while the target has fewer status types. */
+  statusTypesBelow?: number;
   /** A timed ammo buff (target `ammoBuff`): the value is its chance per event (engine/ammo.ts). */
   ammoBuff?: AmmoBuffSpec;
   /** A buff that runs for a while after its trigger (Athodai's Overdrive): hitEnemy counts it by uptime. */
@@ -599,6 +601,7 @@ export interface IncarnonOption {
     base?: boolean;
     form?: 'incarnon' | 'normal';
     critChanceBelow?: number;
+    statusTypesBelow?: number;
   }[];
   /** Perk text as the wiki writes it, for display. */
   text: string[];
