@@ -81,7 +81,8 @@ Appendices, in full:
 | Run bound, steps 4 to 6 of formulas.md section 14 (pulls of a run, Jensen, kill credit) | **Proven** | A |
 | Claim 1: some fight of a run fires at most the mean number of pulls | **Proven** | B |
 | Claim 2: some fight of a run lasts at most the mean time | **Prototype refuted** (Heat and Blast ticks counted too low), repaired, then **proven** | B |
-| Claim 3: no fight is faster than one from a full magazine | **False in general.** Proven up to the end of the first magazine, without Cold. Needs A1 for any two states, which is not proven | B |
+| Claim 3: no fight is faster than one from a full magazine | **False in general.** **Proven** up to the end of the first magazine, without Cold: the step-by-step form of A1 it needs (A+, any two states) is proven since 2026-12-27. Built on `research/picker-bounds-2`, not used: 0.98 of the picker's CPU at best | B, sections 7 and 13 |
+| One fight has both at most `a` times the mean pulls and at most `a / (a - 1)` times the mean seconds | **Proven**; refused no run that claims 1 and 2 had not refused. Built on `research/picker-bounds-2`, not used | B, section 12 |
 | Group bound: no build below a node of the walk can be fast enough | **Proven** with the limits in its section 10 | C |
 | The same with a riven in the build, and over whole groups of rivens | **Proven** with the limits in its section 13.10; no gain in the picker | C |
 | Room bound for mission searches | **Proven**, given A1 to A7 of appendix D (A2 has one assumed case, rounding is not analysed). The Blast step was false (up to 13.3x) and is repaired; the Gas cloud is proven since 2026-12-27; every deliberate break is caught by a test or by the random attack | D, H |
@@ -93,8 +94,6 @@ Most promising first within each group. Nothing here is in the project.
 
 **Riven search.** The picker is its largest part (29% to 40% of the time).
 
-- Claim 3 saved 32% to 42% of the picker's hits on Hek and Soma Prime as a prototype. Needs A1 for any two states and its own hit cache.
-- One fight has both at most twice the mean pulls and at most twice the mean time (appendix B, section 4 b). Follows from the proof there; not built or measured.
 - Fights by length: the i-th shortest fight of a run lasts at most S / (K - i + 1). Twice as tight on Soma Prime, no proof, and the question costs as much as it saves (appendix C, 13.9).
 - Set the picker's bar by sets of positives (eighth best set) instead of the 128th best riven: 19.8 to 15.4 s on Hek, 57.5 to 55.5 s on Soma Prime in one rough count. Whether the rows the browser shows allow it is not checked.
 - Leaving out stats that are "usually useless" would change results. Counted, dead in 273 random builds: Status Damage 75, Status Duration 53, Status Chance 19, Ammo Efficiency 11, Magazine 7, Reload 6; never dead on Hek, Soma, Nikana or Paris. Recommendation: don't.
@@ -137,6 +136,8 @@ More attempts with numbers are in performance.md, "Attempts".
 | Ranking and selection, common random numbers, statistical culling | S25, S26, S27 | made for noisy simulations; ours gives the same number every time |
 | Affine arithmetic for the group bound | S28 | the slack is already in the bound on one finished build |
 | Dominance, grouping equal items | S29, S30 | 0 to 2 mods a weapon |
+| The first fight of a run as a floor for the others (claim 3, restricted) | own, appendix B section 13 | proven; 5% to 34% fewer picker hits but 0.98 of the CPU at best, for about 150 lines. Branch `research/picker-bounds-2` |
+| One fight within both limits (pair of Markov bounds) | own, appendix B section 12 | proven; refused nothing that claims 1 and 2 had let through, costs a hit a run |
 | Tick-capped run bound | own | 1.24x on Nikana Prime, 1.00x to 1.06x elsewhere |
 | Splitting claim 1 or 2 into several segments (`pJ`, `tN`) | own | about 2% of what is left, for more hits per question |
 | Mission bound for explosions and swings; status ramp by pulls | own | sound as far as checked, but dropped almost nothing |
@@ -615,6 +616,8 @@ of section 14 of `formulas.md` ("A run that cannot be fast enough", #407) does. 
 | 2, by time (`t1`, `tN`) | **Refuted as prototyped, repaired, then proven** under A, B and R. The prototype counts Heat and Blast ticks too low: a run was refused at 1.02 times the seconds it really takes (two counterexamples below). With the two tick counts repaired the rest of the claim holds, including "pulls as late as possible". |
 | Crit multiplier under 1 set to 1 in the ceiling | **Proven** from the crit formula (`hit.ts`), given A for the build with the multiplier at 1. A bonus for not critting stays excluded. |
 | 3, "no fight is faster than one from a full magazine" | **Refuted in general** (Kuva Bramma and every weapon tried: fights that outlast their first magazine start up to 3.7% faster elsewhere in the cycle in this sample, 10.3% in #386). **Proven in the restricted form** the prototype actually implements: up to the end of the full-magazine fight's first magazine, no fight of the run is ahead of it. Needs A in a two-state form (A+), B, and no Cold procs. The condition on the reload (none, or at least 0.5 s) is **not needed**. |
+| 3 as built (section 13): the fight at the on-kill caps from a full magazine as a floor | **Proven** (A+ proven from the code). Not used: 5% to 34% fewer picker hits, but 0.98 of the CPU on Hek and Nikana Prime and no clear gain on Soma Prime and Paris Prime (warm-up, 8 runs in turns). Code on `research/picker-bounds-2`. |
+| One fight within both limits (section 4 b, section 12) | **Proven.** Not used: no run refused on four picker requests, 0.1% to 1.9% more hits. Code on `research/picker-bounds-2`. |
 | Question 4 (not asked for; a note) | Not shown to fail in 4,836 runs. The summed-DoT maximum can be exceeded for single pulls; why whole fights still hold is argued, not proven. |
 
 Proven means: follows from the code as read, given the assumptions named. Measured means: checked on runs, no proof.
@@ -996,6 +999,185 @@ Before it is switched on:
    caps (B here, A2 there). B is checked at both ends of the stacks (`atFullStacks`), not in between.
 2. No forced Gas proc may need a crit (D1 there). In today's data the only forced proc of a mod or an arcane is Hunter
    Munitions' Slash; a data update could change that.
+
+#### 12. One fight within both limits (2026-12-27)
+
+**Statement.** Let `a > 1`, `b = a / (a - 1)` (so `1 / a + 1 / b = 1`), `K` kills and `S` seconds left of a run, from any
+phase, `n = P_0(S) / K`. Let `T = min(S, b S / K) + tol`, `m = a n + fr x tol`, `c(T, m)` the ceiling of a fight of at most
+`T` seconds and `m` pulls (`pullCeiling(input, capped, T, m)`), and `p = min(m, P_0(T) + fr x tol)`. If for some weights
+
+    p x dir_w(c(T, m)) + sum_e TS_e x max(w_sh a_e, w_hp b_e) < cost(w) - undone(w),
+    TS_e = min(p x ticks, the tick-seconds of L4 for T) + p x tol   (Heat: p x T in place of p x ticks),
+
+then the `K` kills do not fit in `S` seconds.
+
+**Proof.** Let `p_j` be the pulls fight `j` fires and `T_j` its seconds. The `p_j` sum to at most `P_0(S)` (L2, from any
+phase by L1) and the `T_j` to at most `S`. If `A` fights have `p_j > a n`, then `A x a n < sum p_j <= K n`, so `A < K / a`
+(with `n = 0` no fight fires and `A = 0`). In the same way fewer than `K / b` fights have `T_j > b S / K`. Together that is
+fewer than `K (1 / a + 1 / b) = K` fights, so one fight `j` has `p_j <= a n` and `T_j <= b S / K`; it also lasts at most `S`
+and fires at most `P_0(T_j)` (L1). Its steps book at most `fr x tol` more pulls than it fired (L5). Each of its windows
+holds at most `min(m, P_0(min(life, T)))` pulls: the first part is the argument of claim 1, the second that of claim 2,
+and `withStatusCaps(build, T, m)` counts exactly that minimum. So by A every step's hit is at most that of `c(T, m)`, and
+L3 with the tick-seconds of L4 (both of its bounds hold at once) gives the left side. R is `T + idle < t_48`, as for
+claim 2. Claim 1 is `a = 1` with `T = S`, claim 2 is `a -> infinity`. ∎
+
+**After a kill** the claim holds for the kills and seconds left as its own instance. The ceiling asked before answers
+again when neither `T` nor `m` rose (every window count of `withStatusCaps` rises with both).
+
+**Built on the branch `research/picker-bounds-2` only, not in main:** `fightWithBoth` in `oneFightTooLong` (`damage.ts`), behind
+`fightBounds: { pair: a }`, one more hit a run, asked after claims 1 and 2. A factor of 1 or less asks nothing.
+
+**Measured: no gain.** Asked without acting on the answer for every run of the four recorded picker requests that
+claims 1, 2 and #407 had not refused before its first fight (old order of work, first round), with `a` = 1.1, 1.25, 1.5,
+2, 3, 5 and 10, each with its own ceiling and again with the ceiling of #407, which costs no hit:
+
+| Request | Runs asked | Refused by any `a`, own ceiling | By any `a`, #407's ceiling |
+|---|---:|---:|---:|
+| Hek | 11,881 | 0 | 0 |
+| Soma Prime | 8,947 | 0 | 0 |
+| Nikana Prime | 929 | 0 | 0 |
+| Paris Prime | 4,527 | 0 | 0 |
+
+Switched on with `a = 2` in the picker requests of a whole riven search (shortlist mode, then all rows), priced hits
+against claims 1 and 2 alone: Hek 361,157 to 365,119 and 638,549 to 650,793, Soma Prime 486,946 to 494,517 and 790,285 to
+802,355, Nikana Prime 76,963 to 77,070 and 158,146 to 158,849, Paris Prime 175,901 to 176,034 and 259,802 to 260,432.
+Same rows everywhere, and every run pays its hit for nothing, after a kill too.
+
+A search over 12,000 hand-made runs (15 builds chosen for Heat and ticks, four enemies, limits of 0.5 to 0.9 of the
+run's seconds, five factors) found three where the pair saved anything, all the same run: Paris Prime with Hunter
+Munitions against a level 20 Charger, 10 kills, 4 hits instead of 16. It is in the tests.
+
+Why: the pair only wins where claim 1 is loose and claim 2 is too. Claim 1 is loose only in its Heat (counted for the
+whole run) and in ticks it never cuts; claim 2 is loose where reloads make the mean pulls far fewer than a full
+magazine fires. Both at once needs a Heat or tick-heavy build on a weapon that mostly reloads, with many kills, and the
+four requests hold none that the two claims had not already refused.
+
+**The general form** was tried too: with marks `g_0 = 0 < g_1 < ... < g_m = S`, a fight of `(g_(i-1), g_i]` seconds needs
+at least `q_i` pulls (the fewest for which the inequality above fails at `T = g_i`), and the run fits only if some mix
+of these cells has at most the mean pulls and the mean seconds (the mean point lies above the lower convex hull of the
+corners `(q_i, g_(i-1))`). Every pair `(a, b)` is one line through that hull. With 11 marks and #407's ceiling it refused
+44 runs on Hek, 416 on Soma Prime, none on Nikana Prime and 2 on Paris Prime (0.1% to 2.4% of the picker's hits), for
+about 330 evaluations of `cannotKill` a run, which is more than it saves; with a ceiling of its own at every mark 65,
+796, 0 and 249 runs for twelve hits a run. Not built.
+
+#### 13. Claim 3, proven and built: the fight at the caps from a full magazine as a floor (2026-12-27)
+
+Section 7 proves the restricted claim given A+. This section proves A+ from the code, settles the points section 7
+left to the builder, and says what is built.
+
+**A+ (two steps of one grid step).** Let two steps be priced over the same `[a, a + e]` inside a grid step (same `at`,
+`span`, `beam`): step `F` on a build `B_F` that passes `cappedBuild` and has no Cold procs, step `X` on a build `B_X`
+that has `B_F`'s fields of `FIXED_BY_STACKS`, shares and procs, and at most its fields of `RAISED_BY_STACKS` and its
+`projectileTotal` (A2). Let every count `X` reads from the trigger be at most `F`'s: the firing share, each status
+window (`pulledWithin`), each tick window (`firedWithin` with `half`), and for Heat the window and all pulls so far at
+the midpoint. Then each of `X`'s four layer rates (`overguard`, `shield`, `health`, `bypass`) is at most `F`'s.
+
+**Proof.** Function by function, in the order `hitOnce` calls them; every lemma named is one of appendix A, and each of
+them is a statement about a formula rising in its inputs, not about the ceiling.
+
+1. `withSteadyCrit`: the proc rates rise with status chance, crit chance and multishot (L3), Puncture and Tau are
+   `min(cap, rate x window)`, so the raised crit chance and status chance of `X` are at most `F`'s. Cold: `F` has no Cold
+   procs, and `X`'s Cold rate is at most `F`'s (L3; Cryogenic's Cold is a multiple of the Puncture rate), so it has
+   none either, and both crit multipliers are the builds' own. On Overguard both use their own build unraised.
+2. `steadyStatusDebuffs` on the raised builds: Viral, Magnetic and Corrosive are `min(cap, rate x window)` with the
+   same floors; the Heat strip is `ramp(at) x (1 - exp(-rate x window))` with the same ramp, since `at` is the same.
+3. Direct damage (`typeDamage`, `shotDamage`, `procDamage`): L5, with L1 for the crit average. `X`'s crit multiplier
+   may be under 1 as long as `F`'s is not (L1). Times `firing x beam`, the beam being the same number (`beamShare`
+   reads no `startPhase`).
+4. Ticks but Heat (`dotEntry`, `hitDot`): the entry rises (L6, D1 for Gas), and is multiplied by
+   `firedWithin(at - delay, ticks, half) / ticks x seededBeam`, the first at most `F`'s, the second the same number.
+5. Heat: the step books `dps x stacks / (p x ticks) x seededBeam` with `p` the Heat procs a second. With `W` and `A` the
+   sustained seconds of fire in the window and since the fight began, `stacks / p = W + (1 - exp(-p W)) (A - W)`,
+   which rises in `p`, in `A`, and in `W` (its derivative in `W` is `exp(-p W) (1 + p (A - W)) >= 0` as `A >= W`). `dps`
+   rises by L6. A product of rising factors. No dilution can occur here, because the mean damage of a proc is never
+   taken on its own.
+6. `layerRates` without attenuation adds these up. `bypass` is the Toxin part of the direct damage. ∎
+
+**The windows (L6 of section 7, the missing half).** For the fight `F0` from a full magazine and any fight `X` of the
+run, over a cut inside a grid step that ends by `fireTime`: section 7 shows the status windows, tick windows and firing
+share. Heat reads point values at the midpoint, `P(at) - P(at - length)` and `P(at)`: `F0` has fired without a pause,
+so both are the most any trigger has (L1 of this appendix). With a trigger that never pauses (`idle = 0`: melee) every
+fight fires alike from any phase, so the same holds for every step, not only those of a first magazine.
+
+**L7 again.** L7 only needs `F0`'s inputs to rise with the cut `e`, not to be continuous: with `e*` the smallest cut at
+which the cut step kills by its end, a try with `lasts(e) > e` has `e < e*`, and a try with `lasts(e) <= e` has
+`lasts(e) <= e*`, so `min(e, lasts(e)) <= e*` for every try. The jumps are all at grid points (1, 1.5 and 1.75 s, and
+the Heat strip's steps, which only go up), so no midpoint crosses one inside a grid step. `seededBeam` is 1 before the
+delay and the ramp after, a jump down, but at `at = delay`, which is a grid point too.
+
+**Rounding.** The firing share is `(P(a + e) - P(a)) / (e x sustained)`: for a tiny cut the difference loses digits. The
+error in a step's rate is about `2e-16 x P(a) / (fr x e)`, so in the seconds a cut lasts about `2e-16 x` the seconds of
+fire so far: 1e-14 s. The attack below saw it as two L7 violations of 1.4e-9 and 3.0e-9 of a rate at cuts under a
+millisecond, in 15.7 million. The floor is lowered by `killSlack` (2e-6 s or more) and a billionth of itself.
+
+**Points section 7 left open, settled.**
+
+- *Whose fight.* A run that starts at its on-kill caps (`cappedBuild` returns the run's own build) has `F0` as its
+  first fight, at no cost, with the run's own hit cache. Any other run prices `F0` once for the floor alone (a
+  *probe*), with no cache shared: it stops at its kill, at the end of its first magazine, or once its floor
+  is past the seconds a kill of the run may take on average. No probe is priced when the first magazine is shorter than half the run's mean seconds a kill
+  (`PROBE_FROM`), where the floor could say little; that threshold is a guess, none of the four requests is near it.
+  A probe costs a run that fits about one fight more (16 to 22 hits in the test runs) and saves a run that is too slow
+  most of its fights. Priced only after the run's first fight, and only when ten kills like that one would not fit, it
+  costs fewer runs anything but saves less: Soma Prime 382,776 and 618,999 hits instead of the 320,338 and 540,163 below.
+- *Same grid with on-kill stacks.* The grids differ only by the breaks of a Heat chain. A chain at the caps means one
+  at every count when the run starts without stacks and its own damage procs Heat (status chance, multishot and the
+  Heat share above 0: stacks only add procs, L3). Otherwise a floor fight with a Heat chain raises nothing
+  (`sameGridBelow`, `SteadyFight.raiseFloor`). A run without on-kill stacks has one build and one grid.
+- *The end of the grid.* The floor stops at `GRID_SECONDS - idle`.
+- *The fight priced again at its mean stacks* is a fight at fewer stacks; the floor is read from the one at the stacks
+  the run starts with.
+- *A first fight that lasts past the limit.* While the floor fight is alive at a grid point `t` inside its first
+  magazine with `kills x t` past the limit, the run is given up there.
+
+**Built on the branch `research/picker-bounds-2` only, not in main,** behind `fightBounds: { firstFight: true }` (`damage.ts`: `FightFloor`, `runFloor`, `fightFloorOf`, `sameGridBelow`,
+`probedFloorTooHigh`, `leastSeconds`, `SteadyFight.raiseFloor`; the uses are in `fightRun`, `killIn`, `advance`,
+`tooSlow`). After each kill the run is given up when the seconds gone plus the floor for each kill left pass the limit,
+and each later fight may only take what that leaves it.
+
+**Attacks (2026-12-27; scripts in the notes of the session, not in the repo).**
+
+| What | Cases | Broken |
+|---|---:|---|
+| A+: a step of the first magazine cut anywhere, another phase and a build with any raised field lowered, real and pushed builds, four layers | 15.7 million rates | 0 |
+| L7: the same step at a shorter cut | 15.7 million rates | 2, by 1.4e-9 and 3.0e-9 (rounding, above) |
+| Whole runs, 2 to 10 kills, real and pushed builds, stack mode as counted and "max": every fight against the floor | 36,422 runs, 196,651 fights | 0 |
+| The same runs under limits of 1.000000001, 1.01, 1.1 and 1.5 times their seconds | 158,024 limits | 0 given up |
+| Six deliberate breaks (floor past the first magazine, with Cold, from a first fight below the caps, the larger of cut and kill, no slack, no Heat check) | 25 s each | four found within seconds, hundreds of times. Cold: 2 fights below the floor and 1 run wrongly given up in 3,960 runs (the Kohm of the tests), none in a second round of 1,281. The Heat check: never (the case needs a status chance of 0 without stacks) |
+
+In those runs a later fight was faster than the first in about one of twenty, which is what the first magazine and the
+caps are there for.
+
+**Measured.** The picker request of a whole riven search (Bombard 150, ttk, 10 kills, limit 128/32), in shortlist mode
+with 8 sets and with all rows, one thread. Priced hits, claims 1 and 2 on in both columns; the rows a shortlist can
+read, and all rows without one, are the same in every pair.
+
+| Request | Shortlist: without | with the floor | | All rows: without | with the floor | |
+|---|---:|---:|---:|---:|---:|---:|
+| Hek | 361,157 | 336,122 | -6.9% | 638,549 | 509,846 | -20.2% |
+| Soma Prime | 486,946 | 320,338 | -34.2% | 790,285 | 540,163 | -31.6% |
+| Nikana Prime | 76,963 | 73,472 | -4.5% | 158,146 | 120,089 | -24.1% |
+| Paris Prime | 175,901 | 175,901 | 0 | 259,802 | 259,802 | 0 |
+
+The hits of the probes are included. Soma Prime carries Galvanized Chamber, so nearly all of its runs are below their
+caps and probed. Paris Prime has a magazine of one arrow: no floor to speak of. On the Hek half of the runs that reach
+a fight have no ceiling (a crit multiplier under 1, section 6), and so no floor either. These are counts, not times: the
+rough CPU of the same replays moved from 21.7 to 15.8 s on Soma Prime and within noise elsewhere.
+
+**Tests** (`tests/fight-bounds-more.test.ts`, on that branch): each of the breaks above but the Heat check fails at least one of them
+when made in a copy of the code, and so does the flag doing nothing. Two things no test tells apart: a probe that
+goes on past its first magazine (more hits, same results; Soma Prime with Serration, Galvanized Chamber and Vital
+Sense against a level 50 Bombard, 3 kills, limit 1/1.1 of its seconds: 190 hits for 184), and the pair's limit on
+seconds set to the plain mean (no run found where it differs).
+
+**CPU, and the verdict (coordinator's benchmark, 2026-12-27: a warm-up, then 8 runs in turns).** With the floor the picker
+takes 0.98 of the CPU time on Hek and on Nikana Prime, and shows no clear gain on Soma Prime and Paris Prime. The hits
+it saves are cheap ones (short fights given up a little earlier), and a probe costs whole steps. For about 150 lines
+that is too little: **parked**, and the pair bound of section 12 with it. Both stay on `research/picker-bounds-2`.
+
+**Not done.** Whole riven searches with the flag on and off. The attack on whole runs was last run before the floor's
+set-up moved into `runFloor` (no change in behaviour meant; the tests ran after). Of the tests only
+`tests/fight-bounds*.test.ts` and `tests/run-bound*.test.ts` were run.
 
 ---
 
