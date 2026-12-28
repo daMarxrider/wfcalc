@@ -71,7 +71,7 @@ export class StepRates {
       if (raw <= 0) return [];
       const landed = raw * location;
       const taken = landed * (1 + healthModifier(snapshot, type, enemy.healthClass));
-      const bypasses = type === 'toxin' && enemy.toxinBypassesShields === true;
+      const bypasses = type === 'toxin' && enemy.toxinBypassesShields;
       return [{
         health: taken, bypasses,
         shield: this.hasShield && !bypasses ? taken * shieldTakes(enemy, type) : 0,
@@ -81,7 +81,7 @@ export class StepRates {
     this.dots = fixedDots(snapshot, build, { scaled, context: debuffs, factionMultiplier: this.faction }).map((dot) => {
       const timing = dotTimingOf(dot.type);
       const length = dot.type === 'blast' ? timing.length : timing.length * this.duration;
-      const bypasses = dot.type === 'toxin' && enemy.toxinBypassesShields === true;
+      const bypasses = dot.type === 'toxin' && enemy.toxinBypassesShields;
       return { dot, delay: timing.delay, length, ticking: dot.type === 'blast' ? length : dot.ticks, shieldTakes: bypasses ? 0 : shieldTakes(enemy, lookup(TICK_DAMAGE_TYPE, dot.type) ?? dot.type) };
     });
   }
