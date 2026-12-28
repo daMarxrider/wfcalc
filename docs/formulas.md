@@ -944,6 +944,13 @@ checks the claim against simulated runs; 3,725 random runs (random weapons, mods
 shields, Overguard and bosses, levels 1 to 250, 2 to 20 kills) had no run dropped at the seconds it takes, and 68 of
 them were dropped at 99% of those seconds: where statuses add little the minimum is nearly exact.
 
+**A kill that repeats an earlier one.** The kills of a simulated run differ only in the stacks they start with and in the trigger: shots
+left, seconds of a reload left, time since the last reload. A fight counts its time from 0, and a step reads the trigger only through the
+seconds it fires (`Trigger.firing` in `simulate.ts`) and through on-reload buffs. So, by induction over the steps: with the same stacks,
+no on-reload buffs, and the same seconds fired in every step, two fights are the same in everything but the trigger they leave behind.
+`RunFights` replays the trigger alone and compares every step's seconds as floats, so rounding is covered too: a 10 ms step split by a
+melee "reload" of 0 s fires a last bit more or less about once in 50 times, and that fight is stepped.
+
 ## 15. Hit location (`Enemy_Body_Parts`, `Critical_Hit → Critical Headshots`)
 
 ```
