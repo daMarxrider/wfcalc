@@ -43,7 +43,7 @@ Appendices, in full:
 | Run bound (#407) and its repairs (#424, #440, #441) | merged; A1 and A2 proven, a few points open (appendix A) | none needed |
 | Best first (#431), check after every kill (#427), simulated run bound (#429) | merged | CPU benchmark |
 | Picker fight bounds, claims 1 and 2 (appendix B) | on in the riven picker (#488): picker CPU 0.42x on Soma Prime, 0.78x on Hek, 0.85x on Paris Prime, 0.87x on Nikana Prime | none: the walk and the quick search use them too (performance.md) |
-| Group bound, with rivens (appendix C) | for finished sets of mods on main as a cheap ceiling in front of the exact minimum (#507, section 14 there); at the inner nodes of the walk proven with limits, but 0.88x to 1.09x on whole walks: not switched on | cover arcanes, buffs, shards and Incarnon forms |
+| Group bound, with rivens (appendix C) | for finished sets of mods on main as a cheap ceiling in front of the exact minimum (#507, section 14 there); at the inner nodes of the walk proven with limits, but 0.88x to 1.09x on whole walks: not switched on | the base's arcanes, buffs, shards, Incarnon perks and forms are covered (#512, section 15); left: base elements from buffs, final multipliers, dps |
 | Room bound for mission searches (appendix D) | on in mission searches (#492), proven given the assumptions listed there; whole small searches 0.63x to 1.04x CPU | none: melee, explosions and swings have no bound |
 | Warm threads for the walk (#410) | draft, gain unclear (about 3% in 4 runs that differ by up to 19%) | benchmark; drop it if it does not clearly help |
 | Quick search from missing elements (#404) | draft, unfinished; better builds, at most about 1.8x CPU | see the PR |
@@ -2251,6 +2251,42 @@ minute, a required status, one kill, and every search without a bound on its run
 all-rounder sets).
 
 **Sharpness and cost.** performance.md, #507.
+
+#### 15. What the base brings: arcanes, buffs, shards, Incarnon perks and forms (#512)
+
+`leaf-ceiling-base.ts`. The base is resolved without mods by `build.ts` itself, at two ends of what its own stacks can count.
+
+**What moves.** The value a source of the base adds to a pool does not read the mods, apart from per-status effects, on-reload effects,
+Primary Compression, conversions and perks gated by the crit chance: all refused. Between two builds of a search, or inside one run, a
+source of the base changes its stacks in three ways only: a run of kills earns them (`runKillSources`: 0 to the cap), they build up inside a
+fight (`arcaneBuildUp`: 0 to the counted ones), or the build can never trigger them (`resolveGated`: 0 or the counted ones).
+
+**Claim.** Let `most` be the base with the earned sources at their cap, `least` the base with every moving source at 0. If the two differ only
+in pools where more is more damage (`RAISED`), `most` is the larger one there, and every moving source is an arcane, then the claim of
+section 14 holds with the largest sums taken from `most` and the smallest from `least`.
+
+**Proof.** A pool is a sum over sources, and a moving arcane adds `value x min(stacks, cap)` with a positive value (true of all 51 weapon arcanes;
+checked in the data). So at every reachable stack count the base's part lies between `least` and `most`, and with the mods' part between
+`lows` and `pools`. No lemma of sections 7 and 8 uses that the weapon's own part is one number, only `lows <= sum <= pools`. A build
+whose arcane builds up inside a fight is priced twice, but its score is still one steady run at some stacks in between, so the
+ceiling holds for it although `fewestRunSeconds` says nothing there.
+
+**One resolve is not enough.** With the base as counted, 856 of 10,739 random orders with Merciless or Dexterity were claimed too slow, by up to
+2.98x: these arcanes count no stacks before the first kill.
+
+**Flat base damage** (217 of 748 Incarnon effects). `spreadFlatBase` adds `F x D`, `D` the damage bonus, in proportion to the types' amounts `q_t`.
+What a point of it deals on a layer is the mean `sum q_t on[t] / sum q_t`: at most the largest `on[t]`, and at most
+`sum most_t on[t] / sum least_t`. The ceiling takes the smaller one. The ticks' seed uses `base + F`.
+
+**Read apart:** a Violet shard's Electricity is an amount of the weapon's own and pairs like it, Emerald shards raise the Toxin ticks and the Corrosive
+cap, a form has its own trigger and its charges ignore magazine mods.
+
+**Refused by name:** base elements from buffs (they pair after the mods' elements), final multipliers (Eclipse), arcane procs, on-reload, ammo and timed
+buffs, per-status effects, shell reloads, spectral forms, heavy attacks, zoom.
+
+**Checked:** in a prototype 66,122 random slot orders of 4,562 trees, on this code 141,000 more, 49,000 of them on its last version (all kinds of bases
+mixed, some searches climbing towards the tightest case): none claimed more than the real run; the closest was 0.9988 of it. Tests:
+`tests/leaf-ceiling-base.test.ts`.
 
 ## Appendix D. The room bound for mission searches
 

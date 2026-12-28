@@ -4,7 +4,7 @@
  */
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { runShard, type BruteForcePlan } from '../src/engine/bruteforce.ts';
+import { KeptBuilds, priceBlock, runShard, type BruteForcePlan } from '../src/engine/bruteforce.ts';
 import type { Build } from '../src/engine/build.ts';
 import { baseEnds } from '../src/engine/leaf-ceiling-base.ts';
 import { makeLeafCeiling, uncovered } from '../src/engine/leaf-ceiling.ts';
@@ -29,6 +29,8 @@ const SHAPES: Record<string, Shape> = {
   'an Incarnon form': shapeOf('Boltor', { incarnon: ['Crimson Overture', 'Elemental Balance', 'form'] }, ['Point Strike']),
   'the charges of a form, which magazine mods leave alone': shapeOf('Torid', { incarnon: ['Plentiful Mayhem', 'Extended Volley', 'form'] }, ['Tainted Mag']),
   'a form on shields, with an arcane and shards': shapeOf('Latron', {}, ['Point Strike'], { tight: 0, request: { ...TECH, base: { incarnon: ['Riddled Target', 'Critical Parallel', 'form'], arcanes: ['Primary Merciless'], shards: [violet] } } }),
+  'a form with fewer shots than one (its own trigger, not the held one of the weapon)': shapeOf('Gammacor', { incarnon: ['form'], riven: { stats: ['toxin', 'crit-damage'], malus: 'multishot', roll: 1.1 } }, ['Hornet Strike'], { tight: 0 }),
+  'the charges of a form with a magazine malus': shapeOf('Miter', { incarnon: ['form'], riven: { stats: ['toxin', 'crit-damage'], malus: 'magazine', roll: 1.1 } }, ['Serration'], { tight: 0 }),
   'an aura': shapeOf('Hek', { frameMods: ['Shotgun Amp'] }, ['Primed Point Blank']),
 };
 
@@ -61,6 +63,7 @@ for (const [why, weapon, base] of [
   ['a timed, ammo or reload buff', 'Soma Prime', { arcanes: ['Primary Plated Round'], stackMode: 'max' }],
   ['stacks that move reloadSpeed', 'Hek', { arcanes: ['Shotgun Vendetta'], stackMode: 'max' }],
   ["the weapon's own enervateResets", 'Lex Prime', { arcanes: ['Secondary Enervate'] }],
+  ['an arcane that converts damage', 'Mote Amp', { arcanes: ['Virtuos Forge'] }],
   ['a damage rule that is not followed', 'Lex Prime', { arcanes: ['Cascadia Empowered'] }],
   ['an element bonus outside the mods', 'Soma Prime', { buffs: ['toxic-lash'] }],
   ["the weapon's own damageMultiplier", 'Soma Prime', { buffs: ['eclipse'] }],
@@ -76,6 +79,24 @@ for (const [why, weapon, base] of [
     assert.equal(makeLeafCeiling(game, plan, scaledFor(soma)), null);
   });
 }
+
+void test('stacks the player pinned do not move, whatever their source', () => {
+  const plan: BruteForcePlan = { ...soma, weapon: 'Dual Viciss', base: { stackMode: 'max', sourceStacks: { 'Dual Viciss': 1 } } };
+  assert.equal(uncovered(game, plan, scaledFor(soma)), null);
+});
+
+void test('the ceiling still gives an order up where the exact minimum says nothing, as for a build priced twice', () => {
+  const priced: string[] = [];
+  const least: Record<string, number> = { fast: 1, slow: 100 };
+  const { unpriced } = priceBlock({
+    ordersOf: ([set]) => [[{ name: ['slow', 'fast'][set] }]],
+    scoreOf: ([{ name }]) => { priced.push(name); return 1 / (2 * least[name]); },
+    exilus: null, keepAbove: -Infinity, kept: new KeptBuilds({ limit: 1, shard: 0 }),
+    bound: { fewestSeconds: () => 0, secondsAllowed: (floor) => (floor > 0 ? 1 / floor : Infinity), ceiling: (orders) => orders.map(([{ name }]) => least[name]) },
+  }, [[0], [1]], () => undefined);
+  assert.deepEqual(priced, ['fast']);
+  assert.equal(unpriced, 1);
+});
 
 void test('a walk with an arcane that is priced twice keeps the builds it keeps without the ceiling', () => {
   const mods = ['Serration', 'Split Chamber', 'Primed Cryo Rounds', 'Infected Clip', 'Vital Sense', 'Point Strike', 'Hellfire', 'Stormbringer', 'Malignant Force', 'Speed Trigger', 'Rime Rounds'];
