@@ -9,7 +9,10 @@
  * search and every mod whose effects it does not mirror, and those get no answer.
  */
 import type { Build, BuildMod, ResolvedBuild } from './build.ts';
-import { quantizeCritBase, resolveCounted } from './build.ts';
+import { quantizeCritBase } from './build.ts';
+import { attackTrigger } from './attacks.ts';
+import { baseEnds, type BaseEnds } from './leaf-ceiling-base.ts';
+import { shardEffects } from './shards.ts';
 import type { ScaledEnemy } from './enemy.ts';
 import { armorBeforeStatus, healthModifier, pullsBy, shieldTakes } from './dot.ts';
 import { hitProfile } from './hit.ts';
@@ -25,9 +28,10 @@ import { lookup } from '../lookup.ts';
 
 /** Base pools a covered search may carry as constants (from the weapon's own traits). */
 const BASE_CONSTANTS = new Set(['critChanceFlat', 'critDamageFlat', 'statusChanceFlat', 'fireRateMult', 'overguardDamage', 'overguardDamageMult', 'weakPointCritChance', 'weakPointDamage',
-  'weakPointOverride', 'headshotMultiplier', 'headshotMultiplierMult', 'bodyshotMultiplier', 'ammoEfficiency', 'physicalMod:impact', 'physicalMod:puncture', 'physicalMod:slash']);
-/** What `Build` fields a covered search's base may set. The riven is followed as a mod of every build (frameOf). */
-const BASE_FIELDS = new Set(['riven', 'rivenSlot', 'weapon', 'mods', 'comboHits', 'conditions', 'stackMode', 'hit', 'headshot', 'quantize', 'extraStatusTypes', 'sourceStacks', 'debuffs', 'elementBonus', 'mode', 'aoeDistance', 'frame', 'abilityStrength']);
+  'weakPointOverride', 'headshotMultiplier', 'headshotMultiplierMult', 'bodyshotMultiplier', 'ammoEfficiency', 'physicalMod:impact', 'physicalMod:puncture', 'physicalMod:slash', 'baseDamageFlat']);
+/** What `Build` fields a covered search's base may set. The riven is followed as a mod of every build (frameOf), the last line by baseEnds. */
+const BASE_FIELDS = new Set(['riven', 'rivenSlot', 'weapon', 'mods', 'comboHits', 'conditions', 'stackMode', 'hit', 'headshot', 'quantize', 'extraStatusTypes', 'sourceStacks', 'debuffs', 'elementBonus', 'mode', 'aoeDistance', 'frame', 'abilityStrength',
+  'arcanes', 'buffs', 'shards', 'incarnon', 'frameMods', 'warframeArcanes']);
 
 /** What a search gives: everything of its builds but the mods. */
 export interface CeilingPlan {
@@ -51,8 +55,9 @@ interface Frame extends CaseTarget {
   mirrors: Map<string, Mirror>;
   riven: Mirror | null;
   rivenSlot: number;
-  /** The pools of the weapon without mods. */
+  /** The pools of the weapon without mods, at the most and at the least its base's stacks allow. */
   base: Float64Array;
+  baseLow: Float64Array;
   stats: ResolvedBuild['baseStats'];
   /** The weapon's own amount of each physical type, each combined type (COMBINED_ADDS order) and each base element. */
   physical: number[];
@@ -76,13 +81,13 @@ interface Frame extends CaseTarget {
 
 /** What the weapon without mods may not have, each with the reason given for it: the ceiling does not follow these. */
 const BASE_RULES: [string, (resolved: ResolvedBuild) => unknown][] = [
-  ['an Incarnon form', (r) => r.incarnonFormActive],
+  ['a spectral Incarnon form', (r) => r.incarnonFormActive && r.weapon.incarnonFormSpectral],
   ['a shell-by-shell reload', (r) => shellReload(r.weapon.name, r.baseStats.reloadTime, r.baseStats.magazineSize)],
-  ['a conditional effect outside the mods', (r) => r.conditionalSources.length || r.usesStatusTypes],
+  ['a per-status effect outside the mods', (r) => r.usesStatusTypes],
   ['a timed, ammo or reload buff', (r) => r.timedBuff ?? (r.ammo.buffs.length || r.ammo.multipliers.length || r.reloadBuffSeconds.length)],
   ['procs from an arcane', (r) => r.debilitateChance || r.encumberChance || r.scourgeProcs || r.cryogenicStacks || r.archonContinuity || r.archonVitality],
   ['a damage rule that is not followed', (r) => r.procDamage || r.nonCritBonus || r.windUp || Object.keys(r.elementMultipliers).length || Object.keys(r.impactProcs).length],
-  ['a shard, sniper combo or set bonus outside the mods', (r) => r.toxinStatusDamageBonus || r.corrosiveCapBonus || r.sniperComboMultiplier !== 1 || r.critTierBonus],
+  ['a sniper combo or set bonus outside the mods', (r) => r.sniperComboMultiplier !== 1 || r.critTierBonus],
   ['a thrown attack', (r) => r.mode?.trigger === 'Thrown'],
   ['Tau damage', (r) => r.baseStats.tau + (r.baseStats.bind ?? 0) + (r.baseStats.marrow ?? 0) + (r.baseStats.rend ?? 0) > 0],
   ['a reload shorter than its delay', (r) => r.baseStats.reloadTime < (r.baseStats.reloadDelay ?? 0)],
@@ -106,21 +111,24 @@ function uncoveredTarget(snapshot: Snapshot, plan: CeilingPlan, scaled: ScaledEn
 }
 
 /** The weapon without mods; `why` the ceiling does not cover this search, or null when it does. */
-function bareWeapon(snapshot: Snapshot, plan: CeilingPlan, scaled: ScaledEnemy): { resolved?: ResolvedBuild; why: string | null } {
+function bareWeapon(snapshot: Snapshot, plan: CeilingPlan, scaled: ScaledEnemy): { ends?: BaseEnds; why: string | null } {
   const early = uncoveredTarget(snapshot, plan, scaled);
   if (early) return { why: early };
-  let resolved: ResolvedBuild;
+  let base: ReturnType<typeof baseEnds>;
   try {
-    resolved = resolveCounted(snapshot, { ...plan.base, riven: undefined, rivenSlot: undefined, weapon: plan.weapon, mods: [] });
+    base = baseEnds(snapshot, { ...plan.base, riven: undefined, rivenSlot: undefined, weapon: plan.weapon, mods: [] });
   } catch {
     return { why: 'the base does not resolve' };
   }
+  const { ends } = base;
+  if (!ends) return base;
+  const resolved = ends.most;
   const rule = BASE_RULES.find(([, holds]) => Boolean(holds(resolved)));
   if (rule) return { why: rule[0] };
   // An element only the mods' place in the hierarchy can hold (build.ts combineElements), from something that is not a mod.
   if (Object.values(resolved.elementBonuses).some((amount) => amount !== 0)) return { why: 'an element bonus outside the mods' };
   const key = Object.keys(resolved.bonusTotals).find((name) => !POOL_INDEX.has(name) && !BASE_CONSTANTS.has(name) && isRead(name) && !READ_BUT_INERT.has(name));
-  return { resolved, why: key === undefined ? null : `the weapon's own ${key}` };
+  return { ends, why: key === undefined ? null : `the weapon's own ${key}` };
 }
 
 /** Why the ceiling does not cover this search, or null when it does. */
@@ -131,9 +139,9 @@ export interface OrderCeiling { most: PullCeiling; firing: Scalars['firing'] }
 
 /** The ceilings of a set's slot orders for runs of at most `allowed` seconds, for the tests. */
 export function orderCeilings(snapshot: Snapshot, plan: CeilingPlan, scaled: ScaledEnemy): ((orders: readonly BuildMod[][], exilus: BuildMod | null, allowed: number) => OrderCeiling[] | null) | null {
-  const { resolved, why } = bareWeapon(snapshot, plan, scaled);
-  if (!resolved || why !== null) return null;
-  const frame = frameOf(snapshot, plan, scaled, resolved);
+  const { ends, why } = bareWeapon(snapshot, plan, scaled);
+  if (!ends || why !== null) return null;
+  const frame = frameOf(snapshot, plan, scaled, ends);
   return (orders, exilus, allowed) => ceilingsOf(frame, orders, exilus, allowed);
 }
 
@@ -162,18 +170,16 @@ function fewestSeconds({ most, firing }: OrderCeiling, kills: number, limit: num
   return low;
 }
 
-function frameOf(snapshot: Snapshot, plan: CeilingPlan, scaled: ScaledEnemy, resolved: ResolvedBuild): Frame {
+function frameOf(snapshot: Snapshot, plan: CeilingPlan, scaled: ScaledEnemy, { most: resolved, least }: BaseEnds): Frame {
   const stats = resolved.baseStats;
   const context: Frame['context'] = {
     snapshot, resolved, faction: (scaled.enemy.faction ?? '').toLowerCase(),
-    overloadTarget: overloadMultiplies(resolved.weapon.name, resolved.mode?.name ?? null, false) ? 'directDamage' : 'baseDamage',
+    overloadTarget: overloadMultiplies(resolved.weapon.name, resolved.mode?.name ?? null, resolved.incarnonFormActive) ? 'directDamage' : 'baseDamage',
   };
-  const base = new Float64Array(POOLS.length);
-  for (const [key, value] of Object.entries(resolved.bonusTotals)) {
-    const pool = POOL_INDEX.get(key);
-    if (pool !== undefined) base[pool] += value;
-  }
-  base[P.faction] += (lookup(resolved.factionBonus, context.faction) ?? 0) + (lookup(resolved.factionBonus, 'all') ?? 0);
+  const base = basePools(resolved, context.faction);
+  // A Violet shard's Electricity joins the elements as the weapon's own does (build.ts innateElements).
+  const violet = shardEffects(plan.base.shards, resolved.weapon.category).electricity * DAMAGE_TYPES.reduce((sum, type) => sum + (lookup(stats, type) ?? 0), 0);
+  const elemental = BASE_ELEMENTS.map((element) => (lookup(stats, element) ?? 0) + (element === 'electricity' ? violet : 0));
   const given = plan.base.conditions?.statusTypes;
   const flatOf = (key: string, none: number): number => lookup(resolved.bonusTotals, key) ?? none;
   const baseForced = resolved.forcedProcs.map((proc) => ({ type: typeIndex(proc.type), chance: proc.chance, crit: proc.requiresCrit }));
@@ -185,22 +191,33 @@ function frameOf(snapshot: Snapshot, plan: CeilingPlan, scaled: ScaledEnemy, res
   const riven = plan.base.riven && hasRivenSlot(resolved.weapon) ? rivenMod(rivenEffects(snapshot, resolved.weapon, plan.base.riven).effects) : null;
   return {
     ...targetOf(snapshot, resolved, scaled, plan.kills),
-    snapshot, context, base, stats, baseForced, combined, marks,
+    snapshot, context, base, stats, baseForced, combined, marks, elemental,
+    baseLow: basePools(least, context.faction),
     mirrors: new Map(),
     riven: riven && mirrorOf({ ...context, pieces: 0 }, riven, undefined),
     rivenSlot: plan.base.rivenSlot ?? Infinity,
     physical: PHYSICAL_TYPES.map((type) => lookup(stats, type) ?? 0),
-    elemental: BASE_ELEMENTS.map((element) => lookup(stats, element) ?? 0),
     flat: { critChance: flatOf('critChanceFlat', 0), critDamage: flatOf('critDamageFlat', 0), statusChance: flatOf('statusChanceFlat', 0), fireRateMult: flatOf('fireRateMult', 1) },
     // build.ts critMultiplierOf: the base is rounded unless the build turns the rounding off.
     critBase: plan.base.quantize === false ? stats.critMultiplier : quantizeCritBase(stats.critMultiplier),
     comboSteps: Math.max(0, resolved.comboMultiplier - 1),
-    multishotFloor: resolved.weapon.trigger === 'Held' ? 0 : Math.min(1, stats.multishot),
+    multishotFloor: attackTrigger(resolved) === 'Held' ? 0 : Math.min(1, stats.multishot),
     statusTypesGiven: given === undefined ? null : Math.max(1, Number(given)),
     statusTypesSure: PHYSICAL_TYPES.filter((type) => (lookup(stats, type) ?? 0) > 0).length + Math.max(0, plan.base.extraStatusTypes ?? 0),
-    innate: BASE_ELEMENTS.filter((element) => (lookup(stats, element) ?? 0) > 0),
+    innate: BASE_ELEMENTS.filter((_, index) => elemental[index] > 0),
     pairings: new Map(),
   };
+}
+
+/** The pools of the weapon without mods. */
+function basePools(resolved: ResolvedBuild, faction: string): Float64Array {
+  const base = new Float64Array(POOLS.length);
+  for (const [key, value] of Object.entries(resolved.bonusTotals)) {
+    const pool = POOL_INDEX.get(key);
+    if (pool !== undefined) base[pool] += value;
+  }
+  base[P.faction] += (lookup(resolved.factionBonus, faction) ?? 0) + (lookup(resolved.factionBonus, 'all') ?? 0);
+  return base;
 }
 
 /** The weapon without mods against the target: what the pull ceiling of every order reads (leaf-ceiling-case.ts). */
@@ -214,6 +231,7 @@ function targetOf(snapshot: Snapshot, resolved: ResolvedBuild, scaled: ScaledEne
   return {
     resolved, scaled, hasShield, bypass,
     baseTotal: DAMAGE_TYPES.reduce((sum, type) => sum + (lookup(resolved.baseStats, type) ?? 0), 0),
+    flatBase: lookup(resolved.bonusTotals, 'baseDamageFlat') ?? 0,
     kills: killsIn(kills),
     onHealth: Float64Array.from(DAMAGE_TYPES, (type) => 1 + healthModifier(snapshot, type, healthClass)),
     onShield: Float64Array.from(DAMAGE_TYPES, (type) => (shielded(type) ? (1 + healthModifier(snapshot, type, healthClass)) * shieldTakes(scaled.enemy, type) : 0)),
@@ -294,7 +312,7 @@ interface Sums { pools: Float64Array; lows: Float64Array }
 function sumPools(frame: Frame, mirrors: Mirror[]): Sums {
   const statusTypes = statusTypesAtMost(frame, mirrors);
   const pools = Float64Array.from(frame.base);
-  const lows = Float64Array.from(frame.base);
+  const lows = Float64Array.from(frame.baseLow);
   for (const mirror of mirrors) {
     for (const pool of mirror.touched) {
       pools[pool] += mirror.plain[pool] + statusTypes * mirror.perType[pool];
@@ -317,7 +335,8 @@ function scalarsOf(frame: Frame, mirrors: Mirror[], { pools, lows }: Sums, allow
   return {
     firing: {
       fireRate: mirrors.some((mirror) => mirror.lock) ? stats.fireRate : Math.max(0.05, stats.fireRate * (1 + pools[P.fireRate]) * flat.fireRateMult),
-      magazineSize: Math.max(1, Math.round(stats.magazineSize * (1 + pools[P.magazine]))),
+      // An Incarnon form's charges ignore magazine mods (build.ts firingOf).
+      magazineSize: Math.max(1, frame.resolved.incarnonFormActive ? stats.magazineSize : Math.round(stats.magazineSize * (1 + pools[P.magazine]))),
       reloadTime: delay + (stats.reloadTime - delay) / (1 + pools[P.reloadSpeed]),
       ammo: frame.resolved.ammo,
       spoolSeconds: 0,
