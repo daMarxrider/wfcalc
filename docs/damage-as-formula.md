@@ -132,7 +132,7 @@ Puncture or Tau stack raises them:
 
 - `v = max(min(10, r_viral W_6d), given)`, `g = min(10, r_magnetic W_6d)`, `k = max(min(10 + cap, r_corrosive W_8d), given)`;
 - `heat = [sum over i = 1..4 of rho_i x 1{t >= 0.5 i d}] x (1 - exp(-r_heat W_6d))`, `rho = 0.15, 0.15, 0.10, 0.10`;
-- `armor = max(0, max(0, A - flat strips) (1 - strip) x corrosive(k) x (1 - min(0.5, heat)))`;
+- `armor = max(0, max(0, (A - base strip) (1 - strip) - flat drain) x corrosive(k) x (1 - min(0.5, heat)))`;
 - `DR = 0.9 sqrt(armor / 2700)` up to 2700, `armor / (armor + 300)` above (so above 0.9 there; the first notes said
   "capped 0.9", which was wrong);
 - `V = viral(v)`, `G = viral(g)`, with `viral(n) = 1` at 0, else `1 + min(3.25, 1 + 0.25 (n - 1))`.

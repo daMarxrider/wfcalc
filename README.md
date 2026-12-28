@@ -238,7 +238,8 @@ current state, the working method and what is left to do.
 | `--incarnon form` | Transformed profile with no evolution perks |
 | `--eximus` / `--overguard N` | An Eximus: its health, shields and level-scaled Overguard. `--overguard` sets the amount, with or without `--eximus`; `0` removes a Nox's or Scaldra Dedicant's own |
 | `--targets N` | Group report: abilities hit N enemies at full damage; Torid chains; an AoE weapon adds the radial share for the extras |
-| `--ability-distance N` | Distance from the cast point for abilities with falloff (Discharge) |
+| `--ability-distance N` | Distance from the cast point: Discharge's falloff, Rhino Stomp's first hit |
+| `--mutation N`, `--target-status LIST` | Virulence's Mutation stacks; statuses the target has, for `--shards "emerald:abilityDamage"` |
 | `--attenuation archon\|eidolon` | Boss damage caps; Eidolons are automatic |
 | `--mdpt N --mdps N` | Custom caps per hit / per second |
 | `--flat-dr 20 --status-dr 50` | Extra flat and status-only damage reduction, percent |
@@ -668,7 +669,8 @@ concrete enemy. Calibration against 35 pinned public builds (seven arsenal stats
 35/35 locally; the battery is not shipped. It does **not** model:
 
 - **Ability statuses** are modelled for the abilities whose wiki page states them: Inferno's
-  guaranteed Heat, Miasma's Viral and Shuriken's Bleed. Other abilities' status effects are not.
+  guaranteed Heat, Miasma's Viral, Shuriken's Bleed and others (below). The rest are not, nor are the
+  ticks of Thermal Sunder's area (no number on the wiki) and Psychic Bolts' shield strip in weapon builds.
 - **Overguard** is modelled for Eximus (`--eximus`, base 12), for Nox and Scaldra Dedicant, which always
   have it, and for a known amount (`--overguard N`; `0` switches it off, as breaking the Nox's helmet does;
   the riven searches and the web app have no such switch): wiki level scaling, Void +50%, no armour. Only direct damage is credited while it is
@@ -680,21 +682,25 @@ concrete enemy. Calibration against 35 pinned public builds (seven arsenal stats
   shot at the blast centre; `--aoe-distance` applies their falloff. Direct-only multipliers
   (Condition Overload, Galvanized Aptitude) scale by the direct share, so the explosion is not
   inflated by them.
-- **Ability multi-target**: `--targets N` reports one cast across N enemies at full damage.
+- **Ability multi-target**: `--targets N` reports one cast across N enemies at full damage;
+  the projectiles of Shuriken, Null Star and Grasp of Lohk are shared out instead.
 - **Torid chain**: the Incarnon beam chains to up to five nearby enemies at 75% per link;
   `--targets N` reports the group total (same target profile assumed). An AoE weapon adds the
   radial share for the extra targets at the same distance; a weapon with no chain or radial
   warns.
 - **Ability statuses**: Inferno (Heat), Fireball (Heat), Thermal Sunder's Heat mode, Miasma
-  (Viral), Shuriken (Bleed) and Spores' Corrosive ramp (1.5 procs/s, 10 stacks, 80% strip;
+  (Viral), Shuriken and Aquablades (Bleed), Blaze Artillery (Heat), Null Star (Blast), Shock
+  (Electricity), Avalanche (Cold) and Spores' Corrosive ramp (1.5 procs/s, 10 stacks, 80% strip;
   price the weapon with `--corrosive 10`). Inferno's direct hit is split into the wiki's 1,250
-  Impact + 1,250 Heat. Use `--ability-mode heat` for Thermal Sunder's Hold cast.
+  Impact + 1,250 Heat. Use `--ability-mode heat` for Thermal Sunder's Hold cast,
+  `helminth` and `helminth-heat` for it on another Warframe, `spores` for Miasma on enemies with Spores
+  and `full-heat` for Inferno's ring with a full Immolation gauge.
 - **Damage attenuation**: per-hit attenuation uses the wiki's hyperbolic formula for
   Archons/Eidolons and explicit `--mdpt/--mdps`; the per-second exponential smoothing is not
   modelled, and Liches/Sisters have no published cap values (pass your own). Eidolon
   joints/invulnerability phases and Lich ranks are also not modelled.
 - **Ability distance falloff**: Discharge falls linearly to 50% at max range; use
-  `--ability-distance N`. Other abilities have no documented distance falloff.
+  `--ability-distance N`. Rhino Stomp's first hit also weakens, by an amount the wiki does not give.
 - **Enemy shield regeneration** and the status immunities of single enemies.
 - Stance modifiers, companions, Archwing and Necramech.
 

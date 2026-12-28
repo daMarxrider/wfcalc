@@ -259,7 +259,7 @@ void test('ability statuses are reported in the brief', () => {
 
   const shuriken = runRaw(['ability', 'Shuriken', '--strength', '100', '--enemy', 'Bombard', '--level', '150', '--brief']);
   assert.equal(shuriken.status, 0);
-  assert.match(shuriken.stdout, /\+1,577\.1 status/);
+  assert.match(shuriken.stdout, /\+7,885\.5 status/); // 5 shuriken x 1,577.1
 });
 
 void test('ability briefs show the shield phase against Corpus', () => {

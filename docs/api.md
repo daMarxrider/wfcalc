@@ -69,7 +69,7 @@ need to know what `stripFrom` accepts.
 [{ "ability": "Miasma", "frame": "Saryn", "damageType": "viral", "baseDamage": 150,
    "perSecond": true, "durationSeconds": 6, "radius": 20, "armorStrip": null },
  { "ability": "Avalanche", "frame": "Frost", "damageType": "cold", "baseDamage": 1500,
-   "perSecond": false, "durationSeconds": null, "radius": 4.5,
+   "perSecond": false, "durationSeconds": 8, "radius": 15,
    "armorStrip": { "mode": "percent", "value": 60 } }]
 ```
 
@@ -83,7 +83,7 @@ health-class modifier (Damage 3.0), armour reduction and a minimum of 1 per dama
   "frame": "Saryn", "ability": "Miasma", "mode": null, "damageType": "viral",
   "baseDamage": 150, "strength": 200, "scaledDamage": 300,
   "perSecond": true, "durationSeconds": 6, "totalDamage": 1800,
-  "armorStrip": null,
+  "armorStrip": null, "shieldStrip": null,
   "target": { "enemy": "Bombard", "level": 150, "healthMultiplier": 1,
               "armorReduction": 0.9, "perCast": 180, "directPerCast": 180,
               "statusPerCast": 0, "viralStacks": 1, "corrosiveStacks": 0, "corrosiveArmorMultiplier": 1,
@@ -98,8 +98,14 @@ health-class modifier (Damage 3.0), armour reduction and a minimum of 1 per dama
 Parameters: `name` (required), `strength` (percent, default 100), `enemy`, `level`,
 `eximus` (`1`/`true`), `overguard`
 (an explicit amount), `viral` (Viral stacks already on the target; Miasma also applies its
-own), `targets` (enemies hit by one cast, all at full damage), `mode` (Thermal Sunder's `heat`)
-and `distance` (Discharge's falloff). `target.castsToKill` includes the casts needed to break Overguard;
+own), `targets` (enemies hit by one cast, all at full damage; they share the projectiles of Shuriken,
+Null Star and Grasp of Lohk), `mode` (Thermal Sunder's `heat`, `helminth` and `helminth-heat`, Miasma's
+`spores`, Inferno's `full-heat`), `distance` (Discharge's falloff, Rhino Stomp's first hit), `mutation`
+(Nidus's stacks, for Virulence), `shards` (`emerald:abilityDamage:tau,violet:abilityDamage`) and
+`targetStatus` (`corrosive`, `electricity`, `radiation`: what the target has before the cast, for those
+shards). `totalDamage` is every hit and tick of one cast on one target, `scaledDamage` the first hit or
+second; the `notes` say what is counted. `shieldStrip` is the share of the shields Psychic Bolts removes.
+ `target.castsToKill` includes the casts needed to break Overguard;
 `target.overguard` and `target.overguardPerCast` are reported separately. `perCast` is damage
 to health: direct plus the guaranteed statuses (`statusPerCast`); `statusProcs` lists them and
 `viralStacks` the Viral stacks in effect. `shield`/`shieldPerCast` are the shield phase (Toxin
@@ -327,6 +333,7 @@ The finish request may be up to 24 MB (every other route: 1 MB).
   name from `GET /api/abilities`) and `shatteringImpactHits` (6 base armour each) are resolved
   server-side into `debuffs.armorStrip` / `armorStripFlat` / `armorStripBaseFlat`. Percentage
   strips add up: Terrify at 60% plus one Corrosive Projection leaves 22% of the armour, not 33%.
+  They count from the full armour; Polarize's points come off on top.
   `stripFrom` uses `abilityStrength` for its scaling.
 - `conditions` toggles conditional mods: `onKill` (stacks; over a run of `kills` above 1, the stacks
   the first kill starts with: the run earns more, see formulas.md section 16), `onWeakPointHit`,

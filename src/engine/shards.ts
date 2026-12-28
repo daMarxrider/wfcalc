@@ -11,8 +11,10 @@
  *            doubled while max Energy is over 500
  *   Topaz    +1% Secondary Critical Chance per kill of a Heat-affected enemy, up to 50%
  *   Emerald  Toxin status effects deal +30% | Corrosion max stacks +2 (Tauforged +3)
+ *
+ * Violet, Topaz and Emerald also have +10% Ability Damage on enemies with their status (ability.ts).
  */
-import type { Effect } from '../types.ts';
+import type { DamageType, Effect } from '../types.ts';
 import { lookup } from '../lookup.ts';
 
 export type ShardColor = 'crimson' | 'amber' | 'azure' | 'violet' | 'topaz' | 'emerald';
@@ -38,15 +40,18 @@ export const SHARD_BONUSES: Record<ShardColor, Record<string, string>> = {
   violet: {
     primaryElectricity: '+30% Primary Electricity, +10% per Crimson/Azure/Violet shard',
     meleeCritDamage: '+25% Melee Critical Damage, doubled over 500 max Energy',
+    abilityDamage: '+10% Ability Damage on enemies with Electricity (abilities only)',
     other: 'no weapon effect',
   },
   topaz: {
     secondaryHeatKillCrit: '+1% Secondary Critical Chance per Heat kill, max 50%',
+    abilityDamage: '+10% Ability Damage on enemies with Radiation (abilities only)',
     other: 'no weapon effect',
   },
   emerald: {
     toxinStatusDamage: 'Toxin status effects deal +30%',
     corrosionStacks: 'Corrosion max stacks +2',
+    abilityDamage: '+10% Ability Damage on enemies with Corrosion (abilities only)',
     other: 'no weapon effect',
   },
 };
@@ -120,6 +125,31 @@ const SHARD_RULES: Record<string, (result: ShardResult, shard: ShardContext) => 
     result.corrosiveStacks += tauforged ? 3 : 2;
   },
 };
+
+/** Shards from their text form "crimson:primaryStatus,emerald:abilityDamage:tau"; throws on an unknown colour or bonus. */
+export function shardsFromText(text: string): ShardSpec[] {
+  return text.split(',').map((entry) => entry.trim()).filter(Boolean).map((entry) => {
+    const [color, bonus = 'other', tau = ''] = entry.split(':').map((part) => part.trim());
+    const colour = color.toLowerCase() as ShardColor;
+    const known = lookup(SHARD_BONUSES, colour);
+    if (!known) throw new Error(`unknown shard colour: ${color} (${Object.keys(SHARD_BONUSES).join(', ')})`);
+    if (!(bonus in known)) throw new Error(`unknown ${colour} shard bonus: ${bonus} (${Object.keys(known).join(', ')})`);
+    return { color: colour, bonus, tauforged: /^(tau|tauforged)$/i.test(tau) };
+  });
+}
+
+/** The status an enemy needs for each colour's Ability Damage bonus. */
+const ABILITY_DAMAGE_STATUS: Partial<Record<ShardColor, DamageType>> = { violet: 'electricity', topaz: 'radiation', emerald: 'corrosive' };
+
+/**
+ * Ability Damage from shards on an enemy that already had these statuses (wiki Archon_Shard: +10%,
+ * Tauforged +15%; shards add up whatever their colour, the sum multiplies Ability Strength).
+ */
+export function shardAbilityDamage(shards: ShardSpec[] | undefined, statuses: string[]): number {
+  return (shards ?? []).slice(0, 5)
+    .filter((shard) => shard.bonus === 'abilityDamage' && statuses.includes(lookup(ABILITY_DAMAGE_STATUS, shard.color) ?? ''))
+    .reduce((sum, shard) => sum + (shard.tauforged ? 0.15 : 0.1), 0);
+}
 
 export function shardEffects(shards: ShardSpec[] | undefined, weaponCategory: string): ShardResult {
   const result: ShardResult = { effects: [], electricity: 0, toxinStatusDamage: 0, corrosiveStacks: 0, abilityStrength: 0, warnings: [] };

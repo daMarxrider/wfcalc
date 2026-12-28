@@ -83,7 +83,7 @@ function elementBonusFrom(value: unknown): Build['elementBonus'] {
   return { type, value: percent > 1 ? percent / 100 : Number(bonus.value) };
 }
 
-function shardsFrom(value: unknown): Build['shards'] {
+export function shardsFrom(value: unknown): Build['shards'] {
   if (!isList(value)) return undefined;
   // A shard without a colour (missing, not text, empty) is an empty slot.
   return value.filter((shard) => { const { color } = asBody(shard); return typeof color === 'string' && color !== ''; }).slice(0, 5)

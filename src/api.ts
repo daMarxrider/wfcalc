@@ -17,7 +17,7 @@ import { arcaneSetsFor, bruteForce, bruteForceFromCombinations, warmExactPool, t
 import { gpuModel } from './engine/gpu-model.ts';
 import { ALL_ROUNDER_ENEMIES, type Aggregate, type EnemyEntry } from './engine/enemy-set.ts';
 import { rivenGpuModel, rivenPicker, type RivenPickerRequest } from './engine/riven-picker.ts';
-import { SHARD_BONUSES } from './engine/shards.ts';
+import { SHARD_BONUSES, shardsFromText } from './engine/shards.ts';
 import { RIVEN_ATTRIBUTES } from './engine/riven.ts';
 import { abilityCast } from './engine/ability.ts';
 import { asBody, buildFromJson, enemyFrom, flagField, isList, numberField, text, type JsonBody } from './request.ts';
@@ -617,6 +617,9 @@ function abilityRoute({ url }: ApiRequest): ApiReply {
       targets: numberParam('targets'),
       mode: param('mode') ?? undefined,
       distance: numberParam('distance'),
+      mutation: numberParam('mutation'),
+      shards: shardsFromText(param('shards') ?? ''),
+      statuses: (param('targetStatus') ?? '').split(',').map((status) => status.trim().toLowerCase()).filter(Boolean),
     }));
   } catch (error) {
     return reply(404, { error: messageOf(error) });

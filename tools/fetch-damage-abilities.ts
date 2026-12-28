@@ -13,6 +13,7 @@
  */
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import type { DamageAbilityData } from '../src/types.ts';
 
 const ROOT = new URL('..', import.meta.url).pathname;
 const OUT_DIR = join(ROOT, 'data/raw/abilities-damage');
@@ -25,65 +26,117 @@ const OUT_JSON = join(ROOT, 'data/raw/damage-abilities.json');
  * Avalanche: "permanently reducing their total armor by 60%", full strip at 167%.
  * Terrify: 60% at max rank. Seeking Shuriken: 70%, full at 143%. Polarize: 400 points.
  */
-const ARMOR_STRIP: Record<string, { mode: 'percent' | 'flat'; value: number }> = {
+const ARMOR_STRIP: Record<string, NonNullable<DamageAbilityData['armorStrip']>> = {
   'Avalanche': { mode: 'percent', value: 60 },
   'Terrify': { mode: 'percent', value: 60 },
   'Seeking Shuriken': { mode: 'percent', value: 70 },
   'Polarize': { mode: 'flat', value: 400 },
   // Nyx: 80% at max rank and 100% strength, capped at the whole armour at 125% strength.
   // "Defense strip is capped at 100% at 125% Ability Strength" (wiki).
-  'Psychic Bolts': { mode: 'percent', value: 80 },
+  // "temporarily removing enemy Armor and Shields by 80%".
+  'Psychic Bolts': { mode: 'percent', value: 80, shields: true },
 };
 
 /**
  * Status effects the ability itself guarantees, curated from the ability's wiki page.
  * Inferno: "100% Heat status chance" on the meteorite, whose damage is half Impact and half
  * Heat, so the proc's seed is half the listed damage. Miasma: 100% Viral status on cast.
- * Shuriken: one guaranteed Bleed per shuriken.
+ * Shuriken: one guaranteed Bleed per shuriken, five shuriken. Aquablades (3 hits), Null Star (12
+ * particles), Blaze Artillery (9 shots), Shock and Thermal Sunder: 100% status chance on each hit.
+ * Avalanche: 6 Cold on cast, then 10 more with the pulse.
+ * `stacks` counts one whole cast.
  */
 const STATUS_PROCS: Record<string, { type: string; stacks: number; seedFraction?: number; seed?: number }[]> = {
   Inferno: [{ type: 'heat', stacks: 1, seedFraction: 0.5 }],
   Fireball: [{ type: 'heat', stacks: 1, seed: 300 }],
   Miasma: [{ type: 'viral', stacks: 1 }],
-  Shuriken: [{ type: 'slash', stacks: 1 }],
+  Shuriken: [{ type: 'slash', stacks: 5 }],
+  Aquablades: [{ type: 'slash', stacks: 3 }],
+  'Null Star': [{ type: 'blast', stacks: 12 }],
+  'Blaze Artillery': [{ type: 'heat', stacks: 9 }],
+  Shock: [{ type: 'electricity', stacks: 1 }],
+  Avalanche: [{ type: 'cold', stacks: 6 }, { type: 'cold', stacks: 10 }],
+  'Thermal Sunder': [{ type: 'cold', stacks: 1 }],
 };
 
 /**
  * Direct damage split across types, from the ability's own strength line.
  * Inferno: 2,500 "distributed evenly between Impact and Heat". Fireball: 800 direct + 300 AoE,
- * both Heat, for a target at the impact point.
+ * both Heat, for a target at the impact point. Rhino Stomp: 800 within 5 m, then "a second instance
+ * of damage" to everyone in the 25 m.
  */
-const DAMAGE_COMPONENTS: Record<string, { type: string; amount: number }[]> = {
+const DAMAGE_COMPONENTS: Record<string, { type: string; amount: number; within?: number }[]> = {
   Inferno: [{ type: 'impact', amount: 1250 }, { type: 'heat', amount: 1250 }],
   Fireball: [{ type: 'heat', amount: 800 }, { type: 'heat', amount: 300 }],
+  'Rhino Stomp': [{ type: 'blast', amount: 800 }, { type: 'blast', amount: 800, within: 5 }],
 };
 
-/**
- * Alternative modes whose numbers differ from the first tab of the wiki infobox.
- * Thermal Sunder's Hold casts 1,500 Heat at max rank/battery with a guaranteed Heat proc;
- * the Cold mode is the base entry.
- */
 /** Status ramps: Spores has 3 spores at 50% Corrosive chance each, i.e. 1.5 procs/s. */
 const STATUS_RAMP: Record<string, { type: string; procsPerSecond: number; maxStacks: number }> = {
   Spores: { type: 'corrosive', procsPerSecond: 1.5, maxStacks: 10 },
 };
 
-/** Linear damage falloff to `reduction` at `end` metres (Discharge: 50% at 20 m). */
-const ABILITY_FALLOFF: Record<string, { start: number; end: number; reduction: number }> = {
-  Discharge: { start: 0, end: 20, reduction: 0.5 },
+/** Linear damage falloff to `reduction` at `end` metres (Discharge: damage and stun duration 50% at 20 m). */
+const ABILITY_FALLOFF: Record<string, NonNullable<DamageAbilityData['distanceFalloff']>> = {
+  Discharge: { start: 0, end: 20, reduction: 0.5, duration: true },
 };
 
-const ABILITY_MODES: Record<string, Record<string, {
-  damageType: string; baseDamage: number; damageComponents: { type: string; amount: number }[];
-  statusProcs: { type: string; stacks: number; seed?: number }[]; perSecond: boolean;
-}>> = {
+/**
+ * Alternative modes whose numbers differ from the first tab of the wiki infobox.
+ * Thermal Sunder's Hold casts 1,500 Heat at max rank/battery with a guaranteed Heat proc;
+ * the Cold mode is the base entry. Subsumed on another Warframe it "is equivalent to when Gauss's
+ * battery is at 50%": 450 Cold, 900 Heat.
+ * Miasma "deals 400% damage to enemies affected by Spores".
+ * Inferno's ring deals "350 - 700 (based on Immolation heat level)": 350 without heat (PROSE_FACTS).
+ */
+const ABILITY_MODES: Record<string, NonNullable<DamageAbilityData['modes']>> = {
   'Thermal Sunder': {
     heat: {
       damageType: 'heat', baseDamage: 1500,
       damageComponents: [{ type: 'heat', amount: 1500 }],
       statusProcs: [{ type: 'heat', stacks: 1, seed: 1500 }], perSecond: false,
     },
+    helminth: { damageType: 'cold', baseDamage: 450 },
+    'helminth-heat': { damageType: 'heat', baseDamage: 900, statusProcs: [{ type: 'heat', stacks: 1 }] },
   },
+  Miasma: { spores: { damageType: 'viral', baseDamage: 600 } },
+  Inferno: { 'full-heat': { damageType: 'impact', baseDamage: 2500, extraDot: { perSecond: 700, damageType: 'heat', seconds: 15 } } },
+};
+
+/**
+ * What the infobox line does not carry or this parser reads wrong, from each ability's own page at
+ * max rank and 100% Strength, Duration and Range. These win over the parsed fields.
+ */
+const PROSE_FACTS: Record<string, Partial<DamageAbilityData>> = {
+  // "Total Void Damage = Void Damage x (1 + Ability Strength) x Enemy Level"; 6 weapons, 1 shot/s, 12 s; 8 m target range.
+  'Grasp of Lohk': {
+    radius: 8, hits: 72, hitsShared: true, perEnemyLevel: true,
+    note: "Counts 6 stolen weapons firing once a second for 12 s, all on one target. A shot's damage grows with the level of the enemy its weapon came from: the target's level is taken.",
+  },
+  // 3 shots/s for 3 s; "damage increases by 100% for each successful hit".
+  'Blaze Artillery': { hits: 9, hitGrowth: 1, note: 'Counts one turret: 9 shots, all on one target, each hit adding 100% to the next. Every further enemy hit adds another 100%; that is left out.' },
+  // "+2 damage per second per infected enemy"; a cast grows 3 spores on its target. Spores last for ever: 10 s are counted.
+  'Spores': { hits: 3, hitGrowth: 0.2, note: 'Counts the 3 spores of one cast for 10 s with one infected enemy: 2 more damage per second each second. Growth is up to 7 times as fast with 7 or more infected enemies.' },
+  // "targets not in range of other hostiles will begin to damage themselves after the first 4.5 seconds" of 6 s.
+  'Discharge': {
+    radius: 20, perSecond: true, loneDelaySeconds: 4.5,
+    note: 'A target with no other enemy within 8 m takes damage only after 4.5 s of its stun; with --targets 2 or more, during all of it.',
+  },
+  // "The fungal growth lingers for 5 seconds, dealing 100 Viral Damage per second"; both x (1 + Mutation stacks).
+  'Virulence': { perMutation: true, extraDot: { perSecond: 100, damageType: 'viral', seconds: 5 } },
+  // "All 5 shurikens can hit the same enemy when standing close enough."
+  'Shuriken': { hits: 5, hitsShared: true, note: 'Counts all 5 shuriken on one target.' },
+  // "12 antimatter particles that ... launch themselves one by one every 1 second".
+  'Null Star': { hits: 12, hitsShared: true, note: 'Counts all 12 particles on one target, one per second.' },
+  // "At max ability rank, if an enemy receives a trio of hits ... a total of 2,250 Slash damage with 3 Slash procs".
+  'Aquablades': { hits: 3, note: 'Counts one pass of the three blades; they pass again after 0.5 s.' },
+  'Rhino Stomp': { note: 'Two hits of 800 within 5 m of Rhino, one beyond. The first weakens with distance by an amount the wiki does not give.' },
+  'Avalanche': { radius: 15 },
+  'Inferno': { extraDot: { perSecond: 350, damageType: 'heat', seconds: 15 }, note: "The ring of fire without Immolation heat; the full-heat mode is for a full gauge." },
+  // 12 m on cast. The page gives no number for the damage per second of enemies that stay inside.
+  'Thermal Sunder': { radius: 12, perSecond: false, note: "Battery full (the helminth modes: another Warframe's). The smaller ticks on enemies that stay in the area are left out: the wiki gives no number." },
+  'Polarize': { drainsDefenses: true, note: 'Deals what it drains: shields first, armour once they are gone, nothing without either.' },
+  'Psychic Bolts': { durationSeconds: 11 },
 };
 
 const ABILITIES: { frame: string; page: string; ability: string }[] = [
@@ -218,14 +271,15 @@ async function main(): Promise<void> {
   const out: {
     frame: string; ability: string; damageType: string | null; baseDamage: number | null;
     radius: number | null; page: string;
-    armorStrip: { mode: 'percent' | 'flat'; value: number } | null;
+    armorStrip: DamageAbilityData['armorStrip'];
     perSecond: boolean; durationSeconds: number | null;
     extraDot: { perSecond: number; damageType: string | null; seconds: number } | null;
     statusProcs: { type: string; stacks: number; seedFraction?: number; seed?: number }[];
     damageComponents: { type: string; amount: number }[];
     modes: Record<string, any>;
     statusRamp: { type: string; procsPerSecond: number; maxStacks: number } | null;
-    distanceFalloff: { start: number; end: number; reduction: number } | null;
+    distanceFalloff: DamageAbilityData['distanceFalloff'];
+    prose: Partial<DamageAbilityData>;
   }[] = [];
   let failures = 0;
 
@@ -298,6 +352,7 @@ async function main(): Promise<void> {
     out.push({
       frame: entry.frame, ability: entry.ability, damageType, baseDamage, radius, page: entry.page,
       armorStrip, perSecond, durationSeconds, extraDot, statusProcs, damageComponents, modes, statusRamp, distanceFalloff,
+      prose: PROSE_FACTS[entry.ability] ?? {},
     });
     console.log(
       `${entry.frame.padEnd(11)} ${entry.ability.padEnd(20)} ${String(baseDamage).padStart(6)}${perSecond ? '/s' : '  '} ${String(damageType ?? '?').padEnd(11)} r=${String(radius ?? '-').padEnd(5)} `

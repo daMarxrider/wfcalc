@@ -1060,6 +1060,9 @@ mods). Violet: Primary Electricity `+30% + 10% × (Crimson + Azure + Violet shar
 elements like an innate one; +25% Melee Critical Damage, doubled over 500 Energy (condition
 `energyOver500`). Topaz: +1% Secondary Critical Chance per Heat kill, 50 stacks (`onHeatKill`).
 Emerald: Toxin status +30%; Corrosion cap +2 (+3 Tauforged), each extra stack −6% armour.
+Violet, Topaz and Emerald (`abilityDamage`, the `ability` command only): +10% Ability Damage on an
+enemy that already has Electricity, Radiation or Corrosion; shards add up whatever their colour, and
+the sum multiplies Ability Strength.
 
 ## 19. Sniper rifles (`Sniper_Rifle`)
 

@@ -1219,7 +1219,7 @@ function baseWeaponName(name: string): string | null {
  * frame, the ability, its damage type, its max-rank base damage and its radius are kept: how
  * each ability behaves beyond that is prose, not data.
  */
-function buildDamageAbilities(): Record<string, DamageAbilityData> {
+export function buildDamageAbilities(): Record<string, DamageAbilityData> {
   const out: Record<string, DamageAbilityData> = {};
   let entries: {
     frame: string; ability: string; damageType: string | null; baseDamage: number | null;
@@ -1231,6 +1231,7 @@ function buildDamageAbilities(): Record<string, DamageAbilityData> {
     modes?: Record<string, any> | null;
     statusRamp?: { type: string; procsPerSecond: number; maxStacks: number } | null;
     distanceFalloff?: { start: number; end: number; reduction: number } | null;
+    prose?: Partial<DamageAbilityData>;
   }[];
   try {
     entries = readJson('damage-abilities.json');
@@ -1256,6 +1257,7 @@ function buildDamageAbilities(): Record<string, DamageAbilityData> {
       ...(entry.modes && Object.keys(entry.modes).length ? { modes: entry.modes as DamageAbilityData['modes'] } : {}),
       ...(entry.statusRamp ? { statusRamp: entry.statusRamp as DamageAbilityData['statusRamp'] } : {}),
       ...(entry.distanceFalloff ? { distanceFalloff: entry.distanceFalloff } : {}),
+      ...entry.prose,
     };
   }
   console.log(`damage abilities: ${String(Object.keys(out).length)}`);

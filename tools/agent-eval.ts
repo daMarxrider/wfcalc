@@ -49,7 +49,7 @@ const GOLDEN = {
   ceramicIncarnonHit: 1540,
   eximusOverguard: '281,865',
   miasmaCast: '180/cast',
-  shurikenStatus: '+1,577.1 status',
+  shurikenStatus: '+7,885.5 status',
 };
 
 interface Run {
