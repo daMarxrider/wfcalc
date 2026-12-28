@@ -45,7 +45,7 @@ import { InputError } from '../errors.ts';
 import { overloadMultiplies } from './overload.ts';
 import { EXALTED, exaltedDefaultMode, exaltedSetup, hasAbilityCombo, hasFixedRate, type ChromaticElement } from './exalted.ts';
 import { lookup } from '../lookup.ts';
-import { attackModes, attackTrigger, baseSum, explosionProfile, incarnonFormRate, isFireMode, radialChildren, radialOf, statsForMode, type ExplosionAttack } from './attacks.ts';
+import { attackModes, attackTrigger, baseSum, clusterNote, explosionProfile, incarnonFormRate, isFireMode, radialChildren, radialOf, statsForMode, type ExplosionAttack } from './attacks.ts';
 
 export { attackModes, pairedRadial, radialOf, statsForMode } from './attacks.ts';
 import { isPositive } from '../numbers.ts';
@@ -948,7 +948,7 @@ function startResolving(snapshot: Snapshot, build: Build, weapon: WeaponData, ex
   const innateProcs = explosion ? snapshot.forcedProcs?.[weapon.name]?.[explosion.name] ?? [] : innateProcsOf(snapshot, weapon, mode, incarnonFormActive);
   for (const type of innateProcs) r.collected.forcedProcs.push({ type, chance: 1, requiresCrit: false });
   const noThrow = throwing && !build.mode && !throwMode ? `${weapon.name} has no throw attack; "throwing" ignored` : null;
-  r.collected.warnings.push(...[aoeWarning, noThrow, bonusWarning, radial.warning, heavyWarning].filter((warning) => warning !== null));
+  r.collected.warnings.push(...[aoeWarning, noThrow, bonusWarning, radial.warning, heavyWarning, explosion ? null : clusterNote(weapon, mode)].filter((warning) => warning !== null));
   return { r, innateProcs, elementBonus };
 }
 

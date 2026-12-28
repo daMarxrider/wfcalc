@@ -26,7 +26,8 @@ import { addAssumedModifiers, proxyEnemies } from './lib/new-factions.ts';
 import { applyBossStats } from './lib/boss-stats.ts';
 import { onTheGround } from './lib/archgun-ground.ts';
 import { weaponFromWiki } from './build-exalted.ts';
-import { attackFactsFrom, wikiBuiltFacts, wikiMagazines, type AttackFacts } from './lib/attack-facts.ts';
+import { attackFactsFrom, attackStatsFrom, byWikiName, wikiBuiltFacts, wikiMagazines, type AttackFacts, type AttackStats } from './lib/attack-facts.ts';
+import { SPLIT_SWORD, SPLIT_SWORD_DUALS, withSplitSword } from './lib/split-sword.ts';
 import { addWikiOnlyWarframes } from './lib/wiki-warframes.ts';
 import { CARD_HEADER, cleanStatText, parseModEffects } from '../src/mods/parse.ts';
 import {
@@ -467,7 +468,7 @@ function baseStats(weapon: Loose): WeaponStats {
  * separate, selectable modes and never add them up, because the arsenal total
  * already includes the parts of the main shot.
  */
-function buildModes(weapon: Loose, base: WeaponStats, facts: Map<string, AttackFacts> | undefined): WeaponMode[] {
+function buildModes(weapon: Loose, base: WeaponStats, facts: Map<string, AttackFacts> | undefined, wikiStats: Map<string, AttackStats> | undefined): WeaponMode[] {
   const attacks: Loose[] = Array.isArray(weapon.attacks) ? weapon.attacks : [];
   const modes: WeaponMode[] = [];
   for (const attack of attacks) {
@@ -486,6 +487,7 @@ function buildModes(weapon: Loose, base: WeaponStats, facts: Map<string, AttackF
         }
       : undefined;
     const name = String(attack.name ?? 'Attack');
+    Object.assign(stats, wikiStats?.get(name));
     modes.push({
       name,
       stats,
@@ -686,7 +688,7 @@ function incarnonFormStats(raw: RawIncarnonForm, base: WeaponStats): WeaponStats
 function addWikiOnlyWeapons(out: Record<string, WeaponData>, wfcdInternals: Set<string>, heavyAttacks: ReturnType<typeof heavyAttacksFrom>,
   attackFacts: Map<string, Map<string, AttackFacts>>): void {
   const isNew = (name: string, entry: Loose): boolean => typeof entry.InternalName === 'string' && !wfcdInternals.has(entry.InternalName)
-    && !entry.InternalName.includes('/Powersuits/') && !lookup(out, name) && !(typeof entry.Link === 'string' && lookup(out, entry.Link));
+    && !entry.InternalName.includes('/Powersuits/') && !lookup(out, name) && (name === SPLIT_SWORD_DUALS || !(typeof entry.Link === 'string' && lookup(out, entry.Link)));
   const typeOf: Record<string, (entry: Loose) => string> = {
     primary: (entry) => lookup(WIKI_CLASS_TYPES, String(entry.Class)) ?? 'Rifle',
     secondary: () => 'Pistol',
@@ -709,6 +711,8 @@ function addWikiOnlyWeapons(out: Record<string, WeaponData>, wfcdInternals: Set<
         modClasses: modClassesFor(category, type),
         hasRivenSlot: true,
         ...(category === 'melee' ? heavyAttacks.get(name.toLowerCase()) : {}),
+        // The image server has no picture of the dual swords.
+        ...(name === SPLIT_SWORD_DUALS ? { image: out[SPLIT_SWORD].image } : {}),
       };
       console.log(`weapons: ${name} taken from the wiki module (not in WFCD)`);
     }
@@ -730,9 +734,12 @@ function buildWeapons(): Record<string, WeaponData> {
   const shotgunSidearms = readShotgunSidearms();
   const weaponTags = readWeaponTags();
   // Heavy attack totals, wind-ups and notes (#175), overrides applied.
-  const heavyAttacks = heavyAttacksFrom(readLua('module-weapons-melee.lua'), overrides);
-  const wikiModules = ['module-weapons-primary.lua', 'module-weapons-secondary.lua', 'module-weapons-melee.lua', 'module-weapons-archwing.lua'].map((file) => readLua(file) as Record<string, unknown>);
+  const melee = withSplitSword(readLua('module-weapons-melee.lua') as Record<string, Loose>);
+  const heavyAttacks = heavyAttacksFrom(melee, overrides);
+  const wikiModules = [...['module-weapons-primary.lua', 'module-weapons-secondary.lua', 'module-weapons-archwing.lua'].map((file) => readLua(file) as Record<string, unknown>), melee];
   const attackFacts = attackFactsFrom(wikiModules);
+  // Not the archguns: theirs come from the ground rows (onTheGround), and Arbucep keeps its six rockets (#222).
+  const attackStats = attackStatsFrom([readLua('module-weapons-primary.lua'), readLua('module-weapons-secondary.lua'), melee] as Record<string, unknown>[]);
   const magazines = wikiMagazines(wikiModules);
   const wikiPrimaryTypes = readWikiPrimaryTypes();
   for (const [file, category] of CATEGORY_FILES) {
@@ -757,9 +764,9 @@ function buildWeapons(): Record<string, WeaponData> {
           if (typeof value === 'number' && field in stats) (stats as any)[field] = value;
         }
       }
-      const modes = withWikiMagazine(buildModes(weapon, stats, attackFacts.get(name)), magazines.get(name));
+      const modes = withWikiMagazine(buildModes(weapon, stats, byWikiName(attackFacts, name), byWikiName(attackStats, name)), magazines.get(name));
       // Per-mode corrections: fire modes can differ in stats the top-level block does not
-      // model (the Phantasma's beam has multishot 6 while its alt-fire fires 1 projectile).
+      // model, or that the wiki module has wrong or undecided (Kohm fully spooled).
       const modeOverrides = (override?.modes ?? {}) as Record<string, Record<string, number>>;
       for (const mode of modes) {
         const patch = lookup(modeOverrides, mode.name);

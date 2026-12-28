@@ -34,8 +34,11 @@ only ground truth the project has; everything else is the wiki, the export, or O
   proc per shot, `1-(1-0.06)^1.9`, exact to eight decimals. 112 of 120 builds show the oracle
   is per-projectile, so we keep ours.
 - **A real bug was found and fixed**: fire modes inherited the weapon's multishot, so
-  Phantasma Prime's alt-fire was modelled with 6 projectiles instead of 1. Fire modes can now
-  be corrected per mode in `data/weapon-overrides.json`.
+  Phantasma Prime's alt-fire was modelled with 6 projectiles instead of 1. At first only
+  a few weapons were corrected by hand in `data/weapon-overrides.json`; since #463 the data build reads
+  multishot and reload time per attack from the wiki module (`attackStatsFrom`), and the overrides keep
+  only what the wiki leaves open: Kohm and Kuva Kohm fully spooled (9 in DE's data, 12 on the wiki) and
+  Phantasma Prime's cluster bombs (1 here, 5 on the wiki). Both still need a look in game.
 
 ## Still open
 

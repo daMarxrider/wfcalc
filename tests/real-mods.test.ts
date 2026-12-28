@@ -519,8 +519,11 @@ void test('snapshot: Cannonade mods lock the fire rate and need a semi-auto trig
 
 
 // #112: an "On Critical Hit" arcane never triggers on a build that cannot crit, even in max stack mode.
-void test('Arcane Fury on Dark Split-Sword (0% crit): no damage in max mode, listed as never crits', () => {
-  const fury = resolve({ weapon: 'Dark Split-Sword', mods: [], warframeArcanes: ['Arcane Fury'], stackMode: 'max' });
+// No melee weapon has 0% since Dark Split-Sword lost its placeholder stats (#463), hence the made-up one.
+void test('Arcane Fury on a blade with 0% crit: no damage in max mode, listed as never crits', () => {
+  const { Skana: skana } = snap.weapons;
+  const blunt = { ...snap, weapons: { ...snap.weapons, Blunt: { ...skana, name: 'Blunt', stats: { ...skana.stats, critChance: 0 } } } };
+  const fury = resolveBuild(blunt, { weapon: 'Blunt', mods: [], warframeArcanes: ['Arcane Fury'], stackMode: 'max' });
   assert.equal(fury.bonusTotals.baseDamage ?? 0, 0);
   assert.deepEqual(fury.inactiveConditions, ['Arcane Fury: +180% Melee Damage to Melee Weapons for 18s (this build never crits)']);
 });
