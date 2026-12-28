@@ -423,8 +423,12 @@ hits >= 20       -> min(12, 2 + floor((hits - 20) / 20))     (2x at 20, 12x at 2
 
 The wiki is explicit: **the combo multiplier does not scale normal melee attacks**. It
 scales heavy attacks (which spend the counter) and combo-scaling effects. The exception is the
-pseudo-exalted "ability combo" of Landslide Fists and Shadow Clones: there the multiplier scales
-every hit (1.0x per tier, up to 12x), and those two cannot heavy attack. Combo-scaling effects:
+pseudo-exalted "ability combo" of Whipclaw, Shattered Lash, Landslide Fists and Shadow Clones (wiki
+`Whipclaw`, `Shattered_Lash`, `Landslide`, `Blade_Storm`): there the multiplier scales every hit (1.0x per
+tier, up to 12x), and those four cannot heavy attack. Whipclaw, 150 damage at 100% Ability Strength, deals
+1,800 at 220 hits. Their counter is never below the equipped mods' Initial Combo (Corrupt Charge +30,
+Galvanized Reflex +20 per stack); on other melee weapons Initial Combo is not read, so include it in the
+combo count. Combo-scaling effects:
 
 - Blood Rush: `+40% critical chance × (multiplier − 1)` — at 12x that is +440%.
 - Weeping Wounds: same shape for status chance.
@@ -607,6 +611,10 @@ Verified: Kuva Bramma at the centre 2718.9 per projectile, at 4 m 1754.6, at 9 m
   not `30% × 1.45 = 43.5%`.
 - **Warframe arcanes** go through the same effect pipeline as mods, so their conditions
   (`on_damaged`, `on_critical_hit`, `onWeakPointHit`) use the same stack toggles.
+- **Virtuos Forge, Surge, Spike and Trojan** (wiki `Virtuos_Forge`) convert 24 / 48 / 72 / 96% of an amp's
+  Void damage by rank; the 98% shown in-game at max rank is wrong. Several share the damage, at most 98%
+  together: `base × share / Σ shares × min(Σ shares, 98%)`. On 1,000 Void, Forge and Surge at max rank make
+  980 Radiation and leave 20 Void; Forge at max rank with Trojan at rank 2 makes 560 Heat and 420 Viral.
 - **Molt Augmented** grants Ability Strength, which is computed *before* buffs are
   resolved, so it raises Roar/Eclipse automatically.
 - **Crit spread** (display only, the maths stays on expectations):

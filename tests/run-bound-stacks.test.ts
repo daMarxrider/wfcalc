@@ -83,7 +83,7 @@ void test('a build that deals nothing without its stacks keeps its bound, but no
 const RAISES = ['baseDamage', 'directDamage', 'multishot', 'critDamage', 'statusChance'];
 /** The trigger changes with the stacks: atFullStacks claims nothing. */
 const TRIGGER = ['fireRate', 'reloadSpeed', 'magazine'];
-/** Pools the price of a hit does not read. */
+/** Pools the price of a hit does not read, but for an ability combo weapon's Initial Combo, which only raises it (EARNING). */
 const UNREAD = ['projectileSpeed', 'beamRange', 'initialCombo'];
 const LASTS = /\bfor \d+(?:\.\d+)?\s*s\b/i;
 
@@ -144,6 +144,8 @@ const EARNING: [Build, string][] = [
   [{ weapon: 'Lex Prime', mods: mods('Galvanized Diffusion', 'Galvanized Shot', 'Hornet Strike', 'Pistol Pestilence'), arcanes: ['Secondary Merciless'] }, 'directDamage'],
   [{ weapon: 'Nikana Prime', mods: mods('Galvanized Steel', 'Primed Pressure Point', 'Weeping Wounds', 'Virulent Scourge') }, 'critDamage'],
   [{ weapon: 'Nikana Prime', mods: mods('Galvanized Elementalist', 'Primed Pressure Point', 'Virulent Scourge'), arcanes: ['Melee Doughty'] }, 'statusChance'],
+  // The ability combo takes Initial Combo, and Blood Rush the combo.
+  [{ weapon: 'Whipclaw', mods: mods('Galvanized Reflex', 'Primed Pressure Point', 'Blood Rush', 'Virulent Scourge'), comboHits: 40 }, 'initialCombo'],
   // Weak points, and a weapon whose status chance moves its crit chance (Gotva Prime's trait).
   [{ ...rifle('Galvanized Chamber'), weapon: 'Gotva Prime', hit: 'head' }, 'multishot'],
 ];

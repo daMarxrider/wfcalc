@@ -130,6 +130,9 @@ const mirrored: [string, Record<string, unknown>][] = [
   ['Secondary Encumber', { weapon: 'Lex Prime', enemy: 'Heavy Gunner', base: { arcanes: ['Secondary Encumber'] } }],
   ['Primary Debilitate', { weapon: 'Soma Prime', enemy: 'Bombard', base: { arcanes: ['Primary Debilitate'] } }],
   ['Archon Continuity (exalted)', { weapon: 'Dex Pixia', enemy: 'Heavy Gunner', base: { frameMods: ['Archon Continuity'] }, requireStatus: ['toxin'] }],
+  ['Artemis Bow with an arcane (#451)', { weapon: 'Artemis Bow', enemy: 'Bombard', base: { arcanes: ['Primary Merciless'], stackMode: 'max' } }],
+  ['ability combo (Whipclaw at 12x)', { weapon: 'Whipclaw', enemy: 'Bombard' }],
+  ['ability combo from a fixed Initial Combo mod', { weapon: 'Whipclaw', enemy: 'Bombard', fixed: ['Corrupt Charge'], base: { comboHits: 0 } }],
   ['Archon Vitality (exalted)', { weapon: 'Dex Pixia', enemy: 'Bombard', base: { frameMods: ['Archon Vitality'] }, requireStatus: ['heat'] }],
   // Impact-proc mods (#120): doubled below 2.5 fire rate, overlap with Hunter Munitions, Magnetic on shields.
   ['Internal Bleeding, Fulmin semi-auto', { weapon: 'Fulmin', enemy: 'Heavy Gunner', fixed: ['Internal Bleeding'], requireStatus: ['impact'] }],

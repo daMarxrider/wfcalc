@@ -36,7 +36,7 @@ void test('strength rule: 550 x 1.25 x Ability Strength in the base, multiplicat
   close(shot({ abilityStrength: 100, mods: [{ name: 'Hornet Strike' }] }).shotDamage, 2200);
 });
 
-void test('Corecracker takes secondary arcanes, unlike most exalted weapons', () => {
+void test('Corecracker takes secondary arcanes', () => {
   assert.deepEqual(arcaneSlotsOf(defined(real.weapons.Corecracker)), ['secondary']);
   // Secondary Deadhead at 3 stacks: +360% damage, additive with the other damage mods.
   const deadhead = shot({ arcanes: ['Secondary Deadhead'], conditions: { onWeakPointKill: 3 } });
