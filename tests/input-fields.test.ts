@@ -122,7 +122,7 @@ void test('batch reads flatDr and statusDr in percent, as the API does', async (
   const { target } = await calc({ flatDr: 20, statusDr: 50, mdps: 1e9 });
   assert.ok(line.totalDps > 0 && target.timeToKill !== null);
   assert.equal(line.timeToKill, Math.round(target.timeToKill * 100) / 100);
-  assert.ok((line.timeToKill ?? 0) > Number(batch({}).timeToKill));
+  assert.ok(line.timeToKill > Number(batch({}).timeToKill));
 });
 
 void test('batch refuses what the API refuses, and defaults to level 100 as the CLI does', () => {
