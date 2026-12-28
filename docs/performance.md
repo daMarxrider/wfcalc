@@ -468,6 +468,8 @@ One shard of a walk with 16 mods to choose from (Bombard 150 unless named), befo
 
 No gain where few fights are priced: on Soma Prime and Tonkor the steps are only 4% to 5% of the walk, resolving builds 38% and the run bound 21% to 30%. In small searches the simulated final order hides the gain (39% to 45% of all CPU with 15 mods).
 
+The bounds from one fight of a run (#488, #490) ask up to two full hits a run to save steps, and steps are cheaper now. They still pay: walks with them take 0.84 (Hek), 0.86 (Nikana Prime) and 0.75 (Paris Prime) of the CPU of walks without; before this change 0.74, 0.57 and 0.76 (10 pairs each).
+
 Three benchmarks at a time do not work on this laptop: main against its own copy then gave 0.87.
 
 ## Crits under 1x get a bound too (2026-12-28, laptop, one thread)

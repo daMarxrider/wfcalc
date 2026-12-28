@@ -12,7 +12,8 @@ import { pricedOnce } from '../src/engine/pruning.ts';
 import { cannotKill, GRID_SECONDS, killSlack, tickSecondsBy, type FightCeiling } from '../src/engine/run-bound.ts';
 import { rivenPicker, setKey, type RivenPickerRequest } from '../src/engine/riven-picker.ts';
 import { RIVEN_ATTRIBUTES } from '../src/engine/riven.ts';
-import { countedEnemy, defined } from './builders.ts';
+import { defined } from './builders.ts';
+import { countedEnemy } from './counted-enemy.ts';
 
 const snapshot = loadSnapshot();
 const named = (names: string[]): { name: string }[] => names.map((name) => ({ name }));

@@ -11,7 +11,8 @@ import { resolveBuild, type Build, type ResolvedBuild } from '../src/engine/buil
 import { fewestRunSeconds, hitEnemy, mostSteadyRoom, type EnemyHit } from '../src/engine/damage.ts';
 import { killsAtAnyStacks, roomBelow } from '../src/engine/pruning.ts';
 import { missionOptions } from '../src/engine/room.ts';
-import { countedEnemy, defined } from './builders.ts';
+import { defined } from './builders.ts';
+import { countedEnemy } from './counted-enemy.ts';
 
 const snapshot = loadSnapshot();
 const named = (names: string[]): { name: string }[] => names.map((name) => ({ name }));
