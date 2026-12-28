@@ -567,6 +567,31 @@ runs each, three searches at a time; Amprex four runs each, alone). The builds w
 - It gains where most builds cannot keep up (high levels). In easy rooms nothing is given up and asking costs about 3%.
 - The first version cost up to 4.8x there: it worked the whole answer out for every build and counted the neighbours of every spot again.
 
+## #509: a simulated run steps a repeated fight once (2026-12-28, laptop, Ryzen 9 6900HS, one thread)
+
+The final order simulates ten kills a build, and many of them are the same fight again. A fight reads its trigger only through the
+seconds each step fires. So for a later kill at the same stacks only the trigger is replayed (a few operations a step); if every step
+fires what an earlier fight fired, that fight's result is taken (`RunFights` in `src/engine/simulate.ts`, reasoning in formulas.md section 14).
+
+`orderSimulated` over the 100 best builds of a small search, Corrupted Bombard 150, 10 kills, CPU time, before and after in turns in one
+process, median ratio of 8 pairs with the spread. The output was the same as text:
+
+| Weapon | Before | After | New / old |
+|---|---|---|---|
+| Nikana Prime | 1,708 ms | 248 ms | 0.15 (0.14-0.24) |
+| Ignis Wraith | 1,162 ms | 439 ms | 0.37 (0.36-0.45) |
+| Soma Prime | 1,309 ms | 772 ms | 0.60 (0.56-0.72) |
+| Hek | 1,151 ms | 837 ms | 0.73 (0.71-0.84) |
+| Paris Prime | 2,628 ms | 2,652 ms | 1.01 (0.96-1.04) |
+
+- Whole small searches (12 mods to choose from, two runs each, alone): Nikana Prime 17.4 → 7.1 s, Ignis Wraith 9.3 → 6.7 s, Tonkor
+  5.3 → 4.5 s, Hek 12.9 → 11.5 s, Soma Prime on the Steel Path 8.0 → 8.0 s, same builds. Only the final order gains, not the walk.
+- Melee never waits, so without on-kill stacks nine of ten kills repeat. A bow reloads after every shot and starts each kill at another
+  point of the reload: nothing repeats. Stacks that grow with every kill (Primary Merciless) leave nothing to reuse either.
+- 194 random runs (weapons, mods, arcanes, enemies, 2 to 50 kills) and 125 random rooms gave the same result to the bit.
+- The first version kept every step of every fight and made the bow 1.7x and Hek 1.3x slower. Steps that fire the same seconds are now
+  counted, not listed.
+
 ## Attempts
 
 | Idea | Baseline → result | Verdict | Why |
