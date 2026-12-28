@@ -585,7 +585,7 @@ damage prevented is the player's input (`--covenant-damage`); the calculator can
 ## 14. Time to kill
 
 Computed as rates rather than shots so status damage counts: shields first (shield-capable
-direct damage plus DoT ticks, Magnetic not amplifying them), then health using direct damage plus
+direct damage plus DoT ticks, Magnetic amplifying both), then health using direct damage plus
 DoT DPS. Toxin bypasses
 shields (except Treasurer and Hounds). Time comes from the sustained fire rate, which
 accounts for the magazine and reload cycle.

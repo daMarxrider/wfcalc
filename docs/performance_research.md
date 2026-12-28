@@ -1,6 +1,6 @@
 # Performance research
 
-Everything found out so far about making the brute force and the riven search faster: papers, other projects, our own ideas, proofs, counterexamples, and what is still open. Measurements of merged work are in [performance.md](performance.md), the proofs of merged work in short form in [formulas.md](formulas.md) section 14. The full proofs and working notes are in the appendices below.
+Everything found out so far about making the brute force and the riven search faster: papers, other projects, our own ideas, proofs, counterexamples, and what is still open. Measurements of merged work are in [performance.md](performance.md), the proofs of merged work in short form in [formulas.md](formulas.md) section 14. The full proofs and working notes are in the appendices below. The damage calculation written as formulas, with the shortcuts that follow from it, is in [damage-as-formula.md](damage-as-formula.md).
 
 State: 2026-12-24 (main at 45b3277), written down 2026-12-27. The room bound (appendix D): 2026-12-27.
 
