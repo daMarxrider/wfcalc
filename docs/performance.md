@@ -586,7 +586,7 @@ process, median ratio of 8 pairs with the spread. The output was the same as tex
 
 - Melee never waits, so without on-kill stacks nine of ten kills repeat. A bow reloads after every shot and starts each kill at another
   point of the reload: nothing repeats. Stacks that grow with every kill (Primary Merciless) leave nothing to reuse either.
-- 392 random runs (weapons, mods, arcanes, enemies, 2 to 50 kills) and 144 random rooms gave the same result to the bit.
+- 194 random runs (weapons, mods, arcanes, enemies, 2 to 50 kills) and 125 random rooms gave the same result to the bit.
 - The first version kept every step of every fight and made the bow 1.7x and Hek 1.3x slower. Steps that fire the same seconds are now
   counted, not listed.
 
