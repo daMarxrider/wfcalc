@@ -10,7 +10,7 @@
  */
 import { existsSync, readFileSync, writeFileSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
-import type { ModularSource, Snapshot } from '../src/types.ts';
+import type { ModularSource, Snapshot, WikiAttack } from '../src/types.ts';
 import { parseLuaModule, type LuaTable } from './parse-lua.ts';
 
 const ROOT = new URL('..', import.meta.url).pathname;
@@ -46,13 +46,28 @@ function ampEntries(weapons: LuaTable): Record<string, unknown> {
   return amps;
 }
 
+/**
+ * Module:Modular/data leaves out Tombfinger's guaranteed Impact, which its own entry in
+ * Module:Weapons/data/modular has ("Tombfinger (Primary)", first attack): filled in from there.
+ */
+function addForcedProcs(source: ModularSource, weapons: LuaTable): void {
+  for (const [table, slot] of [[source.KitgunPrimary, 'Primary'], [source.KitgunSecondary, 'Secondary']] as const) {
+    for (const [name, chamber] of Object.entries(table.Chamber)) {
+      const entry = plain(weapons[`${name} (${slot})`]) as { Attacks?: WikiAttack[] } | undefined;
+      const procs = entry?.Attacks?.[0]?.ForcedProcs;
+      if (procs?.length) chamber.ForcedProcs ??= procs;
+    }
+  }
+}
+
 export function parseModular(modularData: string, weaponsModular: string): ModularSource {
   const parts = parseLuaModule(modularData) as LuaTable;
   const weapons = parseLuaModule(weaponsModular) as LuaTable;
-  const source = plain({ Zaw: parts.Zaw, KitgunPrimary: parts.KitgunPrimary, KitgunSecondary: parts.KitgunSecondary, Amp: ampEntries(weapons) });
+  const source: unknown = plain({ Zaw: parts.Zaw, KitgunPrimary: parts.KitgunPrimary, KitgunSecondary: parts.KitgunSecondary, Amp: ampEntries(weapons) });
   if (!sizeAt(source, 'Zaw', 'Strike') || !sizeAt(source, 'KitgunSecondary', 'Chamber') || !sizeAt(source, 'Amp')) {
     throw new Error('modular data: a section came back empty (wiki module layout changed?)');
   }
+  addForcedProcs(source as ModularSource, weapons);
   return source as ModularSource;
 }
 

@@ -28,6 +28,7 @@
 import type { AmpPart, DamageType, KitgunChamber, KitgunLoader, KitgunParts, ModularKind, ModularSource, Snapshot, WeaponData, WeaponMode, WeaponStats, WikiAttack, WikiDamage } from '../types.ts';
 import { lookup } from '../lookup.ts';
 import { byCodeUnit } from '../sort.ts';
+import { firedRate } from './attacks.ts';
 
 /** Amp braces (wiki: Amp, and each brace's page). Crit/status are flat additions. */
 export const AMP_BRACES: Record<string, { pool?: number; delay?: number; rate?: number; crit?: number; status?: number }> = {
@@ -274,14 +275,15 @@ function ampEnergy(entry: AmpPart, brace: typeof AMP_BRACES[string], cost: numbe
 
 /**
  * One amp attack as a fire mode: the attack and its explosion (the arsenal counts both, as for
- * every other weapon), energy as magazine. Fragments and other child hits are left out.
+ * every other weapon), energy as magazine, the rate with its bursts and charge (firedRate: Cantic
+ * Prism 4.88 shots a second). Fragments and other child hits are left out.
  */
 function ampMode(name: string, entry: AmpPart, brace: typeof AMP_BRACES[string]): WeaponMode {
   const attacks = entry.Attacks;
   const [first] = attacks;
   const radial = attacks.filter((attack) => attack !== first && attack.ShotType === 'AoE');
   const cost = first.AmmoCost ?? lookup(radial, 0)?.AmmoCost ?? 1;
-  const own = stats(ampDamage(first, radial), {
+  const base = stats(ampDamage(first, radial), {
     critChance: first.CritChance + (brace.crit ?? 0),
     critMultiplier: first.CritMultiplier,
     statusChance: first.StatusChance + (brace.status ?? 0),
@@ -289,6 +291,7 @@ function ampMode(name: string, entry: AmpPart, brace: typeof AMP_BRACES[string])
     multishot: first.Multishot ?? 1,
     ...ampEnergy(entry, brace, cost),
   });
+  const own = firedRate({ category: 'amp', type: 'Amp', modes: [] }, base, { chargeTime: first.ChargeTime, burstCount: first.BurstCount, burstDelay: first.BurstDelay });
   const aoe = radial.reduce((total, attack) => total + sum(attack.Damage), 0);
   return { name, stats: own, trigger: first.ShotType ?? null, ...(aoe > 0 ? { aoeDamage: aoe } : {}) };
 }

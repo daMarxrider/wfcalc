@@ -328,6 +328,11 @@ export interface WikiAttack {
   Multishot?: number;
   ShotType?: string;
   AmmoCost?: number;
+  /** Seconds, shots and seconds between shots; amps only (modular.ts ampMode), other weapons have them on WeaponMode. */
+  ChargeTime?: number;
+  BurstCount?: number;
+  BurstDelay?: number;
+  ForcedProcs?: string[];
 }
 /** An amp part's Module:Weapons/data entry. */
 export interface AmpPart {
