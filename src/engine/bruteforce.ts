@@ -1478,7 +1478,9 @@ export function priceBlock({ ordersOf, scoreOf, exilus, bound, kept, keepAbove }
     const exact = bound.fewestSeconds(slots, exilus, Math.min(limit, LONGEST_RUN));
     // null: the order never scores.
     if (exact === null) return;
-    if (exact > 0) proven.add({ set, order, seconds: Math.max(exact, seconds) });
+    // The exact minimum says nothing (0) for a build that is priced twice; the ceiling's still holds.
+    const least = Math.max(exact, seconds);
+    if (least > 0) proven.add({ set, order, seconds: least });
     else unproven.push({ set, order, seconds: 0 });
   };
   const limit = Math.min(bound.secondsAllowed(floorNow().score), LONGEST_RUN);

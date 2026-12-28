@@ -587,7 +587,7 @@ Whole small searches (12 mods to choose from) spend most of their time outside t
 Nikana Prime 17.4 → 17.4 s, Soma Prime 8.1 → 7.6 s. The gain grows with the number of mods to choose from.
 Eight whole searches (six weapons, ttk, kpm and dps, two with a riven search) gave the same builds.
 
-- Covered: time to kill and kills per minute over more than one kill, without arcanes, buffs, shards or an Incarnon form. Anything else
+- Covered: time to kill and kills per minute over more than one kill, without arcanes, buffs, shards or an Incarnon form (see #512). Anything else
   is searched as before.
 - The first version made a small search 5% slower, in code it did not touch: a new object spread for every order went into a shared
   armour function, which then ran slower for every caller. The armour is now worked out once for each search.
@@ -636,6 +636,28 @@ CPU of the whole planning (Bombard 150, 10 kills, ttk, 16 mods), main and this v
 
 This is planning only. The walk and the final order take most of a search and do not change, so a whole search gains a few percent at most. When the
 search picks its own pool size, the extra greedy searches dominate the planning and the gain is smaller still (not measured here).
+
+## #512: the cheap limit covers arcanes, buffs, shards and Incarnon forms (2026-12-28, laptop, Ryzen 9 6900HS, one thread)
+
+#507 gave no answer when the search's base held anything besides the weapon and a riven. Now it does for 43 of 51 weapon arcanes, all shard
+bonuses, most buffs, and Incarnon perks and forms (performance_research.md, appendix C, section 15).
+
+One shard of a walk (Bombard 150, 10 kills, ttk, 16 mods), CPU time, main and this version in turns in one process, median of 6 pairs with the
+spread. The kept builds were the same:
+
+| Base | New / old |
+|---|---|
+| Torid, Incarnon form with two perks | 0.53 (0.50-0.67) |
+| Lex Prime, Secondary Merciless at full stacks | 0.62 (0.49-0.74) |
+| Hek, three Emerald shards and Roar | 0.82 (0.68-0.98) |
+| Soma with two Incarnon perks | 0.94 (0.74-0.98) |
+| Soma Prime, Primary Merciless from no stacks | 1.04 (0.95-1.19) |
+
+The last one gains nothing: the limit has to assume full stacks from the first kill, and the run earns them one by one.
+
+Whole searches (12 mods to choose from, one run each, same builds): Soma Prime with Primary Frostbite 32.6 → 23.4 s, a riven search on Torid's
+Incarnon form 35.0 → 28.1 s, that form without a riven 5.4 → 4.7 s, Lex Prime with Secondary Merciless 14.6 → 14.2 s, Hek with a shard and Roar
+7.9 → 8.2 s. The last two are within the noise.
 
 ## Attempts
 
