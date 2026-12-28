@@ -1,0 +1,365 @@
+/**
+ * A cheap ceiling for one slot order of a finished set of mods, asked before the build is resolved: the fewest seconds its
+ * run of kills can take. It costs a tenth of the exact minimum (damage.ts fewestRunSeconds) and says at least 0.85 of it
+ * for nine sets of ten, so best first (bruteforce.ts priceBlock) works the exact one out only for orders this one does not
+ * refuse. Claim, assumptions and proof: docs/performance_research.md, appendix C, for a node without free slots.
+ *
+ * The ceiling is the pull ceiling of run-bound.ts (#407) with every number replaced by the most it can be, read from the
+ * sums of the bonus pools. It is written against build.ts and damage.ts and has to follow them: `uncovered` refuses every
+ * search and every mod whose effects it does not mirror, and those get no answer.
+ */
+import type { Build, BuildMod, ResolvedBuild } from './build.ts';
+import { quantizeCritBase, resolveCounted } from './build.ts';
+import type { ScaledEnemy } from './enemy.ts';
+import { healthModifier, pullsBy, shieldTakes } from './dot.ts';
+import { hitProfile } from './hit.ts';
+import { overloadMultiplies } from './overload.ts';
+import { isBatteryWeapon, NEXT_SHOT, shellReload } from './traits.ts';
+import { creditedPulls, fewestPullsAt, type PullCeiling } from './run-bound.ts';
+import { automaticAttenuation, resolveAttenuation, type AttenuationProfile } from './attenuation.ts';
+import { caseCeiling, DOTS, type CaseTarget, type Scalars } from './leaf-ceiling-case.ts';
+import { COMBINED_ADDS, isRead, mirrorOf, P, POOL_INDEX, POOLS, READ_BUT_INERT, rivenMod, tableValue, typeIndex, type Forced, type Mirror, type MirrorContext } from './leaf-ceiling-mirror.ts';
+import { hasRivenSlot, rivenEffects } from './riven.ts';
+import { BASE_ELEMENTS, DAMAGE_TYPES, ELEMENT_COMBINATIONS, PHYSICAL_TYPES, type BaseElement, type DamageType, type Snapshot } from '../types.ts';
+import { lookup } from '../lookup.ts';
+
+/** Base pools a covered search may carry as constants (from the weapon's own traits). */
+const BASE_CONSTANTS = new Set(['critChanceFlat', 'critDamageFlat', 'statusChanceFlat', 'fireRateMult', 'overguardDamage', 'overguardDamageMult', 'weakPointCritChance', 'weakPointDamage',
+  'weakPointOverride', 'headshotMultiplier', 'headshotMultiplierMult', 'bodyshotMultiplier', 'ammoEfficiency', 'physicalMod:impact', 'physicalMod:puncture', 'physicalMod:slash']);
+/** What `Build` fields a covered search's base may set. The riven is followed as a mod of every build (frameOf). */
+const BASE_FIELDS = new Set(['riven', 'rivenSlot', 'weapon', 'mods', 'comboHits', 'conditions', 'stackMode', 'hit', 'headshot', 'quantize', 'extraStatusTypes', 'sourceStacks', 'debuffs', 'elementBonus', 'mode', 'aoeDistance', 'frame', 'abilityStrength']);
+
+/** What a search gives: everything of its builds but the mods. */
+export interface CeilingPlan {
+  weapon: string;
+  base: Partial<Build>;
+  kills: number;
+  attenuation?: string | AttenuationProfile | null;
+}
+
+/**
+ * The proven fewest seconds (at most `limit`) of the run of kills of each slot order of one set of mods; null when nothing
+ * is proven for the set. Every order holds the same mods.
+ */
+export type LeafCeiling = (orders: readonly BuildMod[][], exilus: BuildMod | null, limit: number) => number[] | null;
+
+/** What a covered search fixes for every build of it. */
+interface Frame extends CaseTarget {
+  snapshot: Snapshot;
+  context: Omit<MirrorContext, 'pieces'>;
+  /** The mirrors of the mods met so far, by name, rank and pieces of their set. */
+  mirrors: Map<string, Mirror>;
+  riven: Mirror | null;
+  rivenSlot: number;
+  /** The pools of the weapon without mods. */
+  base: Float64Array;
+  stats: ResolvedBuild['baseStats'];
+  /** The weapon's own amount of each physical type, each combined type (COMBINED_ADDS order) and each base element. */
+  physical: number[];
+  combined: number[];
+  elemental: number[];
+  /** Constants of build.ts chancesOf, critMultiplierOf and firingOf. */
+  flat: { critChance: number; critDamage: number; statusChance: number; fireRateMult: number };
+  critBase: number;
+  comboSteps: number;
+  multishotFloor: number;
+  statusTypesGiven: number | null;
+  /** Status types every build has: the weapon's physical types and what the player says others add. */
+  statusTypesSure: number;
+  /** The combined types and guaranteed procs of the weapon itself, as Mirror.marks. */
+  marks: number;
+  innate: BaseElement[];
+  baseForced: Forced[];
+  /** pairedTypes by the hierarchy's elements. */
+  pairings: Map<string, Int8Array>;
+}
+
+/** What the weapon without mods may not have, each with the reason given for it: the ceiling does not follow these. */
+const BASE_RULES: [string, (resolved: ResolvedBuild) => unknown][] = [
+  ['an Incarnon form', (r) => r.incarnonFormActive],
+  ['a shell-by-shell reload', (r) => shellReload(r.weapon.name, r.baseStats.reloadTime, r.baseStats.magazineSize)],
+  ['a conditional effect outside the mods', (r) => r.conditionalSources.length || r.usesStatusTypes],
+  ['a timed, ammo or reload buff', (r) => r.timedBuff ?? (r.ammo.buffs.length || r.ammo.multipliers.length || r.reloadBuffSeconds.length)],
+  ['procs from an arcane', (r) => r.debilitateChance || r.encumberChance || r.scourgeProcs || r.cryogenicStacks || r.archonContinuity || r.archonVitality],
+  ['a damage rule that is not followed', (r) => r.procDamage || r.nonCritBonus || r.windUp || Object.keys(r.elementMultipliers).length || Object.keys(r.impactProcs).length],
+  ['a shard, sniper combo or set bonus outside the mods', (r) => r.toxinStatusDamageBonus || r.corrosiveCapBonus || r.sniperComboMultiplier !== 1 || r.critTierBonus],
+  ['a thrown attack', (r) => r.mode?.trigger === 'Thrown'],
+  ['Tau damage', (r) => r.baseStats.tau + (r.baseStats.bind ?? 0) + (r.baseStats.marrow ?? 0) + (r.baseStats.rend ?? 0) > 0],
+  ['a reload shorter than its delay', (r) => r.baseStats.reloadTime < (r.baseStats.reloadDelay ?? 0)],
+];
+
+/** Why the weapon or the target is not covered, before anything is resolved. */
+function uncoveredTarget(snapshot: Snapshot, plan: CeilingPlan, scaled: ScaledEnemy): string | null {
+  const weapon = lookup(snapshot.weapons, plan.weapon);
+  if (!weapon) return 'unknown weapon';
+  for (const [field, value] of Object.entries(plan.base)) {
+    // A field that is there but off or empty changes nothing.
+    const set = Array.isArray(value) ? value.length > 0 : Boolean(value);
+    if (set && !BASE_FIELDS.has(field)) return `the base sets ${field}`;
+  }
+  if (plan.kills < 2) return 'a single kill';
+  if (weapon.exalted) return 'an exalted weapon';
+  if (weapon.name === 'Coda Motovore' || weapon.name === 'Venato Prime' || lookup(NEXT_SHOT, weapon.name)) return 'a weapon whose trait reads the modded stats';
+  if (isBatteryWeapon(weapon.name)) return 'a battery weapon';
+  const profile = plan.attenuation === undefined ? automaticAttenuation(scaled.enemy) : plan.attenuation;
+  return resolveAttenuation(profile, scaled.health) ? 'damage attenuation' : null;
+}
+
+/** The weapon without mods; `why` the ceiling does not cover this search, or null when it does. */
+function bareWeapon(snapshot: Snapshot, plan: CeilingPlan, scaled: ScaledEnemy): { resolved?: ResolvedBuild; why: string | null } {
+  const early = uncoveredTarget(snapshot, plan, scaled);
+  if (early) return { why: early };
+  let resolved: ResolvedBuild;
+  try {
+    resolved = resolveCounted(snapshot, { ...plan.base, riven: undefined, rivenSlot: undefined, weapon: plan.weapon, mods: [] });
+  } catch {
+    return { why: 'the base does not resolve' };
+  }
+  const rule = BASE_RULES.find(([, holds]) => Boolean(holds(resolved)));
+  if (rule) return { why: rule[0] };
+  // An element only the mods' place in the hierarchy can hold (build.ts combineElements), from something that is not a mod.
+  if (Object.values(resolved.elementBonuses).some((amount) => amount !== 0)) return { why: 'an element bonus outside the mods' };
+  const key = Object.keys(resolved.bonusTotals).find((name) => !POOL_INDEX.has(name) && !BASE_CONSTANTS.has(name) && isRead(name) && !READ_BUT_INERT.has(name));
+  return { resolved, why: key === undefined ? null : `the weapon's own ${key}` };
+}
+
+/** Why the ceiling does not cover this search, or null when it does. */
+export const uncovered = (snapshot: Snapshot, plan: CeilingPlan, scaled: ScaledEnemy): string | null => bareWeapon(snapshot, plan, scaled).why;
+
+/** One slot order's ceiling and its trigger, or null when the ceiling does not follow the set. */
+export interface OrderCeiling { most: PullCeiling; firing: Scalars['firing'] }
+
+/** The ceilings of a set's slot orders for runs of at most `allowed` seconds, for the tests. */
+export function orderCeilings(snapshot: Snapshot, plan: CeilingPlan, scaled: ScaledEnemy): ((orders: readonly BuildMod[][], exilus: BuildMod | null, allowed: number) => OrderCeiling[] | null) | null {
+  const { resolved, why } = bareWeapon(snapshot, plan, scaled);
+  if (!resolved || why !== null) return null;
+  const frame = frameOf(snapshot, plan, scaled, resolved);
+  return (orders, exilus, allowed) => ceilingsOf(frame, orders, exilus, allowed);
+}
+
+/** The ceiling for one search against one target, or null when it is not covered. */
+export function makeLeafCeiling(snapshot: Snapshot, plan: CeilingPlan, scaled: ScaledEnemy): LeafCeiling | null {
+  const ceilings = orderCeilings(snapshot, plan, scaled);
+  const kills = killsIn(plan.kills);
+  return ceilings && ((orders, exilus, limit) => ceilings(orders, exilus, limit)?.map((one) => fewestSeconds(one, kills, limit)) ?? null);
+}
+
+/** damage.ts killsOf. */
+const killsIn = (kills: number): number => Math.min(100, Math.max(1, Math.floor(kills)));
+
+/** damage.ts fewestRunSeconds for a ceiling: the time where the pulls a run needs meet the pulls its trigger fires, from below. */
+function fewestSeconds({ most, firing }: OrderCeiling, kills: number, limit: number): number {
+  const needed = fewestPullsAt(most, kills);
+  const tooLong = (seconds: number): boolean => needed(seconds) > creditedPulls(pullsBy(firing, seconds), { fireRate: firing.fireRate, kills, seconds });
+  if (tooLong(limit)) return limit;
+  let low = 0;
+  let high = limit;
+  for (let i = 0; i < 24; i++) {
+    const middle = (low + high) / 2;
+    if (tooLong(middle)) low = middle;
+    else high = middle;
+  }
+  return low;
+}
+
+function frameOf(snapshot: Snapshot, plan: CeilingPlan, scaled: ScaledEnemy, resolved: ResolvedBuild): Frame {
+  const stats = resolved.baseStats;
+  const context: Frame['context'] = {
+    snapshot, resolved, faction: (scaled.enemy.faction ?? '').toLowerCase(),
+    overloadTarget: overloadMultiplies(resolved.weapon.name, resolved.mode?.name ?? null, false) ? 'directDamage' : 'baseDamage',
+  };
+  const base = new Float64Array(POOLS.length);
+  for (const [key, value] of Object.entries(resolved.bonusTotals)) {
+    const pool = POOL_INDEX.get(key);
+    if (pool !== undefined) base[pool] += value;
+  }
+  base[P.faction] += (lookup(resolved.factionBonus, context.faction) ?? 0) + (lookup(resolved.factionBonus, 'all') ?? 0);
+  const given = plan.base.conditions?.statusTypes;
+  const flatOf = (key: string, none: number): number => lookup(resolved.bonusTotals, key) ?? none;
+  const baseForced = resolved.forcedProcs.map((proc) => ({ type: typeIndex(proc.type), chance: proc.chance, crit: proc.requiresCrit }));
+  const combined = COMBINED_ADDS.map((type) => lookup(stats, type) ?? 0);
+  let marks = 0;
+  combined.forEach((amount, index) => { if (amount > 0 || base[P[`element:${COMBINED_ADDS[index]}`]] > 0) marks |= 1 << index; });
+  for (const proc of baseForced) marks |= 1 << (COMBINED_ADDS.length + proc.type);
+  // build.ts addRivenSource gives the riven the mods' place among the sources: it is one more mod of every build.
+  const riven = plan.base.riven && hasRivenSlot(resolved.weapon) ? rivenMod(rivenEffects(snapshot, resolved.weapon, plan.base.riven).effects) : null;
+  return {
+    ...targetOf(snapshot, resolved, scaled, plan.kills),
+    snapshot, context, base, stats, baseForced, combined, marks,
+    mirrors: new Map(),
+    riven: riven && mirrorOf({ ...context, pieces: 0 }, riven, undefined),
+    rivenSlot: plan.base.rivenSlot ?? Infinity,
+    physical: PHYSICAL_TYPES.map((type) => lookup(stats, type) ?? 0),
+    elemental: BASE_ELEMENTS.map((element) => lookup(stats, element) ?? 0),
+    flat: { critChance: flatOf('critChanceFlat', 0), critDamage: flatOf('critDamageFlat', 0), statusChance: flatOf('statusChanceFlat', 0), fireRateMult: flatOf('fireRateMult', 1) },
+    // build.ts critMultiplierOf: the base is rounded unless the build turns the rounding off.
+    critBase: plan.base.quantize === false ? stats.critMultiplier : quantizeCritBase(stats.critMultiplier),
+    comboSteps: Math.max(0, resolved.comboMultiplier - 1),
+    multishotFloor: resolved.weapon.trigger === 'Held' ? 0 : Math.min(1, stats.multishot),
+    statusTypesGiven: given === undefined ? null : Math.max(1, Number(given)),
+    statusTypesSure: PHYSICAL_TYPES.filter((type) => (lookup(stats, type) ?? 0) > 0).length + Math.max(0, plan.base.extraStatusTypes ?? 0),
+    innate: BASE_ELEMENTS.filter((element) => (lookup(stats, element) ?? 0) > 0),
+    pairings: new Map(),
+  };
+}
+
+/** The weapon without mods against the target: what the pull ceiling of every order reads (leaf-ceiling-case.ts). */
+function targetOf(snapshot: Snapshot, resolved: ResolvedBuild, scaled: ScaledEnemy, kills: number): CaseTarget {
+  const profile = hitProfile(resolved, scaled.enemy.faction);
+  const healthClass = scaled.enemy.healthClass;
+  const hasShield = scaled.pools.some((pool) => pool.category === 'shield');
+  const bypass = scaled.enemy.toxinBypassesShields;
+  // Bypassing Toxin and its ticks never touch the shields.
+  const shielded = (type: DamageType): boolean => hasShield && !(type === 'toxin' && bypass);
+  return {
+    resolved, scaled, hasShield, bypass,
+    baseTotal: DAMAGE_TYPES.reduce((sum, type) => sum + (lookup(resolved.baseStats, type) ?? 0), 0),
+    kills: killsIn(kills),
+    onHealth: Float64Array.from(DAMAGE_TYPES, (type) => 1 + healthModifier(snapshot, type, healthClass)),
+    onShield: Float64Array.from(DAMAGE_TYPES, (type) => (shielded(type) ? (1 + healthModifier(snapshot, type, healthClass)) * shieldTakes(scaled.enemy, type) : 0)),
+    onOverguard: Float64Array.from(DAMAGE_TYPES, (type) => 1 + healthModifier(snapshot, type, 'Overguard')),
+    tickOnShield: DOTS.map(({ type, tick }) => (shielded(type) ? shieldTakes(scaled.enemy, tick) : 0)),
+    hasArmor: scaled.pools.some((pool) => pool.category === 'armor'),
+    armorBase: scaled.pools.find((pool) => pool.category === 'armor')?.amount,
+    location: profile.location,
+    headWeight: profile.headWeight,
+    critHeadshot: profile.critHeadshot,
+    weakPointCrit: resolved.weakPointCritChance,
+  };
+}
+
+/** The damage type each base element ends up as when consecutive elements of the hierarchy pair (-1: not in it). */
+function pairedTypes(hierarchy: BaseElement[]): Int8Array {
+  const typeOf = new Int8Array(BASE_ELEMENTS.length).fill(-1);
+  for (let index = 0; index < hierarchy.length; index += 2) {
+    const first = hierarchy[index];
+    const second = lookup(hierarchy, index + 1);
+    const combined = second ? Object.entries(ELEMENT_COMBINATIONS).find(([, pair]) => pair.includes(first) && pair.includes(second))?.[0] as DamageType : first;
+    typeOf[BASE_ELEMENTS.indexOf(first)] = typeIndex(combined);
+    if (second) typeOf[BASE_ELEMENTS.indexOf(second)] = typeIndex(combined);
+  }
+  return typeOf;
+}
+
+function bits(mask: number): number {
+  let count = 0;
+  for (let rest = mask; rest; rest &= rest - 1) count++;
+  return count;
+}
+
+/** The mods of one slot order as mirrors, in slot order, the riven in its place; null when one is not followed. */
+function mirrorsOf(frame: Frame, order: readonly BuildMod[], exilus: BuildMod | null): Mirror[] | null {
+  const { snapshot, mirrors } = frame;
+  const mods = exilus ? [...order, exilus] : order;
+  const setOf = (name: string): string | null | undefined => lookup(snapshot.mods, name)?.set;
+  const list: Mirror[] = [];
+  for (const { name, rank } of mods) {
+    const mod = lookup(snapshot.mods, name);
+    if (!mod) return null;
+    const pieces = mod.set ? mods.filter((other) => setOf(other.name) === mod.set).length : 0;
+    const key = `${name}|${String(rank)}|${String(pieces)}`;
+    const mirror = mirrors.get(key) ?? mirrorOf({ ...frame.context, pieces }, mod, rank);
+    mirrors.set(key, mirror);
+    list.push(mirror);
+  }
+  if (frame.riven) list.splice(Math.max(0, Math.min(frame.rivenSlot, list.length)), 0, frame.riven);
+  return list.some((mirror) => mirror.opaque !== null) ? null : list;
+}
+
+/** The base elements of a slot order as build.ts pairs them: the mods' in slot order, then the weapon's own. */
+const hierarchyOf = (frame: Frame, mirrors: Mirror[]): BaseElement[] => [...new Set([...mirrors.flatMap((mirror) => mirror.elements), ...frame.innate])];
+
+function typesOf(frame: Frame, mirrors: Mirror[]): Int8Array {
+  const hierarchy = hierarchyOf(frame, mirrors);
+  const key = hierarchy.join();
+  const types = frame.pairings.get(key) ?? pairedTypes(hierarchy);
+  frame.pairings.set(key, types);
+  return types;
+}
+
+/**
+ * The most status types the build can put on the target (build.ts ownStatusTypes), for the per-status bonuses: the weapon's
+ * physical types, each combined type the weapon has or a mod adds outright, a type for every two base elements (rounded
+ * up), and each type of a guaranteed proc.
+ */
+function statusTypesAtMost(frame: Frame, mirrors: Mirror[]): number {
+  if (frame.statusTypesGiven !== null) return frame.statusTypesGiven;
+  const marks = mirrors.reduce((all, mirror) => all | mirror.marks, frame.marks);
+  return Math.max(1, frame.statusTypesSure + Math.ceil(hierarchyOf(frame, mirrors).length / 2) + bits(marks));
+}
+
+/** The pools' sums of a set of mods, at the most and at the least. */
+interface Sums { pools: Float64Array; lows: Float64Array }
+
+function sumPools(frame: Frame, mirrors: Mirror[]): Sums {
+  const statusTypes = statusTypesAtMost(frame, mirrors);
+  const pools = Float64Array.from(frame.base);
+  const lows = Float64Array.from(frame.base);
+  for (const mirror of mirrors) {
+    for (const pool of mirror.touched) {
+      pools[pool] += mirror.plain[pool] + statusTypes * mirror.perType[pool];
+      lows[pool] += mirror.low[pool];
+    }
+  }
+  return { pools, lows };
+}
+
+/** build.ts moddedDamage, chancesOf, critMultiplierOf and firingOf, each at the pools' largest sums; null when the reload has no answer. */
+function scalarsOf(frame: Frame, mirrors: Mirror[], { pools, lows }: Sums, allowed: number): Scalars | null {
+  const { stats, flat, snapshot } = frame;
+  // At -100% reload speed or below the reload time is no longer a time (dot.ts pullsBy takes it as 0).
+  if (1 + pools[P.reloadSpeed] <= 0 || 1 + lows[P.reloadSpeed] <= 0) return null;
+  // A faction factor below 0 would make the ticks, which take it twice, positive again.
+  if (1 + lows[P.faction] < 0) return null;
+  const delay = stats.reloadDelay ?? 0;
+  const setBonus = (set: string): number => tableValue(snapshot, set, mirrors.filter((mirror) => mirror.set === set).length);
+  const seedBonus = Math.max(0, 1 + pools[P.baseDamage]);
+  return {
+    firing: {
+      fireRate: mirrors.some((mirror) => mirror.lock) ? stats.fireRate : Math.max(0.05, stats.fireRate * (1 + pools[P.fireRate]) * flat.fireRateMult),
+      magazineSize: Math.max(1, Math.round(stats.magazineSize * (1 + pools[P.magazine]))),
+      reloadTime: delay + (stats.reloadTime - delay) / (1 + pools[P.reloadSpeed]),
+      ammo: frame.resolved.ammo,
+      spoolSeconds: 0,
+      startPhase: 0,
+    },
+    seedBonus,
+    damageBonus: seedBonus * Math.max(0, 1 + pools[P.directDamage]),
+    multishot: Math.max(frame.multishotFloor, stats.multishot * (1 + pools[P.multishot])),
+    critChance: Math.max(0, stats.critChance * (1 + pools[P.critChance]) + flat.critChance) + setBonus('Gladiator Set') * frame.comboSteps,
+    critMultiplier: Math.max(0, frame.critBase * (1 + pools[P.critDamage]) + flat.critDamage),
+    statusChance: Math.max(0, stats.statusChance * (1 + pools[P.statusChance]) + flat.statusChance),
+    duration: 1 + Math.max(-0.9, pools[P.statusDuration]),
+    allowed,
+    statusDamage: Math.max(0, 1 + pools[P.statusDamage]),
+    faction: Math.max(0, 1 + pools[P.faction]),
+    tierBonus: setBonus('Vigilante Set'),
+    punctureCap: 5 + Math.ceil(Math.max(0, pools[P.punctureStacks]) - 1e-9),
+    forced: [...frame.baseForced, ...mirrors.flatMap((mirror) => mirror.forced)],
+    windows: new Map(),
+    pools,
+  };
+}
+
+/** The damage of a slot order by type, before the damage bonus, at the pools' `sums`: `types` says what each base element ends up as. */
+function amountsOf(frame: Frame, sums: Float64Array, types: Int8Array): Float64Array {
+  const amounts = new Float64Array(DAMAGE_TYPES.length);
+  PHYSICAL_TYPES.forEach((type, index) => { amounts[typeIndex(type)] = Math.max(0, frame.physical[index] * (1 + sums[P[type]])); });
+  COMBINED_ADDS.forEach((type, index) => { amounts[typeIndex(type)] = frame.combined[index] + frame.baseTotal * Math.max(0, sums[P[`element:${type}`]]); });
+  // An element no mod adds has a sum of 0 and keeps the weapon's own amount.
+  types.forEach((type, element) => { if (type >= 0) amounts[type] += frame.elemental[element] + frame.baseTotal * Math.max(0, sums[P.heat + element]); });
+  return amounts;
+}
+
+function ceilingsOf(frame: Frame, orders: readonly BuildMod[][], exilus: BuildMod | null, allowed: number): OrderCeiling[] | null {
+  if (!Number.isFinite(allowed) || allowed <= 0) return null;
+  const first = mirrorsOf(frame, orders[0], exilus);
+  if (!first) return null;
+  // The orders of a set hold the same mods: only the pairing of their elements differs.
+  const { pools, lows } = sumPools(frame, first);
+  const scalars = scalarsOf(frame, first, { pools, lows }, allowed);
+  return scalars && orders.map((order, index) => {
+    const types = typesOf(frame, index === 0 ? first : mirrorsOf(frame, order, exilus) ?? first);
+    return { most: caseCeiling(frame, scalars, { typed: amountsOf(frame, pools, types), least: amountsOf(frame, lows, types) }), firing: scalars.firing };
+  });
+}

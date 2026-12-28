@@ -702,7 +702,7 @@ function pullCeiling({ snapshot, scaled, options }: FightInput, capped: Resolved
 const dilutesGasCrits = (build: ResolvedBuild): boolean => build.forcedProcs.some((proc) => proc.requiresCrit && proc.type === 'gas');
 
 /** Seconds of fight past which the statuses' windows are taken whole (withStatusCaps). */
-const WHOLE_WINDOWS = 8;
+export const WHOLE_WINDOWS = 8;
 
 /**
  * The build with every status its procs cause at the most stacks a run of at most `allowed` seconds
