@@ -40,6 +40,7 @@ for (const [label, run] of Object.entries<Run>({
   'a shotgun with few shots': { build: built('Hek', SHOTGUN), level: 30 },
   'shields, and a recorded trace': { build: built('Braton Prime', RIFLE), enemy: 'Corpus Tech', options: { trace: true } },
   'a beam that ramps up': { build: built('Ignis Wraith', RIFLE) },
+  'melee, which never waits': { build: built('Nikana Prime', ['Primed Pressure Point', 'Organ Shatter', 'True Steel']), level: 30 },
   'a gun that spools up': { build: built('Gorgon Wraith', RIFLE), level: 20 },
 })) {
   void test(`a repeated fight has the stepped one's result: ${label}`, () => {
@@ -83,16 +84,22 @@ void test('a fight that starts in a reload, or whose magazine runs dry, is stepp
   assert.deepEqual(late.next({ ...base, trigger: { ammoLeft: 200, waitLeft: 0 } }).timeToKill, first.timeToKill);
 });
 
-void test('a fight that reloaded in no time is stepped again', () => {
+void test('a weapon that never waits repeats its fight at any ammunition, unless a step rounds differently', () => {
   const instant = { ...RIFLE_BUILD, reloadTime: 0, spoolSeconds: 0 };
   const scaled = scaleTarget(snapshot, {}, snapshot.enemies.Bombard, 60);
   const base: SimulationOptions = { factionMultiplier: 1, debuffs: {}, estimate: 2 };
-  // The last step before the reload fires in two parts, which no fight with a fuller magazine does.
-  for (const ammoLeft of [1.37, 2.71, 5.93]) {
+  // Steps of 1 ms split by a reload add up to the same float; about 1 in 50 of the 10 ms ones do not, and that fight is stepped.
+  for (const [step, all] of [[0.001, true], [0.01, false]] as const) {
     const fights = new RunFights(snapshot, instant, scaled);
-    const reloaded = fights.next({ ...base, trigger: { ammoLeft, waitLeft: 0 } });
-    assert.notEqual(fights.next({ ...base, trigger: { ammoLeft: 200, waitLeft: 0 } }).timeline, reloaded.timeline);
-    assert.deepEqual(fights.next(base), simulateKill(snapshot, instant, scaled, base));
+    const first = fights.next({ ...base, step });
+    let reused = 0;
+    for (let i = 1; i <= 200; i++) {
+      const fight: SimulationOptions = { ...base, step, trigger: { ammoLeft: i * 0.0137, waitLeft: 0 } };
+      const result = fights.next(fight);
+      if (result.timeline === first.timeline) reused++;
+      if (i % 10 === 0 || result.timeline !== first.timeline) assert.deepEqual(result, simulateKill(snapshot, instant, scaled, fight));
+    }
+    assert.ok(all ? reused === 200 : reused > 100 && reused < 200, `${String(reused)} of 200 at ${String(step)} s`);
   }
 });
 

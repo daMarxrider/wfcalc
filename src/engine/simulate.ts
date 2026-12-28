@@ -328,6 +328,65 @@ interface StepDamage { shot: DirectHit; volley: number; dot: DotHit }
 
 type ForcedTarget = ProcTarget & { chance: number; requiresCrit?: boolean };
 
+/** What a build fires with: pulls a second, pulls a magazine, and the seconds without fire after it (reload and spool-up). */
+interface Clip { rate: number; magazine: number; wait: number }
+
+/**
+ * The trigger: a magazine at the fire rate, then spool-up (traits.ts: shots it costs at the start of each magazine,
+ * counted as time without fire) and the reload. Pulls left in the magazine and seconds left without fire carry across
+ * steps, build changes and the kills of a run.
+ */
+class Trigger {
+  ammoLeft: number;
+  waitLeft: number;
+  /** When the last reload ended, in the fight's time (-Infinity: none yet). */
+  reloadedAt: number;
+
+  constructor(from?: TriggerState) {
+    this.ammoLeft = from?.ammoLeft ?? Infinity;
+    this.waitLeft = from?.waitLeft ?? 0;
+    this.reloadedAt = -(from?.reloadedAgo ?? Infinity);
+  }
+
+  /** No more pulls than the build's magazine holds. */
+  load({ magazine }: Clip): void {
+    this.ammoLeft = Math.min(magazine, this.ammoLeft);
+  }
+
+  /** Seconds spent firing in the `span` seconds from `t` on. */
+  firing(t: number, span: number, { rate, magazine, wait }: Clip): number {
+    let left = span;
+    let seconds = 0;
+    while (left > 1e-12) {
+      if (this.waitLeft > 0) {
+        const waited = Math.min(this.waitLeft, left);
+        this.waitLeft -= waited;
+        left -= waited;
+        if (this.waitLeft <= 1e-12) {
+          this.waitLeft = 0;
+          this.ammoLeft = magazine;
+          // Every wait is a reload (spool-up included); the next step's build sees it end.
+          this.reloadedAt = t + span - left;
+        }
+        continue;
+      }
+      const fire = Math.min(left, this.ammoLeft / rate);
+      seconds += fire;
+      this.ammoLeft -= fire * rate;
+      left -= fire;
+      if (this.ammoLeft <= 1e-9) {
+        this.waitLeft = wait;
+        this.ammoLeft = wait > 0 ? 0 : magazine;
+      }
+    }
+    return seconds;
+  }
+
+  after(t: number): TriggerState {
+    return { ammoLeft: this.ammoLeft, waitLeft: this.waitLeft, reloadedAgo: t - this.reloadedAt };
+  }
+}
+
 /** One fight, stepped (simulateKill). */
 class KillSimulation {
   readonly snapshot: Snapshot;
@@ -371,7 +430,7 @@ class KillSimulation {
   typeTargets: ProcTarget[] = [];
   forced: ForcedTarget[] = [];
   /** Ammo Efficiency stretches a magazine; at cost 0 (Infinite Ammo) the weapon never reloads. */
-  magazine = Infinity;
+  clip: Clip = { rate: 0.01, magazine: Infinity, wait: 0 };
 
   // ---- statuses by index: stacking ones, ticking ones, heat and blast
   readonly stackWindows: Window[];
@@ -445,15 +504,11 @@ class KillSimulation {
   readonly upSteps: number[] = [];
   readonly reloadUp: number[] = [];
 
-  // ---- the trigger: pulls left in the magazine and seconds left without fire
-  ammoLeft: number;
-  waitLeft = 0;
-  /** When the last reload ended (-Infinity: none yet), and the on-reload buffs' seconds (initial.reloadBuffSeconds). */
-  reloadedAt = -Infinity;
-  /** The shots of every step so far while the magazine lasts (RunFights); null once the fight waited, or where a reload changes the build. */
-  spent: { seconds: number[]; rate: number[] } | null = { seconds: [], rate: [] };
-  /** The magazine the fight started with. */
-  readonly startMagazine: number;
+  // ---- the trigger, and for RunFights what every step so far was fired with and the seconds it fired
+  readonly trigger: Trigger;
+  readonly clips: Clip[] = [];
+  readonly fired: number[] = [];
+  /** The on-reload buffs' seconds (initial.reloadBuffSeconds). */
   readonly reloadSeconds: number[];
 
   // ---- Heat chain: when it began, everything it accumulated, and the strip left when it ended
@@ -552,19 +607,10 @@ class KillSimulation {
     this.upStacks = this.buildUp.map((source) => (source.trigger === 'kill' ? source.stacks : 0));
     // Without a resolver the build keeps the long-fight share of its reload buffs.
     this.reloadSeconds = options.buildUp ? initial.reloadBuffSeconds : [];
-    if (options.trigger?.reloadedAgo !== undefined) this.reloadedAt = -options.trigger.reloadedAgo;
+    this.trigger = new Trigger(options.trigger);
     if (this.buildUp.length || this.reloadSeconds.length) this.rebuild();
 
-    // The trigger: a magazine at the fire rate, then spool-up (traits.ts: shots it costs at the
-    // start of each magazine, counted as time without fire) and the reload. Pulls left in the
-    // magazine and seconds left without fire carry across steps and build changes.
-    this.ammoLeft = this.magazine;
-    this.startMagazine = this.magazine;
-    if (this.reloadSeconds.length) this.spent = null;
-    if (options.trigger) {
-      this.ammoLeft = Math.min(this.magazine, options.trigger.ammoLeft);
-      this.waitLeft = options.trigger.waitLeft;
-    }
+    this.trigger.load(this.clip);
     this.rampStep = 0.5 * this.durationScale;
     this.decayStep = 1.5 * this.durationScale;
     this.rampStart = beamStart(this.build);
@@ -620,7 +666,11 @@ class KillSimulation {
     this.typeTargets = types.map(procTargets);
     this.forced = (build.forcedProcs).map((proc) => ({ ...procTargets(proc.type), chance: proc.chance, requiresCrit: proc.requiresCrit }));
     const ammoCost = build.ammo.cost;
-    this.magazine = ammoCost > 1e-9 ? Math.max(1, build.magazineSize) / ammoCost : Infinity;
+    this.clip = {
+      rate: Math.max(0.01, build.fireRate),
+      magazine: ammoCost > 1e-9 ? Math.max(1, build.magazineSize) / ammoCost : Infinity,
+      wait: Math.max(0, build.spoolSeconds) + Math.max(0, build.reloadTime),
+    };
   }
 
   /** The most stacks of a build-up source. In 40ths of the most the source reaches: a source a run of kills feeds can start at 0 (#357). */
@@ -645,7 +695,7 @@ class KillSimulation {
 
   /** The build at the build-up arcanes' current stacks (cached per 1/40th of each cap) and the reload buffs that are up. */
   rebuild(): void {
-    const reloadedAgo = this.t - this.reloadedAt;
+    const reloadedAgo = this.t - this.trigger.reloadedAt;
     if (!this.stepsMoved(reloadedAgo)) return;
     const key = `${this.upSteps.join(',')}|${this.reloadUp.join('')}`;
     let next = this.builds.get(key);
@@ -658,42 +708,6 @@ class KillSimulation {
     }
     this.build = next;
     this.derive();
-  }
-
-  /** Seconds spent firing in the next `span` seconds. */
-  firing(span: number): number {
-    let left = span;
-    let seconds = 0;
-    while (left > 1e-12) {
-      if (this.waitLeft > 0) {
-        this.spent = null;
-        const wait = Math.min(this.waitLeft, left);
-        this.waitLeft -= wait;
-        left -= wait;
-        if (this.waitLeft <= 1e-12) {
-          this.waitLeft = 0;
-          this.ammoLeft = this.magazine;
-          // Every wait is a reload (spool-up included); the next step's build sees it end.
-          this.reloadedAt = this.t + span - left;
-        }
-        continue;
-      }
-      const rate = Math.max(0.01, this.build.fireRate);
-      const fire = Math.min(left, this.ammoLeft / rate);
-      seconds += fire;
-      this.spent?.seconds.push(fire);
-      this.spent?.rate.push(rate);
-      this.ammoLeft -= fire * rate;
-      left -= fire;
-      if (this.ammoLeft <= 1e-9) this.reload();
-    }
-    return seconds;
-  }
-
-  reload(): void {
-    this.spent = null;
-    this.waitLeft = Math.max(0, this.build.spoolSeconds) + Math.max(0, this.build.reloadTime);
-    this.ammoLeft = this.waitLeft > 0 ? 0 : this.magazine;
   }
 
   heatRamp(t: number): number {
@@ -770,7 +784,9 @@ class KillSimulation {
 
   /** The trigger pulls of this step, with Peacemaker's ramp and the beam's. */
   fire(): number {
-    const firingSeconds = this.firing(this.dt);
+    const firingSeconds = this.trigger.firing(this.t, this.dt, this.clip);
+    this.clips.push(this.clip);
+    this.fired.push(firingSeconds);
     let pulls = firingSeconds * this.build.fireRate;
     if (this.peacemaker) {
       pulls *= peacemakerRateShare(this.firedFor);
@@ -1262,7 +1278,7 @@ class KillSimulation {
       + (killedAt === null ? 0 : this.blastBurst + this.pendingBlast() * this.blastMod * 10 * this.blastFactor);
     return {
       timeToKill: killedAt, shots: this.shots, damageBySource, atEnd: this.end, timeline: this.timeline, step: this.dt, arcaneStacks,
-      trigger: { ammoLeft: this.ammoLeft, waitLeft: this.waitLeft, reloadedAgo: this.t + this.dt - this.reloadedAt }, spreadDamage,
+      trigger: this.trigger.after(this.t + this.dt), spreadDamage,
       ...(this.trace ? { trace: this.trace } : {}),
     };
   }
@@ -1273,10 +1289,9 @@ export function simulateKill(snapshot: Snapshot, initial: ResolvedBuild, scaled:
 }
 
 /**
- * The fights of one run, each stepped once. A fight whose magazine lasts to its end is, step for step, the fight of every
- * other target shot at with the same stacks and without a wait, as long as the magazine lasts there too: only the shots
- * left differ, and nothing but the reload reads them. So a later kill takes the earlier fight's shots out of its own
- * magazine in the same order and has its result, to the bit.
+ * The fights of one run, each stepped once. A fight reads its trigger only through the seconds each step fires (and
+ * through on-reload buffs). So a later kill with the stacks of an earlier one, whose trigger fires the same seconds in every
+ * step, is the earlier fight to the bit, and only its trigger has to be worked out: mid-magazine, or where a weapon never waits.
  */
 export class RunFights {
   readonly #snapshot: Snapshot;
@@ -1299,21 +1314,21 @@ export class RunFights {
     }
     const fight = new KillSimulation(this.#snapshot, this.#build, this.#scaled, options);
     const result = fight.run();
-    if (fight.spent) this.#known.push({ stacks, fight, result });
+    if (!fight.reloadSeconds.length) this.#known.push({ stacks, fight, result });
     return result;
   }
 }
 
-/** The trigger after `fight` when it starts as `from`; null when its magazine would run dry in it, or it starts with a wait. */
-function triggerAfter({ spent, startMagazine, t, dt }: KillSimulation, from: TriggerState): TriggerState | null {
-  if (!spent || from.waitLeft !== 0) return null;
-  let ammoLeft = Math.min(startMagazine, from.ammoLeft);
-  // As KillSimulation.firing takes them: while shots are left after a step, it fired to its end.
-  for (const [i, seconds] of spent.seconds.entries()) {
-    ammoLeft -= seconds * spent.rate[i];
-    if (ammoLeft <= 1e-9) return null;
+/** The trigger after `fight` when it starts as `from`; null when a step then fires other seconds than the fight's own. */
+function triggerAfter({ clips, fired, t: end, dt }: KillSimulation, from: TriggerState): TriggerState | null {
+  const trigger = new Trigger(from);
+  trigger.load(clips[0]);
+  let t = 0;
+  for (const [step, seconds] of fired.entries()) {
+    if (step > 0) t += dt;
+    if (trigger.firing(t, dt, clips[step]) !== seconds) return null;
   }
-  return { ammoLeft, waitLeft: 0, reloadedAgo: t + dt + (from.reloadedAgo ?? Infinity) };
+  return trigger.after(end + dt);
 }
 
 /**
