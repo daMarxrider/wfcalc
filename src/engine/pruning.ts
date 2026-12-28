@@ -51,7 +51,8 @@ export function secondsAllowed(objective: Objective, kills: number, floor: numbe
  */
 export function killsAtAnyStacks(snapshot: Snapshot, input: Build, resolved: ResolvedBuild, scaled: ScaledEnemy, attenuation?: HitOptions['attenuation']): boolean {
   const sources = runKillSources(snapshot, input, resolved);
-  const bare = sources.length ? resolveBuild(snapshot, { ...input, sourceStacks: { ...(input.sourceStacks ?? {}), ...Object.fromEntries(sources.map((source) => [source.name, 0])) } }) : resolved;
+  // A run that starts without stacks: `resolved` is the build without them.
+  const bare = sources.some((source) => source.stacks > 0) ? resolveBuild(snapshot, { ...input, sourceStacks: { ...(input.sourceStacks ?? {}), ...Object.fromEntries(sources.map((source) => [source.name, 0])) } }) : resolved;
   return hitEnemy(snapshot, bare, scaled, { attenuation, steadyStatus: true, at: Infinity }).timeToKill !== null;
 }
 
