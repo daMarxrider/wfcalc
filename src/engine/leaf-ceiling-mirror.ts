@@ -37,7 +37,7 @@ export const KEYS_READ = [
 /** Keys that are read but change nothing a run's time depends on (the mission room, display). */
 export const READ_BUT_INERT = new Set(['blastRadius', 'blastRadiusFlat', 'punchThrough', 'exodiaForce', 'influence', 'influenceSeconds', 'irradiate', 'residualZone', 'residualZoneSeconds']);
 /** Conditional effects are followed on these pools only: at their cap they raise damage and nothing else. */
-const CONDITIONAL_POOLS = new Set<string>(['baseDamage', 'directDamage', 'multishot', 'critChance', 'critDamage', 'statusChance', 'statusDamage', 'faction']);
+export const CONDITIONAL_POOLS = new Set<string>(['baseDamage', 'directDamage', 'multishot', 'critChance', 'critDamage', 'statusChance', 'statusDamage', 'faction']);
 export const COMBINED_ADDS = ['blast', 'corrosive', 'gas', 'magnetic', 'radiation', 'viral', 'true', 'void'] as const;
 const TYPE_INDEX = new Map<DamageType, number>(DAMAGE_TYPES.map((type, index) => [type, index]));
 export const typeIndex = (type: DamageType): number => TYPE_INDEX.get(type) ?? 0;
