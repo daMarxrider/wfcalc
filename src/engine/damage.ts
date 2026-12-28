@@ -18,7 +18,7 @@ import { automaticAttenuation, resolveAttenuation, type AttenuationProfile, type
 import { hitProfile, type HitProfile } from './hit.ts';
 import { StepRates } from './step-rates.ts';
 import { AMMO_EFFICIENCY_CAP, ammoBuffUptime, expectedAmmoCost } from './ammo.ts';
-import { BEAM_DECAY_DELAY, BEAM_DECAY_TIME, BEAM_RAMP_TIME, beamStart, simulateKill, simulationCeiling, type SimulationOptions, type SimulationResult } from './simulate.ts';
+import { BEAM_DECAY_DELAY, BEAM_DECAY_TIME, BEAM_RAMP_TIME, beamStart, RunFights, simulationCeiling, type SimulationOptions, type SimulationResult } from './simulate.ts';
 import { OVERSPHERE, spawnsOverspheres } from './exalted.ts';
 import { marrowNote } from './marrow.ts';
 import { chainOf, gasCloudOf, KnotCurve, knotScales, LinearCurve, movementOf, NO_PULL, nextPhase, rangeOf, roomOf, statusSeconds, swingOf, TraceCurve, type CurveFight, type RoomInput, type TracePoint } from './room-fight.ts';
@@ -1159,8 +1159,9 @@ function simulatedRoom(context: HitContext, shot: { run: SimulationOptions; firs
       const bigger = { ...context, scaled: scaledPools(scaled, scale) };
       // No room fight can use more than the run's 60 s.
       const run = { ...shot.run, estimate: Math.min(ROOM_SECONDS, (estimate ?? 30) * scale), maxSeconds: ROOM_SECONDS, trace: true };
-      const first = simulateKill(snapshot, build, bigger.scaled, run);
-      return { scale, curves: simulatedCurves(context, { first, fights: killRun(bigger, run, first).fights }, cycle) };
+      const stepped = new RunFights(snapshot, build, bigger.scaled);
+      const first = stepped.next(run);
+      return { scale, curves: simulatedCurves(context, { first, fights: killRun(bigger, run, first, stepped).fights }, cycle) };
     });
     curves = [new KnotCurve(knots, cycle)];
   }
@@ -1915,8 +1916,7 @@ function buildUpOf(context: HitContext, input: Build): SimulationOptions['buildU
  * the kills so far have taken longer than HitOptions.giveUpSeconds: the whole run's mean can then only be above that
  * limit / kills, also when a later kill never comes and the mean is taken over fewer of them.
  */
-function killRun(context: HitContext, run: SimulationOptions, first: SimulationResult): { seconds: number; pulls: number; done: number; fights: SimFight[]; gaveUp?: boolean } {
-  const { snapshot, build, scaled } = context;
+function killRun(context: HitContext, run: SimulationOptions, first: SimulationResult, stepped: RunFights): { seconds: number; pulls: number; done: number; fights: SimFight[]; gaveUp?: boolean } {
   const kills = killsOf(context.options);
   let seconds = first.timeToKill ?? 0;
   let pulls = first.shots;
@@ -1930,7 +1930,7 @@ function killRun(context: HitContext, run: SimulationOptions, first: SimulationR
     // Stacks the run earns: the last fight's timer took its share, this kill adds one (#357).
     const fought = last;
     if (up?.sources.some((source) => source.gains)) up = { ...up, sources: up.sources.map((source) => (source.gains ? { ...source, stacks: nextKillStacks(source, source.stacks, fought) } : source)) };
-    const next = simulateKill(snapshot, build, scaled, { ...run, trigger, buildUp: up });
+    const next = stepped.next({ ...run, trigger, buildUp: up });
     if (next.timeToKill === null) break;
     last = next.timeToKill;
     seconds += next.timeToKill;
@@ -2015,8 +2015,9 @@ function simulatedKill(context: HitContext, steady: Kill): Kill {
   const { snapshot, build, scaled, options, warnings } = context;
   const run = simulationOf(context, steady.timeToKill);
   if (simulatedRunTooLong(context, steady, run)) return { ...steady, timeToKill: null, simulation: null, gaveUp: true };
-  const traced = simulateKill(snapshot, build, scaled, run);
-  const { seconds, pulls, done, fights, gaveUp: late } = killRun(context, run, traced);
+  const stepped = new RunFights(snapshot, build, scaled);
+  const traced = stepped.next(run);
+  const { seconds, pulls, done, fights, gaveUp: late } = killRun(context, run, traced, stepped);
   if (late) return { ...steady, timeToKill: null, simulation: null, gaveUp: true };
   const room = options.mission ? simulatedRoom(context, { run, first: traced, fights }, steady.timeToKill) : undefined;
   const simulation = withoutTrace(traced);

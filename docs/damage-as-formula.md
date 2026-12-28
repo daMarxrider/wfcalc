@@ -679,7 +679,8 @@ The budget counts `C(c, n)`, not the sets that exist. The real tree is smaller a
 Units: `R` = one pass of `resolveOnce`; `H` = one `hitOnce`; `B` = the exact run bound of one slot order
 (`makeRunBound` -> `fewestRunSeconds`): one `resolveBuild`, the on-kill caps (up to two more), one `H`, one
 `hitContext` and 24 rounds of arithmetic; `Q` = one quick search, at most 12,000 scored builds (`budget`); `G` = one
-simulated run (17,000 to 25,000 steps, appendix E).
+simulated run (17,000 to 25,000 steps, appendix E). Since #509 a kill that repeats an earlier one of its run
+costs only the replay of its trigger: nine kills of ten for melee without on-kill stacks, about half for most guns, none for bows.
 
 ### 11.1 The operators
 

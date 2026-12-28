@@ -72,6 +72,7 @@ Appendices, in full:
 | A fight's steps priced from what the whole fight shares (#498) | `src/engine/step-rates.ts` | walk 0.75x to 0.83x the CPU on three of six weapons, no change on the others | own, from [damage-as-formula.md](damage-as-formula.md) (S2) |
 | Crit multiplier under 1 read as 1 in the ceiling, so rivens with negative Critical Damage get the bounds too | `damage.ts` `cappedBuild` | whole riven search 0.93x the CPU on Hek, no gain on three others; walk with such a riven 0.77x to 0.80x | own; proof in appendix B, section 6 |
 | Riven picker: a run is given up when its fight with the fewest pulls, or its shortest, cannot kill (#488) | `damage.ts` `oneFightTooLong`, `run-bound.ts` | picker CPU 0.42x to 0.87x | own; proofs in appendix B |
+| A simulated kill that repeats an earlier one of its run is stepped once (#509, PR #510) | `src/engine/simulate.ts` `RunFights` | final order 0.15x (Nikana Prime) to 1.01x (Paris Prime) the CPU, whole small searches 0.41x to 1.0x | own; reasoning in formulas.md section 14 |
 | Resolving a build repeats less work | `build.ts`, `element-orders.ts`, `damage.ts` `fromFullMagazine` | walk CPU 0.70x to 0.81x, sets 0.95x to 1.00x (noise) | own profile |
 
 ## 4. Proofs: what holds and what does not
