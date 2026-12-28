@@ -31,7 +31,7 @@ const CASES: { label: string; weapon: string; mods: string[]; request?: Partial<
 ];
 
 for (const { label, weapon, mods, request } of CASES) {
-  for (const objective of ['ttk', 'kpm', 'dps'] as const) {
+  for (const objective of ['ttk', 'kpm', 'dps', 'group'] as const) {
     void test(`pruning keeps the same builds with the same scores: ${label} (${weapon}), ${objective}`, () => {
       const plan = planOf(weapon, mods, { ...request, objective });
       const pruned = runShard(snapshot, plan, { limit: KEEP });
@@ -69,10 +69,8 @@ void test('builds that tie at the cut are kept or dropped as in the full walk', 
   }
 });
 
-void test('a score that is not one run of kills is never pruned: group, one kill', () => {
-  const givenUp = (request: Partial<BruteForceRequest>, weapon = 'Soma Prime'): number => runShard(snapshot, planOf(weapon, RIFLE.slice(0, 9), request), { limit: 1 }).givenUp;
-  assert.equal(givenUp({ objective: 'group' }), 0);
-  assert.equal(givenUp({ kills: 1 }), 0);
+void test('a score that is not one run of kills is never pruned: one kill', () => {
+  assert.equal(runShard(snapshot, planOf('Soma Prime', RIFLE.slice(0, 9), { kills: 1 }), { limit: 1 }).givenUp, 0);
 });
 
 void test('a build whose arcane builds up in the fight prices its run twice, so its first run proves nothing', () => {
@@ -192,7 +190,9 @@ void test('the seconds allowed grow as the floor falls, and there is no limit wi
   assert.equal(secondsAllowed('ttk', 1, 0.5), Infinity);
   assert.ok(Math.abs(secondsAllowed('dps', 10, 500, 1000) / 20 - 1) < 1e-8);
   assert.equal(secondsAllowed('dps', 10, 500), Infinity); // unknown target
-  for (const objective of ['group', 'mission'] as const) assert.equal(secondsAllowed(objective, 10, 0.5, 1000), Infinity);
+  // A group's clear is at least its first kill (#526).
+  assert.ok(Math.abs(secondsAllowed('group', 10, 0.5) / 20 - 1) < 1e-8);
+  assert.equal(secondsAllowed('mission', 10, 0.5, 1000), Infinity);
 });
 
 void test('the shared floor is the lowest published score, and there is none until every shard has published', () => {

@@ -1318,7 +1318,7 @@ export interface RunBounds {
 
 /**
  * The proven fewest seconds (at most `limit`) of the run of kills makeScorer scores a mod list by, and the run seconds
- * a score of `floor` allows; null where the score is not one such run (an all-rounder set, mission, group, one kill, no
+ * a score of `floor` allows; null where the score is not one such run (an all-rounder set, mission, one kill, no
  * status build-up). A list whose run takes longer than `secondsAllowed` is one the scorer returns -Infinity for at that floor.
  */
 export function makeRunBound(snapshot: Snapshot, weapon: string, base: Partial<Build>, target: ScorerTarget): RunBounds | null {
@@ -1343,8 +1343,8 @@ export function makeRunBound(snapshot: Snapshot, weapon: string, base: Partial<B
     }
   };
   // A dps score needs a build that kills, and a required status one that has it: only a resolved build tells.
-  const covered = (objective === 'ttk' || objective === 'kpm') && !target.requireStatus?.length;
-  const ceiling = covered ? makeLeafCeiling(snapshot, { weapon, base, kills, attenuation: target.attenuation }, scaled) : null;
+  const covered = (objective === 'ttk' || objective === 'kpm' || objective === 'group') && !target.requireStatus?.length;
+  const ceiling = covered ? makeLeafCeiling(snapshot, { weapon, base, kills, attenuation: target.attenuation, targets: objective === 'group' ? GROUP_SIZE : undefined }, scaled) : null;
   return { fewestSeconds, secondsAllowed: allowed, ceiling };
 }
 

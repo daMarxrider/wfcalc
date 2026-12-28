@@ -140,7 +140,7 @@ One walk over a 13 or 14 mod tree, keeping 20, pruned and full in the same proce
 
 A whole search is cut deeper, because it keeps 800 of many more builds: Hek vs Bombard 150, ttk, `maxEvaluations: 20_000` (the seed mods push it to 743,672 builds), 8 threads, gave up 99.1% of them and took 106 s, 31 s of it planning. The same search on main (before #374's small nursery) had not finished after 9 minutes and was stopped, so there is no exact ratio. With `pool: 17` (39,689 builds, 87.5% given up) both finished: main 19.0 s, this change 10.3 s, the same five builds with the same numbers. On a tree that small the simulated re-rank, which is unchanged, is a large part of the time.
 
-What does not gain: group and mission objectives (dps does since #417 and all-rounder sets since #408, below), one-kill runs, and builds whose arcane, reload, ammo or timed buffs are settled by a trial run. The planning and the simulated re-rank are unchanged.
+What does not gain: mission objectives (dps does since #417, all-rounder sets since #408 and group since #526, below), one-kill runs, and builds whose arcane, reload, ammo or timed buffs are settled by a trial run. The planning and the simulated re-rank are unchanged.
 
 ### Bounds on whole subtrees: measured, not built
 
@@ -307,7 +307,7 @@ Steady estimate with 10 kills, ttk, weighted mean, level 150, 4 enemies for the 
 | Soma Prime, set, 28 threads, whole search | stopped at 150 s, not finished | 62.0 s |
 | Hek, exact pass over 20,000 combinations, 14 threads, with the re-rank | 11.4 s | 7.4 s (1.5x) |
 
-Not measured yet: other weapons in the exact pass, the exact pass over a set, and group and mission sets, where only whole enemies are skipped.
+Not measured yet: other weapons in the exact pass, the exact pass over a set, and mission sets, where only whole enemies are skipped.
 
 ## #407: a hopeless run is given up before its first fight (2026-12-22, this PC)
 
@@ -412,7 +412,7 @@ The simulated re-rank of the first 200 kept builds, Corrupted Bombard 150, `--po
 
 2,000 fights are the 200 builds' own orders, ten kills each: where that number is reached no other order was stepped. Merciless counts at its 12 stacks from the first kill on, which a run that starts at none is far from, so little is dropped there. The whole Hek search printed the same builds as before. CPU time is not measured yet: to be done with `perf`.
 
-Not covered: group and mission, one-kill runs, builds with ammo or timed buffs, and builds whose arcane builds up on procs.
+Not covered: mission (group is since #526), one-kill runs, builds with ammo or timed buffs, and builds whose arcane builds up on procs.
 
 ## All-rounder final order: a slot order that cannot beat the build's best is given up (2026-12-23, this PC, counts only)
 

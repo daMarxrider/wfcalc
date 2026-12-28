@@ -2289,6 +2289,27 @@ buffs, per-status effects, shell reloads, spectral forms, heavy attacks, zoom.
 mixed, some searches climbing towards the tightest case): none claimed more than the real run; the closest was 0.9988 of it. Tests:
 `tests/leaf-ceiling-base.test.ts`.
 
+#### 16. The group objective (#526)
+
+The group score is 1 over the seconds to clear five enemies standing together (`GROUP_SIZE`). `groupClear` in `damage.ts` works them out per
+fight as `timeToKill * work(c)`, where `c` between 0 and 1 is the share of their health that Electricity, Gas, Blast, a kitgun's zone or Exodia
+Force take from the others during a kill, and `work(c) = sum over j = 0..4 of max(0, 1 - j c)`.
+
+**Claim 1.** The group's clear is at least the kill time, also as floats. **Proof.** The term for `j = 0` is exactly 1 and the others are at least 0,
+so the float sum is at least 1, and rounding is monotone. For a run of several kills both sides are means of the same fights, added in the
+same order. So a run longer than `kills / floor` scores below `floor`, and every limit for time to kill holds (`secondsAllowed`).
+
+**Claim 2.** An order that spreads nothing has `c = 0`, so its clear is exactly five kills and its limit is five times that of section 14.
+**Which orders.** Those without any Electricity, Gas or Blast in the largest amounts of section 14, without a guaranteed proc of these types, and
+without a zone or Exodia Force in the base. Everything else that hurts the neighbours is refused before (exalted weapons, arcane procs).
+The elements are paired per slot order, so two orders of one set can differ. Chains and explosions do not count: they add to the
+group's damage per second, not to its clear.
+
+**Checked:** 5,690 random orders in a prototype against their real clears, none quicker than its limit, the closest at 0.9975; on this code every
+order of the sets in `tests/group-limit.test.ts`.
+
+**Open.** A limit on `c` itself for orders that do spread. They count as one kill for now.
+
 ## Appendix D. The room bound for mission searches
 
 **State 2026-12-27: on in every mission search that prunes (#492, `roomBelow` in src/engine/pruning.ts), proven given the assumptions listed below. `prune: false` turns it off.**
