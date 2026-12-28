@@ -311,7 +311,8 @@ The finish request may be up to 24 MB (every other route: 1 MB).
   named profile, or make a custom one on their own. Eidolons apply theirs automatically.
 - `aoeDistance` (metres) applies the weapon's own AoE falloff; omitted means blast centre.
 - `comboHits` drives the melee combo multiplier; `heavyAttack` fires a heavy attack: the weapon's heavy attack damage (wiki HeavyAttack) x the combo multiplier, at the wind-up rate (docs/formulas.md, section 7).
-- `frame` is optional: it validates Helminth availability of the requested buffs. When it names a
+- `frame` is optional: it validates Helminth availability of the requested buffs and gives another frame's Roar, Eclipse,
+  Warcry and Nourish their lower Helminth value (without `frame`: the full value and a warning). When it names a
   known Warframe the response also carries `frameStats` (see below); an unknown name adds a warning.
   `frameStats`: sprint speed in m/s (7.5 x the frame's Sprint Speed stat x (1 + the Sprint Speed bonuses of
   `frameMods`, the weapon's mods and `warframeArcanes`)), acceleration, Ability Range/Duration/Efficiency as
