@@ -14,13 +14,17 @@
 import type { AbilityData, DamageType, Effect, Faction, Snapshot } from '../types.ts';
 import type { Conditions } from './build.ts';
 import { arcaneEffectsAt } from './arcanes.ts';
-import { byExactName } from '../data.ts';
+import { byExactName, normalizeName } from '../data.ts';
 import { lookup } from '../lookup.ts';
 
 /** Extra context a buff needs: buff stacks plus whether the shot is a weak-point hit. */
 export interface BuffContext {
   conditions?: Record<string, number | boolean | undefined>;
   headshot?: boolean;
+  /** A melee weapon: abilities that speed up melee and guns differently (Haste Mote). */
+  melee?: boolean;
+  /** The chosen Warframe; another frame's ability comes through the Helminth. */
+  frame?: string;
   /** The weapon is an amp (buffs with an `amp` value). */
   amp?: boolean;
   /** Who wields this ability weapon (the build's frame, else the exalted weapon's own); absent for other weapons. */
@@ -32,7 +36,6 @@ export type BuffKind =
   | 'multiplier' // separate final damage multiplier (wiki: Eclipse is multiplicative with Serration)
   | 'faction' // faction damage bonus: multiplicative with damage mods
   | 'element' // adds a damage type worth N% of base damage
-  | 'elementMultiplier' // multiplies one existing damage type
   | 'speed' // attack / fire rate
   | 'weakPoint' // multiplies weak-point damage
   | 'flatCrit' // flat critical chance added after mods
@@ -49,7 +52,7 @@ export interface BuffDefinition {
   /** Ability name as it appears in the snapshot. */
   ability: string;
   kind: BuffKind;
-  /** Which damage type the buff adds or multiplies, when relevant. */
+  /** Which damage type the buff adds, when relevant. */
   element?: DamageType;
   /** The damage types a `typeMultiplier` buff multiplies. */
   elements?: DamageType[];
@@ -57,8 +60,12 @@ export interface BuffDefinition {
   faction?: Faction;
   /** Weapon categories the buff works on (snapshot `category`); every weapon when absent. */
   categories?: string[];
+  /** Weapon categories the buff does not work on. */
+  notCategories?: string[];
   /** Picks the right number when the infobox lists several stats. */
-  pick?: (ability: AbilityData) => number | null;
+  pick?: (ability: AbilityData, context: BuffContext) => number | null;
+  /** The lower max-rank value on another Warframe (wiki, "Helminth" section of the ability's page); absent when it is not reduced. */
+  helminth?: number;
   /**
    * How to read the number: `percent` means the stat is a bonus ("50%" -> +0.5),
    * `multiplier` means it is a factor ("2.5x" -> x2.5).
@@ -102,35 +109,29 @@ const byLabel =
     return segment?.max ?? ability.value ?? null;
   };
 
-/** Reads a segment by position, for the infoboxes whose labels got stripped. */
-const byIndex =
-  (index: number) =>
-  (ability: AbilityData): number | null =>
-    ability.segments[index]?.max ?? ability.value ?? null;
-
 /**
  * Registry of supported buffs.
  *
  * | Ability | Effect on weapons | Source |
  * |---|---|---|
- * | Roar | +50% damage to all factions, "considered Faction Damage Bonus" | Rhino/Roar |
- * | Eclipse | +200% weapon damage (day side), its own multiplier | Mirage/Eclipse |
+ * | Roar | +50% damage to all factions (Helminth 30%), "considered Faction Damage Bonus" | Rhino/Roar |
+ * | Eclipse | +200% weapon damage (day side; Helminth 30%), its own multiplier | Mirage/Eclipse |
  * | Vex Armor | up to +275% weapon damage (Fury, fully charged) | Chroma/Vex_Armor |
  * | Xata's Whisper | adds Void damage worth 26% of base | Xaku/Xata's_Whisper |
  * | Toxic Lash | adds Toxin damage worth 30% to guns | Saryn/Toxic_Lash |
- * | Nourish | adds Viral damage worth 250% of base | Grendel/Nourish |
+ * | Nourish | adds Viral damage worth 75% of base (Helminth 45%) | Grendel/Nourish |
  * | Shock Trooper | adds 100% Electricity | Volt/Shock_Trooper (augment) |
  * | Freeze Force | adds 100% Cold | Frost/Freeze_Force (augment) |
  * | Fireball Frenzy | adds 100% Heat | Ember/Fireball_Frenzy (augment) |
  * | Smite Infusion | adds 100% Radiation | Oberon/Smite_Infusion (augment) |
  * | Venom Dose | adds 100% Corrosive | Saryn/Venom_Dose (augment) |
- * | Warcry | +50% attack speed | Valkyr/Warcry |
- * | Accelerant | ×2.5 Heat damage taken by affected enemies | Ember/Accelerant |
+ * | Warcry | +50% melee attack speed (Helminth 30%) | Valkyr/Warcry |
+ * | Haste Mote | +30% fire rate, +20% melee attack speed | Wisp/Reservoirs |
  * | Sonar | weak points take ×5 damage | Banshee/Sonar |
  * | Resupply | +25% weapon damage | Cyte-09/Resupply |
  * | Energized Munitions | 75% Ammo Efficiency, multiplicative with other sources | Helminth/Energized_Munitions |
  * | Phoenix Talons | physical damage worth 30% of the whole base, after physical mods | Focus/Madurai |
- * | Void Strike | +1000% weapon damage at full energy, additive with the base damage bonuses | Focus/Madurai |
+ * | Void Strike | +1000% weapon damage at full energy, additive with the base damage bonuses; not on archguns | Focus/Madurai |
  * | Void Fuel | +40% Ammo Efficiency while Void Strike is active, adds to the other sources | Focus/Madurai |
  * | Zid-An Haras | +48% Ammo Efficiency to Warframe weapons for 30 s after Tauron Strike; +18% to amps, always | Zid-An_Haras |
  * | Vikla-Safor | +30% Amp Ammo Efficiency and +30% Amp Fire Rate | Vikla-Safor |
@@ -145,8 +146,8 @@ const byIndex =
  * Rain Soaked ("Deal +25% Cold & Radiation Damage in Fornax"), Street Thug ("Inflict +25% more physical
  * damage in Fornax"), Heavy Metal ("Heavy weapons deal +25% more damage to Sentients") and Over-Under
  * ("Deal +50% damage to Overguard"). Assumptions (#192, not measured in game):
- *   - Rain Soaked and Street Thug multiply the final Cold/Radiation and Impact/Puncture/Slash damage, like
- *     Accelerant, rather than adding to the elemental/IPS mods. The weaker of the two readings: "+25% Cold &
+ *   - Rain Soaked and Street Thug multiply the final Cold/Radiation and Impact/Puncture/Slash damage,
+ *     rather than adding to the elemental/IPS mods. The weaker of the two readings: "+25% Cold &
  *     Radiation Damage" is mod wording, so adding like an elemental/IPS mod is at least as likely.
  *     Bind/Marrow/Rend are not "physical".
  *   - "Heavy weapons" are archguns: the game's Heavy Ammo (Loaded Limos, the sibling upgrade) is archgun
@@ -159,27 +160,26 @@ const byIndex =
  * and Marrow Contagion: Bind pulls and Marrow redirects, neither changes the damage model (#182, #183).
  */
 export const BUFFS: BuffDefinition[] = [
-  { id: 'roar', ability: 'Roar', kind: 'faction' },
-  { id: 'eclipse', ability: 'Eclipse', kind: 'multiplier', pick: byLabel('damage', 'bonus'), note: 'day side' },
+  { id: 'roar', ability: 'Roar', kind: 'faction', helminth: 30 },
+  { id: 'eclipse', ability: 'Eclipse', kind: 'multiplier', pick: byLabel('damage', 'bonus'), helminth: 30, note: 'day side' },
   { id: 'vex-armor', ability: 'Vex Armor', kind: 'damage', pick: byLabel('fury', 'max'), note: 'Fury at maximum', ramps: true },
   { id: 'xatas-whisper', ability: "Xata's Whisper", kind: 'element', element: 'void' },
   { id: 'toxic-lash', ability: 'Toxic Lash', kind: 'element', element: 'toxin', pick: byLabel('gun') },
-  { id: 'nourish', ability: 'Nourish', kind: 'element', element: 'viral', pick: byIndex(3) },
+  { id: 'nourish', ability: 'Nourish', kind: 'element', element: 'viral', pick: byLabel('damage buff'), helminth: 45 },
   { id: 'shock-trooper', ability: 'Shock Trooper', kind: 'element', element: 'electricity', augment: true, pick: byLabel('damage') },
   { id: 'freeze-force', ability: 'Freeze Force', kind: 'element', element: 'cold', augment: true, pick: byLabel('damage') },
   { id: 'fireball-frenzy', ability: 'Fireball Frenzy', kind: 'element', element: 'heat', augment: true, pick: byLabel('damage') },
   { id: 'smite-infusion', ability: 'Smite Infusion', kind: 'element', element: 'radiation', augment: true, pick: byLabel('damage') },
   { id: 'venom-dose', ability: 'Venom Dose', kind: 'element', element: 'corrosive', augment: true, pick: byLabel('damage') },
-  { id: 'warcry', ability: 'Warcry', kind: 'speed', pick: byLabel('attack', 'speed') },
-  { id: 'accelerant', ability: 'Accelerant', kind: 'elementMultiplier', element: 'heat', unit: 'multiplier', pick: byLabel('multiplier') },
+  { id: 'warcry', ability: 'Warcry', kind: 'speed', categories: ['melee'], pick: byLabel('attack', 'speed'), helminth: 30, note: 'melee attack speed only' },
   { id: 'sonar', ability: 'Sonar', kind: 'weakPoint', unit: 'multiplier' },
   { id: 'resupply', ability: 'Resupply', kind: 'damage', pick: byLabel('weapon', 'damage') },
   { id: 'amp', ability: 'Amp', kind: 'damage', note: 'minimum roll' },
-  { id: 'haste-mote', ability: 'Reservoirs', kind: 'speed', pick: byLabel('fire', 'rate'), note: "Wisp's Haste Mote" },
+  { id: 'haste-mote', ability: 'Reservoirs', kind: 'speed', pick: (ability, { melee }) => byLabel(melee ? 'attack speed' : 'fire rate')(ability), note: "Wisp's Haste Mote: +30% fire rate, +20% melee attack speed" },
   { id: 'covenant', ability: 'Covenant', kind: 'flatCrit', pick: byLabel('base', 'critical'), note: 'Retaliation: needs the damage prevented' },
   { id: 'phoenix-talons', ability: 'Phoenix Talons', kind: 'maduraiPhysical', fixed: { value: 0.3, frame: 'Madurai Focus' }, note: 'passive, max rank' },
   { id: 'energized-munitions', ability: 'Energized Munitions', kind: 'ammoEfficiency', fixed: { value: 0.75, frame: 'Helminth' }, note: 'recast every 3-5 s' },
-  { id: 'void-strike', ability: 'Void Strike', kind: 'damage', fixed: { value: 10, frame: 'Madurai Focus' }, note: 'max rank, full energy, 8 s every 40 s' },
+  { id: 'void-strike', ability: 'Void Strike', kind: 'damage', notCategories: ['archgun'], fixed: { value: 10, frame: 'Madurai Focus' }, note: 'max rank, full energy, 8 s every 40 s; not on archguns' },
   { id: 'void-fuel', ability: 'Void Fuel', kind: 'ammoEfficiencyAdd', fixed: { value: 0.4, frame: 'Madurai Focus' }, note: 'max rank, only while Void Strike is active' },
   // Tektolyst Artifact arcane and mod, companion mod: no slot for them in a build, so the player picks them here (max rank).
   { id: 'zid-an-haras', ability: 'Zid-An Haras', kind: 'ammoEfficiencyAdd', fixed: { value: 0.48, amp: 0.18, frame: 'Tektolyst Artifact' }, note: 'max rank; Warframe weapons only for 30 s after Tauron Strike, amps always' },
@@ -214,7 +214,7 @@ const FIXED_BUFFS: Partial<Record<BuffKind, (definition: BuffDefinition, value: 
   maduraiPhysical: ({ ability }, value) => [{ target: 'maduraiPhysical', op: 'add', value, raw: `${ability}: +${String(value * 100)}% of base damage as physical` }],
   element: ({ ability, element }, value) => [{ target: 'element', element, op: 'add', value, raw: `${ability}: +${String(value * 100)}% ${String(element)}` }],
   faction: ({ ability, faction }, value) => [{ target: 'factionDamage', faction, op: 'add', value, raw: `${ability}: +${String(value * 100)}% damage to ${String(faction)}` }],
-  // Like Accelerant: the engine applies (1 + value) to each type in the final damage.
+  // The engine applies (1 + value) to each type in the final damage.
   typeMultiplier: ({ ability, elements = [] }, value) => elements.map((element) => ({ target: 'elementMultiplier', element, op: 'mult' as const, value, raw: `${ability}: +${String(value * 100)}% ${element} damage` })),
   overguardDamage: ({ ability }, value) => [{ target: 'overguardDamageMult', op: 'mult', value, raw: `${ability}: +${String(value * 100)}% damage to Overguard` }],
   multishot: ({ ability }, value) => [{ target: 'multishot', op: 'add', value, raw: `${ability}: +${(value * 100).toFixed(0)}% Multishot` }],
@@ -227,8 +227,6 @@ const SCALED_BUFFS: Partial<Record<BuffKind, (value: number, raw: string, defini
   // Roar is explicitly a faction damage bonus: multiplicative with damage mods.
   faction: (value, raw) => ({ target: 'factionDamage', faction: 'all', op: 'add', value, raw }),
   element: (value, raw, definition) => ({ target: 'element', element: definition.element, op: 'add', value, raw }),
-  // "x2.5 Heat damage": the engine applies (1 + value), so pass the bonus part.
-  elementMultiplier: (value, raw, definition) => ({ target: 'elementMultiplier', element: definition.element, op: 'mult', value: Math.max(-1, value - 1), raw }),
   speed: (value, raw) => ({ target: 'fireRate', op: 'add', value, raw }),
   // Sonar replaces the weak-point multiplier (default x2) with its scaled value.
   weakPoint: (value, raw) => ({ target: 'weakPointOverride', op: 'add', value, raw }),
@@ -236,12 +234,13 @@ const SCALED_BUFFS: Partial<Record<BuffKind, (value: number, raw: string, defini
 
 /**
  * Harrow's Retaliation: 5% base plus 1.5% per 100 damage prevented, x strength, as a FLAT crit
- * chance added after mods. Caps: 50% on body shots, 200% on weak points.
+ * chance added after mods. The whole bonus is multiplied by 4 on weak point hits. Caps: 50% on body
+ * shots, 200% on weak points (wiki: Covenant).
  */
 function covenantCrit(ability: AbilityData, base: number, strength: number, context: BuffContext): Effect {
   const perHundred = ability.segments.find((entry) => entry.label.includes('per 100'))?.max ?? 1.5;
   const damagePrevented = Number(context.conditions?.covenantDamage ?? 0);
-  const bonus = (base + perHundred * (damagePrevented / 100)) * (strength / 100);
+  const bonus = (base + perHundred * (damagePrevented / 100)) * (strength / 100) * (context.headshot ? 4 : 1);
   const cap = context.headshot ? 200 : 50;
   const capped = Math.min(cap, bonus);
   return {
@@ -269,6 +268,9 @@ export function buffEffects(
   return ability ? scaledBuff(ability, definition, strength, context) : [];
 }
 
+/** The Warframe has the ability itself, Prime and Umbra variants included; any other needs the Helminth. */
+export const ownsAbility = (frame: string, ability: AbilityData): boolean => normalizeName(frame).startsWith(normalizeName(ability.frame));
+
 /** The weapon is an ability weapon of the buff's own frame (Blood Gambit: Brysko's Corecracker, not Mesa's Regulators). */
 export function ownAbilityWeapon(definition: BuffDefinition, context: BuffContext): boolean {
   const frame = definition.fixed?.frame.toLowerCase();
@@ -286,7 +288,8 @@ function fixedBuff(definition: BuffDefinition, make: (definition: BuffDefinition
 
 /** A buff whose number comes from the ability data, scaled by Ability Strength. */
 function scaledBuff(ability: AbilityData, definition: BuffDefinition, strength: number, context: BuffContext): Effect[] {
-  const base = definition.pick ? definition.pick(ability) : ability.value;
+  const own = definition.pick ? definition.pick(ability, context) : ability.value;
+  const base = context.frame && !ownsAbility(context.frame, ability) ? definition.helminth ?? own : own;
   if (base === null) return [];
   if (definition.kind === 'flatCrit') return [covenantCrit(ability, base, strength, context)];
 

@@ -33,7 +33,7 @@ import {
 } from '../types.ts';
 import { byExactName, findWarframe, modFitter, normalizeName } from '../data.ts';
 import { frameStatsOf, isMovementEffect, type FrameStats } from './frame-stats.ts';
-import { abilityStrengthFromMods, buffById, buffEffects, ownAbilityWeapon, type BuffContext, type BuffDefinition } from './buffs.ts';
+import { abilityStrengthFromMods, buffById, buffEffects, ownAbilityWeapon, ownsAbility, type BuffContext, type BuffDefinition } from './buffs.ts';
 import { shardEffects, type ShardSpec } from './shards.ts';
 import { hasRivenSlot, rivenEffects, type RivenSpec } from './riven.ts';
 import { arcaneEffectsAt, arcaneScopeMiss, GATED_OFF, energyDepletedUptime, enervateCritChance, enervateHitsPerShot, isDualPistols, reloadBuffSeconds, reloadConditionUptime, reloadUptimeIn, RESIDUAL_ARCANE_ELEMENT, type ResidualElement } from './arcanes.ts';
@@ -337,7 +337,7 @@ export interface ResolvedBuild {
   nonCritBonus: number;
   /** Multiplier on damage to Overguard (Secondary Fortifier: x8, times Over-Under's x1.5), 1 when none. */
   overguardDamageMultiplier: number;
-  /** Multipliers on single damage types in the final damage (Accelerant, Fornax Ante), for the GPU model. */
+  /** Multipliers on single damage types in the final damage (Magus Melt, Fornax Ante), for the GPU model. */
   elementMultipliers: Partial<Record<DamageType, number>>;
   /** Flat damage per status proc, of the proc's own type (Cascadia Empowered: 750), 0 when none. */
   procDamage: number;
@@ -1279,10 +1279,35 @@ function addAuraSources(r: Resolving): void {
   }
 }
 
+/** Why a buff does not work on this weapon category, or null when it does. */
+function buffCategoryMiss({ categories, notCategories }: BuffDefinition, category: string): string | null {
+  if (categories && !categories.includes(category)) return `${categories.join(' and ')} only`;
+  return notCategories?.includes(category) ? `does not work on ${category}s` : null;
+}
+
+/** What the buffs read of the build: the weapon class, the hit and the Warframe. */
+function buffContextOf(r: Resolving): BuffContext & { amp: boolean } {
+  const { build, weapon } = r;
+  // An empty field from the UI counts as no frame.
+  const frame = build.frame?.trim();
+  // The build's frame when it names one, else the weapon's own.
+  const ownFrame = weapon.exalted ? lookup(EXALTED, weapon.exalted.family)?.frame : undefined;
+  return {
+    conditions: r.conditions,
+    // An explosion has no direct share: never a weak point hit (Update 32).
+    headshot: hitZoneOf(build) === 'head' && r.directShare > 0,
+    amp: weapon.category === 'amp',
+    melee: weapon.category.includes('melee'),
+    frame,
+    exaltedFrame: weapon.exalted ? [frame, ownFrame].find(Boolean) : undefined,
+  };
+}
+
 /** Warframe buffs from the registry; returns the abilities that apply. */
 function addBuffSources(r: Resolving, abilityStrength: number): string[] {
   const { build, collected } = r;
   const activeBuffs: string[] = [];
+  const context = buffContextOf(r);
   for (const id of build.buffs ?? []) {
     const definition = buffById(id);
     if (!definition) {
@@ -1290,20 +1315,17 @@ function addBuffSources(r: Resolving, abilityStrength: number): string[] {
       continue;
     }
     warnNotSubsumable(r, definition);
-    if (definition.categories && !definition.categories.includes(r.weapon.category)) {
-      collected.warnings.push(`${definition.ability}: ${definition.categories.join(' and ')} only, buff ignored`);
+    const wrongWeapon = buffCategoryMiss(definition, r.weapon.category);
+    if (wrongWeapon) {
+      collected.warnings.push(`${definition.ability}: ${wrongWeapon}, buff ignored`);
       continue;
     }
-    const amp = r.weapon.category === 'amp';
-    // The build's frame when it names one (an empty field from the UI counts as none), else the weapon's own.
-    const ownFrame = r.weapon.exalted ? lookup(EXALTED, r.weapon.exalted.family)?.frame : undefined;
-    const exaltedFrame = r.weapon.exalted ? [build.frame?.trim(), ownFrame].find(Boolean) : undefined;
-    const context = { conditions: r.conditions, headshot: build.headshot, amp, exaltedFrame };
     const effects = buffEffects(r.snapshot, definition, abilityStrength, context);
     if (!effects.length) {
       collected.warnings.push(`${definition.ability}: ${whyNoBuff(definition, context)}, buff ignored`);
       continue;
     }
+    if (definition.helminth !== undefined && !context.frame) collected.warnings.push(`${definition.ability}: no Warframe chosen, counted at ${r.snapshot.abilities[definition.ability].frame}'s full value (through the Helminth ${String(definition.helminth)}% at 100% Ability Strength)`);
     activeBuffs.push(definition.ability);
     const gated = definition.ramps ? effects.map((effect) => ({ ...effect, condition: effect.condition ?? 'buffRamp', maxStacks: definition.stacks ?? effect.maxStacks })) : effects;
     r.sources.push(plainSource(definition.ability, gated, 'buff'));
@@ -1314,8 +1336,8 @@ function addBuffSources(r: Resolving, abilityStrength: number): string[] {
 /** Helminth: a buff is only available if the frame has it natively or can subsume it. */
 function warnNotSubsumable(r: Resolving, definition: BuffDefinition): void {
   const ability = lookup(r.snapshot.abilities, definition.ability);
-  const { frame } = r.build;
-  if (frame && ability && normalizeName(ability.frame) !== normalizeName(frame) && !ability.subsumable && !definition.augment) {
+  const frame = r.build.frame?.trim();
+  if (frame && ability && !ownsAbility(frame, ability) && !ability.subsumable && !definition.augment) {
     r.collected.warnings.push(`${definition.ability} belongs to ${ability.frame} and is not subsumable; ${frame} cannot use it`);
   }
 }
@@ -1573,7 +1595,7 @@ function routeEffect(r: Resolving, source: Source, effect: Effect, value: number
       if (effect.convertsTo && effect.element) collected.conversions.push({ from: effect.element as BaseElement, to: effect.convertsTo, share: value });
       break;
     case 'mult':
-      // "x2.5 Heat damage" (Accelerant) multiplies that damage type only.
+      // "+30% Heat Damage" (Magus Melt) multiplies that damage type only.
       if (effect.target === 'elementMultiplier' && effect.element) {
         collected.elementMultipliers.set(effect.element, (collected.elementMultipliers.get(effect.element) ?? 1) * (1 + value));
       } else {
@@ -1982,7 +2004,7 @@ function spreadFlatBase(damage: Damage, distributed: number): void {
   }
 }
 
-/** Elemental multipliers (Accelerant's "x2.5 Heat damage") act on the finished types. */
+/** Elemental multipliers (Magus Melt's "+30% Heat Damage") act on the finished types. */
 function applyElementMultipliers(damage: Damage, multipliers: Map<DamageType, number>): void {
   for (const [element, multiplier] of multipliers) {
     if (multiplier !== 1 && (damage[element] ?? 0) > 0) damage[element] = (damage[element] ?? 0) * multiplier;

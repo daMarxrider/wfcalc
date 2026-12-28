@@ -229,7 +229,7 @@ current state, the working method and what is left to do.
 | `--frame-mods "Intensify,Blind Rage"` | Derive Ability Strength from Warframe mods |
 | `--riven damage,multishot,-zoom` | Riven stats (`-` marks the malus) |
 | `--riven-roll 1.05` / `--riven-rank 6` | Riven random roll (0.9-1.1) and rank |
-| `--frame Rhino` | Validate that the frame can actually bring those buffs (Helminth) |
+| `--frame Rhino` | Validate that the frame can actually bring those buffs, at their Helminth value when they are not its own |
 | `--frame-arcane "Arcane Avenger"` | Warframe arcanes (also feed Ability Strength) |
 | `--element-bonus toxin:60` | Kuva/Tenet/Coda bonus element: impact, heat, cold, electricity, toxin, magnetic or radiation, 25-60% (default `heat:60`, `none` turns it off) |
 | `--covenant-damage 4000` | Damage prevented, for Harrow's Covenant |
@@ -468,12 +468,13 @@ Everything comes from two upstreams, rebuilt into `data/snapshot.json` (1.7 MB):
   60% Heat, the in-game maximum.
 - **Warframe arcanes**: Arcane Avenger (flat crit chance), Arcane Acceleration, Arcane Rage,
   Molt Augmented (which feeds Ability Strength and therefore every buff).
-- **Helminth awareness**: a buff from another frame is flagged when it is not subsumable.
+- **Helminth awareness**: a buff from another frame is flagged when it is not subsumable, and counted
+  at its lower Helminth value when it is (Roar, Eclipse and Warcry 30%, Nourish 45%).
 - **Crit spread**: expected crits per shot and the chance of at least one, which matters
   for shotguns where the average hides a wide range.
 - **Warframe buffs**: Roar, Eclipse, Vex Armor, Xata's Whisper, Toxic Lash, Nourish, the
   elemental augments (Shock Trooper, Freeze Force, Fireball Frenzy, Smite Infusion,
-  Venom Dose), Warcry, Accelerant, Sonar and Resupply — scaled by Ability Strength.
+  Venom Dose), Warcry (melee only), Sonar and Resupply — scaled by Ability Strength.
 - Conditional mods (on-kill, aiming, weak-point) with stacks.
 - Enemy level scaling (the current two-curve smoothstep for health/shields, the
   single armor curve, the 200–2700 armor clamp).
