@@ -1482,6 +1482,9 @@ function inactiveReason(r: Resolving, source: Source, effect: Effect, stacks: nu
   if (effect.form && (effect.form === 'incarnon') !== r.incarnonFormActive) {
     return `${source.name}: ${effect.raw} (${effect.form === 'incarnon' ? 'Incarnon form only' : 'not in the Incarnon form'})`;
   }
+  if (effect.statusTypesBelow !== undefined && statusTypesOf(r.conditions) >= effect.statusTypesBelow) {
+    return `${source.name}: ${effect.raw} (the target has ${String(effect.statusTypesBelow)} or more status types)`;
+  }
   return null;
 }
 
@@ -1692,14 +1695,16 @@ function collectEffect(r: Resolving, conditional: Map<string, ConditionalSource>
   const { condition } = effect;
   if (condition) noteConditional(r, conditional, source, { effect: { ...effect, condition }, stacks });
   const reason = inactiveReason(r, source, effect, stacks);
+  // A status-type limit reads the count when it closes the gate too: the count decides again on the next pass.
+  const readsStatusTypes = stacks > 0 && effect.statusTypesBelow !== undefined;
   if (reason !== null) {
     r.collected.inactive.push(reason);
-    return false;
+    return readsStatusTypes;
   }
   if (effect.timed) r.collected.timed ??= { name: source.name, ...effect.timed };
   if (spectralIgnores(r, source, effect)) r.collected.inactive.push(`${source.name}: ${effect.raw} (spectral hits ignore melee damage)`);
   else routeEffect(r, source, effect, scaledEffectValue(r, source, effect, stacks));
-  return Boolean(effect.perStatusType);
+  return Boolean(effect.perStatusType) || readsStatusTypes;
 }
 
 type Bonus = (target: string) => number;

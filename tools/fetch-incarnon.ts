@@ -14,6 +14,7 @@ import { join } from 'node:path';
 import { loadSnapshot } from '../src/data.ts';
 import { mapTarget, readConditionHeader, readNumber } from '../src/mods/parse.ts';
 import { lookup } from '../src/lookup.ts';
+import type { Snapshot } from '../src/types.ts';
 
 const ROOT = new URL('..', import.meta.url).pathname;
 const OUT_DIR = join(ROOT, 'data/raw/incarnon');
@@ -55,6 +56,8 @@ export interface IncarnonEffect {
   form?: 'incarnon' | 'normal';
   /** "With Critical Chance Below 50%": only while the build's crit chance is under this. */
   critChanceBelow?: number;
+  /** "Enemies suffering from fewer than 3 Status Effects": only while the target has fewer status types. */
+  statusTypesBelow?: number;
 }
 
 export interface IncarnonOption {
@@ -70,15 +73,19 @@ export interface IncarnonOption {
 /** Base stats an Incarnon perk can raise before mods, by the parser's target name. */
 const BASE_TARGETS = new Set(['critChance', 'statusChance', 'critDamage', 'multishot', 'magazine', 'fireRate']);
 
+/** What has to hold for a perk's bonus. */
+type Gate = Pick<IncarnonEffect, 'condition' | 'critChanceBelow' | 'statusTypesBelow'>;
+
 /** A gate written before a colon ("On Kill:", "With Critical Chance Below 50%:"); null for a note ("Bug:"). */
-export function readGate(head: string): { condition?: string; critChanceBelow?: number } | null {
+export function readGate(head: string): Gate | null {
   const text = head.trim();
   if (/^bug$/i.test(text)) return null;
   // Swift Punishment's sprint-speed gate is met by the perk itself (wiki), so it is no gate.
   if (/^with sprint speed/i.test(text)) return {};
   const below = /^with critical chance below (\d+(?:\.\d+)?)%$/i.exec(text);
   if (below) return { critChanceBelow: Number(below[1]) / 100 };
-  return { condition: readConditionHeader(`${text.replace(/ magazine$/i, '')}:`)?.key };
+  const fewer = /^enemies suffering from fewer than (\d+) status effects\b/i.exec(text);
+  return { condition: readConditionHeader(`${text.replace(/ magazine$/i, '')}:`)?.key, ...(fewer ? { statusTypesBelow: Number(fewer[1]) } : {}) };
 }
 
 /** Gates written after the stat: "+40% Critical Chance on undamaged enemies", "+200% if enemy has less than half health". */
@@ -92,16 +99,17 @@ const SUFFIX_GATES: [RegExp, string][] = [
  * Reads one perk sentence ("On Kill: +30% Damage for 8s", "Increase Base Status Chance by +96% for
  * Incarnon Form"). `gate` is a condition the whole line or a header line above it put on it.
  */
-export function readSentence(sentence: string, gate: { condition?: string; critChanceBelow?: number } = {}): IncarnonEffect | null {
+export function readSentence(sentence: string, gate: Gate = {}): IncarnonEffect | null {
   let body = sentence.trim().replace(/\.$/, '');
-  let { condition, critChanceBelow } = gate;
+  let { condition, critChanceBelow, statusTypesBelow } = gate;
   const prefix = /^([^:]{3,80}):\s*(.+)$/.exec(body);
   if (prefix) {
     const own = readGate(prefix[1]);
     if (!own) return null;
     body = prefix[2];
     if (own.condition) condition = condition ? `${condition}+${own.condition}` : own.condition;
-    if (own.critChanceBelow !== undefined) critChanceBelow = own.critChanceBelow;
+    critChanceBelow = own.critChanceBelow ?? critChanceBelow;
+    statusTypesBelow = own.statusTypesBelow ?? statusTypesBelow;
   }
   body = body.replace(/,\s*resets on reload$/i, '');
   for (const [pattern, key] of SUFFIX_GATES) {
@@ -120,6 +128,8 @@ export function readSentence(sentence: string, gate: { condition?: string; critC
     .replace(/\s+for \d+(?:\.\d+)?\s*s(?:econds)?\b/i, '')
     .replace(/\s+per projectile$/i, '')
     .replace(/^(?:increase|increases|gain|gains|adds?) /i, '')
+    // Sicarus: "Increase Base Status Chance to 12%" is an increase of 12% (patch 37.0.4: "Increased Survivor's Edge Base Critical Chance and Status Chance from +9% to +12%").
+    .replace(/^(base status chance) to\b/i, '$1 by')
     .trim();
   const perStatusType = /\bper status type\b/i.test(body);
   // Two shapes: "+60% Damage" and "Base Damage by +51".
@@ -134,13 +144,15 @@ export function readSentence(sentence: string, gate: { condition?: string; critC
   const base = /^base\b/i.test(number.rest);
   const rest = number.rest
     .replace(/\bon last shot in magazine\b/i, '')
+    .replace(/^base status$/i, 'status chance') // Ballistica: "Increase Base Status by +20%"
     .replace(/^base\s+/i, '')
     .replace(/\s*per status type affecting the target\.?$/i, '')
     .replace(/\s+/g, ' ')
     .trim();
   const mapped = /^critical damage multiplier$/i.test(rest) ? { target: 'critDamage', op: 'add' } : mapTarget(rest);
   if (!mapped) return null;
-  const onBase = base && BASE_TARGETS.has(mapped.target);
+  // "Increase Critical Chance by +5%" (Sybaris, Despair) is a base bonus too: the Sybaris page's patch notes call it "base Status Chance".
+  const onBase = (base || (byMatch !== null && /^(?:critical|status) chance$/i.test(rest))) && BASE_TARGETS.has(mapped.target);
   const unit = number.unit;
   // "+0.4x" adds to a multiplier; "x1.3" multiplies. "Increase ... by 1.0x" adds, sign or not (the wiki dropped Ballistica's "+" in December 2026).
   const value = unit === '%' ? number.value / 100 : unit === 'x' ? (number.signed || byMatch ? number.value : number.value - 1) : number.value;
@@ -158,6 +170,7 @@ export function readSentence(sentence: string, gate: { condition?: string; critC
     ...(onBase ? { base: true } : {}),
     ...(form ? { form } : {}),
     ...(critChanceBelow !== undefined ? { critChanceBelow } : {}),
+    ...(statusTypesBelow !== undefined ? { statusTypesBelow } : {}),
   };
 }
 
@@ -201,8 +214,40 @@ function valuesOf(raw: string): Record<string, string> | null {
   return Object.keys(values).length ? values : null;
 }
 
-const PLACEHOLDER = /(\+?)\b([XYZ])\b/g;
-const hasPlaceholder = (text: string): boolean => /\b[XYZ]\b/.test(text);
+// Latron writes "+Yx" with "Y = 0.6x".
+const PLACEHOLDER = /(\+?)\b([XYZ])(?=x?\b)/g;
+const hasPlaceholder = (text: string): boolean => /\b[XYZ]x?\b/.test(text);
+
+/** The perk lines of a data set that still say "+X": a value the parser did not find. */
+export function unfilledPerks(incarnons: Record<string, Pick<IncarnonOption, 'name' | 'text'>[]>): string[] {
+  return Object.entries(incarnons).flatMap(([weapon, options]) => options.flatMap((option) => option.text
+    .filter((line) => hasPlaceholder(line)).map((line) => `${weapon}, ${option.name}: ${line}`)));
+}
+
+/** Projectiles per shot of a weapon's normal attack and of its Incarnon form. */
+export interface Multishots { normal: number; form: number }
+
+/**
+ * A perk's crit and status bonuses as its notes scope them. Status chance is per projectile: a form
+ * line ("+96% for Incarnon Form") is the form's own value and replaces the plain one there, shared by
+ * the form's projectiles (Strun's and Boar's forms fire one), and a bonus the notes call "divided"
+ * (Vasto, Kunai, Felarx) is shared by the projectiles of each mode.
+ */
+function scopeByNotes(effects: IncarnonEffect[], notes: string[], variant: string, { normal, form }: Multishots): IncarnonEffect[] {
+  const afterMods = notes.some((note) => /added after mods as a flat value|flat bonus to critical damage, calculated after percentage modifiers/i.test(note));
+  const divided = notes.some((note) => /^(?:base )?status chance (?:increase|bonus)\b.*\bdivided\b/i.test(note));
+  // "Sybaris Prime gains +23% Status Chance in Incarnon form, rather than the expected +16%."
+  const measured = notes.map((note) => /^(.+?) gains \+(\d+(?:\.\d+)?)% status chance in incarnon form, rather than/i.exec(note)).find((match) => match?.[1] === variant);
+  const ownLine = (effect: IncarnonEffect): boolean => effect.form === 'incarnon' && /incarnon form/i.test(effect.raw);
+  return effects.flatMap((effect): IncarnonEffect[] => {
+    if (afterMods && ['critChance', 'statusChance', 'critDamage'].includes(effect.target)) effect = { ...effect, op: 'flat' };
+    if (ownLine(effect)) return [effect.target === 'statusChance' ? { ...effect, value: effect.value / form } : effect];
+    if (measured && effect.target === 'statusChance' && effect.form === 'incarnon') return [{ ...effect, value: Number(measured[2]) / 100 }];
+    if (divided && effect.target === 'statusChance' && !effect.form) return [{ ...effect, value: effect.value / normal, form: 'normal' }, { ...effect, value: effect.value / form, form: 'incarnon' }];
+    const replaced = !effect.form && effects.some((other) => ownLine(other) && other.target === effect.target && other.base === effect.base);
+    return [replaced ? { ...effect, form: 'normal' } : effect];
+  });
+}
 
 /** The heading above the table; 15 Genesis pages write it with spaces ("=== Evolutions ===", #145). */
 const EVOLUTIONS_HEADING = /===\s*Evolutions\s*===/;
@@ -213,7 +258,7 @@ const EVOLUTIONS_HEADING = /===\s*Evolutions\s*===/;
  * says "+X". Effects come from the perk lines only, never from the notes; a note saying the
  * perk does not affect the Incarnon form scopes its effects to the normal form.
  */
-export function parseEvolutions(wikitext: string, fallbackWeapon: string): Record<string, IncarnonOption[]> {
+export function parseEvolutions(wikitext: string, fallbackWeapon: string, multishots: Record<string, Multishots> = {}): Record<string, IncarnonOption[]> {
   const section = wikitext.split(EVOLUTIONS_HEADING)[1] ?? '';
   const body = section.split('\n|}')[0];
   const rows = body.split(/\n\|-/);
@@ -221,7 +266,9 @@ export function parseEvolutions(wikitext: string, fallbackWeapon: string): Recor
   // The value columns name the page's own weapon and its variants; a header that does not name the
   // page's weapon (Hate's mentions Dread and Despair) has no variant columns.
   let variants = [...header.matchAll(/\{\{Weapon\|([^|}]+)/g)].map((match) => match[1].trim());
-  if (!variants.includes(fallbackWeapon)) variants = [fallbackWeapon];
+  // Without them (Phenmor, Laetum, Felarx, Onos) the cell after the perk holds the notes.
+  const hasValueColumns = variants.includes(fallbackWeapon);
+  if (!hasValueColumns) variants = [fallbackWeapon];
   const out: Record<string, IncarnonOption[]> = Object.fromEntries(variants.map((variant) => [variant, []]));
   let tier = 'EVO1';
 
@@ -251,7 +298,7 @@ export function parseEvolutions(wikitext: string, fallbackWeapon: string): Recor
     // Value cells, one span per variant, then the notes.
     const columns: (Record<string, string> | null)[] = [];
     let index = 2;
-    while (columns.length < variants.length && index < cells.length) {
+    while (hasValueColumns && columns.length < variants.length && index < cells.length) {
       const values = valuesOf(cells[index].raw);
       for (let i = 0; i < cells[index].span; i++) columns.push(values);
       index++;
@@ -276,7 +323,7 @@ export function parseEvolutions(wikitext: string, fallbackWeapon: string): Recor
         .replace(/(\d)(%|x)\2/g, '$1$2'));
       const effects: IncarnonEffect[] = [];
       // "On Equip From Primary:" alone on a line gates the lines below it.
-      let header: { condition?: string; critChanceBelow?: number } = {};
+      let header: Gate = {};
       for (const line of lines) {
         const headerLine = /^([^:]{3,80}):$/.exec(line.trim());
         if (headerLine) {
@@ -293,6 +340,7 @@ export function parseEvolutions(wikitext: string, fallbackWeapon: string): Recor
           gate = {
             condition: [header.condition, own.condition].filter(Boolean).join('+') || undefined,
             critChanceBelow: own.critChanceBelow ?? header.critChanceBelow,
+            statusTypesBelow: own.statusTypesBelow ?? header.statusTypesBelow,
           };
           text = lead[2];
         }
@@ -312,22 +360,15 @@ export function parseEvolutions(wikitext: string, fallbackWeapon: string): Recor
           effects.push(effect);
         }
       }
-      // "+12% per projectile" and "+96% for Incarnon Form" are one bonus: the form's figure is the
-      // per-projectile value times its pellets (wiki: "divided by the innate multishot"), so a form
-      // line that is a whole multiple of the plain one is the same bonus and is dropped.
-      for (const effect of [...effects]) {
-        // Only a "... for Incarnon Form" line; the doubled copy of "Effect doubles" is a real value.
-        if (effect.form !== 'incarnon' || !/incarnon form/i.test(effect.raw)) continue;
-        const perPellet = effects.find((other) => other.form !== 'incarnon' && other.target === effect.target && other.base === effect.base && other.value > 0);
-        const ratio = perPellet ? effect.value / perPellet.value : 0;
-        // The wiki rounds the form figure (Strun Prime: 12 x 11.3% shows as 136%).
-        if (ratio >= 2 && Math.abs(ratio - Math.round(ratio)) < 0.05) effects.splice(effects.indexOf(effect), 1);
-      }
-      out[variant].push({ tier, name, ...(image ? { image } : {}), effects, text: [...lines, ...notes] });
+      out[variant].push({ tier, name, ...(image ? { image } : {}), effects: scopeByNotes(effects, notes, variant, lookup(multishots, variant) ?? { normal: 1, form: 1 }), text: [...lines, ...notes] });
     });
   }
   return out;
 }
+
+/** What parseEvolutions divides status bonuses by, for every weapon with an Incarnon form. */
+export const multishotsOf = (snapshot: Snapshot): Record<string, Multishots> => Object.fromEntries(Object.values(snapshot.weapons)
+  .flatMap(({ name, stats, incarnonForm }) => (incarnonForm ? [[name, { normal: stats.multishot, form: incarnonForm.multishot }]] : [])));
 
 async function main(): Promise<void> {
   await mkdir(OUT_DIR, { recursive: true });
@@ -340,6 +381,7 @@ async function main(): Promise<void> {
     .map((weapon) => weapon.name)
     .slice(0, limit === Infinity ? undefined : limit);
 
+  const multishots = multishotsOf(snapshot);
   const out: Record<string, IncarnonOption[]> = {};
   let missing = 0;
 
@@ -378,7 +420,7 @@ async function main(): Promise<void> {
       }
     }
 
-    const byVariant = parseEvolutions(wikitext, weapon);
+    const byVariant = parseEvolutions(wikitext, weapon, multishots);
     const options = lookup(byVariant, weapon) ?? Object.values(byVariant)[0] ?? [];
     if (options.length) {
       // Every variant column of the page (Braton, Mk1-Braton, Braton Vandal, Braton Prime) has its own values.

@@ -171,16 +171,15 @@ void test('Incarnon tables: every variant gets its own column, perks only from t
   assert.ok(grit('Braton Prime').text.includes('Increase Base Damage by +2.'));
 });
 
-void test('Incarnon tables: header-line gates, base stats, crit gates, form scope and per-pellet duplicates', () => {
+void test('Incarnon tables: header-line gates, base stats, crit gates and form scope', () => {
   const prime = parseEvolutions(BRATON_TABLE, 'Braton')['Braton Prime'];
   const option = (name: string) => defined(prime.find((entry) => entry.name === name));
   // "On Equip From Primary:" on its own line gates the line below it; the plain name has no bold.
   assert.deepEqual(option('Deathtrap Trigger').effects.map((e) => [e.target, e.value, e.base, e.condition]),
     [['critChance', 0.5, true, 'on_equip_from_primary']]);
-  // "+96% for Incarnon Form" is the +12% per pellet times the form's 8 pellets: one bonus. The note
-  // scopes it to the untransformed weapon.
+  // "+96% for Incarnon Form" is the form's own value; the note scopes the +12% per pellet to the untransformed weapon (#473).
   assert.deepEqual(option('Elemental Balance').effects.map((e) => [e.target, e.value, e.base, e.form]),
-    [['statusChance', 0.12, true, 'normal']]);
+    [['statusChance', 0.12, true, 'normal'], ['statusChance', 0.96, true, 'incarnon']]);
   // "+3.0x" adds to the base multiplier, gated on the build's own crit chance.
   assert.deepEqual(option('Prelude of Might').effects.map((e) => [e.target, e.value, e.base, e.critChanceBelow]),
     [['critDamage', 3, true, 0.5]]);
