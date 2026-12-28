@@ -449,6 +449,27 @@ One shard of the tree of 16 or 17 candidates (Bombard 150, 8 slots, 200 kept ove
 
 Garbage collection takes 5% to 7% of the walk's CPU on one thread, and 13% with the 2 MB nursery that 8 threads and more get (also measured on one thread), so nothing was changed there.
 
+## #498: a fight's steps are priced from what the whole fight shares (2026-12-28, laptop, one thread)
+
+The steady estimate prices a fight in time steps, and `hitOnce` worked out everything again at each one. During a fight only a few numbers move: the status windows, the crit Puncture and Cold add, armour, Viral and Magnetic, and the share of the ticks that has landed. `StepRates` (`src/engine/step-rates.ts`) works out the rest once for each on-kill stack count of a run. `hitOnce` still prices the steps where more moves: Tau procs, a crit-only proc next to Puncture, damage attenuation, Cascadia Empowered, groups and rooms.
+
+The results are the same to the last bit, because every product and sum is in `hitOnce`'s order. A formula changed in one place only fails `tests/step-rates.test.ts`.
+
+One shard of a walk with 16 mods to choose from (Bombard 150 unless named), before and after in turns in one process, CPU time, median ratio of 8 pairs with the spread. main against a copy of itself: 1.02 (0.92-1.17).
+
+| Weapon | Walk | One riven picker request (2 pairs) |
+|---|---|---|
+| Paris Prime | 0.75 (0.68-0.89) | 0.94 |
+| Nikana Prime | 0.76 (0.58-0.87) | 0.98 |
+| Hek | 0.83 (0.73-0.93) | 0.95 |
+| Soma Prime | 0.96 (0.79-1.06) | 0.85 |
+| Ignis Wraith, dps, Corpus Tech | 0.98 (0.84-1.23) | |
+| Tonkor, kills per minute, Charger 100 | 1.03 (0.89-1.32) | |
+
+No gain where few fights are priced: on Soma Prime and Tonkor the steps are only 4% to 5% of the walk, resolving builds 38% and the run bound 21% to 30%. In small searches the simulated final order hides the gain (39% to 45% of all CPU with 15 mods).
+
+Three benchmarks at a time do not work on this laptop: main against its own copy then gave 0.87.
+
 ## Crits under 1x get a bound too (2026-12-28, laptop, one thread)
 
 A riven with negative Critical Damage can push the crit multiplier under 1. Such a run had no least time and no fight bounds, so it was priced to the end. Its ceiling is now read with the multiplier at 1 (`cappedBuild`; proof in performance_research.md, appendix B section 6). Runs with on-kill stacks still get none. Results were the same everywhere below.
