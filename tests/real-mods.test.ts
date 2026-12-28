@@ -245,10 +245,10 @@ void test('Blood Rush on Nikana Prime at 12x combo: crit chance x (1 + 0.4 x 11)
   close(resolve({ weapon: 'Nikana Prime', mods: ['Blood Rush'], comboHits: 220 }).critChance / plain, 5.4);
 });
 
-void test('Deadly Efficiency on Kuva Ayanga at max: +120% while the 9 s buff covers the magazine cycle', () => {
-  // 33 rounds at 4.58/s = 7.2 s of fire + 1.2 s reload = 8.4 s cycle, inside the 9 s buff.
+void test('Deadly Efficiency on Kuva Ayanga at max: +120% for the 9 s of the magazine cycle the buff covers', () => {
+  // 33 rounds at 4.58/s = 7.2 s of fire + 3 s reload on the ground (#470) = 10.2 s cycle, 9 s of it with the buff.
   const plain = resolve({ weapon: 'Kuva Ayanga', mods: [], stackMode: 'max' }).damage.projectileTotal;
-  close(resolve({ weapon: 'Kuva Ayanga', mods: ['Deadly Efficiency'], stackMode: 'max' }).damage.projectileTotal / plain, 2.2);
+  close(resolve({ weapon: 'Kuva Ayanga', mods: ['Deadly Efficiency'], stackMode: 'max' }).damage.projectileTotal / plain, 1 + 1.2 * 9 / 10.2);
 });
 
 void test('Serration at rank 0 on Soma Prime: +15% (1/11 of +165%)', () => {

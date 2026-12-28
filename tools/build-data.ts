@@ -24,6 +24,7 @@ import { heavyAttacksFrom } from './lib/heavy-attacks.ts';
 import { PUBLIC_EXPORT_FILES, PUBLIC_EXPORT_INDEX, readExportList, rowsByName, type ExportRow } from './lib/public-export.ts';
 import { addAssumedModifiers, proxyEnemies } from './lib/new-factions.ts';
 import { applyBossStats } from './lib/boss-stats.ts';
+import { onTheGround } from './lib/archgun-ground.ts';
 import { weaponFromWiki } from './build-exalted.ts';
 import { attackFactsFrom, wikiBuiltFacts, wikiMagazines, type AttackFacts } from './lib/attack-facts.ts';
 import { addWikiOnlyWarframes } from './lib/wiki-warframes.ts';
@@ -810,6 +811,7 @@ function buildWeapons(): Record<string, WeaponData> {
       };
     }
   }
+  for (const weapon of Object.values(out)) if (weapon.category === 'archgun') out[weapon.name] = onTheGround(weapon, readLua('module-weapons-archwing.lua') as Record<string, unknown>);
   const wfcdInternals = new Set(CATEGORY_FILES.flatMap(([file]) => readJson(file).map((weapon) => String(weapon.uniqueName))));
   addWikiOnlyWeapons(out, wfcdInternals, heavyAttacks, attackFacts);
   console.log(`weapons: ${String(Object.keys(out).length)}`);
