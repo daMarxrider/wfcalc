@@ -88,9 +88,9 @@ void test('arcane slots: kitguns add a Pax/Residual slot, amps take two amp arca
   assert.ok(resolve('Balla / Kroostra / Vargeet Jai II', { arcanes: ['Pax Bolt'] }).warnings.some((line) => line.includes('does not fit')));
   const amp = resolve('Raplak Prism / Propa Scaffold / Certus Brace', { arcanes: ['Virtuos Forge', 'Virtuos Strike', 'Magus Melt'], stackMode: 'max' });
   assert.deepEqual(amp.warnings, []);
-  // 98% of the Void becomes Heat, and Magus Melt's 7 stacks multiply it by 1 + 7 x 30%.
+  // 96% of the Void becomes Heat (wiki Virtuos Forge: "actually 96%, not 98% as shown in-game"), and Magus Melt's 7 stacks multiply it by 1 + 7 x 30%.
   const heat = amp.damage.perProjectile.heat ?? 0;
-  assert.ok(heat > 3000 * 0.98 * 3.1 * 0.98 && heat < 3000 * 0.98 * 3.1 * 1.02, `heat ${String(heat)}`);
+  assert.ok(heat > 3000 * 0.96 * 3.1 * 0.99 && heat < 3000 * 0.96 * 3.1 * 1.01, `heat ${String(heat)}`);
 });
 
 void test('part search ranks owned parts and picks the amp scaffold by its own alt-fire', () => {
