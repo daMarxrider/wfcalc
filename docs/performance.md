@@ -583,7 +583,8 @@ CPU time, median ratio of 10 pairs with the spread. The kept builds were the sam
 | Nikana Prime | 0.83 (0.59-1.01) |
 | Hek | 0.93 (0.73-1.11) |
 
-Whole small searches (12 mods to choose from) spend most of their time outside the walk: WHOLE_507.
+Whole small searches (12 mods to choose from) spend most of their time outside the walk (two or three runs each, alone): Hek 13.0 → 12.9 s,
+Nikana Prime 17.4 → 17.4 s, Soma Prime 8.1 → 7.6 s. The gain grows with the number of mods to choose from.
 Eight whole searches (six weapons, ttk, kpm and dps, two with a riven search) gave the same builds.
 
 - Covered: time to kill and kills per minute over more than one kill, without arcanes, buffs, shards or an Incarnon form. Anything else
