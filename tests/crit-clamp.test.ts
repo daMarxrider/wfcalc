@@ -64,6 +64,8 @@ const UNDER: Run[] = [
   runOf({ weapon: 'Soma Prime', mods: named(['Serration', 'Hellfire', 'Infected Clip']) }, { enemy: 'Ancient Disruptor', level: 30, kills: 3 }, { critMultiplier: 0.3, statusChance: 1 }),
   runOf({ weapon: 'Strun Prime', mods: named(['Primed Point Blank', 'Flechette', 'Blunderbuss']) }, { enemy: 'Lancer', level: 80, kills: 3, overguard: 0.5 }, { critMultiplier: 0, critChance: 0.6 }),
   runOf({ weapon: 'Gorgon', mods: named(['Serration', 'Split Chamber']), hit: 'head' }, { enemy: 'Bombard', level: 40, kills: 10 }, { critMultiplier: 0.75, critChance: 1.4 }),
+  // Never a crit: the ceiling is nearly the run itself, so a multiplier read as anything under 1x proves too much.
+  runOf({ weapon: 'Boltor Prime', mods: [] }, { enemy: 'Charger', level: 30, kills: 3 }, { critMultiplier: 0.85, critChance: 0, statusChance: 0.02 }),
 ];
 
 void test('the builds here crit for less than a plain hit, and kill', () => {
@@ -94,9 +96,9 @@ void test('such a run is never given up at a limit it fits, and keeps its score'
 });
 
 void test('such a run is given up before its first fight where its least time is past the limit', () => {
-  // Crits that are rare or nearly 1x leave the ceiling close: these three are proven to take over half their seconds.
+  // Crits that are rare or nearly 1x leave the ceiling close: these four are proven to take over half their seconds.
   const close = UNDER.filter((run) => run.least(2 * defined(run.seconds)) > 0.55 * defined(run.seconds));
-  assert.deepEqual(close.map(({ input }) => input.weapon), ['Hek', 'Soma Prime', 'Gorgon']);
+  assert.deepEqual(close.map(({ input }) => input.weapon), ['Hek', 'Soma Prime', 'Gorgon', 'Boltor Prime']);
   for (const run of close) {
     const seconds = defined(run.seconds);
     assert.ok(run.at(0.5 * seconds).gaveUp, run.label);
@@ -105,11 +107,12 @@ void test('such a run is given up before its first fight where its least time is
   }
 });
 
-void test('nothing is said where 1x would be no ceiling: a bonus for not critting, damage attenuation', () => {
+void test('nothing is said where 1x would be no ceiling: a bonus for not critting, a Gas proc only a crit causes, damage attenuation', () => {
   const input: Build = { weapon: 'Soma Prime', mods: named(['Serration']) };
   const target = { enemy: 'Bombard', level: 150, kills: 10 };
   assert.equal(runOf(input, target, { critMultiplier: 0.5 }).least(1), 1);
   assert.equal(runOf(input, target, { critMultiplier: 0.5, nonCritBonus: 1 }).least(1), 0);
+  assert.equal(runOf(input, target, { critMultiplier: 0.5, forcedProcs: [{ type: 'gas', chance: 1, requiresCrit: true }] }).least(1), 0);
   const { build, scaled } = runOf(input, target, { critMultiplier: 0.5 });
   assert.equal(fewestRunSeconds(snapshot, build, scaled, { steadyStatus: true, kills: 10, input, limit: 1, attenuation: 'archon' }), 0);
 });
@@ -121,8 +124,20 @@ void test('nothing is said of on-kill stacks on top of crits under 1x: with them
   assert.ok(killsAtAnyStacks(snapshot, input, run.build, run.scaled), 'kills without its stacks');
   assert.equal(run.seconds, null, 'and not with them');
   assert.equal(run.least(1e4), 0);
+  // Nor when the run starts with every stack.
+  const full = runOf({ ...input, stackMode: 'max' }, { enemy: 'Kuva Guardian', level: 139, kills: 10 });
+  assert.equal(full.seconds, null);
+  assert.equal(full.least(1e4), 0);
+  // Nor of a gun's room, which has a bound without the stacks (a swing never has one).
   const mission = missionOptions({ layouts: 1 });
-  assert.equal(mostSteadyRoom(snapshot, run.build, run.scaled, { steadyStatus: true, kills: 10, input, mission }), Infinity);
+  const most = (mods: string[]): number => {
+    const gun: Build = { weapon: 'Soma Prime', mods: named(mods), riven: riven(-90, ['damage', 'crit-chance']) };
+    const { build, scaled } = runOf(gun, { enemy: 'Bombard', level: 100, kills: 10 });
+    assert.ok(build.critMultiplier < 1);
+    return mostSteadyRoom(snapshot, build, scaled, { steadyStatus: true, kills: 10, input: gun, mission });
+  };
+  assert.ok(most(['Serration']) < Infinity);
+  assert.equal(most(['Serration', 'Galvanized Chamber']), Infinity);
   // The same for stacks that lift the crits over 1x on the way.
   const lifted: Build = { weapon: 'Dark Split-Sword', mods: named(['Galvanized Steel']), riven: riven(-90, ['damage', 'crit-chance']) };
   assert.equal(runOf(lifted, { enemy: 'Bombard', level: 150, kills: 10 }).least(1), 0);

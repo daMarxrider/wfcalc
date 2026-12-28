@@ -69,6 +69,7 @@ Appendices, in full:
 | Final order: drop slot orders that cannot win before simulating them (#429, PR #430) | simulated re-rank | mostly 1.7x to 3.5x fewer simulated steps; 1.05x with Primary Merciless | own |
 | Price the most promising builds first (#431, PR #432) | `bruteforce.ts` | 1.19x to 6.3x fewer priced hits | optimal multi-step nearest neighbour search (S16) |
 | Riven picker: useless stats merged, likely best first (#436, PR #437) | `src/engine/riven-picker.ts` | 13% to 39% less picker work | own |
+| Crit multiplier under 1 read as 1 in the ceiling, so rivens with negative Critical Damage get the bounds too | `damage.ts` `cappedBuild` | whole riven search 0.93x the CPU on Hek, no gain on three others; walk with such a riven 0.77x to 0.80x | own; proof in appendix B, section 6 |
 | Riven picker: a run is given up when its fight with the fewest pulls, or its shortest, cannot kill (#488) | `damage.ts` `oneFightTooLong`, `run-bound.ts` | picker CPU 0.42x to 0.87x | own; proofs in appendix B |
 | Resolving a build repeats less work | `build.ts`, `element-orders.ts`, `damage.ts` `fromFullMagazine` | walk CPU 0.70x to 0.81x, sets 0.95x to 1.00x (noise) | own profile |
 
@@ -258,8 +259,9 @@ docs/formulas.md section 14, and it is where the hole was (below, "Layers").
 
 #### What is excluded, and where the code says so
 
-`pullCeiling` returns null, and nothing is claimed, for: damage attenuation (`resolveAttenuation`), a crit multiplier under 1
-or a bonus for not critting at the on-kill caps (`build.critMultiplier < 1 || build.nonCritBonus !== 0`), and on-kill stacks
+`pullCeiling` returns null, and nothing is claimed, for: damage attenuation (`resolveAttenuation`), a bonus for not critting at
+the on-kill caps (`build.nonCritBonus !== 0`), a crit multiplier under 1 in a run with on-kill stacks (`onlyAdds`; without
+them it is read as 1, appendix B section 6), and on-kill stacks
 that change anything but the fields of `RAISED_BY_STACKS` upwards, at the caps against the start of the run and against no stacks
 (`atFullStacks`), Secondary Enervate when the stacks move the multishot (`enervated`), and a Gas proc that only a crit causes
 (`dilutesGasCrits`).
@@ -833,6 +835,16 @@ the multiplier at 1 is at least every step's hit.
 negative. So at a fixed crit chance the average crit and the crit of a crit-only proc do not fall when the multiplier
 rises. A step prices `m + cold_i` at its own crit chance; that is at most the same step with `max(1, m) + cold_i`,
 which is a step of the build with the multiplier at 1, and A holds for that build. ∎
+
+**As built** (`cappedBuild`, 2026-12-28). The ceiling is that of `{ ...build, critMultiplier: 1 }`. Nothing else reads the
+multiplier: the proc rates, the status windows, the trigger and the time grid are the same for the build and its copy, so both
+walk the same steps. It is used only without on-kill stacks. With them `onlyAdds` still refuses a run whose crits are under 1x
+at no stacks: the damage would be bounded, but a run could kill at none and never at some (appendix D, A3), which
+`killsAtAnyStacks` and the room rely on. Without stacks `killsAtAnyStacks` prices the build itself, so nothing new is asked of it.
+
+Attacked with random builds at multipliers from 0 to 1 (rivens and numbers set by hand; Overguard, Puncture, Cold, Gas,
+headshots, stack mode "max"): no run faster than its bound (the closest at 0.9988 of it), none given up at a limit it fits
+in about 159,000 checks, no room above its bound. Without the clamp the same attack finds 397 runs faster than their bound.
 
 A crit headshot at a multiplier between 0.5 and 1 deals more than a plain hit, which is why "a crit under 1 deals
 less" is not the argument. The bonus for not critting must stay excluded: with it more crit chance can lower the hit.
@@ -2367,7 +2379,7 @@ Excluded, and where the code falls back to no bound:
 | Case | Where |
 |---|---|
 | Melee swings, Melee Influence, explosions, Exodia Force, residual zones, overspheres, Secondary Irradiate | `steadyRoomCeiling` returns null (`swingOf`, `build.influence`, `explosionsOf`, `hasExtras`: the same four fields `extrasOf` reads) |
-| Attenuation, crit under 1x, non-crit bonus, a Gas proc only a crit causes, on-kill stacks that touch more than A2 allows | `pullCeiling` returns null |
+| Attenuation, crit under 1x with on-kill stacks, non-crit bonus, a Gas proc only a crit causes, on-kill stacks that touch more than A2 allows | `pullCeiling` returns null |
 | Simulated and plain rooms | `makePricer`: only `mode === 'steady'`; `ModSearch.prunes` is set only with `request.simulate`, which is what sets `steadyStatus` there |
 | Timed buffs (`blendRoom`), ammo buffs, reload buffs, arcane build-up not earned by kills | `pricedOnce` |
 | A fight that never ends | `killsAtAnyStacks` (A3) |
