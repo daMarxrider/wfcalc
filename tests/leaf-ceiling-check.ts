@@ -100,7 +100,11 @@ export function* drawn({ weapon, always, exilus = [] }: Shape, plan: BruteForceP
     while (names.size < size) names.add(pool[Math.floor(random() * pool.length)].name);
     const mods = [...names].map((name) => (random() < 0.2 ? { name, rank: Math.floor(random() * (game.mods[name].maxRank + 1)) } : { name }));
     // Any place in the build: an elemental mod's decides what it pairs with.
-    mods.sort(() => random() - 0.5);
+    // Not a sort by random numbers: what that draws depends on the Node version.
+    for (let i = mods.length - 1; i > 0; i--) {
+      const j = Math.floor(random() * (i + 1));
+      [mods[i], mods[j]] = [mods[j], mods[i]];
+    }
     yield { mods, exilus: exilus.length ? { name: exilus[Math.floor(random() * exilus.length)] } : null };
   }
 }

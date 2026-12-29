@@ -9,7 +9,7 @@ import type { BruteForcePlan } from '../src/engine/bruteforce.ts';
 import { cappedBuild, hitEnemy, pullCeiling } from '../src/engine/damage.ts';
 import { makeFightLimit, orderFights } from '../src/engine/leaf-ceiling.ts';
 import { drawn, game, planOf, scaledFor, seeded, type Shape } from './leaf-ceiling-check.ts';
-import { defined } from './builders.ts';
+import { defined, weapon as gun } from './builders.ts';
 
 const GRINEER = { enemy: 'Bombard', level: 100, kills: 5 };
 const INFESTED = { enemy: 'Charger', level: 90, kills: 3 };
@@ -107,6 +107,22 @@ for (const [at, [label, { close, ...shape }]] of Object.entries(WEAK).entries())
     }
     // Close to the build's own at best, so that a term left out shows.
     for (const type of close) assert.ok((seen.get(type) ?? 0) > 0.9, `${type}: ${String(seen.get(type))}`);
+  });
+}
+
+for (const type of ['gas', 'heat'] as const) {
+  void test(`the +1 of a merged tick counts: ${type}`, () => {
+    // No crits and a tick of a few points: the +1 is too large a part of it to hide behind anything else the ceiling rounds up.
+    const weak = gun({ [type]: 10, critChance: 0, critMultiplier: 1, fireRate: 1 }, { name: 'Weak Gun' });
+    const world = { ...game, weapons: { ...game.weapons, [weak.name]: weak } };
+    const plan = { weapon: weak.name, base: {}, kills: 2, attenuation: null };
+    const scaled = scaledFor(planOf('Furis', [], INFESTED));
+    const build = resolveBuild(world, { weapon: weak.name, mods: [] });
+    const asked = { snapshot: world, build, scaled, options: { attenuation: null, steadyStatus: true, kills: 2, input: { weapon: weak.name, mods: [] } } };
+    const tickOf = (ticking: { type: string; health: number }[]): number => defined(ticking.find((status) => status.type === type)).health;
+    const own = tickOf(pullCeiling(asked, defined(cappedBuild(asked)), 20, 30).ticking);
+    const mine = tickOf(defined(defined(orderFights(world, plan, scaled))([], null, 40)).ceilingAt(20, 30).ticking);
+    assert.ok(mine >= own * (1 - 1e-9) && mine < 1.5 * own, `${String(mine)}, the build has ${String(own)}`);
   });
 }
 
