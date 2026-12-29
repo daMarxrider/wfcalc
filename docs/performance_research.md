@@ -2499,7 +2499,8 @@ by the exact limit as before. K does not read the armour: armour never takes a p
 *What is built* (`leaf-ceiling-kills.ts`; `CeilingPlan.mustKill`). An order that fails K gets no ceiling and goes the old way.
 
 *Attacked* on 41,693 random slot orders that pass K and have a ceiling, two thirds of them drawn with large riven maluses: every one
-kills, and none has more dps than its limit (closest 0.9987). Without K the limit was wrong for 3 of them, by up to 3.7 times.
+kills, and none has more dps than its limit (closest 0.9987). Of the orders K turned away, 3 had more
+dps than their limit, by up to 3.7 times.
 No case is known where the layer conditions of K decide on a real weapon; they stay because the proof uses them.
 
 ## Appendix D. The room bound for mission searches

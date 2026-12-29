@@ -687,7 +687,7 @@ and 8.2 → 7.8 s (one run each, same builds).
 
 One mod the leaf ceiling did not follow left every set that held it to the slower exact limit. Now followed: a fire rate that kills raise, on weapons that never reload (Berserker Fury on every melee weapon); weak-point mods in a search that hits the body (Overkill, Crack Shot, Focus Fire); and the multishot lock of the Acuity mods. Proof: `docs/performance_research.md`, appendix C 7.2, 7.3 and 7.15.
 
-Time to kill, Corrupted Bombard 150, 10 kills, default shortlist, 1/400 of the tree on one thread that did not plan. CPU time, old and new in turns, 4 pairs after a warm-up; the kept builds are the same in every pair:
+Time to kill, Bombard 150, 10 kills, default shortlist, 1/400 of the tree on one thread that did not plan. CPU time, old and new in turns, 4 pairs after a warm-up; the kept builds are the same in every pair:
 
 | Weapon | 800 kept | new / old | 5 kept | new / old |
 |---|---|---|---|---|
@@ -720,7 +720,7 @@ The three enemies are Corrupted Bombard, Corpus Tech and Ancient Healer at level
 
 A dps search worked out the exact limit of every slot order, because a build that never kills reports a rate its time limit says nothing about. Now a short test on the order's least numbers proves that it kills, and then the leaf ceiling holds for dps as well. Proof: `docs/performance_research.md`, appendix C, section 18.
 
-Corrupted Bombard 150, 10 kills, shortlist of 18, the whole tree on one thread that did not plan, 800 builds kept, CPU time, two runs each in turns, same builds kept:
+Bombard 150, 10 kills, shortlist of 18, the whole tree on one thread that did not plan, 800 builds kept, CPU time, two runs each in turns, same builds kept:
 
 | Weapon | Slot orders | Old | New | new / old |
 |---|---|---|---|---|
