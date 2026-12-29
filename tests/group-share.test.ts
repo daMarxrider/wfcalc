@@ -61,8 +61,6 @@ const EXTRAS: [string, Partial<ResolvedBuild>][] = [
   ['overspheres', { weapon: game.weapons.Corecracker }],
   ['Secondary Irradiate', { irradiateShare: 0.2 }],
   ['Primary Debilitate', { debilitateChance: 1 }],
-  ['Secondary Encumber', { encumberChance: 0.24 }],
-  ['Melee Scourge', { scourgeProcs: 1 }],
 ];
 for (const [what, fields] of EXTRAS) {
   void test(`a clear counts as one kill with ${what}, whatever its procs`, () => {
@@ -77,8 +75,15 @@ void test('the arcanes behind these fields set them', () => {
   assert.ok(hasExtras(withArcane('Balla / Kroostra / Vargeet Jai II', 'Exodia Force')));
   assert.ok(hasExtras(withArcane('Lex Prime', 'Secondary Irradiate')));
   assert.ok(withArcane('Soma Prime', 'Primary Debilitate').debilitateChance > 0);
-  assert.ok(withArcane('Lex Prime', 'Secondary Encumber').encumberChance > 0);
-  assert.ok(withArcane('Nikana Prime', 'Melee Scourge').scourgeProcs > 0);
+});
+
+void test('the arcanes that add every status show it in the procs, so they need no condition of their own', () => {
+  for (const [weapon, name] of [['Lex Prime', 'Secondary Encumber'], ['Nikana Prime', 'Melee Scourge']]) {
+    const build = resolveBuild(game, { weapon, mods: [], arcanes: [name] });
+    const { dot } = hitEnemy(game, build, scaled, { steadyStatus: true, kills: KILLS, targets: GROUP_SIZE });
+    for (const type of SPREAD_TYPES) assert.ok(dot.some((entry) => entry.type === type), `${name}: ${type}`);
+    assert.equal(clearsOfKill(build, dot, GROUP), 1);
+  }
 });
 
 void test("a kill's share of a clear is rounded up, and one kill's is the clear itself, to the bit", () => {
