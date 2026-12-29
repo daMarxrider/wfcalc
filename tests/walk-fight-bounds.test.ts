@@ -40,7 +40,10 @@ function walk(plan: BruteForcePlan, fightBounds: boolean): { top: unknown; work:
   };
   const kept = new KeptBuilds({ limit: KEEP });
   const ordersOf = (chosen: number[]) => slotOrdersOf(world, plan)(chosen.map((i) => ({ name: plan.candidates[i] })));
-  const block = { ordersOf, scoreOf: makeScorer(world, plan.weapon, plan.base, target), exilus: null, bound: defined(makeRunBound(world, plan.weapon, plan.base, target)), kept, keepAbove: -Infinity };
+  const bound = defined(makeRunBound(world, plan.weapon, plan.base, target));
+  // The walk asks a melee weapon's fights before the build is resolved too (RunBounds.fights): without the bounds, neither.
+  if (!fightBounds) bound.fights = null;
+  const block = { ordersOf, scoreOf: makeScorer(world, plan.weapon, plan.base, target), exilus: null, bound, kept, keepAbove: -Infinity };
   priceBlock(block, setsOf(plan.candidates.length, plan.freeSlots), () => undefined);
   return { top: kept.top, work: work() };
 }

@@ -48,7 +48,7 @@ import { isPositive } from '../numbers.ts';
 import { killsFor, missionAssumption, missionFieldsOf, missionFrom, missionRow, missionScoreOf, missionSettings, noScoreReason, swingAssumption, type MissionFields, type MissionRow, type Objective } from './mission.ts';
 import { noKillBelow, ROOM_SECONDS, roomRateScale, type MissionOptions } from './room.ts';
 import { killsAtAnyStacks, pricedOnce, roomBelow, secondsAllowed, simulatedOnce, SharedFloor } from './pruning.ts';
-import { makeLeafCeiling, type LeafCeiling } from './leaf-ceiling.ts';
+import { makeFightLimit, makeLeafCeiling, type FightLimit, type LeafCeiling } from './leaf-ceiling.ts';
 import { LONGEST_RUN, makeSetKey } from './set-key.ts';
 
 /** The eight standard mod slots. */
@@ -1322,6 +1322,8 @@ export interface RunBounds {
   secondsAllowed: (floor: number) => number;
   /** A cheaper and lower minimum for all slot orders of a set (leaf-ceiling.ts), for a search it covers. */
   ceiling?: LeafCeiling | null;
+  /** Whether one fight of an order's run is proven not to fit (leaf-ceiling.ts makeFightLimit), asked before the build is resolved. */
+  fights?: FightLimit | null;
 }
 
 /**
@@ -1357,7 +1359,10 @@ export function makeRunBound(snapshot: Snapshot, weapon: string, base: Partial<B
   // A required status needs a build that has it: only a resolved one tells.
   const covered = objective !== 'mission' && !target.requireStatus?.length;
   const ceiling = covered ? makeLeafCeiling(snapshot, { weapon, base, kills, attenuation: target.attenuation, targets: objective === 'group' ? GROUP_SIZE : undefined, mustKill: objective === 'dps' }, scaled) : null;
-  return { fewestSeconds, secondsAllowed: allowed, ceiling };
+  // Only for melee, whose short fights are often ruled out one by one: guns get no faster (docs/performance.md). Its proof is about the seconds of the kills, so not for group or dps.
+  const asksFights = ceiling && snapshot.weapons[weapon].category === 'melee' && (objective === 'ttk' || objective === 'kpm');
+  const fights = asksFights ? makeFightLimit(snapshot, { weapon, base, kills, attenuation: target.attenuation }, scaled) : null;
+  return { fewestSeconds, secondsAllowed: allowed, ceiling, fights };
 }
 
 /** Adds a build to a best-first list of at most `limit`, in `byScore` order, so ties do not depend on the order builds arrive in. */
@@ -1466,6 +1471,7 @@ export function priceBlock({ ordersOf, scoreOf, exilus, bound, kept, keepAbove }
     // Proven slower than the set's best order: never priced (a minimum of 0 is below any time allowed).
     if (seconds >= bound.secondsAllowed(floor.score)) { unpriced++; return; }
     const slots = ordersOf(sets[set])[order];
+    if (bound.fights?.(slots, exilus, bound.secondsAllowed(floor.score))) { unpriced++; return; }
     const score = scoreOf(slots, exilus, floor);
     if (!Number.isFinite(score) || score < keepAbove) return;
     if (own && (score < own.build.score || (score === own.build.score && order > own.order))) return;

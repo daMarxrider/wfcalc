@@ -43,7 +43,7 @@ Appendices, in full:
 | Run bound (#407) and its repairs (#424, #440, #441) | merged; A1 and A2 proven, a few points open (appendix A) | none needed |
 | Best first (#431), check after every kill (#427), simulated run bound (#429) | merged | CPU benchmark |
 | Picker fight bounds, claims 1 and 2 (appendix B) | on in the riven picker (#488): picker CPU 0.42x on Soma Prime, 0.78x on Hek, 0.85x on Paris Prime, 0.87x on Nikana Prime | none: the walk and the quick search use them too (performance.md) |
-| Group bound, with rivens (appendix C) | for finished sets of mods on main as a cheap ceiling in front of the exact minimum (#507, section 14 there); at the inner nodes of the walk proven with limits, but 0.88x to 1.09x on whole walks: not switched on | the base's arcanes, buffs, shards, Incarnon perks and forms are covered (#512, section 15); final multipliers in section 20, Tau from mods in section 21; left: base elements from buffs |
+| Group bound, with rivens (appendix C) | for finished sets of mods on main as a cheap ceiling in front of the exact minimum (#507, section 14 there); at the inner nodes of the walk proven with limits, but 0.88x to 1.09x on whole walks: not switched on | the base's arcanes, buffs, shards, Incarnon perks and forms are covered (#512, section 15); final multipliers in section 20, Tau from mods in section 21, one fight of a melee run in section 22; left: base elements from buffs |
 | Room bound for mission searches (appendix D) | on in mission searches (#492), proven given the assumptions listed there; whole small searches 0.63x to 1.04x CPU | none: melee, explosions and swings have no bound |
 | Warm threads for the walk (#410) | draft, gain unclear (about 3% in 4 runs that differ by up to 19%) | benchmark; drop it if it does not clearly help |
 | Quick search from missing elements (#404) | draft, unfinished; better builds, at most about 1.8x CPU | see the PR |
@@ -2699,6 +2699,60 @@ Tainted Mag and Wildfire: 169 or 170). `scalarsOf` adds 1e-9 before it rounds, s
 **Checked** on 39,909 random slot orders with Tau (alone and paired; rivens, many with a malus of exactly -100% on a physical type; shields, armour, Overguard; one run with Eclipse in most plans): no
 limit above the real run and no number below the build's own. The closest limit was 0.999 of its run. Tests: `tests/leaf-ceiling-tau.test.ts`, `tests/leaf-ceiling-rounding.test.ts`,
 `tests/leaf-ceiling-tau-walk.test.ts`. Not covered by them: the riven picker, the step simulation, missions.
+
+#### 22. One fight of the run, asked with the leaf's numbers (melee)
+
+`leaf-ceiling-fights.ts`, `leaf-ceiling.ts` `orderFights` and `makeFightLimit`, `bruteforce.ts` `RunBounds.fights`. The engine gives a run up when the fight with the fewest pulls, or the
+shortest one, cannot kill (appendix B, claims 1 and 2; `damage.ts` `oneFightTooLong`). It asks that after the build is resolved and its own ceiling hit is priced. The
+question about the shortest fight only needs numbers that are at least the build's, and the leaf has them without resolving anything. The walk asks it for each slot order it is about to price.
+
+**Setting.** As section 14: a covered plan, one slot order whose mods are all followed, K >= 2 kills. Notation: `F` is the order's ceiling trigger with fire rate `f`, `P(t)` its `pullsBy` from a full magazine,
+`I(t)` its `pullsIntegral`, `tol(x) = killSlack(x) = 4e-6 x max(0.5, x / 8)`, `idle` the longest silence between two magazines (`idleMostOf`). `c(A, m)` is `caseCeiling` for fights of
+at most `A` seconds and at most `m` pulls: each status window holds `min(m, P(min(life, A)))` pulls (`Scalars.mostPulls`).
+
+**The question.** `T = S / K + tol(S / K)`, asked when `T + idle < 173`. `n = P(T) + f tol(T)` and `c' = c(T, n + f tol(T))`. True when (a) `fewestPulls(c', 1, T) > n`, or (b) `cannotKill`
+says so for `n` pulls, with `min(n x (Heat ? T : ticks_e), tickSecondsBy(e, T, I)) + n x tol(T)` tick-seconds for each status e.
+
+**Claim.** If it is true, the run of K kills of every build of the order (the steady estimate; a run that never kills takes forever) takes more than S seconds.
+
+*Proof.* Let B be the order's build, and suppose its run takes `S_B <= S`, with fights of `T_1 ... T_K` seconds and `N_1 ... N_K` pulls. We show that both (a) and (b) are then false. First four facts.
+
+1. **The leaf is at least B's hit, with the capped windows too.** By sections 7, 8 and 14, `P(t)` is at least B's pulls in any stretch of t seconds, `f >= f_B`, and every number of the ceiling is at least B's in every state its fights
+   can be in. A fight's length enters that proof in one place, the stacks of 4.5: procs a pull times the pulls in the window. Those pulls are pulls of this fight. So in a step by whose end at most m pulls of the fight are fired, the
+   stacks are at most procs a pull times `min(m, P(min(life, A)))`. Nothing else in `caseCeiling` reads the windows, but for the stacks of Tau, which section 21 counts in the same window (Cold is taken frozen as soon as a Cold proc is possible). So `c(A, m)` is at least
+   B's hit in every step of a fight on the time grid that ends by A seconds and by m pulls. For A of 8 seconds or more the windows are whole, and m is what limits them.
+2. **One kill** (6.5). For any weights and any ceiling that is at least the hit of every step of fight k: `cost - undone <= C_k (M + U + V T_k)`. `C_k = N_k + f_B tol(T_k)` is at least the pulls credited to the kill, M is the most of the direct
+   hit, U the sum of the most of each timing class, V the most of the Heat a second.
+3. **The last step** ends at most `tol(T_k)` after the kill (appendix B, L5). So every step of fight k ends by `T_k + tol(T_k)`, with at most `N_k + f_B tol(T_k)` pulls fired.
+4. **The grid.** A fight reaches the settled rest at 173.35 s less B's own idle time at the earliest. That idle time is at most `idle`: the reload is longest at the least reload speed, the spool-up with the largest magazine and the lowest fire rate.
+   So a fight shorter than `173 - idle` stays on the grid.
+
+A run's fights differ in their on-kill stacks. A fight that outlasts the timer of its stacks is priced a second time at their mean, and the run counts that second fight. Both are fights of B at stacks between none and the caps, which is
+what "every state" in fact 1 covers.
+
+Now some fight j has `T_j <= S / K`. It is on the grid, fires at most `P(S / K)` pulls, so `C_j <= n`, and its steps end by T with at most `n` pulls fired. So `c'` is at least the hit of each of its steps.
+
+- (a) By fact 2, `cost - undone <= n (M + U + V max(heatSeconds, T))`.
+- (b) This is claim 2 of appendix B with the leaf's numbers. It needs one number that sections 7 to 21 do not prove: what one pull's procs of a status deal in **one tick**. The leaf's entry is
+  `(natural + always)(average x raw + plus) + onCrits (onCrit x raw + plus)`: term by term the class sum of 7.9 without the tick count, and without its limit to the best status of a class. Each factor is at least B's by 7.9.
+  `plus` pays for the +1 of a merged tick (Heat and Gas): a proc adds at most `6 x duration` of them over `max(1, floor(6 x duration))` ticks, which is under 2 a tick. The rest rises with the trigger and the time. `ticks_e` is taken at the longest
+  duration, and `tickSecondsBy` at least covers L4's tick-seconds of fight j, since `I` is at least B's integral, and for Heat the upper end of the integral moves at least as fast with T as the lower one. L5's tolerance is in the seconds, the pulls and the tick-seconds; for Blast, which counts four times,
+  `tol` is four times what L5 needs. So `cannotKill` compares both sides of claim 2's inequality, for weights that may be any. QED
+
+**The other question of appendix B is not asked here.** The fight with the fewest pulls says nothing more than the shortest one when the trigger never stops, and no melee weapon stops. Whoever asks it for guns: that fight need not be a short one, so its
+Heat has to count for the whole run. With Heat for `S / K` seconds only the question is wrong. By hand: two kills of 1,083.3 health; 2.4 pulls a second, a magazine of 20, a reload of 11.67 s; a pull deals 379.2 once more than ten pulls of its fight are in
+the status window and nothing before, and its Heat ticks for 10 a second until the kill. The first fight kills with 12 pulls in 5 s, the second with the 8 left in 15 s, by Heat over the reload. The run takes 20 s, and the sharper form says it cannot.
+
+**Where it is asked.** Time to kill and kills a minute, melee only (`makeRunBound`). The claim is about the seconds of the kills:
+
+- **dps** turns a floor into seconds in a way that only holds for runs that kill (section 18), and `makeFightLimit` has no kill test. Without one it is wrong: Sonicor with a -98.9% Impact riven and Pathogen Rounds against a level 1 Treasurer reports 276.9 dps and never kills,
+  and a dps half as high would be ruled out.
+- **Groups** count longer than their kills, and all-rounder sets add up budgets. Neither is wired. The riven picker, the step simulation and missions do not use it.
+- **Guns** gain nothing (performance.md).
+
+**Checked** on 773,150 questions about 55,225 random slot orders (three runs of melee weapons, one of all weapons; one of the melee runs against shielded enemies only, one with Eclipse in most plans and one of Sensate Strike, Heat, Cold, Condition Overload and on-kill mods forced into most sets), at 0.3 to 3 times the real run. 185,435 were answered "too slow", none of them for a
+run that fits. The closest limit was 0.999 of its run. That was with the other question asked as well. On the code as it is now, 224,406 more questions about melee weapons: 57,227 answered "too slow", none wrong.
+Tests: `tests/leaf-ceiling-fights.test.ts` (the question by hand), `tests/leaf-fight-limit.test.ts` (real runs, and one tick of each status against the build's own), `tests/leaf-fight-limit-walk.test.ts`.
 
 ## Appendix D. The room bound for mission searches
 

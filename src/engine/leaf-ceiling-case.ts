@@ -11,7 +11,7 @@ import type { ScaledEnemy } from './enemy.ts';
 import { armorDamageReduction } from './enemy.ts';
 import { armorAfterStatus, dotTicks, pullsBy, TICK_COEFFICIENT, viralMultiplier } from './dot.ts';
 import { critTierAverage } from './hit.ts';
-import type { PullCeiling } from './run-bound.ts';
+import type { PullCeiling, TickingStatus } from './run-bound.ts';
 import { WHOLE_WINDOWS } from './damage.ts';
 import { P, typeIndex, type Forced } from './leaf-ceiling-mirror.ts';
 import { BASE_ELEMENTS, type DamageType } from '../types.ts';
@@ -66,6 +66,8 @@ export interface Scalars {
   allowed: number;
   forced: Forced[];
   firing: Parameters<typeof pullsBy>[0];
+  /** The most pulls of the one fight asked about (leaf-ceiling-fights.ts): no status window holds more. Absent: a whole run. */
+  mostPulls?: number;
   /** The pulls `firing` fits into each status window asked for so far. */
   windows: Map<number, number>;
   /** The pools' largest sums (leaf-ceiling-mirror.ts POOLS). */
@@ -74,6 +76,8 @@ export interface Scalars {
 
 /** A slot order's damage per type before the damage bonus: at the most, and at the least (for the shares of the status rolls). */
 export interface CaseDamage { typed: Float64Array; least: Float64Array }
+/** `ticking`: the list to add each status to by itself, for a question about one fight. */
+type Asked = CaseDamage & { ticking?: TickingStatus[] };
 
 const T = {
   puncture: typeIndex('puncture'), cold: typeIndex('cold'), viral: typeIndex('viral'), magnetic: typeIndex('magnetic'),
@@ -121,7 +125,7 @@ function stacksOf(s: Scalars, perPull: number, life: number, cap: number): numbe
   if (perPull <= 0) return 0;
   let pulls = s.windows.get(life);
   if (pulls === undefined) {
-    pulls = pullsBy(s.firing, s.allowed < WHOLE_WINDOWS ? Math.min(s.allowed, life) : life);
+    pulls = Math.min(s.mostPulls ?? Infinity, pullsBy(s.firing, s.allowed < WHOLE_WINDOWS ? Math.min(s.allowed, life) : life));
     s.windows.set(life, pulls);
   }
   return Math.min(cap, perPull * pulls);
@@ -245,7 +249,7 @@ function partOf(some: TickSum[]): OnLayers {
  * dot.ts computeDot: the most one pull's procs deal over their ticks, by the layer the ticks land
  * on, and Heat apart as damage per second of the fight (run-bound.ts). `spread`: what of it reaches the enemies around the target.
  */
-function dotCeiling(target: CaseTarget, s: Scalars, { typed, procs }: CaseDamage & { procs: Procs }, raised: Raised & Crit): Pick<PullCeiling, 'dot' | 'parts' | 'heatPerSecond' | 'heatSeconds' | 'spread'> {
+function dotCeiling(target: CaseTarget, s: Scalars, { typed, procs, ticking }: Asked & { procs: Procs }, raised: Raised & Crit): Pick<PullCeiling, 'dot' | 'parts' | 'heatPerSecond' | 'heatSeconds' | 'spread'> {
   const { duration, multishot } = s;
   const seed = (target.baseTotal + target.flatBase) * s.seedBonus * s.faction;
   const ticks = dotTicks(duration);
@@ -268,14 +272,17 @@ function dotCeiling(target: CaseTarget, s: Scalars, { typed, procs }: CaseDamage
     const toShield = target.location * (tick === 'true' ? 1 : target.onHealth[typeIndex(tick)]);
     const toHealth = toShield * (tick === 'true' ? 1 : raised.taken) * raised.viral;
     const onShield = toShield * target.tickOnShield[index] * raised.magnetic;
+    // One tick of a proc: its own, and the merged tick's +1 (at most twice a tick's worth).
+    const oneTick = (crit: number): number => crit * raw + (merged ? 2 * scale : 0);
+    const each = (natural + always) * oneTick(raised.average) + onCrits * oneTick(raised.onCrit);
+    const count = blast ? 1 : ticks;
+    ticking?.push({ type, ticks: count, health: each * toHealth, shield: each * onShield });
     if (type === 'heat') {
-      // Per second of the fight: a proc's tick, and the merged tick's +1 (at most twice a tick's worth).
-      const each = (natural + always) * (raised.average * raw + 2 * scale) + onCrits * (raised.onCrit * raw + 2 * scale);
+      // Per second of the fight.
       heat.health = each * toHealth;
       heat.shield = each * onShield;
       return;
     }
-    const count = blast ? 1 : ticks;
     // A merged tick adds one +1 a tick while a stack is up: at most 6 x duration a proc (dot.ts dotEntry `plusOne`).
     const extra = merged ? 6 * duration * scale : 0;
     const add = (into: TickSum, ofProc: (crit: number) => number): void => {
@@ -288,8 +295,7 @@ function dotCeiling(target: CaseTarget, s: Scalars, { typed, procs }: CaseDamage
       }
     };
     add(classes[timing], (crit) => crit * raw * count + extra);
-    // The merged +1 is under twice a tick's worth, as for Heat.
-    if (timing === 0) add(second, (crit) => crit * raw + (merged ? 2 * scale : 0));
+    if (timing === 0) add(second, oneTick);
     if (blast) blastProcs = natural + always + onCrits;
   });
   // One layer for the ticks (no shields, or Toxin passes them): the classes cannot split.
@@ -302,7 +308,7 @@ function dotCeiling(target: CaseTarget, s: Scalars, { typed, procs }: CaseDamage
 }
 
 /** The pull ceiling of one slot order: every status its damage types can cause at its cap, every other number at its most. */
-export function caseCeiling(target: CaseTarget, own: Scalars, damage: CaseDamage): PullCeiling {
+export function caseCeiling(target: CaseTarget, own: Scalars, damage: Asked): PullCeiling {
   const s = withTau(target, own, damage);
   const procs = procsOf(target, s, damage);
   const caps = statusCaps(target, s, procs);
