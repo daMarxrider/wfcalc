@@ -794,6 +794,28 @@ Plain Bombard 150 (not Corrupted Bombard), 10 kills, one thread that did not pla
 
 Without a Sensate mod in the shortlist nothing changes: Torid 0.97, and with the shortlist left as it was Soma Prime 0.98, Kuva Nukor 0.99, Burston Prime 1.01, Hek 1.02 (whole trees, shortlist 18, ttk).
 
+## Melee: a build is ruled out by one of its fights before it is resolved (2026-12-29, laptop)
+
+A run is given up when its shortest fight, or the one with the fewest pulls, cannot kill. That was asked after the build was resolved and its first hit priced. For melee weapons it is now asked first with the numbers of the cheap limit, which need no resolved build. Time to kill and kills a minute only. Proof: `docs/performance_research.md`, appendix C, section 22.
+
+Plain enemies at level 150 (Bombard is not Corrupted Bombard), 10 kills, one thread that did not plan, 800 builds kept, CPU time, old and new in turns (old, new, new, old) after a warm-up. Kept builds and the number of slot orders counted are the same in every run. Shortlist 18 is the whole tree:
+
+| Weapon | Enemy | Objective | Shortlist | Slot orders | Old | New | new / old |
+|---|---|---|---|---|---|---|---|
+| Nikana Prime | Bombard | ttk | 18 | 86,760 | 5.5, 5.4 s | 4.6, 4.5 s | 0.83 |
+| Nikana Prime | Bombard | kpm | 18 | 86,760 | 5.6, 5.7 s | 4.6, 4.5 s | 0.80 |
+| Glaive Prime | Bombard | ttk | 18 | 86,760 | 5.5, 5.0 s | 4.6, 4.2 s | 0.84 |
+| Kronen Prime | Bombard | ttk | 18 | 86,760 | 5.8, 5.1 s | 4.6, 4.1 s | 0.80 |
+| Orthos Prime | Bombard | ttk | 18 | 86,760 | 6.3, 5.4 s | 4.8, 4.5 s | 0.80 |
+| Nikana Prime | Corpus Tech | ttk | 18 | 91,926 | 4.5, 4.0 s | 3.7, 3.7 s | 0.87 |
+| Glaive Prime | Corpus Tech | ttk | 18 | 91,926 | 4.6, 4.0 s | 3.7, 3.5 s | 0.85 |
+| Kronen Prime | Corpus Tech | ttk | 18 | 91,926 | 4.7, 4.3 s | 3.8, 3.7 s | 0.83 |
+| Orthos Prime | Corpus Tech | ttk | 18 | 91,926 | 4.8, 4.4 s | 3.8, 3.8 s | 0.84 |
+| Nikana Prime, default shortlist, 1/16 of the tree | Bombard | ttk | 28 | 250,968 | 17.5, 16.6 s | 11.1, 11.1 s | 0.65 |
+| Glaive Prime, default shortlist, 1/16 of the tree | Bombard | kpm | 28 | 269,152 | 16.7, 16.7 s | 11.5, 11.2 s | 0.68 |
+
+On the whole trees it gives up exactly as many orders as before, only sooner. Guns are not asked and did not slow down: Hek 1.00, Soma Prime 0.95 (whole trees, shortlist 18, ttk).
+
 ## Attempts
 
 | Idea | Baseline → result | Verdict | Why |
@@ -814,6 +836,7 @@ Without a Sensate mod in the shortlist nothing changes: Torid 0.97, and with the
 | Coarse time steps for the simulated re-rank (2026-12-23) | median error 0.02-0.2% at 4x, but up to 4.0%; up to 13.6% at 8x | not built | where the kill falls near a reload the time jumps, so no small margin is safe |
 | Keep the builds a block's slot orders were resolved to until they are priced (2026-12-28) | walk CPU 1.08x (0.92-1.26) on Hek, 1.09x (0.88-1.53) on Nikana Prime, 1.13x (0.93-1.23) on Soma Prime, 6 pairs each | dropped | 3.8 KB for each build and thread, and no gain: most orders are never priced, so most kept builds are not used |
 | Share a build's on-kill stack counts between the enemies of a set (2026-12-28) | sets with Primary Merciless: 8% to 16% fewer resolves, CPU 0.98 (0.89-1.06) on Acceltra Prime and 0.98 (0.92-1.11) on Hek, 20 pairs each | dropped | 2%, not worth a class and an option |
+| Rule guns out by one fight before the build is resolved, as melee (2026-12-29) | walk CPU 0.96 on Hek, 0.98 on Lex Prime, 0.99 on Soma Prime, 1.00 on Torid, 0.95 on Kohm; without a reload: 1.00 on Lizzie, 0.92 on Epitaph Prime, 1.04 on the arch-melee Centaur and Prisma Veritux (one old, new, new, old each) | melee only | inside the noise: the question costs about what it saves. "Never reloads" describes the gain no better than "melee" does |
 
 ## Open leads (measured, not yet done)
 
