@@ -43,7 +43,7 @@ Appendices, in full:
 | Run bound (#407) and its repairs (#424, #440, #441) | merged; A1 and A2 proven, a few points open (appendix A) | none needed |
 | Best first (#431), check after every kill (#427), simulated run bound (#429) | merged | CPU benchmark |
 | Picker fight bounds, claims 1 and 2 (appendix B) | on in the riven picker (#488): picker CPU 0.42x on Soma Prime, 0.78x on Hek, 0.85x on Paris Prime, 0.87x on Nikana Prime | none: the walk and the quick search use them too (performance.md) |
-| Group bound, with rivens (appendix C) | for finished sets of mods on main as a cheap ceiling in front of the exact minimum (#507, section 14 there); at the inner nodes of the walk proven with limits, but 0.88x to 1.09x on whole walks: not switched on | the base's arcanes, buffs, shards, Incarnon perks and forms are covered (#512, section 15); final multipliers in section 20; left: base elements from buffs |
+| Group bound, with rivens (appendix C) | for finished sets of mods on main as a cheap ceiling in front of the exact minimum (#507, section 14 there); at the inner nodes of the walk proven with limits, but 0.88x to 1.09x on whole walks: not switched on | the base's arcanes, buffs, shards, Incarnon perks and forms are covered (#512, section 15); final multipliers in section 20, Tau from mods in section 21; left: base elements from buffs |
 | Room bound for mission searches (appendix D) | on in mission searches (#492), proven given the assumptions listed there; whole small searches 0.63x to 1.04x CPU | none: melee, explosions and swings have no bound |
 | Warm threads for the walk (#410) | draft, gain unclear (about 3% in 4 runs that differ by up to 19%) | benchmark; drop it if it does not clearly help |
 | Quick search from missing elements (#404) | draft, unfinished; better builds, at most about 1.8x CPU | see the PR |
@@ -1248,7 +1248,7 @@ scores below the floor (`pruning.ts`), so no completion can be kept.
    since section 13), an element bonus that does not come from a mod, one kill,
    exalted and battery weapons, Coda Motovore, Venato Prime and the "next shot" weapons, damage
    attenuation, an Incarnon form, a shell-by-shell reload, any conditional effect, timed, ammo or
-   reload buff of the weapon itself, arcane procs, Tau damage, a thrown attack, a reload shorter than
+   reload buff of the weapon itself, arcane procs, Tau damage that is not from a mod (section 21), a thrown attack, a reload shorter than
    its delay, and any pool of the weapon's own that the ceiling does not follow.
 3. **Every mod of the node is followed.** A mod with an effect the mirror does not follow is
    `opaque`. A node that holds one, or can still get one (`free > 0` and one among the candidates
@@ -1264,7 +1264,8 @@ scores below the floor (`pruning.ts`), so no completion can be kept.
 6. **Candidates are at their top rank** and fixed mods at the rank the plan gives. That is how the
    walk resolves them.
 7. Floating point: the comparisons carry a relative headroom of 1e-6 (`ROUNDING`). No further
-   analysis of rounding is made.
+   analysis of rounding is made, but for one yes or no: whether a physical type, or the last round of a magazine, is there at all (section 21).
+   The leaf adds the pools once, in the first slot order's order, and the engine adds them in each build's own.
 
 #### 3. Shape of the proof
 
@@ -1611,7 +1612,7 @@ Cold adds at most +1.0 (frozen); every other state is +0.5 or less (`coldCritBon
 
 ##### 7.6 Status chance and a type's share of the rolls (`procsOf`)
 
-Chance: `max(0, base x (1 + pool) + flat)`, rising. Tau is not covered.
+Chance: `max(0, base x (1 + pool) + flat)`, rising. Tau stacks raise it: section 21.
 
 A type's natural procs a pull are `multishot x status chance x its share of the damage`
 (`procRates`). The share is `q_t / sum of q`, with q the rounded amounts. It rises in q_t and falls
@@ -1716,7 +1717,7 @@ weapon's own amount: B has no mod of it. The other pools do not depend on the ca
 
 `tooSlow` is true only when every case is too slow. B's case is one of them.
 
-Conditional or negative elements, conversions and Tau are opaque.
+Conditional or negative elements and conversions are opaque. Tau does not pair with elements: section 21.
 
 ##### 7.14 Set bonuses
 
@@ -1850,6 +1851,7 @@ The same trigger and the longest duration give the window pulls of 7.7.
 | 6 | Reload speed at -100% or below (8.2) | Only with a riven | no answer | "a node whose builds can reach -100% reload speed..." |
 | 7 | A faction factor below 0 squares to a positive tick (7.12). Found when the riven's faction malus was followed. | Only with a riven card typed in past x0; no rolled riven gets there | no answer | "a faction malus on a riven..." covers the routing, not the guard |
 | 8 | An element bonus that is not from a mod sits in the mods' place of the hierarchy, and a case without a mod of that element left it out (7.13) | No weapon of the snapshot (567 covered, none has one) | not covered: "an element bonus outside the mods" | none: nothing in the data reaches it |
+| 9 | A physical type at exactly -100% over three bonuses or more: the build's own sum can leave a crumb of 1e-16, which counts as a type, where the leaf's sum gives 0 (section 21) | Yes, with a typed riven and the rounding off: Convectrix vs Corrupted Heavy Gunner 200, Steel Path, 213,906 s run, more than that "proven". Not found among the slot orders a walk asks for. | `amountsOf` `CRUMB` | `leaf-ceiling-rounding.test.ts`: "a type at exactly -100%..." |
 
 The counterexample of yesterday's 'exact' variant (Tonkor vs Flossy Sawgaw 187, 32.277 s against a
 claim of 32.359 s) was `killRoot` returning a time at which the pulls had not dealt the damage. #420
@@ -2026,7 +2028,7 @@ on-kill stacks, which a riven does not have):
 | `spectralIgnores` | a riven's damage does not count on a melee Incarnon form's projectiles | an Incarnon form is not covered |
 | `motovoreFactor` | Coda Motovore multiplies the physical bonuses of mods, not of a riven | Coda Motovore is not covered |
 | `heavyFactor` | a melee riven's crit chance counts twice on a heavy attack | a heavy attack is not covered (`BASE_FIELDS`) |
-| `notePhysicalMod` | none: a riven's physical bonus counts as a mod's for Tau | and Tau is not covered |
+| `notePhysicalMod` | none: a riven's physical bonus counts as a mod's for Tau | the leaf treats it the same way, in the riven's slot (section 21) |
 
 No other file of `src/engine` reads the kind of a riven source for a run's time (`gpu-model.ts`
 reads it for Tau).
@@ -2324,7 +2326,7 @@ credited at `S`, and those at most the ones at `t`: a contradiction. The bisecti
 monotonicity in floating point, since any point where the comparison holds is a valid answer.
 
 **What it does not cover** (no answer, and the order goes the old way): everything `uncovered` names
-(section 2, point 2), a set with an opaque mod, objectives other than time to kill and kills per
+(section 2, point 2), a set with an opaque mod (the Sensate mods are followed since section 21), objectives other than time to kill and kills per
 minute, a required status, one kill, and missions. Groups are section 16, all-rounder sets section 17, dps section 18.
 
 **Sharpness and cost.** performance.md, #507.
@@ -2642,6 +2644,61 @@ when `1 + lows[directDamage] < 0` or `1 + lows[statusDamage] < 0`. No mod reache
 
 **Checked** on 70,441 random slot orders (Eclipse; Condition Overload and the Galvanized mods forced in; Melee Careen; Secondary Surge): none claimed more than the real
 run, the closest was 0.9995 of it. Tests: `tests/leaf-ceiling-multiplier.test.ts`, `tests/leaf-ceiling-base.test.ts`.
+
+#### 21. Tau from mods (the Sensate mods)
+
+`leaf-ceiling.ts` `addTau`, `leaf-ceiling-mirror.ts` `notePhysicalMod`, `leaf-ceiling-case.ts` `withTau`. Before, a set with a Sensate mod had
+no ceiling. A weapon with Tau, Bind, Marrow or Rend of its own, and Tau from an arcane, a buff or a shard (none exists), are still refused ("Tau damage").
+
+**What the engine does.**
+
+- **Amount** (`build.ts` `addInnateCombined`): `tau = baseTotal x bonus('element:tau') x D`, with D the damage bonus, when that is above 0.
+- **Pairing** (`pairTau`, `notePhysicalMod`): the lead is the first bonus above 0 on Impact, Puncture or Slash, in the order of the mods and the
+  riven, on a type the weapon has. With a lead p and `tau > 0`: `moved = min(max(0, damage_p), base_p x m_p x D)`, where `m_p` is the sum of all
+  bonuses above 0 that mods and the riven give p. Then `damage_p` loses `moved`, Tau goes away, and Bind (Impact), Marrow (Puncture) or
+  Rend (Slash) gets `moved + tau`. Without a lead Tau stays Tau. Everything after that treats all types alike.
+- **Status** (`damage.ts` `withSteadyCrit`, `withStatusCaps`): a Tau proc does no damage. Each stack adds 10% of the build's status chance, 10 stacks at
+  most, for 8 s x duration, none on Overguard. The stacks come from the Tau procs at the chance before this bonus. Procs of Bind, Marrow and Rend do nothing.
+
+**Claim.** For a covered plan and a slot order whose mods are all followed, Sensate mods included, each number of the ceiling is at least the
+build's, in every state its fights can be in. So sections 14 to 20 hold for these orders as well.
+
+*Proof.* Take the order's build B in any state. For each pool, `most` and `low` are its largest and least sum over the states (7.1). The bonuses above 0 on a physical type have
+a pool of their own, `physicalMod:<type>`. All amounts are before D. With D = 0 the hit is 0 and any ceiling holds.
+
+1. **The lead is the engine's.** `Mirror.leads` lists the physical types a mod gives a bonus above 0, in effect order. `addTau` joins the lists in slot
+   order, with the riven in its slot and the Exilus mod last, as section 13.2 does for the elements, and takes the first type the weapon has. That is the engine's
+   test. A followed mod is one source. Its physical bonuses are on in every state: one with a condition or a count of statuses makes the mod opaque.
+2. **Tau is there in every state or in none.** `scalarsOf` gives no answer when the most is above 0 and the least is not.
+3. **Amounts.** Let `x = max(0, base_p (1 + bonus(p)))` be B's amount of p before pairing. By 7.2, `least_p <= x <= typed_p`. B moves
+   `min(x, base_p m_p)`, and `movedLeast <= base_p m_p <= movedMost`. So
+   - the new type is between `tauLeast + min(least_p, movedLeast)` and `tauMost + min(typed_p, movedMost)`;
+   - p keeps `x - min(x, base_p m_p) = max(0, x - base_p m_p)`, between `max(0, least_p - movedMost)` and `max(0, typed_p - movedLeast)`;
+   - no Tau is left, and the other types do not change. The weapon has none of the new type of its own.
+
+   Without a lead Tau is between `tauLeast` and `tauMost`.
+4. **After pairing** the engine and `caseCeiling` read every type by its index: rounding, flat base damage, modifiers, shares of the status rolls. So 7.2 to 7.9 follow from
+   step 3. The kill test of section 18 reads the same least amounts.
+5. **Status chance.** B's chance is `q_B (1 + min(1, 0.1 s))` with `s <= min(10, t_B w)`: `q_B` its chance without Tau, `t_B` its Tau procs a pull, w the pulls in the window. `withTau`
+   takes each of these at its most, so its chance is at least B's. All of section 7 needs only that. After pairing `t_B = 0`, and the ceiling has no Tau either.
+6. **Status types** (7.11). Tau, or what it pairs into, is one more type. `TAU_MARK` counts it. The physical type is counted already. QED
+
+**Rounding: a type that all but vanishes.** Amounts can differ from B's in the last places, and the headroom of 1e-6 covers that. But whether a type is there is a yes or no: any amount above
+0 counts as a type, and with armour a type deals at least 1 a pellet. With a riven malus of exactly -100% on p, B's own subtraction can leave 2e-16 where the leaf has 0.
+It depends on the order the bonuses are added in, and the leaf adds them once for all orders of a set. It shows only with the rounding of damage off (`quantize: false`) and a weak hit. Convectrix Alt-Fire
+with two Puncture mods and Sensate Shell against a Corrupted Heavy Gunner 200: the leaf had 26.7 direct damage a pull on health, the build's own ceiling 27.2.
+So `addTau` never lets p go below 1e-9 of what it was. When B pairs, x is within a few units in the last place of `base_p m_p > 0`, so `typed_p` is above 0 and the type is counted.
+
+The same can happen without Tau, to any physical type whose three or more bonuses sum to exactly -100%. This hole was older than Tau: Convectrix with two Slash mods and a malus of -430%
+Slash had a limit above its true run. `amountsOf` now counts a type of the weapon while its factor `1 + bonus` is above -1e-9, with at least 1e-9 of its base. In the least amounts those
+1e-9 change nothing: the shares take half a rounding step off each type, and the kill test asks for more than one.
+
+The magazine is a yes or no too: at exactly half a round, the order of three magazine bonuses decides whether the engine rounds up (Braton Prime with Magnetic Capacity,
+Tainted Mag and Wildfire: 169 or 170). `scalarsOf` adds 1e-9 before it rounds, so the leaf never has a round less than B.
+
+**Checked** on 39,909 random slot orders with Tau (alone and paired; rivens, many with a malus of exactly -100% on a physical type; shields, armour, Overguard; one run with Eclipse in most plans): no
+limit above the real run and no number below the build's own. The closest limit was 0.999 of its run. Tests: `tests/leaf-ceiling-tau.test.ts`, `tests/leaf-ceiling-rounding.test.ts`,
+`tests/leaf-ceiling-tau-walk.test.ts`. Not covered by them: the riven picker, the step simulation, missions.
 
 ## Appendix D. The room bound for mission searches
 

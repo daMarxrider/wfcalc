@@ -22,15 +22,15 @@ import { fewestGroupSeconds, fewestSeconds } from './leaf-ceiling-seconds.ts';
 import { isBatteryWeapon, NEXT_SHOT, shellReload, spoolSeconds } from './traits.ts';
 import type { PullCeiling } from './run-bound.ts';
 import { automaticAttenuation, resolveAttenuation, type AttenuationProfile } from './attenuation.ts';
-import { caseCeiling, DOTS, type CaseTarget, type Scalars } from './leaf-ceiling-case.ts';
+import { caseCeiling, DOTS, type CaseDamage, type CaseTarget, type Scalars } from './leaf-ceiling-case.ts';
 import { COMBINED_ADDS, isRead, mirrorOf, P, POOL_INDEX, POOLS, READ_BUT_INERT, rivenMod, tableValue, typeIndex, type Forced, type Mirror, type MirrorContext } from './leaf-ceiling-mirror.ts';
 import { hasRivenSlot, rivenEffects } from './riven.ts';
-import { BASE_ELEMENTS, DAMAGE_TYPES, ELEMENT_COMBINATIONS, PHYSICAL_TYPES, type BaseElement, type DamageType, type Snapshot } from '../types.ts';
+import { BASE_ELEMENTS, DAMAGE_TYPES, ELEMENT_COMBINATIONS, PHYSICAL_TYPES, TAU_COMBINATIONS, type BaseElement, type DamageType, type Snapshot } from '../types.ts';
 import { lookup } from '../lookup.ts';
 
 /** Base pools a covered search may carry as constants (from the weapon's own traits). */
 const BASE_CONSTANTS = new Set(['critChanceFlat', 'critDamageFlat', 'statusChanceFlat', 'fireRateMult', 'overguardDamage', 'overguardDamageMult', 'weakPointCritChance', 'weakPointDamage',
-  'weakPointOverride', 'headshotMultiplier', 'headshotMultiplierMult', 'bodyshotMultiplier', 'ammoEfficiency', 'physicalMod:impact', 'physicalMod:puncture', 'physicalMod:slash', 'baseDamageFlat', 'damageMultiplier']);
+  'weakPointOverride', 'headshotMultiplier', 'headshotMultiplierMult', 'bodyshotMultiplier', 'ammoEfficiency', 'baseDamageFlat', 'damageMultiplier']);
 /** What `Build` fields a covered search's base may set. The riven is followed as a mod of every build (frameOf), the last line by baseEnds. */
 const BASE_FIELDS = new Set(['riven', 'rivenSlot', 'weapon', 'mods', 'comboHits', 'conditions', 'stackMode', 'hit', 'headshot', 'quantize', 'extraStatusTypes', 'sourceStacks', 'debuffs', 'elementBonus', 'mode', 'aoeDistance', 'frame', 'abilityStrength',
   'arcanes', 'buffs', 'shards', 'incarnon', 'frameMods', 'warframeArcanes']);
@@ -90,6 +90,9 @@ interface Frame extends CaseTarget {
   pairings: Map<string, Int8Array>;
 }
 
+/** What stands for an amount that rounding alone can make: far above any rounding error, far below any damage or round that counts. */
+const CRUMB = 1e-9;
+
 /** Eclipse and its like (build.ts finalFactorOf), which multiply all of the base damage but what Condition Overload adds. */
 const finalMultiplierOf = (resolved: ResolvedBuild): number => lookup(resolved.bonusTotals, 'damageMultiplier') ?? 1;
 
@@ -103,7 +106,7 @@ const BASE_RULES: [string, (resolved: ResolvedBuild) => unknown][] = [
   ['a damage rule that is not followed', (r) => r.procDamage || r.nonCritBonus || r.windUp || Object.keys(r.elementMultipliers).length || Object.keys(r.impactProcs).length],
   ['a sniper combo or set bonus outside the mods', (r) => r.sniperComboMultiplier !== 1 || r.critTierBonus],
   ['a thrown attack', (r) => r.mode?.trigger === 'Thrown'],
-  ['Tau damage', (r) => r.baseStats.tau + (r.baseStats.bind ?? 0) + (r.baseStats.marrow ?? 0) + (r.baseStats.rend ?? 0) > 0],
+  ['Tau damage', (r) => r.baseStats.tau + (r.baseStats.bind ?? 0) + (r.baseStats.marrow ?? 0) + (r.baseStats.rend ?? 0) > 0 || r.bonusTotals['element:tau']],
   ['a final multiplier below 1', (r) => finalMultiplierOf(r) < 1],
   ['a reload shorter than its delay', (r) => r.baseStats.reloadTime < (r.baseStats.reloadDelay ?? 0)],
 ];
@@ -357,14 +360,16 @@ function scalarsOf(frame: Frame, mirrors: Mirror[], { pools, lows }: Sums, allow
   // Condition Overload over a base damage below 0 can turn the final factor negative, and a second negative would make damage of it.
   const finalMultiplier = finalMultiplierOf(frame.resolved);
   if (finalMultiplier !== 1 && (1 + lows[P.directDamage] < 0 || 1 + lows[P.statusDamage] < 0)) return null;
+  // Tau that some builds of the order have and others do not would pair in some only (addTau).
+  if (pools[P['element:tau']] > 0 && lows[P['element:tau']] <= 0) return null;
   const delay = stats.reloadDelay ?? 0;
   const setBonus = (set: string): number => tableValue(snapshot, set, mirrors.filter((mirror) => mirror.set === set).length);
   const seedBonus = Math.max(0, 1 + pools[P.baseDamage]) * finalMultiplier;
   return {
     firing: {
       fireRate: mirrors.some((mirror) => mirror.lock) ? stats.fireRate : Math.max(0.05, stats.fireRate * (1 + pools[P.fireRate]) * flat.fireRateMult),
-      // An Incarnon form's charges ignore magazine mods (build.ts firingOf).
-      magazineSize: Math.max(1, frame.resolved.incarnonFormActive ? stats.magazineSize : Math.round(stats.magazineSize * (1 + pools[P.magazine]))),
+      // An Incarnon form's charges ignore magazine mods (build.ts firingOf). At exactly half a round the build's own sum, in its slot order, can round up where this one would not.
+      magazineSize: Math.max(1, frame.resolved.incarnonFormActive ? stats.magazineSize : Math.round(stats.magazineSize * (1 + pools[P.magazine]) + CRUMB)),
       reloadTime: delay + (stats.reloadTime - delay) / (1 + pools[P.reloadSpeed]),
       ammo: frame.resolved.ammo,
       spoolSeconds: 0,
@@ -391,11 +396,41 @@ function scalarsOf(frame: Frame, mirrors: Mirror[], { pools, lows }: Sums, allow
 /** The damage of a slot order by type, before the damage bonus, at the pools' `sums`: `types` says what each base element ends up as. */
 function amountsOf(frame: Frame, sums: Float64Array, types: Int8Array): Float64Array {
   const amounts = new Float64Array(DAMAGE_TYPES.length);
-  PHYSICAL_TYPES.forEach((type, index) => { amounts[typeIndex(type)] = Math.max(0, frame.physical[index] * (1 + sums[P[type]])); });
+  PHYSICAL_TYPES.forEach((type, index) => {
+    // At exactly -100% the build's own sum, in its slot order, can be a rounding crumb above 0 where this one is not, and any amount counts as a type (1 a pellet against armour).
+    const factor = 1 + sums[P[type]];
+    amounts[typeIndex(type)] = factor > -CRUMB ? frame.physical[index] * Math.max(CRUMB, factor) : 0;
+  });
   COMBINED_ADDS.forEach((type, index) => { amounts[typeIndex(type)] = frame.combined[index] + frame.baseTotal * Math.max(0, sums[P[`element:${type}`]]); });
   // An element no mod adds has a sum of 0 and keeps the weapon's own amount.
   types.forEach((type, element) => { if (type >= 0) amounts[type] += frame.elemental[element] + frame.baseTotal * Math.max(0, sums[P.heat + element]); });
   return amounts;
+}
+
+/**
+ * build.ts addInnateCombined and pairTau: the Tau of the mods, into the damage of a slot order (amountsOf). Without a physical
+ * mod it stays Tau. With one it joins the type of the first as Bind, Marrow or Rend, and takes along what the mods added to that type.
+ */
+function addTau(frame: Frame, mirrors: Mirror[], { pools, lows }: Sums, { typed, least }: CaseDamage): void {
+  if (pools[P['element:tau']] <= 0) return;
+  const most = frame.baseTotal * pools[P['element:tau']];
+  const low = frame.baseTotal * lows[P['element:tau']];
+  const lead = mirrors.flatMap(({ leads }) => leads).find((type) => frame.physical[type] > 0);
+  if (lead === undefined) {
+    typed[typeIndex('tau')] = most;
+    least[typeIndex('tau')] = low;
+    return;
+  }
+  const type = PHYSICAL_TYPES[lead];
+  const from = typeIndex(type);
+  const into = typeIndex(TAU_COMBINATIONS[type]);
+  const movedMost = frame.physical[lead] * pools[P[`physicalMod:${type}`]];
+  const movedLeast = frame.physical[lead] * lows[P[`physicalMod:${type}`]];
+  typed[into] = most + Math.min(typed[from], movedMost);
+  least[into] = low + Math.min(least[from], movedLeast);
+  // Never quite 0: where all of it moves, the build's own subtraction can leave a rounding crumb, which counts as a type.
+  typed[from] = Math.max(CRUMB * typed[from], typed[from] - movedLeast);
+  least[from] = Math.max(0, least[from] - movedMost);
 }
 
 /** What killsAtLeast reads of an order. */
@@ -421,15 +456,17 @@ function ceilingsOf(frame: Frame, orders: readonly BuildMod[][], exilus: BuildMo
   if (!Number.isFinite(allowed) || allowed <= 0) return null;
   const first = mirrorsOf(frame, orders[0], exilus);
   if (!first) return null;
-  // The orders of a set hold the same mods: only the pairing of their elements differs.
+  // The orders of a set hold the same mods: only what their elements and their Tau pair with differs.
   const { pools, lows } = sumPools(frame, first);
   const scalars = scalarsOf(frame, first, { pools, lows }, allowed);
   if (!scalars) return null;
   const idleMost = frame.baseSpreads ? null : idleMostOf(frame, first, lows, scalars.firing);
   return orders.map((order, index) => {
-    const types = typesOf(frame, index === 0 ? first : mirrorsOf(frame, order, exilus) ?? first);
+    const mirrors = index === 0 ? first : mirrorsOf(frame, order, exilus) ?? first;
+    const types = typesOf(frame, mirrors);
     const typed = amountsOf(frame, pools, types);
     const least = amountsOf(frame, lows, types);
+    addTau(frame, mirrors, { pools, lows }, { typed, least });
     const spreads = frame.baseSpreads || SPREAD_TYPES.some((type) => typed[type] > 0 || scalars.forced.some((proc) => proc.type === type));
     return { most: caseCeiling(frame, scalars, { typed, least }), firing: scalars.firing, spreads, idleMost, kills: !frame.mustKill || killsAtLeast(frame, leastOf(frame, first, scalars, { lows, amounts: least })) };
   });

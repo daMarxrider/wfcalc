@@ -776,6 +776,24 @@ Eclipse on, plain Bombard 150, 10 kills, the whole tree on one thread that did n
 | Hek | dps | 18 | 17.4, 16.1 s | 12.4, 10.5 s | 0.68 |
 | Soma Prime | group | 17 | 25.2, 23.6 s | 9.6, 8.6 s | 0.37 |
 
+## Searches with a Sensate mod use the cheap limit for every order (2026-12-29, laptop)
+
+The cheap limit gave no answer for a set with a Sensate mod, so each of its slot orders got the exact limit. It now follows Tau from mods, alone and paired into Bind, Marrow or Rend. Proof: `docs/performance_research.md`, appendix C, section 21.
+
+Plain Bombard 150 (not Corrupted Bombard), 10 kills, one thread that did not plan, 800 builds kept, CPU time, old and new in turns (old, new, new, old) after a warm-up. Kept builds and the number of slot orders counted are the same in every run. The first five rows are whole trees, with the weapon's Sensate mod put in the last place of the shortlist, because the best 17 or 18 mods do not include it:
+
+| Weapon | Objective | Shortlist | Slot orders | Old | New | new / old |
+|---|---|---|---|---|---|---|
+| Burston Prime | ttk | 18 | 67,584 | 5.5, 4.8 s | 4.0, 3.6 s | 0.74 |
+| Hek | ttk | 18 | 72,145 | 10.6, 9.7 s | 8.5, 7.4 s | 0.78 |
+| Soma Prime | ttk | 18 | 67,584 | 6.2, 5.2 s | 4.7, 4.2 s | 0.78 |
+| Kuva Nukor | ttk | 18 | 64,297 | 7.8, 6.9 s | 6.3, 5.1 s | 0.78 |
+| Soma Prime | group | 17 | 39,411 | 16.7, 14.8 s | 7.4, 6.4 s | 0.44 |
+| Hek, default shortlist, 1/64 of the tree | ttk | 28 | 61,505 | 6.9, 7.0 s | 5.7, 5.4 s | 0.80 |
+| Kuva Nukor, default shortlist, 1/64 of the tree | ttk | 28 | 59,047 | 5.6, 5.3 s | 4.9, 4.4 s | 0.85 |
+
+Without a Sensate mod in the shortlist nothing changes: Torid 0.97, and with the shortlist left as it was Soma Prime 0.98, Kuva Nukor 0.99, Burston Prime 1.01, Hek 1.02 (whole trees, shortlist 18, ttk).
+
 ## Attempts
 
 | Idea | Baseline → result | Verdict | Why |
