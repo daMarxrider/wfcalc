@@ -716,6 +716,21 @@ One thread that did not plan, 10 kills, 800 builds kept, CPU time, old and new i
 
 The three enemies are Corrupted Bombard, Corpus Tech and Ancient Healer at level 150. Not covered: dps, mission, one kill, and weapons or mods the leaf ceiling does not follow.
 
+## dps: the cheap limit, for builds that are proven to kill (2026-12-29, laptop)
+
+A dps search worked out the exact limit of every slot order, because a build that never kills reports a rate its time limit says nothing about. Now a short test on the order's least numbers proves that it kills, and then the leaf ceiling holds for dps as well. Proof: `docs/performance_research.md`, appendix C, section 18.
+
+Corrupted Bombard 150, 10 kills, shortlist of 18, the whole tree on one thread that did not plan, 800 builds kept, CPU time, two runs each in turns, same builds kept:
+
+| Weapon | Slot orders | Old | New | new / old |
+|---|---|---|---|---|
+| Nikana Prime | 86,760 | 10.0 s | 5.5 s | 0.55 |
+| Torid | 72,145 | 8.1 s | 4.5 s | 0.55 |
+| Soma Prime | 76,200 | 6.9 s | 4.4 s | 0.63 |
+| Hek | 72,139 | 10.9 s | 7.1 s | 0.65 |
+
+Small slices show less, because most of their work is filling the list: 1/400 of the default shortlist gave 0.64, 0.90, 1.03 and 0.91.
+
 ## Attempts
 
 | Idea | Baseline → result | Verdict | Why |

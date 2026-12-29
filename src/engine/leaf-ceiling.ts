@@ -16,6 +16,7 @@ import { shardEffects } from './shards.ts';
 import type { ScaledEnemy } from './enemy.ts';
 import { armorBeforeStatus, healthModifier, pullsBy, shieldTakes } from './dot.ts';
 import { hitProfile } from './hit.ts';
+import { bareBaseKills, killsAtLeast, type LeastOfOrder } from './leaf-ceiling-kills.ts';
 import { overloadMultiplies } from './overload.ts';
 import { isBatteryWeapon, NEXT_SHOT, shellReload } from './traits.ts';
 import { creditedPulls, fewestPullsAt, type PullCeiling } from './run-bound.ts';
@@ -41,6 +42,8 @@ export interface CeilingPlan {
   attenuation?: string | AttenuationProfile | null;
   /** The enemies of the group objective: the seconds are then `kills` times the group's clear. */
   targets?: number;
+  /** Only orders that are proven to kill get an answer (dps: leaf-ceiling-kills.ts). */
+  mustKill?: boolean;
 }
 
 /**
@@ -62,6 +65,7 @@ interface Frame extends CaseTarget {
   baseLow: Float64Array;
   /** Something of the base besides its damage types hurts the enemies around the target (a kitgun's zone, Exodia Force). */
   baseSpreads: boolean;
+  mustKill: boolean;
   stats: ResolvedBuild['baseStats'];
   /** The weapon's own amount of each physical type, each combined type (COMBINED_ADDS order) and each base element. */
   physical: number[];
@@ -70,6 +74,8 @@ interface Frame extends CaseTarget {
   /** Constants of build.ts chancesOf, critMultiplierOf and firingOf. */
   flat: { critChance: number; critDamage: number; statusChance: number; fireRateMult: number };
   critBase: number;
+  /** The flat crit damage at the least the base's stacks count. */
+  leastCritFlat: number;
   comboSteps: number;
   multishotFloor: number;
   statusTypesGiven: number | null;
@@ -139,12 +145,13 @@ function bareWeapon(snapshot: Snapshot, plan: CeilingPlan, scaled: ScaledEnemy):
 export const uncovered = (snapshot: Snapshot, plan: CeilingPlan, scaled: ScaledEnemy): string | null => bareWeapon(snapshot, plan, scaled).why;
 
 /** One slot order's ceiling and its trigger, or null when the ceiling does not follow the set. */
-export interface OrderCeiling { most: PullCeiling; firing: Scalars['firing']; /** It may hurt the enemies beside the target. */ spreads: boolean }
+export interface OrderCeiling { most: PullCeiling; firing: Scalars['firing']; /** It may hurt the enemies beside the target. */ spreads: boolean; /** Every build of it kills, or nobody asked (CeilingPlan.mustKill). */ kills: boolean }
 
 /** The ceilings of a set's slot orders for runs of at most `allowed` seconds, for the tests. */
 export function orderCeilings(snapshot: Snapshot, plan: CeilingPlan, scaled: ScaledEnemy): ((orders: readonly BuildMod[][], exilus: BuildMod | null, allowed: number) => OrderCeiling[] | null) | null {
   const { ends, why } = bareWeapon(snapshot, plan, scaled);
   if (!ends || why !== null) return null;
+  if (plan.mustKill && !bareBaseKills(snapshot, ends.least, scaled, plan.attenuation)) return null;
   const frame = frameOf(snapshot, plan, scaled, ends);
   return (orders, exilus, allowed) => ceilingsOf(frame, orders, exilus, allowed);
 }
@@ -155,7 +162,7 @@ export function makeLeafCeiling(snapshot: Snapshot, plan: CeilingPlan, scaled: S
   const kills = killsIn(plan.kills);
   // damage.ts groupClear: with nothing spread every enemy of the group takes a whole kill, else at least the first does.
   const work = ({ spreads }: OrderCeiling): number => (spreads ? 1 : plan.targets ?? 1);
-  return ceilings && ((orders, exilus, limit) => ceilings(orders, exilus, limit)?.map((one) => work(one) * fewestSeconds(one, kills, limit / work(one))) ?? null);
+  return ceilings && ((orders, exilus, limit) => ceilings(orders, exilus, limit)?.map((one) => (one.kills ? work(one) * fewestSeconds(one, kills, limit / work(one)) : 0)) ?? null);
 }
 
 /** The damage types whose status hurts the enemies around the target. */
@@ -203,6 +210,8 @@ function frameOf(snapshot: Snapshot, plan: CeilingPlan, scaled: ScaledEnemy, { m
     snapshot, context, base, stats, baseForced, combined, marks, elemental,
     baseLow: basePools(least, context.faction),
     baseSpreads: resolved.residualZone !== null || resolved.exodiaForceShare > 0,
+    mustKill: plan.mustKill ?? false,
+    leastCritFlat: lookup(least.bonusTotals, 'critDamageFlat') ?? 0,
     mirrors: new Map(),
     riven: riven && mirrorOf({ ...context, pieces: 0 }, riven, undefined),
     rivenSlot: plan.base.rivenSlot ?? Infinity,
@@ -380,6 +389,18 @@ function amountsOf(frame: Frame, sums: Float64Array, types: Int8Array): Float64A
   return amounts;
 }
 
+/** What killsAtLeast reads of an order. */
+function leastOf(frame: Frame, mirrors: Mirror[], most: Scalars, { lows, amounts }: Pick<LeastOfOrder, 'lows' | 'amounts'>): LeastOfOrder {
+  const { stats } = frame;
+  return {
+    lows, amounts,
+    multishot: mirrors.some((mirror) => mirror.multishotLock) ? stats.multishot : Math.max(frame.multishotFloor, stats.multishot * (1 + lows[P.multishot])),
+    critMultiplier: frame.critBase * (1 + lows[P.critDamage]) + frame.leastCritFlat,
+    // hit.ts: 5% a stack of Puncture, and the head's own.
+    mostCritChance: most.critChance + 0.05 * most.punctureCap + Math.max(0, frame.weakPointCrit),
+  };
+}
+
 function ceilingsOf(frame: Frame, orders: readonly BuildMod[][], exilus: BuildMod | null, allowed: number): OrderCeiling[] | null {
   if (!Number.isFinite(allowed) || allowed <= 0) return null;
   const first = mirrorsOf(frame, orders[0], exilus);
@@ -390,7 +411,8 @@ function ceilingsOf(frame: Frame, orders: readonly BuildMod[][], exilus: BuildMo
   return scalars && orders.map((order, index) => {
     const types = typesOf(frame, index === 0 ? first : mirrorsOf(frame, order, exilus) ?? first);
     const typed = amountsOf(frame, pools, types);
+    const least = amountsOf(frame, lows, types);
     const spreads = frame.baseSpreads || SPREAD_TYPES.some((type) => typed[type] > 0 || scalars.forced.some((proc) => proc.type === type));
-    return { most: caseCeiling(frame, scalars, { typed, least: amountsOf(frame, lows, types) }), firing: scalars.firing, spreads };
+    return { most: caseCeiling(frame, scalars, { typed, least }), firing: scalars.firing, spreads, kills: !frame.mustKill || killsAtLeast(frame, leastOf(frame, first, scalars, { lows, amounts: least })) };
   });
 }

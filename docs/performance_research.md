@@ -2324,7 +2324,7 @@ monotonicity in floating point, since any point where the comparison holds is a 
 
 **What it does not cover** (no answer, and the order goes the old way): everything `uncovered` names
 (section 2, point 2), a set with an opaque mod, objectives other than time to kill and kills per
-minute, a required status, one kill, and missions. Groups are section 16, all-rounder sets section 17.
+minute, a required status, one kill, and missions. Groups are section 16, all-rounder sets section 17, dps section 18.
 
 **Sharpness and cost.** performance.md, #507.
 
@@ -2439,6 +2439,68 @@ seeds `RatioBudget` with them otherwise. Keying by all enemies at once was slowe
 random enemies, mean and max, time to kill and kills a minute): no part, no key above what the order spends, and no build
 given up at or below its own score. Closest: 0.9985. Four broken versions (a `max` set keyed by the sum, every enemy keyed by
 the first one's ceiling, weights counted in a `max` set, an enemy's own part counted against it) each fail `tests/set-key.test.ts`.
+
+#### 18. dps: the same ceiling, for orders that are proven to kill
+
+*What the engine reports.* For a steady run of K >= 2 kills (`fightRun`):
+
+1. Every fight kills, in a finite time. A fight's hit has `totalDps = pools / T` when its settled hit kills (`hitOnce`), and
+   the stepped fight turns that into `pools / seconds` (`finish`). The run reports
+   `first.totalDps x first.timeToKill x K / S`, which is `pools x K / S` up to three roundings (S: the run's seconds).
+   [measured: largest relative difference 6.7e-16 over 66,850 killing runs.]
+2. A fight's settled hit does not kill (`timeToKill` null). The run returns that fight's hit as it is, with
+   `totalDps = layerDps.health + layerDps.overguard`: a rate that has nothing to do with the run's seconds, and can be above 0
+   (a tick still hurts, or two negative factors make a positive one).
+3. A fight takes infinitely long. Then the run reports 0 or NaN, which is above no floor.
+
+(A first fight of 0 seconds is returned as it is, like case 2, with run seconds of 0. A ceiling above 0 rules it out: by
+section 14 the run takes more than c seconds.)
+
+*Claim D.* Let c be the leaf ceiling of a slot order (sections 14 and 15: no run of the order takes fewer than c seconds),
+and let the order pass the kill test K below. Then every build of the order has `dps <= pools x K / c x (1 + 4e-16)`. So an order
+with `c >= secondsAllowed('dps', K, floor, pools) = pools x K / floor x (1 + 1e-9)` scores below the floor.
+
+*Proof.* By K every fight of every run of the order is in case 1 or 3 (lemma K). In case 3 there is nothing to show. In case
+1 `dps = pools x K / S` up to 4e-16 and `S >= c`. The factor `1 + 1e-9` is the one `secondsAllowed` already has, far above the
+rounding. Without K the claim is false (case 2), so the ceiling gives no answer (0) for an order that does not pass.
+
+*The kill test K* (`killsAtLeast`), on the order's pools at their lowest sums (`lows`, section 14) and the base at the least
+its stacks count (section 15). All must hold:
+
+| Condition | What it rules out |
+|---|---|
+| `1 + lows[baseDamage] > 0` | a base damage bucket at or below 0 (-damage riven, the malus of a mod): no hit, or a negative one |
+| `1 + lows[directDamage] > 0`, `1 + lows[faction] > 0` | the same for the direct-damage and faction factors |
+| `1 + lows[statusDamage] >= 0` | a tick below 0: `statusDamageBonus` is not clamped (`1 + bonus`), and a negative tick could outweigh the hit |
+| the least multishot above 0, and the weapon's own above 0 | no pellet (a held beam has no floor of 1) |
+| the location factor above 0, the Overguard damage factor above 0 | a zero body or weak-point factor of the target, a base that deals nothing to Overguard |
+| the least crit multiplier `>= 1`, or the largest crit chance `< 1` | a mean crit factor of 0: `critTierAverage` floors every tier at 0, so the mean is never negative, but with `m < 1` and a chance of 100% or more every tier a hit can have may be at the floor |
+| for every layer the target has (Overguard, shield, health): a damage type whose least amount is above half a quantum (`base / 64`) and whose factor on that layer is above 0 | a layer nothing can damage (shield: a type the shield ignores; the shield may also be passed by Toxin on health) |
+
+*Lemma K.* If K holds, the settled hit of every fight of every run of the order kills in a finite time or the fight is
+infinitely long. Proof: by section 14 every pool sum of every build of the order, at every stack count, is at least `lows`,
+and by section 15 the base's own numbers are at least those of `least` on the pools K reads. Each condition is a product of
+factors that do not fall when a sum grows, so each holds for the build at each fight's stacks. Then one pull's direct damage is
+a product of factors above 0 on every layer present: amount (a type that survives quantization: more than half a quantum rounds
+to at least one), the type's factor on the layer, multishot, mean crit, location, faction, the damage buckets. Ticks are not
+negative (`1 + statusDamage >= 0`, every other factor of a tick is one of the above or a count). So every layer's rate is
+above 0, `killOf` returns a time, and the stepped fight, which adds ticks that are not negative to a direct rate above 0,
+ends. Attenuation only scales rates by a factor in (0, 1]; the ceiling does not cover such targets anyway (gap list).
+
+*The guard G* (`bareBaseKills`). Asked once for a search: the engine's own settled hit of the base without mods, at `least`,
+kills in a finite time above 0. K reasons about formulas; G catches what is not in a formula, such as a fault in a weapon's own
+data that makes a rate NaN. No ceiling for dps when G fails.
+
+*What K is not.* Not necessary: an order that fails K may kill (its ticks may make up for a zero direct hit); it is then priced
+by the exact limit as before. K does not read the armour: armour never takes a positive hit to 0.
+
+*kills = 1* is not covered: `secondsAllowed` is infinite there for every objective.
+
+*What is built* (`leaf-ceiling-kills.ts`; `CeilingPlan.mustKill`). An order that fails K gets no ceiling and goes the old way.
+
+*Attacked* on 41,693 random slot orders that pass K and have a ceiling, two thirds of them drawn with large riven maluses: every one
+kills, and none has more dps than its limit (closest 0.9987). Without K the limit was wrong for 3 of them, by up to 3.7 times.
+No case is known where the layer conditions of K decide on a real weapon; they stay because the proof uses them.
 
 ## Appendix D. The room bound for mission searches
 
