@@ -747,6 +747,22 @@ Bombard 150, 10 kills, shortlist of 18, the whole tree on one thread that did no
 
 Small slices show less, because most of their work is filling the list: 1/400 of the default shortlist gave 0.64, 0.90, 1.03 and 0.91.
 
+## Group objective: a sharper limit for builds that spread damage (2026-12-29, laptop)
+
+Builds that spread Electricity, Gas or Blast counted as one kill in the group limit, up to five times too little. Now the limit also asks how much of the neighbours' health a kill of a given length can take at most. And a build that is being priced is given up by the group seconds it has used, no longer by its kill seconds. Proof: `docs/performance_research.md`, appendix C, section 19.
+
+Bombard 150 (the plain one, not Corrupted Bombard), 10 kills, the whole tree on one thread that did not plan, 800 builds kept, CPU time, old and new in turns (old, new, new, old) after a warm-up. Kept builds, scores and the number of slot orders counted are the same in every run:
+
+| Weapon | Shortlist | Slot orders | Given up | Old | New | new / old |
+|---|---|---|---|---|---|---|
+| Tonkor | 17 | 60,072 | 19,499 → 58,455 | 217.0, 214.9 s | 18.2, 17.0 s | 0.08 |
+| Soma Prime | 17 | 44,157 | 33,179 → 42,563 | 32.3, 33.2 s | 8.9, 8.1 s | 0.26 |
+| Amprex | 16 | 24,400 | 19,363 → 23,319 | 12.7, 12.5 s | 4.5, 4.2 s | 0.35 |
+| Lex Prime with Secondary Merciless | 16 | 26,453 | 17,163 → 24,795 | 92.6, 94.0 s | 36.3, 33.8 s | 0.38 |
+| Hek | 15 | 17,469 | 11,479 → 15,878 | 14.2, 13.5 s | 5.8, 5.2 s | 0.40 |
+
+"Given up" counts orders that were never priced and orders stopped part-way. The two changes were not timed apart here. Tonkor gains most: the old limit gave up only a third of its orders. Other objectives do the same work as before, but for a few sums in each limit: 1.7% more CPU for the limit alone in one run of 15,000 sets. Not covered: a kitgun with a residual zone, Exodia Force, and fights of about three minutes and more.
+
 ## Attempts
 
 | Idea | Baseline → result | Verdict | Why |
