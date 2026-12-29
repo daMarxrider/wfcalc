@@ -23,6 +23,8 @@ const CASES: [string, string, string[], Partial<BruteForceRequest>?][] = [
 ];
 
 for (const [label, weapon, pool, request] of CASES) {
+  // An order that spreads through a zone or Exodia Force counts as one kill; what its damage types spread has a limit of its own (group-spread.test.ts).
+  const mostKills = /zone|Exodia/.test(label) ? 1 + 1e-6 : Infinity;
   void test(`no run of a group search is shorter than its limit: ${label}`, () => {
     const plan = planOf(weapon, pool, { objective: 'group', kills: 10, level: 60, ...request });
     const scaled = scaledFor(plan);
@@ -46,7 +48,7 @@ for (const [label, weapon, pool, request] of CASES) {
         const ratio = defined(group(orders, null, 16384))[at] / defined(single(orders, null, 16384))[at];
         if (hit.groupTimeToKill < hit.timeToKill * GROUP_SIZE * (1 - 1e-9)) {
           seen.spreads++;
-          assert.ok(Math.abs(ratio - 1) < 1e-6, `${JSON.stringify(mods)} spreads, but its limit is ${String(ratio)} kills long`);
+          assert.ok(ratio > 1 - 1e-6 && ratio < mostKills, `${JSON.stringify(mods)} spreads, but its limit is ${String(ratio)} kills long`);
         } else if (Math.abs(ratio - GROUP_SIZE) < 1e-6) seen.whole++;
       }
     }

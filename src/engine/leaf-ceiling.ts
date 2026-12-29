@@ -14,12 +14,13 @@ import { attackTrigger } from './attacks.ts';
 import { baseEnds, type BaseEnds } from './leaf-ceiling-base.ts';
 import { shardEffects } from './shards.ts';
 import type { ScaledEnemy } from './enemy.ts';
-import { armorBeforeStatus, healthModifier, pullsBy, shieldTakes } from './dot.ts';
+import { armorBeforeStatus, healthModifier, shieldTakes } from './dot.ts';
 import { hitProfile } from './hit.ts';
 import { bareBaseKills, killsAtLeast, type LeastOfOrder } from './leaf-ceiling-kills.ts';
 import { overloadMultiplies } from './overload.ts';
-import { isBatteryWeapon, NEXT_SHOT, shellReload } from './traits.ts';
-import { creditedPulls, fewestPullsAt, type PullCeiling } from './run-bound.ts';
+import { fewestGroupSeconds, fewestSeconds } from './leaf-ceiling-seconds.ts';
+import { isBatteryWeapon, NEXT_SHOT, shellReload, spoolSeconds } from './traits.ts';
+import type { PullCeiling } from './run-bound.ts';
 import { automaticAttenuation, resolveAttenuation, type AttenuationProfile } from './attenuation.ts';
 import { caseCeiling, DOTS, type CaseTarget, type Scalars } from './leaf-ceiling-case.ts';
 import { COMBINED_ADDS, isRead, mirrorOf, P, POOL_INDEX, POOLS, READ_BUT_INERT, rivenMod, tableValue, typeIndex, type Forced, type Mirror, type MirrorContext } from './leaf-ceiling-mirror.ts';
@@ -145,7 +146,16 @@ function bareWeapon(snapshot: Snapshot, plan: CeilingPlan, scaled: ScaledEnemy):
 export const uncovered = (snapshot: Snapshot, plan: CeilingPlan, scaled: ScaledEnemy): string | null => bareWeapon(snapshot, plan, scaled).why;
 
 /** One slot order's ceiling and its trigger, or null when the ceiling does not follow the set. */
-export interface OrderCeiling { most: PullCeiling; firing: Scalars['firing']; /** It may hurt the enemies beside the target. */ spreads: boolean; /** Every build of it kills, or nobody asked (CeilingPlan.mustKill). */ kills: boolean }
+export interface OrderCeiling {
+  most: PullCeiling;
+  firing: Scalars['firing'];
+  /** It may hurt the enemies beside the target. */
+  spreads: boolean;
+  /** The longest its trigger can stay silent between two magazines; null where more than its damage types spreads (Frame.baseSpreads). */
+  idleMost: number | null;
+  /** Every build of it kills, or nobody asked (CeilingPlan.mustKill). */
+  kills: boolean;
+}
 
 /** The ceilings of a set's slot orders for runs of at most `allowed` seconds, for the tests. */
 export function orderCeilings(snapshot: Snapshot, plan: CeilingPlan, scaled: ScaledEnemy): ((orders: readonly BuildMod[][], exilus: BuildMod | null, allowed: number) => OrderCeiling[] | null) | null {
@@ -160,9 +170,16 @@ export function orderCeilings(snapshot: Snapshot, plan: CeilingPlan, scaled: Sca
 export function makeLeafCeiling(snapshot: Snapshot, plan: CeilingPlan, scaled: ScaledEnemy): LeafCeiling | null {
   const ceilings = orderCeilings(snapshot, plan, scaled);
   const kills = killsIn(plan.kills);
-  // damage.ts groupClear: with nothing spread every enemy of the group takes a whole kill, else at least the first does.
-  const work = ({ spreads }: OrderCeiling): number => (spreads ? 1 : plan.targets ?? 1);
-  return ceilings && ((orders, exilus, limit) => ceilings(orders, exilus, limit)?.map((one) => (one.kills ? work(one) * fewestSeconds(one, kills, limit / work(one)) : 0)) ?? null);
+  const { targets = 1 } = plan;
+  const secondsOf = (one: OrderCeiling, limit: number): number => {
+    if (!one.kills) return 0;
+    // damage.ts groupClear: with nothing spread every enemy of the group takes a whole kill, else at least the first does.
+    const work = one.spreads ? 1 : targets;
+    const seconds = work * fewestSeconds(one, kills, limit / work);
+    // What it can spread is only worth asking for an order this lets through.
+    return targets > 1 && one.spreads && seconds < limit ? Math.max(seconds, fewestGroupSeconds(one, { kills, targets, limit })) : seconds;
+  };
+  return ceilings && ((orders, exilus, limit) => ceilings(orders, exilus, limit)?.map((one) => secondsOf(one, limit)) ?? null);
 }
 
 /** The damage types whose status hurts the enemies around the target. */
@@ -170,21 +187,6 @@ const SPREAD_TYPES = (['electricity', 'gas', 'blast'] as const).map(typeIndex);
 
 /** damage.ts killsOf. */
 const killsIn = (kills: number): number => Math.min(100, Math.max(1, Math.floor(kills)));
-
-/** damage.ts fewestRunSeconds for a ceiling: the time where the pulls a run needs meet the pulls its trigger fires, from below. */
-function fewestSeconds({ most, firing }: OrderCeiling, kills: number, limit: number): number {
-  const needed = fewestPullsAt(most, kills);
-  const tooLong = (seconds: number): boolean => needed(seconds) > creditedPulls(pullsBy(firing, seconds), { fireRate: firing.fireRate, kills, seconds });
-  if (tooLong(limit)) return limit;
-  let low = 0;
-  let high = limit;
-  for (let i = 0; i < 24; i++) {
-    const middle = (low + high) / 2;
-    if (tooLong(middle)) low = middle;
-    else high = middle;
-  }
-  return low;
-}
 
 function frameOf(snapshot: Snapshot, plan: CeilingPlan, scaled: ScaledEnemy, { most: resolved, least }: BaseEnds): Frame {
   const stats = resolved.baseStats;
@@ -401,6 +403,13 @@ function leastOf(frame: Frame, mirrors: Mirror[], most: Scalars, { lows, amounts
   };
 }
 
+/** The slowest reload and the longest spool-up of a set: at the least reload speed, and of the largest magazine at the lowest fire rate. */
+function idleMostOf({ stats, flat, resolved }: Frame, mirrors: Mirror[], lows: Float64Array, { magazineSize }: Scalars['firing']): number {
+  const delay = stats.reloadDelay ?? 0;
+  const slowest = mirrors.some((mirror) => mirror.lock) ? stats.fireRate : Math.max(0.05, stats.fireRate * (1 + lows[P.fireRate]) * flat.fireRateMult);
+  return delay + (stats.reloadTime - delay) / (1 + lows[P.reloadSpeed]) + spoolSeconds(resolved.weapon.name, magazineSize, slowest);
+}
+
 function ceilingsOf(frame: Frame, orders: readonly BuildMod[][], exilus: BuildMod | null, allowed: number): OrderCeiling[] | null {
   if (!Number.isFinite(allowed) || allowed <= 0) return null;
   const first = mirrorsOf(frame, orders[0], exilus);
@@ -408,11 +417,13 @@ function ceilingsOf(frame: Frame, orders: readonly BuildMod[][], exilus: BuildMo
   // The orders of a set hold the same mods: only the pairing of their elements differs.
   const { pools, lows } = sumPools(frame, first);
   const scalars = scalarsOf(frame, first, { pools, lows }, allowed);
-  return scalars && orders.map((order, index) => {
+  if (!scalars) return null;
+  const idleMost = frame.baseSpreads ? null : idleMostOf(frame, first, lows, scalars.firing);
+  return orders.map((order, index) => {
     const types = typesOf(frame, index === 0 ? first : mirrorsOf(frame, order, exilus) ?? first);
     const typed = amountsOf(frame, pools, types);
     const least = amountsOf(frame, lows, types);
     const spreads = frame.baseSpreads || SPREAD_TYPES.some((type) => typed[type] > 0 || scalars.forced.some((proc) => proc.type === type));
-    return { most: caseCeiling(frame, scalars, { typed, least }), firing: scalars.firing, spreads, kills: !frame.mustKill || killsAtLeast(frame, leastOf(frame, first, scalars, { lows, amounts: least })) };
+    return { most: caseCeiling(frame, scalars, { typed, least }), firing: scalars.firing, spreads, idleMost, kills: !frame.mustKill || killsAtLeast(frame, leastOf(frame, first, scalars, { lows, amounts: least })) };
   });
 }

@@ -107,7 +107,10 @@ export interface HitOptions {
    * Only the step simulation and `steadyStatus` use it.
    */
   kills?: number;
-  /** With `steadyStatus` or `simulate`, and `kills` > 1: give the run up once it has taken longer than this many seconds (EnemyHit.gaveUp; pruning.ts). */
+  /**
+   * With `steadyStatus` or `simulate`, and `kills` > 1: give the run up once it has taken longer than this many seconds (EnemyHit.gaveUp; pruning.ts).
+   * With `targets` > 1 these are group seconds, the sum of `groupTimeToKill` over the kills: do not pass the kill seconds a floor allows then.
+   */
   giveUpSeconds?: number;
   /** With `giveUpSeconds`: also give the run up by one of its fights (docs/performance_research.md, appendix B), for up to two more hits a run that is not; default true. The kept scores are the same either way. */
   fightBounds?: boolean;
@@ -492,10 +495,11 @@ function fightRun(snapshot: Snapshot, build: ResolvedBuild, scaled: ScaledEnemy,
   let phase = seconds % cycle;
   let last = first.timeToKill;
   for (let kill = 1; kill < kills; kill++) {
-    if (seconds > allowed || tooLong?.(kills - kill, allowed - seconds)) return gaveUp(first);
+    const spent = spentBy(options, seconds, groups);
+    if (spent > allowed || tooLong?.(kills - kill, allowed - spent)) return gaveUp(first);
     const left = stacks;
     stacks = run.map((source, i) => nextKillStacks(source, left[i], last));
-    const next = fight(stacks, Number.isFinite(cycle) ? phase : undefined, allowed - seconds);
+    const next = fight(stacks, Number.isFinite(cycle) ? phase : undefined, allowed - spent);
     if (next.timeToKill === null) return next;
     seconds += next.timeToKill;
     pulls += next.shotsToKill;
@@ -505,6 +509,12 @@ function fightRun(snapshot: Snapshot, build: ResolvedBuild, scaled: ScaledEnemy,
   }
   return { ...first, timeToKill: seconds / kills, shotsToKill: pulls / kills, killsPerMinute: (60 * kills) / seconds, totalDps: (first.totalDps * first.timeToKill * kills) / seconds, groupTimeToKill: groups === null ? null : groups / kills };
 }
+
+/**
+ * What the kills so far have used of HitOptions.giveUpSeconds: with `targets` the seconds of their groups. The kills left need at least
+ * their own seconds of the rest either way, since a clear is never shorter than its kill (groupWork).
+ */
+const spentBy = ({ targets = 1 }: HitOptions, seconds: number, groups: number | null): number => (targets > 1 && groups !== null && groups > seconds ? groups : seconds);
 
 /** Whether `kills` kills are proven not to fit in `seconds`. */
 type TooLong = (kills: number, seconds: number) => boolean;
@@ -2204,6 +2214,13 @@ function exodiaDpsOf(build: ResolvedBuild, directHealthDps: number): number {
   return 0.5 * build.exodiaForceShare * Math.min(1, build.statusChance) * directHealthDps;
 }
 
+/** The kills' worth of time a group of `targets` takes when each kill takes `share` of every other enemy's health. The first enemy counts whole, so at least 1. */
+export function groupWork(targets: number, share: number): number {
+  let work = 0;
+  for (let enemy = 0; enemy < targets; enemy++) work += Math.max(0, 1 - enemy * share);
+  return work;
+}
+
 /**
  * Electricity chain, Gas cloud and Blast burst: each kill leaves the others with a share c of
  * their health gone, so enemy j needs only (1 - j c) of a full kill. The simulation counts the
@@ -2229,18 +2246,13 @@ function groupClear(context: HitContext, group: Group, kill: Kill & { timeToKill
   const spread = simulation?.timeToKill ? simulation.spreadDamage + orbs + residualZoneDamage(context, spreadSeconds) + exodiaDps * spreadSeconds : steadySpread;
   const carried = Math.min(1, spread / scaled.health);
   // Each simulated kill clears the group with its own spread, over its own seconds (#240).
-  const workOf = (share: number): number => {
-    let work = 0;
-    for (let enemy = 0; enemy < targets; enemy++) work += Math.max(0, 1 - enemy * share);
-    return work;
-  };
   const { fights } = kill;
   const shares = fights && fights.length > 1
     ? fights.map((fight) => Math.min(1, (fight.spread + orbs + residualZoneDamage(context, fight.seconds) + exodiaDps * fight.seconds) / scaled.health))
     : [carried];
   const groupTimeToKill = fights && fights.length > 1
-    ? fights.reduce((sum, fight, i) => sum + fight.seconds * workOf(shares[i]), 0) / fights.length
-    : timeToKill * workOf(carried);
+    ? fights.reduce((sum, fight, i) => sum + fight.seconds * groupWork(targets, shares[i]), 0) / fights.length
+    : timeToKill * groupWork(targets, carried);
   const meanShare = shares.reduce((sum, share) => sum + share, 0) / shares.length;
   if (!isPositive(spread)) return { group, groupTimeToKill };
   const dps = (group.dps ?? totalDps) + (targets - 1) * spread / spreadSeconds;
