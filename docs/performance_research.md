@@ -2324,8 +2324,7 @@ monotonicity in floating point, since any point where the comparison holds is a 
 
 **What it does not cover** (no answer, and the order goes the old way): everything `uncovered` names
 (section 2, point 2), a set with an opaque mod, objectives other than time to kill and kills per
-minute, a required status, one kill, and every search without a bound on its runs (groups, missions,
-all-rounder sets).
+minute, a required status, one kill, and missions. Groups are section 16, all-rounder sets section 17.
 
 **Sharpness and cost.** performance.md, #507.
 
@@ -2385,6 +2384,61 @@ group's damage per second, not to its clear.
 order of the sets in `tests/group-limit.test.ts`.
 
 **Open.** A limit on `c` itself for orders that do spread. They count as one kill for now.
+
+#### 17. An all-rounder set: one key for a slot order from one leaf ceiling per enemy
+
+A set scores a build by its values v_i on the enemies i (time to kill or kills a minute, steady, `noKillBelow` = 0) against
+the best known value b_i of each enemy: `ratio_i = w_i x b_i / v_i`, and
+`score = W / sum_i ratio_i` (mean, W the sum of the weights w_i) or `1 / max_i (b_i / v_i)` (max; `w_i = 1`, `W = 1`).
+A floor f on the score allows a budget `A(f) = W / f x (1 + 1e-9)` (`RatioBudget`): a build with `sum_i ratio_i > A(f)`
+(max: one `ratio_i > A(f)`) scores below f.
+
+Let `t_i = secondsAllowed(objective, kills, b_i)`: the run seconds on enemy i at which the value is b_i (`pruning.ts`; it
+holds the tie nudge of the objective and a factor `1 + 1e-9`). A run of S seconds on enemy i has `v_i <= b_i x t_i / S`,
+the statement `secondsAllowed` exists for (section 3), so `ratio_i >= w_i x S / t_i`.
+
+*Claim S.* Let c_i be the leaf ceiling of a slot order on enemy i (sections 14, 15: no run of the order on i takes fewer than
+c_i seconds; 0 where the ceiling says nothing or the enemy is not covered). Then every build of the order spends
+`ratio_i >= r_i := w_i x c_i / t_i x (1 - 1e-12)` on enemy i, and the order's key
+`k = sum_i r_i` (max: `max_i r_i`) is a lower limit on the budget it spends. An order with `k >= A(f)` holds no build with a
+score of f or more.
+
+*Proof.* `S_i >= c_i` for every build and every i, so `ratio_i >= w_i c_i / t_i >= r_i`; sum or maximise over i. The factor
+`1 - 1e-12` pays for the rounding of the product and the sum. For an enemy without a ceiling `r_i = 0 <= ratio_i`. QED
+
+*The limit a ceiling is asked with.* The leaf ceiling answers "at least `min(c, limit)`" (section 14). Enemy i is asked with
+`limit_i = A x t_i / w_i x (1 + 1e-9)`, the run that spends the whole budget alone: an answer at the limit gives
+`r_i >= A`, which is all the walk needs to know. The limit is capped at `LONGEST_RUN` seconds (the bisection is exact to
+`limit / 2^24`); a capped answer is still a lower limit on the run (section 14: "more than t seconds" holds for every
+`t` the ceiling returns, whatever the limit), only a lower one.
+
+*A seeded budget.* When a build of the order is priced, its enemies are priced one by one, each with a floor on its value:
+the budget left (`RatioBudget.least`). With the r_j known, the enemies not priced yet will spend at least `sum r_j`
+(max: `max r_j`), so
+
+- the build is given up before it is resolved when `k > A`, and after any enemy when `spent + sum_{j not priced} r_j > A`;
+- enemy i is asked for a value of at least `w_i b_i / (A - spent - sum_{j not priced, j != i} r_j)`.
+
+Proof: the final sum is `spent + ratio_i + sum_{j != i, not priced} ratio_j >= spent + ratio_i + sum r_j`; it stays within A
+only when `ratio_i <=` the room above, which is `v_i >=` the value asked. For max nothing changes per enemy
+(`b_i / A`); only the early give-up uses the r_j.
+
+*What does not need a refusal.* Kills a minute: the same claim with its own t_i. Enemies at different levels, Steel Path or
+Eximus: each enemy has its own ceiling of its own scaled target. A required status: a build without it has no score and is
+never kept, whether an order is skipped by its key or priced (the count of given-up builds changes, no list does).
+Weights: inside r_i.
+
+*What is refused.* `noKillBelow > 0` (a build that does not kill an enemy is scored by its progress, not by run seconds), a
+mission or a simulated run, one kill, dps (a build that never kills has a rate of its own), a best of 0.
+
+*What is built* (`set-key.ts`). `priceBlock` sorts a block by the first covered enemy's part alone (one ceiling an order). The
+scorer asks for every enemy's part when an order comes up, gives it up before resolving it when they pass the budget, and
+seeds `RatioBudget` with them otherwise. Keying by all enemies at once was slower in every search tried.
+
+*Attacked* on 4,205 random slot orders (75,948 parts and 20,805 keys against the engine's own runs, 16,600 seeded scorings; 2 to 5
+random enemies, mean and max, time to kill and kills a minute): no part, no key above what the order spends, and no build
+given up at or below its own score. Closest: 0.9985. Four broken versions (a `max` set keyed by the sum, every enemy keyed by
+the first one's ceiling, weights counted in a `max` set, an enemy's own part counted against it) each fail `tests/set-key.test.ts`.
 
 ## Appendix D. The room bound for mission searches
 

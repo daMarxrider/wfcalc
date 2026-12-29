@@ -699,6 +699,23 @@ Time to kill, Corrupted Bombard 150, 10 kills, default shortlist, 1/400 of the t
 
 A real search keeps 800. Torid and Phenmor are inside the noise there. A shortlist without these mods gains nothing.
 
+## All-rounder: slot orders are skipped by a cheap limit (2026-12-29, laptop)
+
+An all-rounder walk had no limit before pricing: it resolved and priced every slot order, and only gave up between enemies. Now the leaf ceiling of each enemy gives a proven least part of the set's budget. A block is priced in the order of the first enemy's part, and an order whose parts already spend the budget is dropped before its build is resolved. Proof: `docs/performance_research.md`, appendix C, section 17.
+
+One thread that did not plan, 10 kills, 800 builds kept, CPU time, old and new in turns, two rounds after a warm-up. Kept builds and scores are the same in every run:
+
+| Search | Part of the tree | Old | New | new / old |
+|---|---|---|---|---|
+| Soma Prime, 3 enemies | 1/2 | 28.3 s | 5.7 s | 0.20 |
+| Hek, the 9-enemy preset, level 200, Steel Path | 1/40 | 42.7 s | 11.6 s | 0.27 |
+| Soma Prime with a riven, 3 enemies | 1/2 | 9.1 s | 3.1 s | 0.34 |
+| Nikana Prime, 3 enemies, kills a minute | 1/2 | 20.5 s | 7.5 s | 0.37 |
+| Hek, 3 enemies | 1/2 | 11.3 s | 4.3 s | 0.38 |
+| Hek, 3 enemies, the worst one counts | 1/2 | 5.1 s | 3.1 s | 0.61 |
+
+The three enemies are Corrupted Bombard, Corpus Tech and Ancient Healer at level 150. Not covered: dps, mission, one kill, and weapons or mods the leaf ceiling does not follow.
+
 ## Attempts
 
 | Idea | Baseline → result | Verdict | Why |

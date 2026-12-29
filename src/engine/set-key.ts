@@ -1,7 +1,7 @@
 /**
  * An all-rounder set's cheap bound: a proven least part of the budget (enemy-set.ts RatioBudget) a slot order spends, read
  * from the leaf ceiling of each enemy (leaf-ceiling.ts) before the build is resolved. Proof: docs/performance_research.md,
- * appendix C, section 18.
+ * appendix C, section 17.
  */
 import type { Build, BuildMod } from './build.ts';
 import type { ScorerTarget } from './bruteforce.ts';
