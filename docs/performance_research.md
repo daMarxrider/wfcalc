@@ -1549,6 +1549,14 @@ On a layer: `x location x (1 + modifier)`, times `1 - armour reduction` and Vira
 Magnetic on shields and Overguard, the shield's own reduction, the Overguard multiplier. All of
 these are constants of the target and the weapon without mods, or status factors of 7.7 and 7.8.
 The location is constant because every weak-point and body-shot pool is not followed.
+On a body hit three of those pools are inert instead. `profileOf` takes `share = 0` unless the hit zone is the head, so
+`location = body`, `headWeight = 0`, the head's crit pair is not computed and `critChance = critChanceBody`.
+`weakPointDamageBonus` and `headshotMultiplierBonus` appear only in the head's location and `weakPointCritChance` only in the
+head's crit chance; `build.ts` reads the three pools nowhere else for a number of a run (`weakPointsOf` returns the body
+multiplier, `shownCritOf` is for display). The hit zone is the search's (`hit`, `headshot`), the same for every build. So an
+additive effect on `weakPointDamage`, `weakPointCritChance` or `headshotMultiplier`, conditional or not, changes nothing in a
+search that hits the body (`routeOf`: inert). On a head hit, and for `weakPointOverride`, `bodyshotMultiplier` and
+`headshotMultiplierMult`, nothing changes: not followed.
 
 Armour floor: with armour each type deals at least 1 a pellet (`max(x, 1) <= x + 1`). The ceiling
 adds `types x crit x multishot x faction`.
@@ -1560,6 +1568,11 @@ Then `x average crit x multishot x faction`: 7.3 to 7.5, 7.12.
 `max(floor, base x (1 + pool))`, rising in the pool. The floor is 0 for a held trigger, else
 `min(1, base)`; both sides read the weapon's own trigger (`attackTrigger`, no Incarnon form here).
 Melee Duplicate is not followed.
+
+"Multishot cannot be modified" (the Acuity mods, `multishotLock`): with the lock B's multishot is the weapon's own,
+whatever the pool holds and without the floor (`chancesOf`). An unconditional effect of a mod of the order always applies, at
+every rank (the lock's value stays above 0), so every slot order of the set has exactly that multishot, and the ceiling takes it.
+A conditional lock makes the mod opaque; a lock in the base is not covered.
 
 ##### 7.4 Crit chance and tiers (`scalarsOf`, `critOf`)
 
@@ -1710,16 +1723,78 @@ Gladiator and Vigilante are the only table sets `build.ts` reads (`setValue`), a
 (7.4). Amplify sets multiply a mod's own effects; the largest factor at the most pieces possible is
 used for bonuses and for the low of maluses (7.1).
 
-##### 7.15 Later kills and on-kill stacks
+##### 7.15 Later kills, on-kill stacks, and a conditional fire rate
 
-A later kill starts with fresh statuses and at some magazine phase; 4.5 covers the phase. On-kill
-stacks only move conditional effects between 0 and their cap (also the fractional mean stacks of a
-fight that outlasts the timer), which 7.1 covers: `plain` has them at the cap, `low` has them off.
-Conditional effects are followed only on pools where more is more damage (`CONDITIONAL_POOLS`);
-on fire rate, magazine, reload, duration or a damage type they make the mod opaque.
+A later kill starts with fresh statuses and at some magazine phase; 4.5 covers the phase. On-kill stacks only move conditional
+effects between 0 and their cap (also the fractional mean stacks of a fight that outlasts the timer), which 7.1 covers: `plain` has
+them at the cap, `low` has them off. Conditional effects are followed on pools where more is more damage (`CONDITIONAL_POOLS`),
+and on the fire rate of a trigger that is never idle (below). On magazine, reload, duration or a damage type they make the mod
+opaque, and so does a conditional fire rate on a trigger with idle time.
 
-The group ceiling therefore also covers builds for which the bound on one build says nothing
-(`atFullStacks` null, crit below 1).
+**A trigger that is never idle.** The weapon without mods, at both ends of its base's stacks (section 15), has a reload time of 0,
+no reload delay and no spool-up (`neverIdle`: `baseStats.reloadTime === 0`, no `baseStats.reloadDelay`, `spoolSeconds === 0`,
+`reloadTime === 0`). That is every melee weapon (226 of them covered, plus 8 arch-melee), Epitaph and Epitaph Prime, and the
+four sentinel weapons with a fire rate lock; among exalted weapons, which are not covered anyway, also one held beam.
+
+*Lemma N1 (it stays never idle).* Every build B of the search has reload 0 and spool-up 0 at every stack count. `reloadTimeOf` is
+`delay + (reload - delay) / (1 + speed)` = `0 / (1 + speed)` = 0 for `1 + speed != 0`, and the ceiling gives no answer when
+the lowest reload speed a build can have reaches -100% (8.2, gap 6). A shell-by-shell reload and a battery weapon are not
+covered; a battery from an arcane (Pax Charge) is part of the base and shows in its `reloadTime`. The spool-up is a table by
+weapon name. Stacks of the base leave all of these alone (`FIXED_BY_STACKS`, `SAME`).
+
+*Lemma N2 (the pulls are the seconds times the fire rate).* For a never-idle build with fire rate f, `pullsBy` returns
+`t x f` from every magazine phase, `pullsIntegral` returns `f t^2 / 2` and `firingStretches` the whole interval. With an ammo
+cost of 0 that is the first line of `pullsBy`. Otherwise the cycle is the magazine's fire time F alone, and
+`since(t) = (floor(t / F) x F + min(F, t - floor(t / F) x F)) x f = t x f`. So the phase `fightRun` hands from one fight to
+the next has no effect, although it is taken modulo the cycle of the run's first build while every fight has a build of its
+own. [measured: 400,000 random never-idle triggers at random phases; largest difference 1.8e-12 pulls and 4.2e-9 pull-seconds,
+both far inside what `creditedPulls` adds (at least 2e-7 pulls a run: 6.2).]
+
+*Lemma N3 (the fire rate between its ends).* B's fire rate is the weapon's own under a fire-rate lock, else
+`max(0.05, base x (1 + sum) x own factor)` (`firingOf`), which does not fall when the sum grows (base and factor are not
+negative). By 7.1 the sum is at most `pools[fireRate]` at every stack count B can have: whole stacks earned by kills
+(`nextKillStacks`: between 0 and the cap), a pinned count (`conditionStacks` takes `min(stacks, cap)`), stack mode `max`
+(the cap), the mean stacks of a fight that outlasts the timer (`meanKillStacks`: at most what the fight started with), and
+none at all for a condition the build cannot meet (`resolveGated`). A conditional malus counts only in `low`. So
+`f_B <= f_max`, the fire rate of the ceiling's trigger (8.2), in every fight of the run. An unconditional lock sets both to
+the weapon's own; a conditional lock is opaque.
+
+*What changes in the proof.* Fight k of the run is priced with a build B_k: B at that fight's stacks, with fire rate f_k.
+
+- Part B. The lemmas of section 7 bound B's numbers a pull "in every state B's fights can be in" and were written for
+  completions whose fire rate differs from the node's fastest one (section 1), so none of them assumes that B fires at the
+  ceiling's rate. The trigger enters them twice: the status windows (7.7, next point) and the +1 of a merged tick (7.9), whose
+  bound `1 - e^-x <= x` is per proc at any rate. Besides the trigger, `build.ts` reads the fire rate for the spool-up (0 here),
+  Primary Plated Round, Secondary Enervate and the Impact-proc mods (all not followed or not covered), and for uptime factors of
+  conditional effects, which are at most 1 (7.1).
+- 4.5 and 7.7, status windows. A status has at most `procs a pull x` the pulls of this fight in any `min(life, T_k)` seconds,
+  which is `f_k x min(life, T_k)` by N2, at most `f_max x min(life, T_k)`: what the ceiling's `within` grants, its own trigger
+  being never idle too (reload `0 / (1 + pools[reloadSpeed])` = 0, spool-up 0).
+- 6.2, the step that kills. The over-credit is at most `3 x f_k x |d| <= 3 x f_max x |d|` pull-worths; `creditedPulls` is
+  asked with `f_max`.
+- 6.6, the run. The sentence "the pulls fired in the run are P_0(S)" needs one trigger for the whole run and is replaced:
+  fight k fires `f_k x T_k <= f_max x T_k` pulls (N2, N3), so the run is credited with at most
+  `f_max x S + kills x slack = creditedPulls(pullsBy(fastest, S))`. Kill k still needs `g(T_k)` credited pulls (6.5: g is made
+  of the ceilings, which hold for every B_k), and Jensen gives `K x g(S / K)` as before.
+
+*Held triggers.* A pull of a held trigger is one tick of ammunition at the fire rate, its beam share is at most 1 (4.1) and its
+multishot floor is 0 (7.3). Nothing else is special: N1 to N3 do not read the trigger type.
+
+*What the model does not have.* No cap on the attack speed other than the floor of 0.05 and the lock, and no combo counter that
+grows with the hits of a fight: the combo is the search's own (`comboHits`), and Initial Combo mods only count on weapons with
+an ability combo, which are exalted and not covered. An upper cap on the attack speed would keep N3 (`min(cap, .)` does not
+fall when the sum grows). A combo that builds with the pulls fired would make a pull's damage depend on the pulls before it
+and would need a lemma of its own.
+
+*Stacks of the base on the fire rate* (Arcane Strike at stack mode `max`) stay refused ("stacks that move fireRate"): the same
+lemmas should hold for them, but no attack on it is on record.
+
+*A trigger with idle time* stays refused. The variant `noReload` of 8.3 (`fire rate x allowed` pulls, no reload) would be valid
+for it by the same argument, since `pullsBy` never rises faster than the fire rate at any phase; it is not built
+(three mods: Gorgon Frenzy, Sudden Justice, Measured Burst).
+
+The group ceiling therefore also covers builds for which the bound on one build says nothing (`atFullStacks` null because
+the fire rate moves, crit below 1).
 
 #### 8. Part C: the pulls a run has
 
@@ -1993,7 +2068,8 @@ does because `build.ts` and the ceiling floor each number the same way:
 | Heat, Cold, Electricity, Toxin | the element | positive only (`noMalus`) | a negative one is opaque | 7.13 |
 | Blast ... Viral, Status Damage | their pools | positive only (spliced) | as a mod's | 7.2, 7.9 |
 | Ammo Maximum, Zoom, Recoil, Projectile Speed, Punch Through | none that a run's time reads | | inert | assumption 5 |
-| Weak Point Damage, Weak Point Critical Chance, Ammo Efficiency | read by `build.ts`, not followed | | opaque: no answer | assumption 3 |
+| Weak Point Damage, Weak Point Critical Chance | the head only | | inert on a body hit, opaque on a head hit | 7.2 |
+| Ammo Efficiency | read by `build.ts`, not followed | | opaque: no answer | assumption 3 |
 
 Three points that are easy to get wrong:
 
