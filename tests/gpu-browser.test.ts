@@ -40,6 +40,8 @@ const REQUESTS = [
   { weapon: 'Lex Prime', enemy: 'Battalyst', level: 150, pool: 14, simulate: false, kills: 1, limit: 1, form: 'normal', fixed: ['Kinbound Hornet Strike'] },
   // Arcane Thermodynamic (#186): its Cold then Heat pair after Infected Clip's Toxin (the shader's tail elements).
   { weapon: 'Soma Prime', enemy: 'Heavy Gunner', level: 150, pool: 14, simulate: false, kills: 1, limit: 1, form: 'normal', fixed: ['Infected Clip'], base: { stackMode: 'max' as const, warframeArcanes: ['Arcane Thermodynamic'] } },
+  // Furis's Incarnon beam starts at full damage: no ramp to average in the shader's beamShare (#524).
+  { weapon: 'Furis', enemy: 'Bombard', level: 100, pool: 14, simulate: true, kills: 10, limit: 1, form: 'incarnon', base: { incarnon: ['form'] } },
   // Melee Scourge (#186): random procs per hit in the shader's arcaneExtra; 1 hit (1x), as the API reads 0 as unset (12x).
   { weapon: 'Nikana Prime', enemy: 'Heavy Gunner', level: 150, pool: 14, simulate: true, kills: 1, limit: 1, base: { arcanes: ['Melee Scourge'], comboHits: 1 } },
 ];

@@ -683,6 +683,22 @@ code. The kept builds were the same in every row:
 Small slices show less, because pricing is most of the work until the list of kept builds is full. Whole small searches: 4.6 → 4.0 s, 23.3 → 22.4 s
 and 8.2 → 7.8 s (one run each, same builds).
 
+## The cheap limit also follows Berserker Fury, weak-point mods and the Acuity mods (2026-12-29, laptop)
+
+One mod the leaf ceiling did not follow left every set that held it to the slower exact limit. Now followed: a fire rate that kills raise, on weapons that never reload (Berserker Fury on every melee weapon); weak-point mods in a search that hits the body (Overkill, Crack Shot, Focus Fire); and the multishot lock of the Acuity mods. Proof: `docs/performance_research.md`, appendix C 7.2, 7.3 and 7.15.
+
+Time to kill, Corrupted Bombard 150, 10 kills, default shortlist, 1/400 of the tree on one thread that did not plan. CPU time, old and new in turns, 4 pairs after a warm-up; the kept builds are the same in every pair:
+
+| Weapon | 800 kept | new / old | 5 kept | new / old |
+|---|---|---|---|---|
+| Nikana Prime | 3.53 → 2.52 s | 0.71 (0.61-0.78) | 2.03 → 1.18 s | 0.58 (0.52-0.64) |
+| Lex Prime | 2.87 → 2.59 s | 0.90 (0.89-0.94) | 1.52 → 1.21 s | 0.80 (0.76-0.87) |
+| Hek | 2.88 → 2.71 s | 0.94 (0.87-0.99) | 1.53 → 1.36 s | 0.89 (0.79-0.94) |
+| Phenmor | 3.13 → 2.94 s | 0.94 (0.89-1.03) | 1.15 → 0.93 s | 0.81 (0.73-0.92) |
+| Torid | 3.51 → 3.40 s | 0.97 (0.85-1.12) | 1.27 → 1.01 s | 0.79 (0.77-0.81) |
+
+A real search keeps 800. Torid and Phenmor are inside the noise there. A shortlist without these mods gains nothing.
+
 ## Attempts
 
 | Idea | Baseline → result | Verdict | Why |

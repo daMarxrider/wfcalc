@@ -38,6 +38,8 @@ export const KEYS_READ = [
 export const READ_BUT_INERT = new Set(['blastRadius', 'blastRadiusFlat', 'punchThrough', 'exodiaForce', 'influence', 'influenceSeconds', 'irradiate', 'residualZone', 'residualZoneSeconds']);
 /** Conditional effects are followed on these pools only: at their cap they raise damage and nothing else. */
 export const CONDITIONAL_POOLS = new Set<string>(['baseDamage', 'directDamage', 'multishot', 'critChance', 'critDamage', 'statusChance', 'statusDamage', 'faction']);
+/** Pools only a hit on the head reads (hit.ts profileOf gives the head a share of 0 on a body hit). */
+const HEAD_ONLY = new Set(['weakPointDamage', 'weakPointCritChance', 'headshotMultiplier']);
 export const COMBINED_ADDS = ['blast', 'corrosive', 'gas', 'magnetic', 'radiation', 'viral', 'true', 'void'] as const;
 const TYPE_INDEX = new Map<DamageType, number>(DAMAGE_TYPES.map((type, index) => [type, index]));
 export const typeIndex = (type: DamageType): number => TYPE_INDEX.get(type) ?? 0;
@@ -55,7 +57,9 @@ export interface Mirror {
   /** Base elements it adds, in effect order: the elemental hierarchy's input. */
   elements: BaseElement[];
   forced: Forced[];
+  /** The fire rate, or the multishot, stays the weapon's own. */
   lock: boolean;
+  multishotLock: boolean;
   set: string | null;
   /** The pools it touches, and the status types it can add as bits (combined types it adds outright, guaranteed procs). */
   touched: number[];
@@ -89,19 +93,26 @@ export const isRead = (key: string): boolean => (KEYS_READ as readonly string[])
 
 export interface MirrorContext { snapshot: Snapshot; resolved: ResolvedBuild; overloadTarget: 'directDamage' | 'baseDamage'; /** How many of the mod's set the build holds. */ pieces: number; faction: string }
 
+/**
+ * A trigger without reload or spool-up (melee) fires its fire rate times the seconds from any point of the magazine, so stacks
+ * may move the fire rate during a run: docs/performance_research.md, appendix C 7.15.
+ */
+const neverIdle = ({ baseStats, reloadTime, spoolSeconds }: ResolvedBuild): boolean => baseStats.reloadTime === 0 && !baseStats.reloadDelay && reloadTime === 0 && spoolSeconds === 0;
+
 /** build.ts collectEffect and routeEffect for one mod, as bounds. */
 export function mirrorOf(context: MirrorContext, mod: ModData, rank: number | undefined): Mirror {
   const { snapshot, resolved } = context;
-  const mirror: Mirror = { opaque: null, plain: new Float64Array(POOLS.length), perType: new Float64Array(POOLS.length), low: new Float64Array(POOLS.length), elements: [], forced: [], lock: false, set: mod.set ?? null, touched: [], marks: 0 };
+  const mirror: Mirror = { opaque: null, plain: new Float64Array(POOLS.length), perType: new Float64Array(POOLS.length), low: new Float64Array(POOLS.length), elements: [], forced: [], lock: false, multishotLock: false, set: mod.set ?? null, touched: [], marks: 0 };
   const refuse = (why: string): void => { mirror.opaque ??= `${mod.name}: ${why}`; };
   if (mod.name === 'Necrophagic Vigor') refuse('its bonus depends on the frame');
   if (modAmmoEffects(mod.name, rank ?? mod.maxRank, mod.maxRank).length) refuse('it changes the ammo');
   // build.ts rankScale.
   const rankFraction = rank === undefined || mod.maxRank <= 0 ? 1 : Math.max(0, Math.min(1, (rank + 1) / (mod.maxRank + 1)));
+  const noIdle = neverIdle(resolved);
   for (const effect of mod.effects) {
     if (isMovementEffect(effect)) continue;
     const amplified = 1 + amplifyMost(snapshot, mod, effect.target, context.pieces);
-    const why = addEffect(mirror, effect, routeOf(context, effect), { value: effect.value * rankFraction * scaleOf(resolved, effect), amplified });
+    const why = addEffect(mirror, effect, routeOf(context, effect), { value: effect.value * rankFraction * scaleOf(resolved, effect), amplified, noIdle });
     if (why) refuse(why);
   }
   for (let pool = 0; pool < POOLS.length; pool++) if (mirror.plain[pool] !== 0 || mirror.perType[pool] !== 0 || mirror.low[pool] !== 0) mirror.touched.push(pool);
@@ -127,15 +138,19 @@ function scaleOf(resolved: ResolvedBuild, effect: Effect): number {
   return combo * bow * (isOverload(effect) ? resolved.headShare : 1);
 }
 
-/** One effect into the mirror, where routeOf sends it; the reason when it is not followed. `amplified`: the most a set multiplies it by. */
-function addEffect(mirror: Mirror, effect: Effect, routed: Routed, { value, amplified }: { value: number; amplified: number }): string | null {
+/** `amplified`: the most a set multiplies the value by. `noIdle`: neverIdle. */
+interface Amount { value: number; amplified: number; noIdle: boolean }
+
+/** One effect into the mirror, where routeOf sends it; the reason when it is not followed. */
+function addEffect(mirror: Mirror, effect: Effect, routed: Routed, { value, amplified, noIdle }: Amount): string | null {
   const conditional = Boolean(effect.condition);
   switch (routed.kind) {
     case 'inert': return null;
     case 'opaque': return `"${effect.raw}" is not followed`;
     case 'lock':
-      if (conditional) return 'a conditional fire rate lock';
-      mirror.lock = true;
+    case 'multishotLock':
+      if (conditional) return 'a conditional lock';
+      mirror[routed.kind] = true;
       return null;
     case 'forced':
       if (conditional || value < 0) return 'a conditional guaranteed proc';
@@ -149,7 +164,7 @@ function addEffect(mirror: Mirror, effect: Effect, routed: Routed, { value, ampl
       return null;
     default: {
       const least = mirror.low[routed.pool];
-      const why = addToPool(mirror, effect, routed.pool, { value, amplified });
+      const why = addToPool(mirror, effect, routed.pool, { value, amplified, noIdle });
       // Counted towards the most only: the least stays what it was.
       if (routed.mostOnly) mirror.low[routed.pool] = Math.min(least, mirror.low[routed.pool]);
       return why;
@@ -158,7 +173,7 @@ function addEffect(mirror: Mirror, effect: Effect, routed: Routed, { value, ampl
 }
 
 /** An effect on a bonus pool: the most it adds into `plain` (or `perType`), the least into `low`. */
-function addToPool(mirror: Mirror, effect: Effect, pool: number, { value, amplified }: { value: number; amplified: number }): string | null {
+function addToPool(mirror: Mirror, effect: Effect, pool: number, { value, amplified, noIdle }: Amount): string | null {
   if (!effect.condition) {
     if (effect.perStatusType) return addPerType(mirror, pool, value * amplified);
     // Always on. A set can only make it larger in size: a bonus counts amplified, a malus plain.
@@ -167,7 +182,7 @@ function addToPool(mirror: Mirror, effect: Effect, pool: number, { value, amplif
     return null;
   }
   if (/\bonReload(Empty)?\b/.test(effect.condition)) return 'an on-reload effect prices the run twice';
-  if (!CONDITIONAL_POOLS.has(POOLS[pool])) return `"${effect.raw}" is conditional on a pool that is not followed with stacks`;
+  if (!CONDITIONAL_POOLS.has(POOLS[pool]) && !(noIdle && pool === P.fireRate)) return `"${effect.raw}" is conditional on a pool that is not followed with stacks`;
   // Anywhere from no stacks to the cap: a bonus may be full, a malus may be off.
   const most = value * Math.max(1, effect.maxStacks ?? 1) * amplified;
   if (effect.perStatusType) return addPerType(mirror, pool, most);
@@ -183,15 +198,17 @@ function addPerType(mirror: Mirror, pool: number, most: number): string | null {
   return null;
 }
 
-/** Where an effect goes: a followed pool, an element of the hierarchy, a guaranteed proc, the fire rate lock; nowhere a run's time reads (inert); or somewhere that is not followed (opaque). */
-type Routed = { kind: 'pool'; pool: number; mostOnly?: boolean } | { kind: 'element'; element: BaseElement } | { kind: 'forced'; type: DamageType } | { kind: 'lock' | 'inert' | 'opaque' };
+/** Where an effect goes: a followed pool, an element of the hierarchy, a guaranteed proc, a lock on the fire rate or the multishot; nowhere a run's time reads (inert); or somewhere that is not followed (opaque). */
+type Routed = { kind: 'pool'; pool: number; mostOnly?: boolean } | { kind: 'element'; element: BaseElement } | { kind: 'forced'; type: DamageType } | { kind: 'lock' | 'multishotLock' | 'inert' | 'opaque' };
 const INERT: Routed = { kind: 'inert' };
 const OPAQUE: Routed = { kind: 'opaque' };
 
 /** Targets with one answer whatever the effect: heavy attacks are not covered (uncovered: the base may not set one), so their bonuses never apply. */
 const ROUTES: Record<string, Routed> = { heavyAttackDamage: INERT, heavyAttackSpeed: INERT, ammoBuff: OPAQUE, ammoEfficiencyMult: OPAQUE };
 /** And for a plain additive effect. */
-const ROUTES_ADDED: Record<string, Routed> = { impactProc: OPAQUE, fireRateLock: { kind: 'lock' }, blastRadius: INERT };
+const ROUTES_ADDED: Record<string, Routed> = { impactProc: OPAQUE, fireRateLock: { kind: 'lock' }, multishotLock: { kind: 'multishotLock' }, blastRadius: INERT };
+
+const fixedRoute = ({ resolved }: MirrorContext, target: string): Routed | undefined => (HEAD_ONLY.has(target) && resolved.hitZone !== 'head' ? INERT : lookup(ROUTES_ADDED, target));
 
 /** build.ts routeEffect for one effect. */
 function routeOf(context: MirrorContext, effect: Effect): Routed {
@@ -203,7 +220,7 @@ function routeOf(context: MirrorContext, effect: Effect): Routed {
   if (isOverload(effect) && (effect.target === 'directDamage' || effect.target === 'baseDamage')) return { kind: 'pool', pool: P[context.overloadTarget] };
   // build.ts keeps a faction effect under the name it has and damage.ts factionMultiplierOf reads the target's own name and "all".
   if (effect.target === 'factionDamage' && effect.faction && !effect.perStatusType) return routeFaction(effect, effect.faction === context.faction || (effect.faction as string) === 'all');
-  return routeAdded(effect);
+  return routeAdded(context, effect);
 }
 
 /**
@@ -216,10 +233,10 @@ function routeFaction(effect: Effect, own: boolean): Routed {
 }
 
 /** routeOf for a plain additive effect. */
-function routeAdded(effect: Effect): Routed {
+function routeAdded(context: MirrorContext, effect: Effect): Routed {
   const { element, target } = effect;
   if (target === 'element' && element) return routeElement(element);
-  const fixed = lookup(ROUTES_ADDED, target);
+  const fixed = fixedRoute(context, target);
   if (fixed) return fixed;
   // Flat base damage is added before the pools multiply it.
   if (effect.flat && target === 'baseDamage') return OPAQUE;
