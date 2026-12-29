@@ -814,8 +814,8 @@ An all-rounder set scores 1 / the combined ratio, each enemy's ratio being its b
 is negative, so the enemies priced so far already limit the score, for the weighted mean and for the worst enemy
 (`RatioBudget` in `src/engine/enemy-set.ts`). A build is given up once they alone use up what the last build worth
 keeping allows, and each enemy's own run of kills gets the seconds that are left. On mission objectives, and
-on one kill, only whole enemies are skipped. No assumption is made about an enemy not priced yet: a build can beat an
-enemy's best, so its ratio there can be below 1. That also makes the order of the enemies free. The search starts with
+on one kill, only whole enemies are skipped. An enemy not priced yet counts with the least the leaf ceiling proves for it
+(`src/engine/set-key.ts`), or with nothing: a build can beat an enemy's best, so its ratio there can be below 1. That also makes the order of the enemies free. The search starts with
 the one whose ratio grows fastest per millisecond.
 
 **A run that cannot be fast enough (#407).** Which stat helps does not matter here: this is about one
@@ -879,8 +879,9 @@ trigger pulls the run can take are compared with the pulls the trigger fires in 
    search"): with a cheap lower bound and an expensive exact value, take the candidates in order of the bound and
    stop when the bound passes the k-th best exact value. Blocks keep the memory fixed (some 15 MB a thread); a
    tree larger than one block starts each later block with the floor of the blocks before it.
-   Not used where there is no such minimum: without pruning, all-rounder sets, the mission objective,
-   one kill, and searches without the status build-up. They walk in tree order.
+   An all-rounder set goes by the least part of its budget an order spends instead of by seconds (`set-key.ts`).
+   Not used where there is no such minimum: without pruning, the mission objective, one kill, sets scored by dps, and
+   searches without the status build-up. They walk in tree order.
 
 8. *The riven picker's floor.* The picker (`riven-picker.ts`) gives a riven's runs up below its last row kept, like the
    walk. Three things raise that floor or save scoring, none of which changes a row that is read:
