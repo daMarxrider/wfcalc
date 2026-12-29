@@ -88,17 +88,22 @@ void test('a set with a mod the ceiling does not follow gets no answer, wherever
   const plan = planOf('Nikana Prime', MELEE);
   const known = [{ name: 'Primed Pressure Point' }, { name: 'Organ Shatter' }];
   assert.ok((secondsOf(plan, known) ?? 0) > 0);
-  // Berserker Fury raises the attack speed on a kill: the trigger's pulls are no longer the build's own.
-  assert.equal(secondsOf(plan, [...known, { name: 'Berserker Fury' }]), null);
-  assert.equal(secondsOf(plan, known, game, { name: 'Berserker Fury' }), null);
+  // Necrophagic Vigor's bonus depends on the frame.
+  assert.equal(secondsOf(plan, [...known, { name: 'Necrophagic Vigor' }]), null);
+  assert.equal(secondsOf(plan, known, game, { name: 'Necrophagic Vigor' }), null);
   assert.equal(secondsOf(plan, [...known, { name: 'No Such Mod' }]), null);
 });
 
 void test('a riven stat the ceiling does not follow leaves every set without an answer', () => {
   const bare = planOf('Soma Prime', RIFLE);
-  const plan = (stats: string[]): BruteForcePlan => ({ ...bare, base: { riven: rivenOf('Soma Prime', stats) } });
+  const plan = (stats: string[], headshot = false): BruteForcePlan => ({ ...bare, base: { headshot, riven: rivenOf('Soma Prime', stats) } });
   assert.ok((secondsOf(plan(['damage', 'multishot', 'zoom']), [{ name: 'Serration' }]) ?? 0) > 0);
-  for (const stat of ['ammo-efficiency', 'weakpoint-damage', 'weakpoint-crit']) assert.equal(secondsOf(plan(['damage', 'multishot', stat]), [{ name: 'Serration' }]), null, stat);
+  assert.equal(secondsOf(plan(['damage', 'multishot', 'ammo-efficiency']), [{ name: 'Serration' }]), null);
+  // The weak-point stats do nothing on a body hit.
+  for (const stat of ['weakpoint-damage', 'weakpoint-crit']) {
+    assert.ok((secondsOf(plan(['damage', 'multishot', stat]), [{ name: 'Serration' }]) ?? 0) > 0, stat);
+    assert.equal(secondsOf(plan(['damage', 'multishot', stat], true), [{ name: 'Serration' }]), null, stat);
+  }
 });
 
 void test('an Exilus mod and a lower rank count as they are in the build', () => {

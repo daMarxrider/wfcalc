@@ -354,7 +354,7 @@ function scalarsOf(frame: Frame, mirrors: Mirror[], { pools, lows }: Sums, allow
     },
     seedBonus,
     damageBonus: seedBonus * Math.max(0, 1 + pools[P.directDamage]),
-    multishot: Math.max(frame.multishotFloor, stats.multishot * (1 + pools[P.multishot])),
+    multishot: mirrors.some((mirror) => mirror.multishotLock) ? stats.multishot : Math.max(frame.multishotFloor, stats.multishot * (1 + pools[P.multishot])),
     critChance: Math.max(0, stats.critChance * (1 + pools[P.critChance]) + flat.critChance) + setBonus('Gladiator Set') * frame.comboSteps,
     critMultiplier: Math.max(0, frame.critBase * (1 + pools[P.critDamage]) + flat.critDamage),
     statusChance: Math.max(0, stats.statusChance * (1 + pools[P.statusChance]) + flat.statusChance),

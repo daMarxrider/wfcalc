@@ -769,7 +769,7 @@ function scoreState(params, A, B, order, plain, killSpacing, out = {}) {
     return rising * level + ((1 - start) * rising * rising) / (2 * BEAM_RAMP_TIME) + (x - rising);
   };
   const beamShare = (from, to) => {
-    if (!(start > 0) || !steady) return 1;
+    if (!(start > 0 && start < 1) || !steady) return 1;
     if (from === Infinity) return area(restart, fireTime) / fireTime;
     let summed = 0;
     let fired = 0;
@@ -1668,7 +1668,7 @@ fn beamArea(level: f32, x: f32) -> f32 {
 }
 // Beam ramp averaged over the fire between a and b (inf: a later magazine; JS beamShare).
 fn beamShare(a: f32, b: f32, inf: bool) -> f32 {
-  if (!(kBeamStart > 0.0) || !kSteady) { return 1.0; }
+  if (!(kBeamStart > 0.0 && kBeamStart < 1.0) || !kSteady) { return 1.0; }
   if (inf) { return beamArea(kRestart, kFireTime) / kFireTime; }
   var summed = 0.0;
   var fired = 0.0;
