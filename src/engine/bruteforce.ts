@@ -1354,9 +1354,9 @@ export function makeRunBound(snapshot: Snapshot, weapon: string, base: Partial<B
       return 0;
     }
   };
-  // A dps score needs a build that kills, and a required status one that has it: only a resolved build tells.
-  const covered = (objective === 'ttk' || objective === 'kpm' || objective === 'group') && !target.requireStatus?.length;
-  const ceiling = covered ? makeLeafCeiling(snapshot, { weapon, base, kills, attenuation: target.attenuation, targets: objective === 'group' ? GROUP_SIZE : undefined }, scaled) : null;
+  // A required status needs a build that has it: only a resolved one tells.
+  const covered = objective !== 'mission' && !target.requireStatus?.length;
+  const ceiling = covered ? makeLeafCeiling(snapshot, { weapon, base, kills, attenuation: target.attenuation, targets: objective === 'group' ? GROUP_SIZE : undefined, mustKill: objective === 'dps' }, scaled) : null;
   return { fewestSeconds, secondsAllowed: allowed, ceiling };
 }
 

@@ -69,13 +69,11 @@ for (const [weapon, mods] of [['Soma Prime', RIFLE], ['Dread', RIFLE], ['Hek', S
   });
 }
 
-void test('only a time score without a required status asks the ceiling', () => {
+void test('every score by one run asks the ceiling, unless a status is required', () => {
   const plan = planOf('Soma Prime', RIFLE);
   const asked = (over: Partial<ScorerTarget>): boolean => Boolean(makeRunBound(game, plan.weapon, plan.base, { scaled: scaledFor(plan), objective: 'ttk', attenuation: plan.attenuation, mode: 'steady', kills: plan.kills, ...over })?.ceiling);
-  assert.ok(asked({}));
-  assert.ok(asked({ objective: 'kpm' }));
-  // A dps score needs a build that kills at any stack count, a required status one that has it: the ceiling knows neither.
-  assert.ok(!asked({ objective: 'dps' }));
+  for (const objective of ['ttk', 'kpm', 'group', 'dps'] as const) assert.ok(asked({ objective }), objective);
+  // A required status needs a build that has it: the ceiling does not know.
   assert.ok(!asked({ requireStatus: ['viral'] }));
 });
 
