@@ -112,11 +112,17 @@ export function setScore(values: number[], targets: readonly { best: number; wei
 /** Headroom on the budget, far above the rounding of the sum of ratios (as in pruning.ts). */
 const ROUNDING = 1 + 1e-9;
 
+/** The most the weighted ratios of a build that scores `floor` can add up to (`max`: the most one can be); a floor of 0 or less allows everything. */
+export function allowedBudget(targets: readonly { weight: number }[], aggregate: Aggregate, floor: number): number {
+  const total = aggregate === 'max' ? 1 : targets.reduce((sum, target) => sum + target.weight, 0);
+  return floor > 0 ? (total / floor) * ROUNDING : Infinity;
+}
+
 /**
  * What a build may still lose on the enemies left while its score on the set can reach `floor`. The score is
  * 1 / aggregate ratio (setRatio) and no ratio is negative, so the ratios known so far already bound the aggregate from
- * below, the weighted mean as well as the worst. Nothing is assumed about an enemy not priced yet, so the enemies
- * can come in any order. A floor of 0 or less allows everything.
+ * below, the weighted mean as well as the worst. An enemy not priced yet counts with the least it is proven to spend
+ * (`leasts`, set-key.ts; 0 without), so the enemies can come in any order. A floor of 0 or less allows everything.
  */
 export class RatioBudget {
   readonly #targets: readonly { best: number; weight: number }[];
@@ -125,19 +131,31 @@ export class RatioBudget {
   readonly #allowed: number;
   /** The weighted ratios so far, added up (`max`: the worst one). */
   #spent = 0;
+  /** The least weighted ratio of each enemy not priced yet. */
+  readonly #leasts: number[];
 
-  constructor(targets: readonly { best: number; weight: number }[], aggregate: Aggregate, floor: number) {
+  constructor(targets: readonly { best: number; weight: number }[], aggregate: Aggregate, floor: number, leasts?: readonly number[] | null) {
     this.#targets = targets;
     this.#worst = aggregate === 'max';
-    const total = this.#worst ? 1 : targets.reduce((sum, target) => sum + target.weight, 0);
-    this.#allowed = floor > 0 ? (total / floor) * ROUNDING : Infinity;
+    this.#allowed = allowedBudget(targets, aggregate, floor);
+    this.#leasts = leasts ? [...leasts] : targets.map(() => 0);
+  }
+
+  /** Whether the build is proven to score below the floor. */
+  get lost(): boolean {
+    return (this.#worst ? Math.max(this.#spent, ...this.#leasts) : this.#spent + this.#others(-1)) > this.#allowed;
+  }
+
+  /** What the enemies not priced yet, but for `i`, spend at least. */
+  #others(i: number): number {
+    return this.#leasts.reduce((sum, least, other) => (other === i ? sum : sum + least), 0);
   }
 
   /** The value the build needs on enemy `i` (0: any); null when no value is enough. */
   least(i: number): number | null {
-    if (this.#spent > this.#allowed) return null;
+    if (this.lost) return null;
     const { best, weight } = this.#targets[i];
-    return this.#worst ? best / this.#allowed : (best * weight) / (this.#allowed - this.#spent);
+    return this.#worst ? best / this.#allowed : (best * weight) / (this.#allowed - this.#spent - this.#others(i));
   }
 
   /** Counts the build's value on enemy `i`; its weighted ratio, at most the whole budget. */
@@ -145,6 +163,7 @@ export class RatioBudget {
     const { best, weight } = this.#targets[i];
     const ratio = this.#worst ? best / value : (weight * best) / value;
     this.#spent = this.#worst ? Math.max(this.#spent, ratio) : this.#spent + ratio;
+    this.#leasts[i] = 0;
     return Math.min(ratio, this.#allowed);
   }
 }

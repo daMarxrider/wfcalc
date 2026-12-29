@@ -49,6 +49,7 @@ import { killsFor, missionAssumption, missionFieldsOf, missionFrom, missionRow, 
 import { noKillBelow, ROOM_SECONDS, roomRateScale, type MissionOptions } from './room.ts';
 import { killsAtAnyStacks, pricedOnce, roomBelow, secondsAllowed, simulatedOnce, SharedFloor } from './pruning.ts';
 import { makeLeafCeiling, type LeafCeiling } from './leaf-ceiling.ts';
+import { LONGEST_RUN, makeSetKey } from './set-key.ts';
 
 /** The eight standard mod slots. */
 const STANDARD_SLOTS = 8;
@@ -1211,11 +1212,17 @@ export function makeScorer(snapshot: Snapshot, weapon: string, base: Partial<Bui
   const { set, scaled } = target;
   const pricerOf = makePricer(snapshot, weapon, base, target);
   const order = new EnemyOrder(set?.targets.length ?? 1);
+  const key = makeSetKey(snapshot, weapon, base, target);
   return (mods, exilus, floor) => {
     try {
+      const asked = set && floor && { floor, budget: new RatioBudget(set.targets, set.aggregate, floor.score, key?.parts(mods, exilus, floor.score)) };
+      if (asked?.budget.lost) {
+        asked.floor.givenUp++;
+        return -Infinity;
+      }
       const build = pricerOf(mods, exilus);
       if (!build) return -Infinity;
-      if (set) return setScoreAbove(build.on, set, order, floor);
+      if (set) return setScoreAbove(build.on, set, order, asked);
       const value = build.on(scaled, floor?.score);
       if (value !== null) return value;
       if (floor) floor.givenUp++;
@@ -1227,16 +1234,15 @@ export function makeScorer(snapshot: Snapshot, weapon: string, base: Partial<Bui
 }
 
 /** A build's score on the set (enemy-set.ts setScore); -Infinity, with the enemies left unpriced, once it is proven below `floor` or fails on one of them. */
-function setScoreAbove(priceOn: BuildPricer, set: SetTargets, order: EnemyOrder, floor?: ScoreFloor): number {
+function setScoreAbove(priceOn: BuildPricer, set: SetTargets, order: EnemyOrder, asked?: SetFloor): number {
   const { targets, aggregate, noKillBelow } = set;
-  if (!floor) return setScore(targets.map(({ scaled }) => priceOn(scaled) ?? -Infinity), targets, aggregate, noKillBelow);
-  const values = setValuesAbove(priceOn, set, order, floor);
+  if (!asked) return setScore(targets.map(({ scaled }) => priceOn(scaled) ?? -Infinity), targets, aggregate, noKillBelow);
+  const values = setValuesAbove(priceOn, set, order, asked);
   return values ? setScore(values, targets, aggregate, noKillBelow) : -Infinity;
 }
 
 /** A build's value on each enemy of the set; null, with the enemies left unpriced, once its score is proven below `floor` or it fails on one of them. */
-function setValuesAbove(priceOn: BuildPricer, { targets, aggregate }: SetTargets, order: EnemyOrder, floor: ScoreFloor): number[] | null {
-  const budget = new RatioBudget(targets, aggregate, floor.score);
+function setValuesAbove(priceOn: BuildPricer, { targets }: SetTargets, order: EnemyOrder, { floor, budget }: SetFloor): number[] | null {
   const values = new Array<number>(targets.length);
   for (const i of order.next()) {
     const least = budget.least(i);
@@ -1257,6 +1263,8 @@ function setValuesAbove(priceOn: BuildPricer, { targets, aggregate }: SetTargets
 
 /** The score a build must reach to matter, and how many were given up below it. */
 export interface ScoreFloor { score: number; givenUp: number }
+/** The same for a set: what the floor leaves a build to spend on its enemies. */
+interface SetFloor { floor: ScoreFloor; budget: RatioBudget }
 
 /** One build's objective value on an enemy, `tie` applied; null when the run was given up as proven below `least`. */
 type BuildPricer = (enemy: ScaledEnemy, least?: number) => number | null;
@@ -1318,13 +1326,17 @@ export interface RunBounds {
 
 /**
  * The proven fewest seconds (at most `limit`) of the run of kills makeScorer scores a mod list by, and the run seconds
- * a score of `floor` allows; null where the score is not one such run (an all-rounder set, mission, one kill, no
- * status build-up). A list whose run takes longer than `secondsAllowed` is one the scorer returns -Infinity for at that floor.
+ * a score of `floor` allows; null where the score is not one such run (mission, one kill, no status build-up). For an
+ * all-rounder set both are parts of its budget instead of seconds (set-key.ts). A list whose run takes longer than `secondsAllowed` is one the scorer returns -Infinity for at that floor.
  */
 export function makeRunBound(snapshot: Snapshot, weapon: string, base: Partial<Build>, target: ScorerTarget): RunBounds | null {
   const { scaled, objective, kills = 1 } = target;
   const allowed = (floor: number): number => secondsAllowed(objective, kills, floor, poolsOf(scaled));
-  if (target.set || target.mode !== 'steady' || target.mission || !Number.isFinite(allowed(1))) return null;
+  if (target.set) {
+    const key = makeSetKey(snapshot, weapon, base, target);
+    return key && { secondsAllowed: key.allowed, ceiling: key.keys, fewestSeconds: () => 0 };
+  }
+  if (target.mode !== 'steady' || target.mission || !Number.isFinite(allowed(1))) return null;
   const pricerOf = makePricer(snapshot, weapon, base, target);
   const fewestSeconds: RunBound = (mods, exilus, limit) => {
     let build: PricedBuild | null;
@@ -1397,8 +1409,6 @@ export class KeptBuilds {
 
 /** Sets of one best-first block (ShardOptions.block): some 15 MB of sets and bounds a shard, whatever the size of the tree. */
 const BEST_FIRST_BLOCK = 65536;
-/** The longest run a bound is asked for while there is no floor yet. fewestRunSeconds is exact to limit / 2^24: 1 ms here. */
-const LONGEST_RUN = 16384;
 /** A slot order (its place among its set's orders) of a set of the block, and its proven fewest run seconds (as far as they are worked out); 0 when nothing is proven. */
 interface BoundOrder { set: number; order: number; seconds: number }
 
@@ -2226,7 +2236,7 @@ function setRows(snapshot: Snapshot, plan: BruteForcePlan, ranked: ScoredCombina
       if (!priceOn) return null;
       // A room without a kill is scored apart from its ratio (noKillBelow): those sets are valued whole.
       if (best === -Infinity || set.noKillBelow > 0) return set.targets.map(({ scaled }) => priceOn(scaled) ?? -Infinity);
-      return setValuesAbove(priceOn, set, enemyOrder, { score: best, givenUp: 0 });
+      return setValuesAbove(priceOn, set, enemyOrder, { floor: { score: best, givenUp: 0 }, budget: new RatioBudget(set.targets, set.aggregate, best) });
     } catch {
       return null;
     }
