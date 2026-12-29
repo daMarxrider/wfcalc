@@ -763,6 +763,19 @@ Bombard 150 (the plain one, not Corrupted Bombard), 10 kills, the whole tree on 
 
 "Given up" counts orders that were never priced and orders stopped part-way. The two changes were not timed apart here. Tonkor gains most: the old limit gave up only a third of its orders. Other objectives do the same work as before, but for a few sums in each limit: 1.7% more CPU for the limit alone in one run of 15,000 sets. Not covered: a kitgun with a residual zone, Exodia Force, and fights of about three minutes and more.
 
+## Searches with Eclipse use the cheap limit (2026-12-29, laptop)
+
+The cheap limit gave no answer when the base had a final multiplier: the Eclipse buff, Melee Careen on a frozen enemy, Secondary Surge. It now multiplies its base damage by it. Proof: `docs/performance_research.md`, appendix C, section 20.
+
+Eclipse on, plain Bombard 150, 10 kills, the whole tree on one thread that did not plan, 800 builds kept, CPU time, old and new in turns (old, new, new, old). Kept builds are identical:
+
+| Weapon | Objective | Shortlist | Old | New | new / old |
+|---|---|---|---|---|---|
+| Hek | ttk | 18 | 15.5, 14.1 s | 11.8, 9.7 s | 0.73 |
+| Soma Prime | ttk | 18 | 6.4, 6.0 s | 4.7, 4.4 s | 0.74 |
+| Hek | dps | 18 | 17.4, 16.1 s | 12.4, 10.5 s | 0.68 |
+| Soma Prime | group | 17 | 25.2, 23.6 s | 9.6, 8.6 s | 0.37 |
+
 ## Attempts
 
 | Idea | Baseline → result | Verdict | Why |

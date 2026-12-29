@@ -43,7 +43,7 @@ Appendices, in full:
 | Run bound (#407) and its repairs (#424, #440, #441) | merged; A1 and A2 proven, a few points open (appendix A) | none needed |
 | Best first (#431), check after every kill (#427), simulated run bound (#429) | merged | CPU benchmark |
 | Picker fight bounds, claims 1 and 2 (appendix B) | on in the riven picker (#488): picker CPU 0.42x on Soma Prime, 0.78x on Hek, 0.85x on Paris Prime, 0.87x on Nikana Prime | none: the walk and the quick search use them too (performance.md) |
-| Group bound, with rivens (appendix C) | for finished sets of mods on main as a cheap ceiling in front of the exact minimum (#507, section 14 there); at the inner nodes of the walk proven with limits, but 0.88x to 1.09x on whole walks: not switched on | the base's arcanes, buffs, shards, Incarnon perks and forms are covered (#512, section 15); left: base elements from buffs, final multipliers, dps |
+| Group bound, with rivens (appendix C) | for finished sets of mods on main as a cheap ceiling in front of the exact minimum (#507, section 14 there); at the inner nodes of the walk proven with limits, but 0.88x to 1.09x on whole walks: not switched on | the base's arcanes, buffs, shards, Incarnon perks and forms are covered (#512, section 15); final multipliers in section 20; left: base elements from buffs |
 | Room bound for mission searches (appendix D) | on in mission searches (#492), proven given the assumptions listed there; whole small searches 0.63x to 1.04x CPU | none: melee, explosions and swings have no bound |
 | Warm threads for the walk (#410) | draft, gain unclear (about 3% in 4 runs that differ by up to 19%) | benchmark; drop it if it does not clearly help |
 | Quick search from missing elements (#404) | draft, unfinished; better builds, at most about 1.8x CPU | see the PR |
@@ -1542,8 +1542,8 @@ step to every type present. A type whose unrounded amount is 0 stays 0 after rou
 missed.
 
 Then `x damageBonus`: `max(0, 1 + baseDamage pool) x max(0, 1 + directDamage pool)`, both rising.
-The final factor is 1: `damageMultiplier` is not followed (opaque / uncovered), so `finalFactorOf`
-returns 1 whatever the overload share. Flat base damage, element multipliers, conversions, Madurai,
+The final factor is 1 here: a mod with `damageMultiplier` is opaque, and without one `finalFactorOf`
+returns 1 whatever the overload share. A multiplier of the base (Eclipse) is section 20. Flat base damage, element multipliers, conversions, Madurai,
 Plated Round, Compression and the sniper combo are opaque or uncovered.
 
 On a layer: `x location x (1 + modifier)`, times `1 - armour reduction` and Viral on health,
@@ -2358,7 +2358,7 @@ What a point of it deals on a layer is the mean `sum q_t on[t] / sum q_t`: at mo
 **Read apart:** a Violet shard's Electricity is an amount of the weapon's own and pairs like it, Emerald shards raise the Toxin ticks and the Corrosive
 cap, a form has its own trigger and its charges ignore magazine mods.
 
-**Refused by name:** base elements from buffs (they pair after the mods' elements), final multipliers (Eclipse), arcane procs, on-reload, ammo and timed
+**Refused by name:** base elements from buffs (they pair after the mods' elements), arcane procs, on-reload, ammo and timed
 buffs, per-status effects, shell reloads, spectral forms, heavy attacks, zoom.
 
 **Checked:** in a prototype 66,122 random slot orders of 4,562 trees, on this code 141,000 more, 49,000 of them on its last version (all kinds of bases
@@ -2612,6 +2612,36 @@ lemma S3 says. On the code as built 28,134 more random orders, 11,654 of them
 spreading and with a limit: none of 223,424 limits was above the real clear, the closest was 0.994 of it. Tests: `tests/group-spread.test.ts`, `tests/group-spread-proof.test.ts`, `tests/group-give-up.test.ts`. Three parts of the proof are not seen by random orders and
 have a case of their own: a cell priced by the spread at its start (an Alternox Prime build whose limit would be 1.4% too high), no kill tolerance (Sancti
 Castanas without mods), and fights off the time grid (a made-up gun with a reload of a minute).
+
+#### 20. A final multiplier of the base (Eclipse)
+
+`leaf-ceiling.ts` `finalMultiplierOf`, `scalarsOf`. `damageMultiplier` effects of the base (the Eclipse buff, Melee Careen on a frozen enemy,
+the shot after a Secondary Surge) multiply to M. `finalFactorOf` turns M into the factor on a hit, `(1 - s) x M + s`, with s the share of the additive
+Condition Overload term in the base damage bucket (`overloadAdd / bucket`). The hit itself is `max(0, bucket)` times this factor.
+
+**Covered:** M is the same at both ends of the base's stacks (section 15: `damageMultiplier` is not among the pools that may move) and at least 1.
+A mod with such an effect stays opaque. The ceiling multiplies its base damage bucket by M (`seedBonus`), which carries M into the direct hit,
+the flat base damage and the seed of every tick.
+
+**Claim.** The base damage factor of every build B of the order, `max(0, bucket_B) x final_B`, is at most `max(0, 1 + pools[baseDamage]) x M`.
+
+*Proof.* With the bucket at or below 0 the hit is 0. Above 0, s is not negative, because `overloadAdd` is a sum of statuses counted times values
+above 0. Then `(1 - s) x M + s = M - s x (M - 1) <= M` for `M >= 1`, and the bucket is at most the pool's. QED
+The factor enters the engine at one place (`moddedDamage`), and everything after it is linear in it. So every lemma of section 7 that was shown with the
+bucket alone holds with the product.
+
+**Two negative factors.** With s in [0, 1] the final factor is at least 1. But the bucket is `1 + other + overloadAdd`: with `1 + other` below 0 (a riven) and
+Condition Overload on top it can be above 0 with `s > 1`, and for `s > M / (M - 1)` the final factor is below 0. That does not happen without a
+multiplier. The limit above still holds for that factor alone, but a second factor below 0 makes the product positive again. Of the factors that follow,
+only the direct-damage and the status-damage factor can be below 0 (faction is refused there already; crit, multishot and location never are). So with `M != 1` the ceiling gives no answer
+when `1 + lows[directDamage] < 0` or `1 + lows[statusDamage] < 0`. No mod reaches that today.
+
+**`M < 1`** is refused: `(1 - s) x M + s >= M` there, so the ceiling would be too low. Only a negative Ability Strength gives it.
+
+**The kill test of section 18** needs no change: it asks for `1 + lows[baseDamage] > 0`, so `0 <= s < 1` and the final factor is at least 1.
+
+**Checked** on 70,441 random slot orders (Eclipse; Condition Overload and the Galvanized mods forced in; Melee Careen; Secondary Surge): none claimed more than the real
+run, the closest was 0.9995 of it. Tests: `tests/leaf-ceiling-multiplier.test.ts`, `tests/leaf-ceiling-base.test.ts`.
 
 ## Appendix D. The room bound for mission searches
 

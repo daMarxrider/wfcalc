@@ -31,6 +31,9 @@ const SHAPES: Record<string, Shape> = {
   'a form on shields, with an arcane and shards': shapeOf('Latron', {}, ['Point Strike'], { tight: 0, request: { ...TECH, base: { incarnon: ['Riddled Target', 'Critical Parallel', 'form'], arcanes: ['Primary Merciless'], shards: [violet] } } }),
   'a form with fewer shots than one (its own trigger, not the held one of the weapon)': shapeOf('Gammacor', { incarnon: ['form'], riven: { stats: ['toxin', 'crit-damage'], malus: 'multishot', roll: 1.1 } }, ['Hornet Strike'], { tight: 0 }),
   'the charges of a form with a magazine malus': shapeOf('Miter', { incarnon: ['form'], riven: { stats: ['toxin', 'crit-damage'], malus: 'magazine', roll: 1.1 } }, ['Serration'], { tight: 0 }),
+  'a final multiplier (Eclipse)': shapeOf('Hek', { buffs: ['eclipse'] }, ['Primed Point Blank']),
+  'the same with Condition Overload, which it leaves alone': shapeOf('Nikana Prime', { buffs: ['eclipse'] }, ['Condition Overload', 'Pressure Point'], { tight: 0 }),
+  'a final multiplier of an arcane (Melee Careen on a frozen enemy)': shapeOf('Nikana Prime', { arcanes: ['Melee Careen'], stackMode: 'max' }, ['Pressure Point'], { tight: 0 }),
   'an aura': shapeOf('Hek', { frameMods: ['Shotgun Amp'] }, ['Primed Point Blank']),
 };
 
@@ -66,7 +69,6 @@ for (const [why, weapon, base] of [
   ['an arcane that converts damage', 'Mote Amp', { arcanes: ['Virtuos Forge'] }],
   ['a damage rule that is not followed', 'Lex Prime', { arcanes: ['Cascadia Empowered'] }],
   ['an element bonus outside the mods', 'Soma Prime', { buffs: ['toxic-lash'] }],
-  ["the weapon's own damageMultiplier", 'Soma Prime', { buffs: ['eclipse'] }],
   ['an Incarnon perk that reads the crit chance', 'Braton', { incarnon: ['Prelude of Might'] }],
   ['a per-status effect outside the mods', 'Soma', { incarnon: ['Fatal Affliction'] }],
   ['stacks of Dual Viciss', 'Dual Viciss', { stackMode: 'max' }],
