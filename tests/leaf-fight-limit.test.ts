@@ -1,0 +1,121 @@
+/**
+ * The limit from one fight of a slot order's run (leaf-ceiling.ts makeFightLimit), against the real runs of random builds: no order
+ * is given up whose run fits. Proof: docs/performance_research.md, appendix C, section 22. Whole walks: leaf-fight-limit-walk.test.ts.
+ */
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { resolveBuild, type Build, type BuildMod } from '../src/engine/build.ts';
+import type { BruteForcePlan } from '../src/engine/bruteforce.ts';
+import { cappedBuild, hitEnemy, pullCeiling } from '../src/engine/damage.ts';
+import { makeFightLimit, orderFights } from '../src/engine/leaf-ceiling.ts';
+import { drawn, game, planOf, scaledFor, seeded, type Shape } from './leaf-ceiling-check.ts';
+import { defined } from './builders.ts';
+
+const GRINEER = { enemy: 'Bombard', level: 100, kills: 5 };
+const INFESTED = { enemy: 'Charger', level: 90, kills: 3 };
+const SHIELDS = { enemy: 'Corpus Tech', level: 60, kills: 4 };
+const riven = { stats: ['heat', 'crit-damage'], malus: 'slash', values: { heat: 90, 'crit-damage': 90, slash: 40 }, rank: 8 };
+
+/** Mods with on-kill stacks are the melee weapons' own way to earn them: no melee arcane does. A gun stands in for the arcanes. */
+const SHAPES: Record<string, Shape> = {
+  'armour, stacks from kills': { weapon: 'Nikana Prime', request: GRINEER, always: ['Galvanized Steel', 'Berserker Fury'] },
+  'a run that starts with its stacks': { weapon: 'Orthos Prime', request: { ...GRINEER, base: { stackMode: 'max' } }, always: ['Galvanized Reflex', 'Galvanized Elementalist'] },
+  'an on-kill arcane, on a gun that reloads': { weapon: 'Soma Prime', request: { ...GRINEER, base: { arcanes: ['Primary Merciless'] } }, always: ['Vital Sense'] },
+  'Heat': { weapon: 'Glaive Prime', request: INFESTED, always: ['Molten Impact', 'Melee Prowess'] },
+  'Blast': { weapon: 'Kronen Prime', request: { ...INFESTED, kills: 10 }, always: ['Molten Impact', 'North Wind'] },
+  'Electricity on shields': { weapon: 'Gram Prime', request: SHIELDS, always: ['Shocking Touch'] },
+  'Toxin past the shields': { weapon: 'Nikana Prime', request: SHIELDS, always: ['Primed Fever Strike'] },
+  'Overguard and armour': { weapon: 'Orthos Prime', request: { ...GRINEER, eximus: true }, always: ['Primed Pressure Point'] },
+  'Condition Overload': { weapon: 'Dual Ichor', request: GRINEER, always: ['Condition Overload', 'Vicious Frost'] },
+  'Eclipse': { weapon: 'Kronen Prime', request: { ...GRINEER, base: { buffs: ['eclipse'] } }, always: ['Condition Overload'] },
+  'a Sensate mod': { weapon: 'Glaive Prime', request: GRINEER, always: ['Sensate Strike'] },
+  'a Sensate mod that pairs': { weapon: 'Nikana Prime', request: SHIELDS, always: ['Sensate Strike', 'Jagged Edge'] },
+  'a riven': { weapon: 'Dual Ichor', request: { ...INFESTED, base: { riven, rivenSlot: 1 } }, always: ['Shocking Touch'] },
+};
+
+/** The seconds of a build's real run of kills. */
+function runSeconds(plan: BruteForcePlan, mods: BuildMod[]): number {
+  const input: Build = { ...plan.base, weapon: plan.weapon, mods };
+  const { timeToKill } = hitEnemy(game, resolveBuild(game, input), scaledFor(plan), { attenuation: plan.attenuation, steadyStatus: true, kills: plan.kills, input });
+  return timeToKill === null ? Infinity : timeToKill * plan.kills;
+}
+
+for (const [at, [label, shape]] of Object.entries(SHAPES).entries()) {
+  void test(`no order is given up whose run fits: ${label} (${shape.weapon})`, () => {
+    const plan = planOf(shape.weapon, [], shape.request);
+    const limit = defined(makeFightLimit(game, plan, scaledFor(plan)));
+    let refused = 0;
+    for (const { mods } of drawn(shape, plan, seeded(at + 301))) {
+      for (const order of [mods, mods.toReversed()]) {
+        const run = runSeconds(plan, order);
+        assert.ok(Number.isFinite(run));
+        for (const share of [1 + 1e-9, 1.0001, 1.02, 1.3, 2]) assert.equal(limit(order, null, share * run), false, `${JSON.stringify(order)} takes ${String(run)} s, given up at ${String(share)} times that`);
+        if (limit(order, null, 0.25 * run)) refused++;
+      }
+    }
+    // It does say something, asked at a quarter of the run.
+    assert.ok(refused >= 30, `${String(refused)} of 80 orders given up`);
+  });
+}
+
+/** Builds whose run is close to its limit, for the terms the random ones above do not reach: guns, for the function itself. */
+for (const [what, weapon, names, request] of [
+  ['Heat', 'Ignis Wraith', ['Serration'], { enemy: 'Corpus Tech', level: 30, kills: 2 }],
+  ['Blast', 'Tonkor', ['Heavy Caliber', 'Serration'], { enemy: 'Charger', level: 40, kills: 2 }],
+] as const) {
+  void test(`a run close to its limit is not given up: ${what} (${weapon})`, () => {
+    const plan = planOf(weapon, [], request);
+    const mods = names.map((name) => ({ name }));
+    const run = runSeconds(plan, mods);
+    const limit = defined(makeFightLimit(game, plan, scaledFor(plan)));
+    assert.equal(limit(mods, null, 1.0001 * run), false);
+    assert.equal(limit(mods, null, 0.5 * run), true);
+  });
+}
+
+// Weak hits: the +1 of a merged tick is then a large part of it.
+const WEAK: Record<string, Shape & { close: string[] }> = {
+  'Gas and Heat': { weapon: 'Dual Ichor', request: { ...INFESTED, base: { quantize: false } }, always: ['Fever Strike', 'Shocking Touch', 'Molten Impact'], close: ['gas', 'heat', 'electricity', 'toxin'] },
+  'Heat': { weapon: 'Glaive Prime', request: GRINEER, always: ['Molten Impact'], close: ['heat', 'slash'] },
+  'Blast, Slash on shields': { weapon: 'Nikana Prime', request: SHIELDS, always: ['North Wind', 'Molten Impact', 'Jagged Edge'], close: ['blast', 'slash'] },
+  'a gun, Toxin and Electricity': { weapon: 'Furis', request: SHIELDS, always: ['Pathogen Rounds'], close: ['toxin'] },
+  'a gun, Gas': { weapon: 'Furis', request: INFESTED, always: ['Pathogen Rounds', 'Heated Charge'], close: ['gas', 'heat'] },
+};
+for (const [at, [label, { close, ...shape }]] of Object.entries(WEAK).entries()) {
+  void test(`one tick of each status is at least the build's own: ${label} (${shape.weapon})`, () => {
+    const plan = planOf(shape.weapon, [], shape.request);
+    const scaled = scaledFor(plan);
+    const fightsOf = defined(orderFights(game, plan, scaled));
+    const seen = new Map<string, number>();
+    for (const { mods } of drawn(shape, plan, seeded(at + 401))) {
+      const input: Build = { ...plan.base, weapon: plan.weapon, mods };
+      const build = resolveBuild(game, input);
+      const options = { attenuation: plan.attenuation, steadyStatus: true, kills: plan.kills, input };
+      const asked = { snapshot: game, build, scaled, options };
+      const capped = cappedBuild(asked);
+      // Some on-kill mods leave the build without a ceiling of its own.
+      if (!capped) continue;
+      for (const [seconds, pulls] of [[2, 3], [20, 30]]) {
+        const { ticking } = defined(fightsOf(mods, null, 20)).ceilingAt(seconds, pulls);
+        for (const own of pullCeiling(asked, capped, seconds, pulls).ticking) {
+          const mine = defined(ticking.find(({ type }) => type === own.type), own.type);
+          assert.equal(mine.ticks, own.ticks);
+          for (const layer of ['health', 'shield'] as const) assert.ok(mine[layer] >= own[layer] * (1 - 1e-9), `${JSON.stringify(mods)}, ${own.type} on ${layer}: ${String(mine[layer])}, the build has ${String(own[layer])}`);
+          seen.set(own.type, Math.max(seen.get(own.type) ?? 0, own.health / mine.health));
+        }
+      }
+    }
+    // Close to the build's own at best, so that a term left out shows.
+    for (const type of close) assert.ok((seen.get(type) ?? 0) > 0.9, `${type}: ${String(seen.get(type))}`);
+  });
+}
+
+void test('there is no answer where the ceiling has none, or without a limit', () => {
+  const plan = planOf('Nikana Prime', [], GRINEER);
+  const limit = defined(makeFightLimit(game, plan, scaledFor(plan)));
+  const mods = [{ name: 'Primed Pressure Point' }];
+  assert.equal(limit(mods, null, 0.01), true);
+  assert.equal(limit([...mods, { name: 'Necrophagic Vigor' }], null, 0.01), false);
+  for (const seconds of [Infinity, 0, -1, NaN]) assert.equal(limit(mods, null, seconds), false);
+  assert.equal(makeFightLimit(game, { ...plan, kills: 1 }, scaledFor(plan)), null);
+});

@@ -18,9 +18,10 @@ import { armorBeforeStatus, healthModifier, shieldTakes } from './dot.ts';
 import { hitProfile } from './hit.ts';
 import { bareBaseKills, killsAtLeast, type LeastOfOrder } from './leaf-ceiling-kills.ts';
 import { overloadMultiplies } from './overload.ts';
+import { fightTooLong, type OrderFights } from './leaf-ceiling-fights.ts';
 import { fewestGroupSeconds, fewestSeconds } from './leaf-ceiling-seconds.ts';
 import { isBatteryWeapon, NEXT_SHOT, shellReload, spoolSeconds } from './traits.ts';
-import type { PullCeiling } from './run-bound.ts';
+import type { FightCeiling, PullCeiling, TickingStatus } from './run-bound.ts';
 import { automaticAttenuation, resolveAttenuation, type AttenuationProfile } from './attenuation.ts';
 import { caseCeiling, DOTS, type CaseDamage, type CaseTarget, type Scalars } from './leaf-ceiling-case.ts';
 import { COMBINED_ADDS, isRead, mirrorOf, P, POOL_INDEX, POOLS, READ_BUT_INERT, rivenMod, tableValue, typeIndex, type Forced, type Mirror, type MirrorContext } from './leaf-ceiling-mirror.ts';
@@ -187,6 +188,43 @@ export function makeLeafCeiling(snapshot: Snapshot, plan: CeilingPlan, scaled: S
     return targets > 1 && one.spreads && seconds < limit ? Math.max(seconds, fewestGroupSeconds(one, { kills, targets, limit })) : seconds;
   };
   return ceilings && ((orders, exilus, limit) => ceilings(orders, exilus, limit)?.map((one) => secondsOf(one, limit)) ?? null);
+}
+
+/** What is asked of one fight of a slot order's run of at most `seconds` (leaf-ceiling-fights.ts); null when nothing is proven for the order. */
+type FightsOf = (order: readonly BuildMod[], exilus: BuildMod | null, seconds: number) => OrderFights | null;
+
+/** The fights of slot orders, on their own for the tests; null when the ceiling does not cover the search. */
+export function orderFights(snapshot: Snapshot, plan: CeilingPlan, scaled: ScaledEnemy): FightsOf | null {
+  const { ends, why } = bareWeapon(snapshot, plan, scaled);
+  if (!ends || why !== null) return null;
+  const frame = frameOf(snapshot, plan, scaled, ends);
+  return (order, exilus, seconds) => {
+    const mirrors = mirrorsOf(frame, order, exilus);
+    if (!mirrors) return null;
+    const sums = sumPools(frame, mirrors);
+    const scalars = scalarsOf(frame, mirrors, sums, seconds);
+    if (!scalars) return null;
+    const damage = damageOf(frame, mirrors, sums);
+    const ceilingAt = (allowed: number, mostPulls: number): FightCeiling => {
+      const ticking: TickingStatus[] = [];
+      return { most: caseCeiling(frame, { ...scalars, allowed, mostPulls, windows: new Map() }, { ...damage, ticking }), ticking };
+    };
+    return { firing: scalars.firing, idleMost: idleMostOf(frame, mirrors, sums.lows, scalars.firing), ceilingAt };
+  };
+}
+
+/** Whether the run of kills of one slot order is proven to take more than `seconds`, by one of its fights. */
+export type FightLimit = (order: readonly BuildMod[], exilus: BuildMod | null, seconds: number) => boolean;
+
+/** The fight limit for one search against one target, in the seconds of its kills (time to kill, kills a minute); null when it is not covered. */
+export function makeFightLimit(snapshot: Snapshot, plan: Omit<CeilingPlan, 'targets' | 'mustKill'>, scaled: ScaledEnemy): FightLimit | null {
+  const fightsOf = orderFights(snapshot, plan, scaled);
+  const kills = killsIn(plan.kills);
+  return fightsOf && ((order, exilus, seconds) => {
+    if (!Number.isFinite(seconds) || seconds <= 0) return false;
+    const fights = fightsOf(order, exilus, seconds);
+    return fights !== null && fightTooLong(fights, kills, seconds);
+  });
 }
 
 /** The damage types whose status hurts the enemies around the target. */
@@ -433,6 +471,14 @@ function addTau(frame: Frame, mirrors: Mirror[], { pools, lows }: Sums, { typed,
   least[from] = Math.max(0, least[from] - movedMost);
 }
 
+/** The damage of a slot order by type, its Tau paired, at the most and at the least. */
+function damageOf(frame: Frame, mirrors: Mirror[], { pools, lows }: Sums): CaseDamage {
+  const types = typesOf(frame, mirrors);
+  const damage = { typed: amountsOf(frame, pools, types), least: amountsOf(frame, lows, types) };
+  addTau(frame, mirrors, { pools, lows }, damage);
+  return damage;
+}
+
 /** What killsAtLeast reads of an order. */
 function leastOf(frame: Frame, mirrors: Mirror[], most: Scalars, { lows, amounts }: Pick<LeastOfOrder, 'lows' | 'amounts'>): LeastOfOrder {
   const { stats } = frame;
@@ -463,10 +509,7 @@ function ceilingsOf(frame: Frame, orders: readonly BuildMod[][], exilus: BuildMo
   const idleMost = frame.baseSpreads ? null : idleMostOf(frame, first, lows, scalars.firing);
   return orders.map((order, index) => {
     const mirrors = index === 0 ? first : mirrorsOf(frame, order, exilus) ?? first;
-    const types = typesOf(frame, mirrors);
-    const typed = amountsOf(frame, pools, types);
-    const least = amountsOf(frame, lows, types);
-    addTau(frame, mirrors, { pools, lows }, { typed, least });
+    const { typed, least } = damageOf(frame, mirrors, { pools, lows });
     const spreads = frame.baseSpreads || SPREAD_TYPES.some((type) => typed[type] > 0 || scalars.forced.some((proc) => proc.type === type));
     return { most: caseCeiling(frame, scalars, { typed, least }), firing: scalars.firing, spreads, idleMost, kills: !frame.mustKill || killsAtLeast(frame, leastOf(frame, first, scalars, { lows, amounts: least })) };
   });

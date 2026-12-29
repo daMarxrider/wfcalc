@@ -76,7 +76,7 @@ function checkNumbers(mine: OrderCeiling | undefined, own: PullCeiling, { build,
 }
 
 /** A seeded generator of numbers in [0, 1) (mulberry32): the same builds on every run. */
-function seeded(seed: number): () => number {
+export function seeded(seed: number): () => number {
   let state = seed;
   return () => {
     state = (state + 0x6d2b79f5) | 0;
@@ -90,7 +90,7 @@ function seeded(seed: number): () => number {
 export interface Shape { weapon: string; request?: Partial<BruteForceRequest>; /** Mods of every set. */ always: string[]; /** The Exilus mods to draw from. */ exilus?: string[]; /** The least share of ceilings over three quarters of the exact minimum. */ tight?: number }
 
 /** Sets of 2 to 8 mods the ceiling follows: `always`, and others of the weapon, now and then below the top rank. */
-function* drawn({ weapon, always, exilus = [] }: Shape, plan: BruteForcePlan, random: () => number): Generator<{ mods: BuildMod[]; exilus: BuildMod | null }> {
+export function* drawn({ weapon, always, exilus = [] }: Shape, plan: BruteForcePlan, random: () => number): Generator<{ mods: BuildMod[]; exilus: BuildMod | null }> {
   const ceiling = makeLeafCeiling(game, plan, scaledFor(plan));
   assert.ok(ceiling);
   const pool = modsForWeapon(game, game.weapons[weapon]).filter((mod) => mod.effects.length && !always.includes(mod.name) && !exilus.includes(mod.name) && ceiling([[{ name: mod.name }]], null, 100));
