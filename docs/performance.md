@@ -699,6 +699,22 @@ Time to kill, Corrupted Bombard 150, 10 kills, default shortlist, 1/400 of the t
 
 A real search keeps 800. Torid and Phenmor are inside the noise there. A shortlist without these mods gains nothing.
 
+## Group objective: builds that cannot win are given up (#526, 2026-12-29, laptop)
+
+A group's clear takes at least one kill, and five when the build spreads no Electricity, Gas or Blast, so the limits for time to kill now hold for the group objective as well. Proof: `docs/performance_research.md`, appendix C, section 16.
+
+The whole tree on one thread that did not plan, Bombard 150, 10 kills, 800 builds kept (as a real search keeps), CPU time, one run of the old code and the mean of two of the new. Kept builds and scores are the same in every row:
+
+| Weapon | Shortlist | Slot orders | Given up | CPU | new / old |
+|---|---|---|---|---|---|
+| Soma Prime | 17 | 44,157 | 33,179 | 124.9 → 23.3 s | 0.19 |
+| Amprex | 16 | 24,400 | 19,363 | 47.5 → 11.0 s | 0.23 |
+| Hek | 15 | 17,469 | | 32.8 → 9.9 s | 0.30 |
+| Nikana Prime | 17 | 60,072 | 38,818 | 134.7 → 49.1 s | 0.36 |
+| Tonkor | 17 | 60,072 | 19,499 | 249.2 → 161.4 s | 0.65 |
+
+Before, no group build was ever given up. Tonkor gains least: many of its builds spread damage, and those only count one kill. Nikana Prime's two new runs were 41.4 and 56.7 s, so its ratio is rough.
+
 ## All-rounder: slot orders are skipped by a cheap limit (2026-12-29, laptop)
 
 An all-rounder walk had no limit before pricing: it resolved and priced every slot order, and only gave up between enemies. Now the leaf ceiling of each enemy gives a proven least part of the set's budget. A block is priced in the order of the first enemy's part, and an order whose parts already spend the budget is dropped before its build is resolved. Proof: `docs/performance_research.md`, appendix C, section 17.
