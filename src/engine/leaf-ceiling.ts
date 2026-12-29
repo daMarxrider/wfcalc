@@ -90,6 +90,9 @@ interface Frame extends CaseTarget {
   pairings: Map<string, Int8Array>;
 }
 
+/** What stands for an amount that rounding alone can make: far above any rounding error, far below any damage or round that counts. */
+const CRUMB = 1e-9;
+
 /** Eclipse and its like (build.ts finalFactorOf), which multiply all of the base damage but what Condition Overload adds. */
 const finalMultiplierOf = (resolved: ResolvedBuild): number => lookup(resolved.bonusTotals, 'damageMultiplier') ?? 1;
 
@@ -365,8 +368,8 @@ function scalarsOf(frame: Frame, mirrors: Mirror[], { pools, lows }: Sums, allow
   return {
     firing: {
       fireRate: mirrors.some((mirror) => mirror.lock) ? stats.fireRate : Math.max(0.05, stats.fireRate * (1 + pools[P.fireRate]) * flat.fireRateMult),
-      // An Incarnon form's charges ignore magazine mods (build.ts firingOf).
-      magazineSize: Math.max(1, frame.resolved.incarnonFormActive ? stats.magazineSize : Math.round(stats.magazineSize * (1 + pools[P.magazine]))),
+      // An Incarnon form's charges ignore magazine mods (build.ts firingOf). At exactly half a round the build's own sum, in its slot order, can round up where this one would not.
+      magazineSize: Math.max(1, frame.resolved.incarnonFormActive ? stats.magazineSize : Math.round(stats.magazineSize * (1 + pools[P.magazine]) + CRUMB)),
       reloadTime: delay + (stats.reloadTime - delay) / (1 + pools[P.reloadSpeed]),
       ammo: frame.resolved.ammo,
       spoolSeconds: 0,
@@ -389,9 +392,6 @@ function scalarsOf(frame: Frame, mirrors: Mirror[], { pools, lows }: Sums, allow
     pools,
   };
 }
-
-/** What stands for an amount that rounding alone can make: far above any rounding error, far below any damage that counts. */
-const CRUMB = 1e-9;
 
 /** The damage of a slot order by type, before the damage bonus, at the pools' `sums`: `types` says what each base element ends up as. */
 function amountsOf(frame: Frame, sums: Float64Array, types: Int8Array): Float64Array {

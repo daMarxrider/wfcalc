@@ -1264,7 +1264,7 @@ scores below the floor (`pruning.ts`), so no completion can be kept.
 6. **Candidates are at their top rank** and fixed mods at the rank the plan gives. That is how the
    walk resolves them.
 7. Floating point: the comparisons carry a relative headroom of 1e-6 (`ROUNDING`). No further
-   analysis of rounding is made, but for one yes or no: whether a physical type is there at all (section 21).
+   analysis of rounding is made, but for one yes or no: whether a physical type, or the last round of a magazine, is there at all (section 21).
    The leaf adds the pools once, in the first slot order's order, and the engine adds them in each build's own.
 
 #### 3. Shape of the proof
@@ -2692,6 +2692,9 @@ So `addTau` never lets p go below 1e-9 of what it was. When B pairs, x is within
 The same can happen without Tau, to any physical type whose three or more bonuses sum to exactly -100%. This hole was older than Tau: Convectrix with two Slash mods and a malus of -430%
 Slash had a limit above its true run. `amountsOf` now counts a type of the weapon while its factor `1 + bonus` is above -1e-9, with at least 1e-9 of its base. In the least amounts those
 1e-9 change nothing: the shares take half a rounding step off each type, and the kill test asks for more than one.
+
+The magazine is a yes or no too: at exactly half a round, the order of three magazine bonuses decides whether the engine rounds up (Braton Prime with Magnetic Capacity,
+Tainted Mag and Wildfire: 169 or 170). `scalarsOf` adds 1e-9 before it rounds, so the leaf never has a round less than B.
 
 **Checked** on 39,909 random slot orders with Tau (alone and paired; rivens, many with a malus of exactly -100% on a physical type; shields, armour, Overguard; one run with Eclipse in most plans): no
 limit above the real run and no number below the build's own. The closest limit was 0.999 of its run. Tests: `tests/leaf-ceiling-tau.test.ts`, `tests/leaf-ceiling-rounding.test.ts`,

@@ -7,7 +7,11 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { resolveBuild, type Build, type BuildMod } from '../src/engine/build.ts';
 import type { PhysicalType } from '../src/types.ts';
-import { checkSet, game, planOf } from './leaf-ceiling-check.ts';
+import { orderCeilings } from '../src/engine/leaf-ceiling.ts';
+import { checkSet, game, planOf, scaledFor } from './leaf-ceiling-check.ts';
+
+/** Every order of three mods. */
+const slotOrders = (names: string[]): BuildMod[][] => [[0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]].map((order) => order.map((at) => ({ name: names[at] })));
 
 /** A Convectrix whose hits are weak enough behind armour for that 1 a pellet to show, and a riven that takes `malus` % of a type. */
 function crumbs(type: PhysicalType, malus: number, { mode, steelPath, orders }: { mode?: string; steelPath: boolean; orders: BuildMod[][] }): void {
@@ -27,4 +31,16 @@ void test('all of the type moves with Tau, but for a crumb', () => {
 void test('a type at exactly -100% without Tau, but for a crumb', () => {
   const [serration, shredder]: BuildMod[] = [{ name: 'Sweeping Serration' }, { name: 'Shredder' }];
   crumbs('slash', 430, { steelPath: true, orders: [[serration, shredder], [shredder, serration]] });
+});
+
+void test('a magazine that is rounded up in one slot order only', () => {
+  const plan = planOf('Braton Prime', [], { enemy: 'Bombard', level: 100 });
+  const orders = slotOrders(['Magnetic Capacity', 'Tainted Mag', 'Wildfire']);
+  const magazines = orders.map((mods) => resolveBuild(game, { weapon: plan.weapon, mods }).magazineSize);
+  // The danger: the order asked first has a round less than another one of the set.
+  const [least, most] = [Math.min(...magazines), Math.max(...magazines)];
+  assert.equal(most, least + 1, magazines.join(', '));
+  const smallFirst = orders.toSorted((a, b) => magazines[orders.indexOf(a)] - magazines[orders.indexOf(b)]);
+  const ceilings = orderCeilings(game, plan, scaledFor(plan))?.(smallFirst, null, 16384);
+  assert.ok(ceilings?.every(({ firing }) => firing.magazineSize >= most), JSON.stringify(ceilings?.map(({ firing }) => firing.magazineSize)));
 });
