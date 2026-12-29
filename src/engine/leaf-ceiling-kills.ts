@@ -14,16 +14,17 @@ import { P, typeIndex } from './leaf-ceiling-mirror.ts';
 export interface LeastOfOrder { lows: Float64Array; amounts: Float64Array; multishot: number; critMultiplier: number; mostCritChance: number }
 
 const TOXIN = typeIndex('toxin');
+const TICK_POOLS = [P.statusDamage, P.heat, P.cold, P.electricity, P.toxin];
 
 /** True only when a pull does direct damage to every layer the target has, whatever the stacks. False says nothing. */
 export function killsAtLeast(target: CaseTarget, { lows, amounts, multishot, critMultiplier, mostCritChance }: LeastOfOrder): boolean {
   const factors = [1 + lows[P.baseDamage], 1 + lows[P.directDamage], 1 + lows[P.faction], multishot, target.location];
-  // A tick below 0 could outweigh the hit.
-  if (!factors.every((factor) => factor > 0) || 1 + lows[P.statusDamage] < 0) return false;
+  // A tick below 0 could outweigh the hit (dot.ts tickScale floors neither factor).
+  if (!factors.every((factor) => factor > 0) || TICK_POOLS.some((pool) => 1 + lows[pool] < 0)) return false;
   // Under 1x every tier a hit can have may be floored at 0 once each hit crits.
   if (critMultiplier < 1 && mostCritChance >= 1) return false;
   // A type under half a step of the rounding (1/32 of the base damage) may round away.
-  const survives = (type: number): boolean => amounts[type] > target.baseTotal / 64;
+  const survives = (type: number): boolean => amounts[type] > target.baseTotal * (1 / 64 + 1e-9);
   const hurts = (on: Float64Array): boolean => amounts.some((_, type) => survives(type) && on[type] > 0);
   const { overguard, shield } = target.scaled;
   if (overguard > 0 && !(hurts(target.onOverguard) && target.resolved.overguardDamageMultiplier > 0)) return false;

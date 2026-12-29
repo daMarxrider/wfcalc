@@ -2471,11 +2471,11 @@ its stacks count (section 15). All must hold:
 |---|---|
 | `1 + lows[baseDamage] > 0` | a base damage bucket at or below 0 (-damage riven, the malus of a mod): no hit, or a negative one |
 | `1 + lows[directDamage] > 0`, `1 + lows[faction] > 0` | the same for the direct-damage and faction factors |
-| `1 + lows[statusDamage] >= 0` | a tick below 0: `statusDamageBonus` is not clamped (`1 + bonus`), and a negative tick could outweigh the hit |
+| `1 + lows[statusDamage] >= 0`, `1 + lows[each base element] >= 0` | a tick below 0: `tickScale` clamps neither factor (no element malus exists today), and a negative tick could outweigh the hit |
 | the least multishot above 0, and the weapon's own above 0 | no pellet (a held beam has no floor of 1) |
 | the location factor above 0, the Overguard damage factor above 0 | a zero body or weak-point factor of the target, a base that deals nothing to Overguard |
 | the least crit multiplier `>= 1`, or the largest crit chance `< 1` | a mean crit factor of 0: `critTierAverage` floors every tier at 0, so the mean is never negative, but with `m < 1` and a chance of 100% or more every tier a hit can have may be at the floor |
-| for every layer the target has (Overguard, shield, health): a damage type whose least amount is above half a quantum (`base / 64`) and whose factor on that layer is above 0 | a layer nothing can damage (shield: a type the shield ignores; the shield may also be passed by Toxin on health) |
+| for every layer the target has (Overguard, shield, health): a damage type whose least amount is above half a quantum (`base / 64`, with a margin of 1e-9 of the base) and whose factor on that layer is above 0 | a layer nothing can damage (shield: a type the shield ignores; the shield may also be passed by Toxin on health) |
 
 *Lemma K.* If K holds, the settled hit of every fight of every run of the order kills in a finite time or the fight is
 infinitely long. Proof: by section 14 every pool sum of every build of the order, at every stack count, is at least `lows`,
@@ -2484,8 +2484,8 @@ factors that do not fall when a sum grows, so each holds for the build at each f
 a product of factors above 0 on every layer present: amount (a type that survives quantization: more than half a quantum rounds
 to at least one), the type's factor on the layer, multishot, mean crit, location, faction, the damage buckets. Ticks are not
 negative (`1 + statusDamage >= 0`, every other factor of a tick is one of the above or a count). So every layer's rate is
-above 0, `killOf` returns a time, and the stepped fight, which adds ticks that are not negative to a direct rate above 0,
-ends. Attenuation only scales rates by a factor in (0, 1]; the ceiling does not cover such targets anyway (gap list).
+above 0 and `killOf` returns a time. The stepped fight ends as well: if none of its 48 steps kills (a step inside a reload has
+no direct rate), the rest is spent at the settled rate, or at that of the settled Cold cycle, and both are above 0. Attenuation only scales rates by a factor in (0, 1]; the ceiling does not cover such targets anyway (gap list).
 
 *The guard G* (`bareBaseKills`). Asked once for a search: the engine's own settled hit of the base without mods, at `least`,
 kills in a finite time above 0. K reasons about formulas; G catches what is not in a formula, such as a fault in a weapon's own
@@ -2498,10 +2498,11 @@ by the exact limit as before. K does not read the armour: armour never takes a p
 
 *What is built* (`leaf-ceiling-kills.ts`; `CeilingPlan.mustKill`). An order that fails K gets no ceiling and goes the old way.
 
-*Attacked* on 41,693 random slot orders that pass K and have a ceiling, two thirds of them drawn with large riven maluses: every one
+*Attacked* on 52,609 random slot orders that pass K and have a ceiling, most of them drawn with large riven maluses: every one
 kills, and none has more dps than its limit (closest 0.9987). Of the orders K turned away, 3 had more
 dps than their limit, by up to 3.7 times.
-No case is known where the layer conditions of K decide on a real weapon; they stay because the proof uses them.
+The layer conditions decide on weapons with one damage type: a Sonicor whose riven takes 98.9% of its Impact, with Pathogen Rounds
+against a Treasurer, never kills and reports 360 dps, where the bare limit says at most 6.4.
 
 ## Appendix D. The room bound for mission searches
 

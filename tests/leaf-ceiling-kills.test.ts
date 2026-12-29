@@ -11,7 +11,7 @@ import { makeLeafCeiling } from '../src/engine/leaf-ceiling.ts';
 import type { CaseTarget } from '../src/engine/leaf-ceiling-case.ts';
 import { bareBaseKills, killsAtLeast, type LeastOfOrder } from '../src/engine/leaf-ceiling-kills.ts';
 import { P, POOLS, typeIndex } from '../src/engine/leaf-ceiling-mirror.ts';
-import type { RivenSpec } from '../src/engine/riven.ts';
+import { perfectRiven, type RivenSpec } from '../src/engine/riven.ts';
 import { DAMAGE_TYPES } from '../src/types.ts';
 import { game, planOf, scaledFor } from './leaf-ceiling-check.ts';
 
@@ -79,6 +79,20 @@ void test('a build that never kills can report more dps than its time limit allo
   assert.equal(secondsOf(true), 0);
 });
 
+void test('a shield nothing left of the weapon hurts: most dps on health, no kill, no limit', () => {
+  // -98.9% Impact rounds the only damage type away, and these shields ignore the Toxin of the mod.
+  const riven = perfectRiven(game, game.weapons.Sonicor, { stats: ['multishot', 'crit-chance'], malus: 'impact' }, 0.925);
+  const plan = planOf('Sonicor', [], { objective: 'dps', enemy: 'Treasurer', level: 30, kills: 2, base: { riven } });
+  const scaled = scaledFor(plan);
+  const order = [{ name: 'Pathogen Rounds' }];
+  const input: Build = { ...plan.base, weapon: 'Sonicor', mods: order };
+  const hit = hitEnemy(game, resolveBuild(game, input), scaled, { steadyStatus: true, kills: 2, input });
+  const secondsOf = (mustKill: boolean): number => makeLeafCeiling(game, { ...plan, mustKill }, scaled)?.([order], null, 16384)?.[0] ?? 0;
+  assert.equal(hit.timeToKill, null);
+  assert.ok(hit.totalDps > (10 * 2 * (scaled.overguard + scaled.shield + scaled.health)) / secondsOf(false), 'the case no longer shows the danger');
+  assert.equal(secondsOf(true), 0);
+});
+
 /** A target with Overguard, shield and health, hurt by Impact on every layer. */
 function madeUp(): { target: CaseTarget; least: LeastOfOrder } {
   const on = (names: string[]): Float64Array => Float64Array.from(DAMAGE_TYPES, (type) => (names.includes(type) ? 1 : 0));
@@ -94,6 +108,8 @@ for (const [label, expected, change] of [
   ['no direct damage', false, ({ least }) => { least.lows[P.directDamage] = -1; }],
   ['a negative faction factor', false, ({ least }) => { least.lows[P.faction] = -1.2; }],
   ['ticks that heal', false, ({ least }) => { least.lows[P.statusDamage] = -1.1; }],
+  ['ticks of one element that heal', false, ({ least }) => { least.lows[P.toxin] = -1.1; }],
+  ['damage at exactly half a step of the rounding', false, ({ least }) => { least.amounts[typeIndex('impact')] = 100 / 64; }],
   ['ticks that do nothing', true, ({ least }) => { least.lows[P.statusDamage] = -1; }],
   ['no multishot', false, ({ least }) => { least.multishot = 0; }],
   ['a rate that is not a number', false, ({ least }) => { least.multishot = NaN; }],
