@@ -495,7 +495,7 @@ function fightRun(snapshot: Snapshot, build: ResolvedBuild, scaled: ScaledEnemy,
   let phase = seconds % cycle;
   let last = first.timeToKill;
   for (let kill = 1; kill < kills; kill++) {
-    const spent = spentBy(options, seconds, groups);
+    const spent = spentBy(seconds, groups);
     if (spent > allowed || tooLong?.(kills - kill, allowed - spent)) return gaveUp(first);
     const left = stacks;
     stacks = run.map((source, i) => nextKillStacks(source, left[i], last));
@@ -511,10 +511,10 @@ function fightRun(snapshot: Snapshot, build: ResolvedBuild, scaled: ScaledEnemy,
 }
 
 /**
- * What the kills so far have used of HitOptions.giveUpSeconds: with `targets` the seconds of their groups. The kills left need at least
- * their own seconds of the rest either way, since a clear is never shorter than its kill (groupWork).
+ * What the kills so far have used of HitOptions.giveUpSeconds: the seconds of their groups where there are any (null without `targets`).
+ * The kills left need at least their own seconds of the rest either way, since a clear is never shorter than its kill (groupWork).
  */
-const spentBy = ({ targets = 1 }: HitOptions, seconds: number, groups: number | null): number => (targets > 1 && groups !== null && groups > seconds ? groups : seconds);
+const spentBy = (seconds: number, groups: number | null): number => (groups !== null && groups > seconds ? groups : seconds);
 
 /** Whether `kills` kills are proven not to fit in `seconds`. */
 type TooLong = (kills: number, seconds: number) => boolean;
