@@ -20,6 +20,7 @@ import { StepRates } from './step-rates.ts';
 import { AMMO_EFFICIENCY_CAP, ammoBuffUptime, expectedAmmoCost } from './ammo.ts';
 import { BEAM_DECAY_DELAY, BEAM_DECAY_TIME, BEAM_RAMP_TIME, beamStart, RunFights, simulationCeiling, type SimulationOptions, type SimulationResult } from './simulate.ts';
 import { OVERSPHERE, spawnsOverspheres } from './exalted.ts';
+import { clearsOfKill, hasExtras, killShare } from './group-share.ts';
 import { marrowNote } from './marrow.ts';
 import { chainOf, gasCloudOf, KnotCurve, knotScales, LinearCurve, movementOf, NO_PULL, nextPhase, rangeOf, roomOf, statusSeconds, swingOf, TraceCurve, type CurveFight, type RoomInput, type TracePoint } from './room-fight.ts';
 import { cannotKill, creditedPulls, fewestPulls, fewestPullsAt, GRID_SECONDS, killSlack, mostPerPull, tickSecondsBy, type FightCeiling, type PullCeiling } from './run-bound.ts';
@@ -110,6 +111,8 @@ export interface HitOptions {
   /**
    * With `steadyStatus` or `simulate`, and `kills` > 1: give the run up once it has taken longer than this many seconds (EnemyHit.gaveUp; pruning.ts).
    * With `targets` > 1 these are group seconds, the sum of `groupTimeToKill` over the kills: do not pass the kill seconds a floor allows then.
+   * Only safe for a build whose first run is its score (pruning.ts pricedOnce). Any other prices a run to settle a share and then
+   * another, and a limit on the first changes what it settles on: a build that fits can be given up. Nothing here checks it.
    */
   giveUpSeconds?: number;
   /** With `giveUpSeconds`: also give the run up by one of its fights (docs/performance_research.md, appendix B), for up to two more hits a run that is not; default true. The kept scores are the same either way. */
@@ -458,7 +461,7 @@ function fightLengthHit(snapshot: Snapshot, build: ResolvedBuild, scaled: Scaled
   if (options.mission === undefined || options.collect !== undefined) {
     const ceiling = runCeiling(snapshot, build, scaled, options);
     if (ceiling?.tooLong(killsOf(options), options.giveUpSeconds ?? Infinity)) return gaveUp(ceiling.hit);
-    return fightRun(snapshot, build, scaled, options, ceiling?.tooLong);
+    return fightRun(snapshot, build, scaled, options, ceiling);
   }
   // The room's curves come from the fights of the run itself, which `collect` hands over.
   const collect: CollectedFight[] = [];
@@ -473,10 +476,11 @@ const killsOf = (options: HitOptions): number => Math.min(MAX_KILLS, Math.max(1,
 /**
  * The run of kills of fightLengthHit. On-kill stacks the run earns (runKillSources, #357): each
  * kill starts with what the last one left plus its own stack; inside a fight one is lost per
- * timer, priced at the fight's mean stacks. With `tooLong` (runCeiling) it is given up as soon as
+ * timer, priced at the fight's mean stacks. With `limits` (runCeiling) it is given up as soon as
  * the kills left are proven not to fit in the seconds left (docs/formulas.md, section 14).
  */
-function fightRun(snapshot: Snapshot, build: ResolvedBuild, scaled: ScaledEnemy, options: HitOptions, tooLong?: TooLong): EnemyHit {
+function fightRun(snapshot: Snapshot, build: ResolvedBuild, scaled: ScaledEnemy, options: HitOptions, limits?: RunLimits | null): EnemyHit {
+  const killSeconds = (seconds: number): number => limits?.killSeconds(seconds) ?? seconds;
   const kills = killsOf(options);
   const from = options.runFrom ?? options.input;
   const run = kills > 1 && from ? runKillSources(snapshot, from, build) : [];
@@ -486,7 +490,7 @@ function fightRun(snapshot: Snapshot, build: ResolvedBuild, scaled: ScaledEnemy,
   // A trigger that never reloads fights every kill alike, unless the run earns stacks.
   const oneFight = kills === 1 || (!Number.isFinite(cycle) && !run.length);
   const allowed = oneFight ? Infinity : options.giveUpSeconds ?? Infinity;
-  const first = fight(stacks, undefined, allowed);
+  const first = fight(stacks, undefined, killSeconds(allowed));
   if (oneFight || first.timeToKill === null || first.timeToKill <= 0) return first;
   // The next target is shot the moment this one dies: wherever the magazine cycle is then.
   let seconds = first.timeToKill;
@@ -496,10 +500,10 @@ function fightRun(snapshot: Snapshot, build: ResolvedBuild, scaled: ScaledEnemy,
   let last = first.timeToKill;
   for (let kill = 1; kill < kills; kill++) {
     const spent = spentBy(seconds, groups);
-    if (spent > allowed || tooLong?.(kills - kill, allowed - spent)) return gaveUp(first);
+    if (spent > allowed || limits?.tooLong(kills - kill, allowed - spent)) return gaveUp(first);
     const left = stacks;
     stacks = run.map((source, i) => nextKillStacks(source, left[i], last));
-    const next = fight(stacks, Number.isFinite(cycle) ? phase : undefined, allowed - spent);
+    const next = fight(stacks, Number.isFinite(cycle) ? phase : undefined, killSeconds(allowed - spent));
     if (next.timeToKill === null) return next;
     seconds += next.timeToKill;
     pulls += next.shotsToKill;
@@ -519,8 +523,15 @@ const spentBy = (seconds: number, groups: number | null): number => (groups !== 
 /** Whether `kills` kills are proven not to fit in `seconds`. */
 type TooLong = (kills: number, seconds: number) => boolean;
 
+/** What gives a run up: both read the seconds of HitOptions.giveUpSeconds, which are a group's with `targets`. */
+interface RunLimits {
+  tooLong: TooLong;
+  /** The most seconds the kills themselves can take of them (group-share.ts killShare). */
+  killSeconds: (seconds: number) => number;
+}
+
 /** Proves a run too slow for HitOptions.giveUpSeconds (#407), whole or after any of its kills, with a hit to report it by; null without such a limit, or where nothing is proven. */
-function runCeiling(snapshot: Snapshot, build: ResolvedBuild, scaled: ScaledEnemy, options: HitOptions): { tooLong: TooLong; hit: EnemyHit } | null {
+function runCeiling(snapshot: Snapshot, build: ResolvedBuild, scaled: ScaledEnemy, options: HitOptions): RunLimits & { hit: EnemyHit } | null {
   const allowed = options.giveUpSeconds ?? Infinity;
   if (killsOf(options) === 1 || !Number.isFinite(allowed)) return null;
   const input = { snapshot, build, scaled, options };
@@ -529,7 +540,15 @@ function runCeiling(snapshot: Snapshot, build: ResolvedBuild, scaled: ScaledEnem
   const { most, hit } = pullCeiling(input, capped, allowed);
   const oneFight = options.fightBounds === false ? null : oneFightTooLong(input, capped);
   const fresh = fromFullMagazine(build);
-  return { hit, tooLong: (kills, seconds) => runTooLong(most, fresh, kills, seconds) || oneFight?.(kills, seconds) === true };
+  const clears = clearsOfKill(capped, hit.dot, { targets: options.targets, health: scaled.health });
+  const killSeconds = (seconds: number): number => killShare(seconds, clears);
+  return {
+    hit, killSeconds,
+    tooLong: (kills, seconds) => {
+      const each = killSeconds(seconds);
+      return runTooLong(most, fresh, kills, each) || oneFight?.(kills, each) === true;
+    },
+  };
 }
 
 /**
@@ -985,9 +1004,6 @@ export function extraSpreadOf(snapshot: Snapshot, input: ResolvedBuild, scaled: 
   const exodia = exodiaDpsOf(build, (shot.health / context.hit.averageCrit) * build.withoutOverload * sustainedPulls(build) * beamShare(build, Infinity)) * seconds;
   return [exodia, residualZoneDamage(context, seconds), oversphereDamage(context, 2), irradiatedDamage(context, seconds)];
 }
-
-const hasExtras = (build: ResolvedBuild): boolean =>
-  build.exodiaForceShare > 0 || build.residualZone !== null || spawnsOverspheres(build.weapon) || build.irradiateShare > 0;
 
 /** The extras of a build that has any (Exodia Force, a residual zone, overspheres, Secondary Irradiate), else none. */
 function extrasOf(snapshot: Snapshot, build: ResolvedBuild, scaled: ScaledEnemy): CurveFight['extrasAt'] {

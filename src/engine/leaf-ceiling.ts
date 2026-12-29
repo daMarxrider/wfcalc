@@ -20,6 +20,7 @@ import { bareBaseKills, killsAtLeast, type LeastOfOrder } from './leaf-ceiling-k
 import { overloadMultiplies } from './overload.ts';
 import { fightTooLong, type OrderFights } from './leaf-ceiling-fights.ts';
 import { fewestGroupSeconds, fewestSeconds } from './leaf-ceiling-seconds.ts';
+import { SPREAD_TYPES, spreadsByItself } from './group-share.ts';
 import { isBatteryWeapon, NEXT_SHOT, shellReload, spoolSeconds } from './traits.ts';
 import type { FightCeiling, PullCeiling, TickingStatus } from './run-bound.ts';
 import { automaticAttenuation, resolveAttenuation, type AttenuationProfile } from './attenuation.ts';
@@ -227,8 +228,8 @@ export function makeFightLimit(snapshot: Snapshot, plan: Omit<CeilingPlan, 'targ
   });
 }
 
-/** The damage types whose status hurts the enemies around the target. */
-const SPREAD_TYPES = (['electricity', 'gas', 'blast'] as const).map(typeIndex);
+/** SPREAD_TYPES in the leaf's amounts. */
+const SPREADING = SPREAD_TYPES.map(typeIndex);
 
 /** damage.ts killsOf. */
 const killsIn = (kills: number): number => Math.min(100, Math.max(1, Math.floor(kills)));
@@ -256,7 +257,7 @@ function frameOf(snapshot: Snapshot, plan: CeilingPlan, scaled: ScaledEnemy, { m
     ...targetOf(snapshot, resolved, scaled, plan.kills),
     snapshot, context, base, stats, baseForced, combined, marks, elemental,
     baseLow: basePools(least, context.faction),
-    baseSpreads: resolved.residualZone !== null || resolved.exodiaForceShare > 0,
+    baseSpreads: spreadsByItself(resolved),
     mustKill: plan.mustKill ?? false,
     leastCritFlat: lookup(least.bonusTotals, 'critDamageFlat') ?? 0,
     mirrors: new Map(),
@@ -510,7 +511,7 @@ function ceilingsOf(frame: Frame, orders: readonly BuildMod[][], exilus: BuildMo
   return orders.map((order, index) => {
     const mirrors = index === 0 ? first : mirrorsOf(frame, order, exilus) ?? first;
     const { typed, least } = damageOf(frame, mirrors, { pools, lows });
-    const spreads = frame.baseSpreads || SPREAD_TYPES.some((type) => typed[type] > 0 || scalars.forced.some((proc) => proc.type === type));
+    const spreads = frame.baseSpreads || SPREADING.some((type) => typed[type] > 0 || scalars.forced.some((proc) => proc.type === type));
     return { most: caseCeiling(frame, scalars, { typed, least }), firing: scalars.firing, spreads, idleMost, kills: !frame.mustKill || killsAtLeast(frame, leastOf(frame, first, scalars, { lows, amounts: least })) };
   });
 }

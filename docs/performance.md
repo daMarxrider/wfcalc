@@ -816,6 +816,29 @@ Plain enemies at level 150 (Bombard is not Corrupted Bombard), 10 kills, one thr
 
 On the whole trees it gives up exactly as many orders as before, only sooner. Guns are not asked and did not slow down: Hek 1.00, Soma Prime 0.95 (whole trees, shortlist 18, ttk).
 
+## Group objective: a build that spreads nothing is given up by its kills' share of the time (2026-12-30, laptop)
+
+A group search gives a build up once its clears take too long. The limits that see this early are about kills, not clears: they asked whether the kills left fit in the time the clears have left. A build that spreads no damage to the enemies around its target needs five kills for a group of five, so it was given five times too much time. Now the limits get a fifth of the time for such a build. Proof: `docs/performance_research.md`, appendix C, section 23.
+
+Plain enemies at level 150 (Bombard is not Corrupted Bombard), 10 kills, one thread that did not plan, 800 builds kept, CPU time, old and new in turns (old, new, new, old) after a warm-up. Kept builds, scores and the number of slot orders counted are the same in every run. Shortlists of 17 and 18 are the whole tree:
+
+| Weapon | Enemy | Objective | Shortlist | Slot orders | Given up | Old | New | new / old |
+|---|---|---|---|---|---|---|---|---|
+| Nikana Prime | Bombard | group | 17 | 60,072 | 57,747 → 57,999 | 19.1, 18.2 s | 12.1, 11.3 s | 0.63 |
+| Hek | Bombard | group | 17 | 49,299 | 47,545 → 47,661 | 19.1, 18.0 s | 14.6, 12.8 s | 0.74 |
+| Soma Prime | Bombard | group | 17 | 44,157 | 42,563 → 42,812 | 9.3, 8.9 s | 7.5, 6.6 s | 0.78 |
+| Lex Prime | Bombard | group | 17 | 39,689 | 37,942 → 37,992 | 18.0, 16.9 s | 15.1, 13.1 s | 0.81 |
+| Torid | Bombard | group | 17 | 49,299 | 48,167 → 48,269 | 9.7, 9.3 s | 8.2, 7.4 s | 0.82 |
+| Hek | Corpus Tech | group | 17 | 39,689 | 37,970 → 38,114 | 14.6, 13.4 s | 12.3, 10.6 s | 0.82 |
+| Hek, default shortlist, 1/256 of the tree | Bombard | group | 29 | 21,124 | 19,591 → 19,678 | 9.5, 9.6 s | 7.1, 6.9 s | 0.74 |
+| Soma Prime, default shortlist, 1/256 of the tree | Bombard | group | 28 | 14,197 | 12,987 → 13,061 | 7.6, 7.5 s | 5.9, 6.0 s | 0.79 |
+| Lex Prime, default shortlist, 1/256 of the tree | Bombard | group | 28 | 12,803 | 11,523 → 11,595 | 8.6, 8.9 s | 7.0, 6.9 s | 0.80 |
+| Nikana Prime, default shortlist, 1/256 of the tree | Bombard | group | 27 | 11,386 | 10,004 → 10,070 | 8.6, 8.5 s | 7.0, 7.0 s | 0.82 |
+| Torid, default shortlist, 1/256 of the tree | Bombard | group | 29 | 15,603 | 14,220 → 14,306 | 17.5, 16.6 s | 14.3, 13.6 s | 0.82 |
+| Hek | Bombard | ttk | 18 | 72,139 | 70,460 | 7.4, 6.8 s | 7.6, 6.8 s | 1.01 |
+
+The last row is a control: without a group the rule never applies. "Given up" counts orders that were never priced and orders stopped part-way. It rises only a little: most of the gain is that the same builds are given up sooner. Builds that spread damage gain nothing here.
+
 ## Attempts
 
 | Idea | Baseline → result | Verdict | Why |
@@ -838,6 +861,9 @@ On the whole trees it gives up exactly as many orders as before, only sooner. Gu
 | Share a build's on-kill stack counts between the enemies of a set (2026-12-28) | sets with Primary Merciless: 8% to 16% fewer resolves, CPU 0.98 (0.89-1.06) on Acceltra Prime and 0.98 (0.92-1.11) on Hek, 20 pairs each | dropped | 2%, not worth a class and an option |
 | Rule guns out by one fight before the build is resolved, as melee (2026-12-29) | walk CPU 0.96 on Hek, 0.98 on Lex Prime, 0.99 on Soma Prime, 1.00 on Torid, 0.95 on Kohm; without a reload: 1.00 on Lizzie, 0.92 on Epitaph Prime, 1.04 on the arch-melee Centaur and Prisma Veritux (one old, new, new, old each) | melee only | inside the noise: the question costs about what it saves. "Never reloads" describes the gain no better than "melee" does |
 | A sharper cheap limit: on-kill stacks by the index of the kill, status stacks that build up in a fight's first 4 s (2026-12-29) | refuses 15% to 46% of the orders that are priced; walk CPU 1.01 on Hek, 1.01 on Soma Prime, 0.97 on Lex Prime, 0.99 on Torid, 1.02 on Nikana Prime, 0.93 on Hek for a group | not built | what it refuses is 8% to 16% of the pricing time: most of that time is spent on orders that fit or miss by under 1.5 times |
+| Better give-up tests for time to kill, first as tests that know the answer and cost nothing (2026-12-29) | walk CPU saved on Hek, Soma Prime, Lex Prime, Torid and Nikana Prime: on-kill levels and status ramps in the run limit 0.1-3% on the first three and 4-16% on the last two, every kill left at least as long as the fastest one 7-22%, longest kills first 0.0-0.1% | not built | a perfect refusal before a build is resolved would save 34-45%, but with its real cost no idea was worth it: a miss is mostly its first three or four fights, each at a new stack count |
+| A floor for the kills left from one fight at the on-kill caps (2026-12-29) | the proven form saves 0.0-2.6% of a walk and costs 1.5-6.0%; 9.3% for 8.5% on Soma Prime | dropped | without its limits it looks better but is false: a fight that starts late in a magazine can take half as long as one from a full magazine |
+| A limit for runs with Berserker Fury, which have none (2026-12-30) | time to kill: walk CPU 0.95-1.00 on Nikana Prime (5 runs), 0.96 on Glaive Prime, 0.98 on Hek as a control; group: 0.89 on Nikana Prime (one run) | not built | about 9% fewer fights, but under 5% of the time for time to kill. A proof exists for weapons that never reload, with one reader so far |
 
 ## Open leads (measured, not yet done)
 

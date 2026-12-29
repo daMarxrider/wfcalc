@@ -43,7 +43,7 @@ Appendices, in full:
 | Run bound (#407) and its repairs (#424, #440, #441) | merged; A1 and A2 proven, a few points open (appendix A) | none needed |
 | Best first (#431), check after every kill (#427), simulated run bound (#429) | merged | CPU benchmark |
 | Picker fight bounds, claims 1 and 2 (appendix B) | on in the riven picker (#488): picker CPU 0.42x on Soma Prime, 0.78x on Hek, 0.85x on Paris Prime, 0.87x on Nikana Prime | none: the walk and the quick search use them too (performance.md) |
-| Group bound, with rivens (appendix C) | for finished sets of mods on main as a cheap ceiling in front of the exact minimum (#507, section 14 there); at the inner nodes of the walk proven with limits, but 0.88x to 1.09x on whole walks: not switched on | the base's arcanes, buffs, shards, Incarnon perks and forms are covered (#512, section 15); final multipliers in section 20, Tau from mods in section 21, one fight of a melee run in section 22; left: base elements from buffs |
+| Group bound, with rivens (appendix C) | for finished sets of mods on main as a cheap ceiling in front of the exact minimum (#507, section 14 there); at the inner nodes of the walk proven with limits, but 0.88x to 1.09x on whole walks: not switched on | the base's arcanes, buffs, shards, Incarnon perks and forms are covered (#512, section 15); final multipliers in section 20, Tau from mods in section 21, one fight of a melee run in section 22, the limits of a group run that spreads nothing in section 23; left: base elements from buffs |
 | Room bound for mission searches (appendix D) | on in mission searches (#492), proven given the assumptions listed there; whole small searches 0.63x to 1.04x CPU | none: melee, explosions and swings have no bound |
 | Warm threads for the walk (#410) | draft, gain unclear (about 3% in 4 runs that differ by up to 19%) | benchmark; drop it if it does not clearly help |
 | Quick search from missing elements (#404) | draft, unfinished; better builds, at most about 1.8x CPU | see the PR |
@@ -2753,6 +2753,60 @@ the status window and nothing before, and its Heat ticks for 10 a second until t
 **Checked** on 773,150 questions about 55,225 random slot orders (three runs of melee weapons, one of all weapons; one of the melee runs against shielded enemies only, one with Eclipse in most plans and one of Sensate Strike, Heat, Cold, Condition Overload and on-kill mods forced into most sets), at 0.3 to 3 times the real run. 185,435 were answered "too slow", none of them for a
 run that fits. The closest limit was 0.999 of its run. That was with the other question asked as well. On the code as it is now, 224,406 more questions about melee weapons: 57,227 answered "too slow", none wrong.
 Tests: `tests/leaf-ceiling-fights.test.ts` (the question by hand), `tests/leaf-fight-limit.test.ts` (real runs, and one tick of each status against the build's own), `tests/leaf-fight-limit-walk.test.ts`.
+
+#### 23. A group run is asked about its kills' share of the seconds
+
+`group-share.ts` (`clearsOfKill`, `killShare`), `damage.ts` `runCeiling` and `fightRun`. For the group objective `HitOptions.giveUpSeconds` are the seconds of the clears. The engine asked its own limits whether the **kills** left
+fit in the seconds the **clears** have left. That is valid, since a clear is never shorter than its kill (section 16, claim 1), but for a build that spreads nothing it allows five times too much. The leaf ceiling has counted such an order as five kills since
+section 16. This section does the same for the limits of a resolved build.
+
+**The rule.** Let `n` be `targets` rounded down, `capped` the build at its on-kill caps (`cappedBuild`), and `hit` the hit of `pullCeiling`, with every status at the most stacks it can reach. `clears = n` when all of these hold, else `clears = 1` and nothing changes:
+
+- `n >= 2`, and the enemy has health;
+- `capped` has no kitgun zone, no Exodia Force, no overspheres and no Secondary Irradiate (`hasExtras`);
+- `debilitateChance` of `capped` is 0;
+- `hit` has no status entry of Electricity, Gas or Blast (`SPREAD_TYPES`).
+
+With `clears = n` the run limit, the two bounds from one fight (appendix B) and the seconds one fight may take are asked with `share(s) = s / n x (1 + 1e-9)` in place of `s`.
+
+**Claim.** Take a run of `K >= 2` kills that is the build's score (`pricedOnce`) and a limit of `S` seconds. If the rule gives the run up, the run priced to its end takes more than `S` seconds of clears.
+
+*Proof.* A clear is at least its kill, so a fight of more than `S` seconds makes the run's clears take more than `S` by itself. Only fights of at most `S` seconds are left to look at, and for those the ceiling's hit has every status
+at the most stacks it can reach. The rest leans on A2 of appendix A, and on the limits themselves being right for the seconds they are asked with: `formulas.md` section 14 for the run limit, appendix B for the two bounds.
+
+1. **No fight has a proc of Electricity, Gas or Blast.** Every fight, every second pricing at mean stacks and every clear is priced on the build at some stacks `s` between none and the caps. The steady state of a step changes crit chance, crit multiplier and status
+   chance only. `fixedDot` makes an entry for a type in three cases:
+   - *The type has a share of the damage.* The shares are the same at every `s` (A2), so the ceiling's hit has the entry too.
+   - *A guaranteed proc of the type.* The list is the same at every `s` (A2). A proc that needs a crit has a rate above 0 only when the crit chance is above 0, and the ceiling's crit chance is at least that of any step of a fight of at most `S` seconds. So `hit` has to be the one asked with `S`, not with a kill's share of it.
+   - *An arcane adds a rate* (`arcaneProcRates`). Encumber and Scourge add a rate to all 13 statuses at once or to none. When a step has them the ceiling's hit has them too, with an entry each for Electricity, Gas and Blast. Debilitate adds nothing when `debilitateChance` is 0. The stacks move none of the three (`FIXED_BY_STACKS`). The follow-ups add Cold, Corrosive
+     and Heat only. What an Impact proc adds (`impactProcs`) is the same list at every `s`, and it needs an Impact proc, which the first two cases carry to the caps.
+2. **Every clear is exactly `n` kills.** By 1 the chain rate of every step is an empty sum and there is no Blast. In `groupClear` the overspheres, the zone and Exodia Force are 0: they come from the weapon and the arcanes, and no on-kill effect adds to them (F1 of appendix A lists what those add to), so what the caps do not have no fight has. So nothing is carried over,
+   and `groupWork` adds `n` times the number 1. The clear is `n x T` for a kill of `T` seconds, rounded once.
+3. **What a yes says.** The limits prove that the `m` kills left take more than `t` seconds of kill time together. One fight is stopped only when it is proven to take more than the seconds it was given. The rule changes the seconds they are asked with, not the
+   limits. `share(s) <= s`, and the seconds left only fall during a run, so each ceiling is asked for no more than it was made for.
+4. **The run.** Say it is given up with `m` kills left, after clears of `C` seconds. By 3 the kills left take more than `(S - C) / n x (1 + 1e-9)` seconds, so by 2 their clears take more than `(S - C)(1 + 1e-9)`, but for rounding. Together with `C` that is more than `S`. Before the first
+   fight it is the same with `C = 0`, and for one fight that is stopped inside with that fight alone.
+5. **Rounding.** The 1e-9 of `share` covers its division and the product of 2, on the seconds left. The sum of at most 100 clears loses less than 3e-14 of the total. That is covered as for time to kill, by the 1e-9 that `secondsAllowed` adds to `S`. QED
+
+**Why each condition is there.**
+
+- *Health.* Against an enemy without health there is no clear (`multiTarget` gives null), and the run counts the seconds of its kills. Without the condition the attack below refused runs that fit.
+- *The zone, Exodia Force, overspheres.* Step 2 needs them. Each has a run in the tests that would be given up wrongly without it.
+- *Secondary Irradiate.* It only raises the group's damage per second, so the rule would hold with it. It is left out because `hasExtras` is one list for the group and the mission room.
+- *Debilitate.* No run was found that needs it: when it adds Electricity in a fight, the ceiling's hit has the entry as well, but for the rounding of `atLeastTen`. Leaving it out needs no argument about rounding. The price is that a search with Primary Debilitate does not get the rule.
+- *`pricedOnce`.* A build with a reload buff prices a run to settle the buff's share, and then another. A limit on the first changes what it settles on. With a limit passed directly, Cyngas with Exodia Epidemic was given up at 1.01 times its real seconds, with the old
+  code as well. `makePricer` and the quick search check `pricedOnce` first; `HitOptions.giveUpSeconds` now says that it is needed.
+
+**One weak spot of A2, and why it does not matter here.** `quantizeDamage` rounds each type to 1/32 of the base damage. A type at exactly half a step could round to nothing at one stack count and to a whole step at another, by float noise alone. That needs a share of 1/64. A test
+checks that no weapon, zaw or kitgun deals a share of Electricity, Gas or Blast that is above 0 and under 1/32. The elemental mods add at least 2.5% a rank (in today's data), and the mods that convert damage take 20% each, so even two of them leave more than 1/64. A new weapon
+with such a small share fails the test.
+
+**Checked.** Random builds in five runs, zaws, kitguns and exalted weapons (Corecracker) among them: 4,801 builds that kill, their runs asked with 28,776 limits from 1.00000001 to 2 times their real seconds. None was given up, and every one had the same bits as without a limit. 2,375 of the builds counted as
+spreading nothing, and each cleared its groups in exactly `n` kills, also in 2,200 single fights at random on-kill stacks. The same attack does find runs that fit and are given up when the overspheres, the zone, Exodia Force or the health are not looked for. Tests: `tests/group-share.test.ts` (the conditions, and every weapon and arcane against its real clear), `tests/group-run-limit.test.ts` (runs just above and just below their real clears, on builds that spread nothing and on each way to spread),
+`tests/group-run-limit-walk.test.ts` (whole searches). Faults put in on purpose, each caught by a test: one kill too many, the share taken without a group, each of the three types not looked for, an enemy without health not looked for, the share
+rounded down by 0.1% and by 1e-9, each of the four extras and Debilitate not looked for, the rule for every build and for none, and the ceiling's conditions on the on-kill stacks left out.
+
+**Not covered.** Builds that spread keep the limits of one kill here. A limit on what they can spread, as section 19 has for the leaf, would be the next step. The step simulation and missions do not use the rule.
 
 ## Appendix D. The room bound for mission searches
 
