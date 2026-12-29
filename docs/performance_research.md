@@ -671,8 +671,9 @@ Facts read from the code:
   `ColdTimeline`. On-kill stacks change the build between fights, but not what `FIXED_BY_STACKS` lists: fire rate,
   magazine, reload, spool-up, Status Duration.
 
-`t_48`, the time after 48 steps, is 262.3 s without a Heat chain, 246.8 s with one at `d = 1`, and at least 173.4 s
-for any `d` between 0.1 and 6 (`t48.mjs`).
+`t_48`, the time after 48 steps, is 262.3 s without a Heat chain, 246.8 s with one at `d = 1`, and above 173.35 s
+for any `d` between 0.1 and 60: the lowest found by a scan in steps of 1e-5 is 173.3575 s just above `d = 2.25`, where a Heat break
+lands right behind a grid point (measured, not a proof: the function jumps).
 
 #### 2. Assumptions
 
@@ -988,7 +989,7 @@ main's but for the prototype). One job at a time, one thread, under a minute eac
 | `e3.ts` | single fights from 14 and 30 phases, 10 weapons, with and without Cold, reloads down to 0.39 s | 1,750 cases, 40,884 fights: none below the floor; faster than the full-magazine fight only past its first magazine (202 cases) |
 | `e4.ts` | runs of 10 kills with on-kill stacks | 418 runs, 4,180 fights: none below the floor |
 | `e5.ts` | question 4 | 4,836 runs, none wrong |
-| `t48.mjs` | the time after 48 steps | 262.3 s, 246.8 s, at least 173.4 s |
+| `t48.mjs` | the time after 48 steps | 262.3 s, 246.8 s, above 173.35 s |
 
 Not run: the test suite, the picker itself, any benchmark. The savings of the repaired claim 2 on the picker cases
 were not measured again; those cases have no Heat or Blast build, so the repair should leave them as they are.
@@ -1005,7 +1006,7 @@ their scores are the same and fewer hits are priced.
   #407's one maximum over the summed ticks (question 4, refuted in `docs/a1-proof.md`) is not in here.
   Heat's tick-seconds are the closed form of L4, Blast's four times the integral. The kill's tolerance is one number,
   4e-6 of the longest step (`killSlack`), added to the seconds, the pulls and the tick-seconds. R is `GRID_SECONDS` = 173:
-  the time after 48 steps is at least 173.4 s for every duration factor from 0.1 to 200.
+  the time after 48 steps was above 173.35 s for every duration factor scanned (section 1).
 - **`tN` is not built.** With 2 segments the hits of four recorded picker requests moved by +6,006 (hek), -3,724
   (melee), -21,948 (bow) and -1,229 (soma) against `p1` and `t1`, some 2% of what is left, for a second copy of the fight's grid.
 - The crit clamp of section 6 is not built: those builds still get no answer.
@@ -2383,7 +2384,7 @@ group's damage per second, not to its clear.
 **Checked:** 5,690 random orders in a prototype against their real clears, none quicker than its limit, the closest at 0.9975; on this code every
 order of the sets in `tests/group-limit.test.ts`.
 
-**Open.** A limit on `c` itself for orders that do spread. They count as one kill for now.
+**Orders that do spread** count as one kill here; section 19 has a sharper limit for them. Open: an order whose base has a zone or Exodia Force still counts as one kill.
 
 #### 17. An all-rounder set: one key for a slot order from one leaf ceiling per enemy
 
@@ -2503,6 +2504,114 @@ kills, and none has more dps than its limit (closest 0.9987). Of the orders K tu
 dps than their limit, by up to 3.7 times.
 The layer conditions decide on weapons with one damage type: a Sonicor whose riven takes 98.9% of its Impact, with Pathogen Rounds
 against a Treasurer, never kills and reports 360 dps, where the bare limit says at most 6.4.
+
+#### 19. The group objective: orders that spread
+
+`leaf-ceiling-seconds.ts` `fewestGroupSeconds` and `mostCarried`, `leaf-ceiling-case.ts` `dotCeiling` (`spread`), `run-bound.ts`
+`SpreadCeiling`. Section 16 takes an order that spreads for a single kill, up to five times too little. This section limits what one
+kill can take from the neighbours by the length of that kill.
+
+**Setting.** A covered search (sections 2, 14, 15) with the group objective, `n` enemies (`targets`, a whole number: `groupWork` counts
+to the number as given, the engine rounds it down first), K kills, a base without a kitgun zone and without Exodia Force (with one the order
+keeps the limit of section 16). B is one slot order of a finished set, `most` its ceiling (`caseCeiling`), H the health pool, `firing`
+the fastest trigger of 8.2 with fire rate f, `P_0` and `PI_0` its `pullsBy` and `pullsIntegral` from a full magazine. For fight k of B's run:
+`T_k` its seconds, `c_k` its `carried` (`groupClear`), `w(c) = sum over j < n of max(0, 1 - j c)` (`groupWork`). The run's group seconds are
+`G = sum over k of T_k w(c_k)`: `fightRun` returns their mean, and with one fight for all kills the same number K times. The score is
+`tie x K / G` with `tie <= 1`. Facts F1 to F8 and lemmas L1, L4 and L5 are those of appendix B.
+
+**What a kill carries over.** In a covered search without zone and Exodia Force only the Electricity and Gas ticks and the Blast of the fight are left:
+`c = min(1, (chainDamage + blendBlast(blast)) / H)`. Both are damage on health, whichever layer is up.
+
+**The five numbers** (`SpreadCeiling`), for one pull of B in any state its fights can be in:
+
+- `chain = Q_0`: every tick of its Electricity and Gas procs. This is the health side of timing class 0 as `dotCeiling` works it out for
+  `parts`, a ceiling by 7.9 and 7.10.
+- `tick = r_0`: the ticks of those procs that land in one second (lemma S0).
+- `burst = 10 x Q_2`: its Blast procs at the 300% of a burst. `Q_2` is the health side of the Blast class, one hit of 30% (7.9).
+- `blastProcs = q`: how many Blast procs, at most the largest share of the rolls plus the guaranteed ones (7.6, 7.10).
+- `fuse`: 1.5 s times the longest duration factor (7.7).
+
+`idleMost`: the longest B's trigger is silent between two magazines: the reload at the least reload speed plus `spoolSeconds` of the largest
+magazine at the lowest fire rate (each shot below full rate adds a term with 1 / fire rate). `scalarsOf` has refused `1 + lows <= 0` before.
+
+**Lemma S0.** `r_0` is at least B's. *Proof.* A proc's ticks land one a second for `ticks_B` seconds, so B's number is
+`dps / (sustained x ticks_B)`, summed over the two statuses. Electricity: procs a pull x crit x raw tick x health factor, each at most the
+ceiling's (7.4, 7.6, 7.8, 7.9, 7.10). Gas: the same with `kept <= 1`, and the merged +1, which is `plusOne / (sustained x ticks_B)` with
+`plusOne <= procs a second x 6 d_B x scale` (d_B the duration factor), so at most procs a pull x scale x `6 d_B / ticks_B`, and
+`6 d / ticks < 2` as for Heat (7.9). The code takes `procs x (crit x raw + 2 x scale)` for Gas and `procs x crit x raw` for Electricity, and for the
+status rolls the smaller of "each type at its largest share" and "all rolls on the type that does most" (7.9). QED
+
+For T seconds let `tol = killSlack(T)` and
+
+    n(T)  = P_0(T + tol) + f x tol
+    ch(T) = min(Q_0 x n(T), r_0 x (PI_0(T + tol) + n(T) x tol))
+    F(T)  = max(1, min(n(T), P_0(fuse)))
+    bl(T) = 10 Q_2 x (F(T) + atLeastTen(q x F(T)) x max(0, n(T) - F(T)))
+    C(T)  = min(1, (ch(T) + bl(T)) / H)
+
+`P_0`, `PI_0`, `killSlack` and the Poisson tail `atLeastTen` rise with T, and `p + rho x max(0, b - p)` with `rho <= 1` rises in p, b and
+rho. So **C never falls**.
+
+**Lemma S1 (what a kill carries).** A fight of B that ends in a kill, takes `T_k <= T` seconds and stays on the time grid (F7) has
+`c_k <= C(T)`.
+
+*Proof.* (a) `chainDamage`. Every step adds its seconds times the settled Electricity and Gas dps of the step's hit. By F4 that is, for each of the
+two, tick-seconds `TS` times what one pull's procs deal per tick on health in the step's state, with `TS <= min(pulls x ticks_B, PI_0(T_k))` (L4, L1).
+The step that kills is booked as L5 says: the windows are asked for `T_k + tol`, with `f x tol` more pulls and `pulls x tol` more
+tick-seconds (`killSlack` is four times what L5 needs). So `chainDamage <= ch(T_k)`, by 7.9 for `Q_0` and S0 for `r_0`.
+(b) `blendBlast = (1 - reach) x pending + reach x max(pending, bursting)`, `reach = atLeastTen(stacks)`. `bursting` sums over the steps
+the pulls of the step x procs a pull x 10 x damage a proc x the beam share, which is at most 1: so `bursting <= 10 Q_2 x n(T_k)`. `stacks` is procs a pull
+times `max(1, pulls of the last fuse)`, and those pulls are at most `P_0(fuse)` (L1) and at most the fight's, so at most `F(T_k)`. Hence
+`pending <= 10 Q_2 x F`, `reach <= atLeastTen(q x F)`, and the blend is at most `bl(T_k)`. So `c_k <= C(T_k) <= C(T)`. QED
+
+**Lemma S3 (no kill is shorter).** If the pulls one kill needs in t seconds are more than a full magazine's trigger can be credited with
+in t seconds (`fewestPulls(most, 1, t) > creditedPulls(P_0(t), 1 kill, t)`), every fight of B that ends in a kill takes at least t seconds.
+
+*Proof.* Suppose `T_k < t`. With the weights of `weigh(most, t)`, 6.5 gives that the pulls the fight is credited with are at least
+`fewestPulls(most, 1, t)`. But a window of `T_k` seconds of any trigger of B holds at most `P_0(T_k) <= P_0(t)` pulls (L1, 8.1, 8.2), and the
+kill's credit `f x killSlack(T_k)` is at most `f x killSlack(t)`. Contradiction. QED
+This is the claim of section 14 for one kill, so the code asks `fewestSeconds(one, 1, cap)`. Its bisection only moves to points where the
+comparison holds, so it needs no monotonicity.
+
+**Claim G.** If `fewestGroupSeconds` returns t > 0, B's run never kills or `G >= t`. So with
+`t >= secondsAllowed('group', K, floor) = (K / floor)(1 + 1e-9)` the score is below `floor`.
+
+*Proof.* Let `cap = min(limit, 173 - idleMost)`. The code takes `u_0 <= cap` from lemma S3, walks the lengths `u_(i+1) = 1.05 u_i`
+and keeps `least = min(cap, min over i of u_i x w(C(u_(i+1))))` until `u_i >= least`. It returns `min(limit, (1 - 1e-9) x K x least)`. We show
+`T_k w(c_k) >= least` for every fight of a run that kills. Recall `w >= 1`, so `T_k w(c_k) >= T_k`.
+
+- `T_k > limit`: the ceiling was built for runs of at most `limit` seconds and says nothing here, but `T_k > limit >= cap >= least`.
+- The fight leaves the time grid (F7): it lasts at least `t_48 - idle_B`, and `t_48 > 173.35` (appendix B, section 1), so
+  `T_k > 173 - idleMost >= cap >= least`.
+- Otherwise S1 and S3 hold, so `T_k >= u_0`. If `T_k` lies in a cell `[u_i, u_(i+1)]` that was asked, `c_k <= C(u_(i+1))`, and w falls with c:
+  `T_k w(c_k) >= u_i w(C(u_(i+1))) >= least`. If not, `T_k` is past the last length asked, which is at least `least`. QED
+
+`u x w(C(u))` is not monotone: tick-seconds grow with the square of a short kill, so a longer kill can clear its group sooner. That is why the
+lengths are walked, and why a cell takes its start as the length and its end for the spread.
+
+**With section 16.** The order's limit is the larger of the two. Section 16 counts the reloads of the whole run, claim G starts every kill from a
+full magazine but counts its work. Neither contains the other. Claim G is only asked when section 16's limit is below `limit`.
+
+**Floating point.** The closed forms are taken as exact, as in section 10, point 2. This section adds fewer than 60 rounding steps on
+both sides together. One of them is not relative: `atLeastTen` is 1 minus a sum near 1 for small means, so its noise is about 2e-16 absolute and it can fall by that
+much. It enters as `atLeastTen x (n - F)`, a relative error of at most `2e-16 x n / F`, under 1e-9 for any kill of less than 5 million pulls.
+The factor `1 + 1e-9` on C covers this and the rest; the result is lowered by 1e-9 as well.
+
+**Giving a priced run up by its group seconds** (`damage.ts` `fightRun`, `spentBy`). For the group objective the allowance `giveUpSeconds` is in group
+seconds. After j kills the run has spent `g_j`, the sum of its clears so far, which is at least the sum of its kills. If `g_j` is above the allowance A,
+so is G, since no clear is negative. If the kills left are proven to take more than `A - g_j` seconds, or the next fight takes more than that, G is
+above A as well, since a clear is at least its kill (section 16, claim 1). Nothing is claimed about the build, so this also holds for orders without a ceiling.
+It does change what `giveUpSeconds` means for a caller with `targets` > 1, and `HitOptions` says so: such a caller may not pass kill seconds.
+
+**What it does not cover.** A base with a zone or Exodia Force. Fights of 173 s and more count as 173 s less a reload, whatever they spread. The step
+simulation. The exact limit (`fewestRunSeconds`) has no group factor.
+
+**Checked.** In a prototype 115,066 random slot orders, 46,528 of them spreading and with a limit: none of 913,744 limits was above the
+real clear, the closest was 0.998 of it. A second reading compared 295,806 fights one by one: none carried more than C or was shorter than
+lemma S3 says. On the code as built 28,134 more random orders, 11,654 of them
+spreading and with a limit: none of 223,424 limits was above the real clear, the closest was 0.994 of it. Tests: `tests/group-spread.test.ts`, `tests/group-spread-proof.test.ts`, `tests/group-give-up.test.ts`. Three parts of the proof are not seen by random orders and
+have a case of their own: a cell priced by the spread at its start (an Alternox Prime build whose limit would be 1.4% too high), no kill tolerance (Sancti
+Castanas without mods), and fights off the time grid (a made-up gun with a reload of a minute).
 
 ## Appendix D. The room bound for mission searches
 

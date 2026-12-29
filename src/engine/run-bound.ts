@@ -39,8 +39,24 @@ export interface PullCeiling {
   heatPerSecond: { shield: number; health: number };
   /** Heat never counts for less than its own ticks (the settled rate of a very long fight). */
   heatSeconds: number;
+  /** What its procs do to the enemies beside the target (leaf-ceiling-case.ts). Absent: not known. */
+  spread?: SpreadCeiling;
   /** What only the step simulation has (simulate.ts `ceiling`). */
   stepped?: SteppedCeiling;
+}
+
+/**
+ * The most one pull's procs take off the health of each enemy beside the target (damage.ts groupClear;
+ * docs/performance_research.md, appendix C, section 19).
+ */
+export interface SpreadCeiling {
+  /** Every tick of its Electricity and Gas procs, and the ticks of one second. */
+  chain: number;
+  tick: number;
+  /** Its Blast procs at the 300% of a burst, how many they are, and the longest fuse in seconds. */
+  burst: number;
+  blastProcs: number;
+  fuse: number;
 }
 
 /**
@@ -197,7 +213,7 @@ export interface TickingStatus { type: DamageType; ticks: number; shield: number
 /** A ceiling with its ticks status by status, to ask about one fight (docs/performance_research.md, appendix B). */
 export interface FightCeiling { most: PullCeiling; ticking: TickingStatus[] }
 
-/** Fights at least this long may leave the time grid for the settled rate, which these bounds do not cover: its 48 steps take 173.4 s or more (damage.ts SteadyFight.run). */
+/** Fights at least this long may leave the time grid for the settled rate, which these bounds do not cover: its 48 steps take 173.35 s or more (damage.ts SteadyFight.run). */
 export const GRID_SECONDS = 173;
 
 /**
