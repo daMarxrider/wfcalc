@@ -58,10 +58,10 @@ for (const [at, [label, shape]] of Object.entries(SHAPES).entries()) {
   });
 }
 
-/** Builds whose run is close to its limit, for the terms the random ones above do not reach: guns, for the function itself. */
-for (const [what, weapon, names, request] of [
-  ['Heat', 'Ignis Wraith', ['Serration'], { enemy: 'Corpus Tech', level: 30, kills: 2 }],
-  ['Blast', 'Tonkor', ['Heavy Caliber', 'Serration'], { enemy: 'Charger', level: 40, kills: 2 }],
+/** Builds whose run is close to its limit, for the terms the random ones above do not reach, and `close`: the share of the run it is still given up at. */
+for (const [what, weapon, names, close, request] of [
+  ['Heat', 'Ignis Wraith', ['Serration'], 0.5, { enemy: 'Corpus Tech', level: 30, kills: 2 }],
+  ['Blast', 'Nikana Prime', ['Molten Impact', 'North Wind', 'Primed Fury'], 0.98, { enemy: 'Charger', level: 60, kills: 2 }],
 ] as const) {
   void test(`a run close to its limit is not given up: ${what} (${weapon})`, () => {
     const plan = planOf(weapon, [], request);
@@ -69,7 +69,7 @@ for (const [what, weapon, names, request] of [
     const run = runSeconds(plan, mods);
     const limit = defined(makeFightLimit(game, plan, scaledFor(plan)));
     assert.equal(limit(mods, null, 1.0001 * run), false);
-    assert.equal(limit(mods, null, 0.5 * run), true);
+    assert.equal(limit(mods, null, close * run), true);
   });
 }
 

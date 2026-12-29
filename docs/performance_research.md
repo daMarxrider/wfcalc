@@ -2704,19 +2704,18 @@ limit above the real run and no number below the build's own. The closest limit 
 
 `leaf-ceiling-fights.ts`, `leaf-ceiling.ts` `orderFights` and `makeFightLimit`, `bruteforce.ts` `RunBounds.fights`. The engine gives a run up when the fight with the fewest pulls, or the
 shortest one, cannot kill (appendix B, claims 1 and 2; `damage.ts` `oneFightTooLong`). It asks that after the build is resolved and its own ceiling hit is priced. The
-same two questions only need numbers that are at least the build's, and the leaf has them without resolving anything. The walk asks them for each slot order it is about to price.
+question about the shortest fight only needs numbers that are at least the build's, and the leaf has them without resolving anything. The walk asks it for each slot order it is about to price.
 
 **Setting.** As section 14: a covered plan, one slot order whose mods are all followed, K >= 2 kills. Notation: `F` is the order's ceiling trigger with fire rate `f`, `P(t)` its `pullsBy` from a full magazine,
 `I(t)` its `pullsIntegral`, `tol(x) = killSlack(x) = 4e-6 x max(0.5, x / 8)`, `idle` the longest silence between two magazines (`idleMostOf`). `c(A, m)` is `caseCeiling` for fights of
 at most `A` seconds and at most `m` pulls: each status window holds `min(m, P(min(life, A)))` pulls (`Scalars.mostPulls`).
 
-- **Q1, the fight with the fewest pulls.** Asked when `S + idle < 173`. `n1 = (P(S) + K f tol(S)) / K` and `c1 = c(S + tol(S), n1 + f tol(S))`. True when `fewestPulls(c1, 1, S + tol(S)) > n1`.
-- **Q2, the shortest fight.** `T = S / K + tol(S / K)`, asked when `T + idle < 173`. `n2 = P(T) + f tol(T)` and `c2 = c(T, n2 + f tol(T))`. True when (a) `fewestPulls(c2, 1, T) > n2`, or (b) `cannotKill`
-  says so for `n2` pulls, with `min(n2 x (Heat ? T : ticks_e), tickSecondsBy(e, T, I)) + n2 x tol(T)` tick-seconds for each status e.
+**The question.** `T = S / K + tol(S / K)`, asked when `T + idle < 173`. `n = P(T) + f tol(T)` and `c' = c(T, n + f tol(T))`. True when (a) `fewestPulls(c', 1, T) > n`, or (b) `cannotKill`
+says so for `n` pulls, with `min(n x (Heat ? T : ticks_e), tickSecondsBy(e, T, I)) + n x tol(T)` tick-seconds for each status e.
 
-**Claim.** If one of them is true, the run of K kills of every build of the order (the steady estimate; a run that never kills takes forever) takes more than S seconds.
+**Claim.** If it is true, the run of K kills of every build of the order (the steady estimate; a run that never kills takes forever) takes more than S seconds.
 
-*Proof.* Let B be the order's build, and suppose its run takes `S_B <= S`, with fights of `T_1 ... T_K` seconds and `N_1 ... N_K` pulls. Both questions are then false. First four facts.
+*Proof.* Let B be the order's build, and suppose its run takes `S_B <= S`, with fights of `T_1 ... T_K` seconds and `N_1 ... N_K` pulls. We show that both (a) and (b) are then false. First four facts.
 
 1. **The leaf is at least B's hit, with the capped windows too.** By sections 7, 8 and 14, `P(t)` is at least B's pulls in any stretch of t seconds, `f >= f_B`, and every number of the ceiling is at least B's in every state its fights
    can be in. A fight's length enters that proof in one place, the stacks of 4.5: procs a pull times the pulls in the window. Those pulls are pulls of this fight. So in a step by whose end at most m pulls of the fight are fired, the
@@ -2731,24 +2730,18 @@ at most `A` seconds and at most `m` pulls: each status window holds `min(m, P(mi
 A run's fights differ in their on-kill stacks. A fight that outlasts the timer of its stacks is priced a second time at their mean, and the run counts that second fight. Both are fights of B at stacks between none and the caps, which is
 what "every state" in fact 1 covers.
 
-*Q1 is false.* The trigger does not stop between kills, so the `N_k` sum to at most `P(S)` (6.6, 7.15), and the `C_k` to at most `K n1`. So some fight j has `C_j <= n1`. It lasts at most S seconds, so it is on the grid (fact 4), and its steps end by
-`S + tol(S)` with at most `n1 + f tol(S)` pulls fired (fact 3). By facts 1 and 2 with the weights of `fewestPulls`, `cost - undone <= n1 (M + U + V max(heatSeconds, S + tol(S)))`, so `fewestPulls(c1, 1, S + tol(S)) <= n1`.
+Now some fight j has `T_j <= S / K`. It is on the grid, fires at most `P(S / K)` pulls, so `C_j <= n`, and its steps end by T with at most `n` pulls fired. So `c'` is at least the hit of each of its steps.
 
-*Q2 is false.* Some fight j has `T_j <= S / K`. It is on the grid, fires at most `P(S / K)` pulls, so `C_j <= n2`, and its steps end by T with at most `n2` pulls fired. So `c2` is at least the hit of each of its steps.
-
-- (a) By fact 2, `cost - undone <= n2 (M + U + V max(heatSeconds, T))`.
+- (a) By fact 2, `cost - undone <= n (M + U + V max(heatSeconds, T))`.
 - (b) This is claim 2 of appendix B with the leaf's numbers. It needs one number that sections 7 to 21 do not prove: what one pull's procs of a status deal in **one tick**. The leaf's entry is
   `(natural + always)(average x raw + plus) + onCrits (onCrit x raw + plus)`: term by term the class sum of 7.9 without the tick count, and without its limit to the best status of a class. Each factor is at least B's by 7.9.
   `plus` pays for the +1 of a merged tick (Heat and Gas): a proc adds at most `6 x duration` of them over `max(1, floor(6 x duration))` ticks, which is under 2 a tick. The rest rises with the trigger and the time. `ticks_e` is taken at the longest
   duration, and `tickSecondsBy` at least covers L4's tick-seconds of fight j, since `I` is at least B's integral, and for Heat the upper end of the integral moves at least as fast with T as the lower one. L5's tolerance is in the seconds, the pulls and the tick-seconds; for Blast, which counts four times,
   `tol` is four times what L5 needs. So `cannotKill` compares both sides of claim 2's inequality, for weights that may be any. QED
 
-**The Heat of Q1 counts for the whole run.** The fight with the fewest pulls need not be a short one. With Heat for `S / K` seconds only, the question looks sharper and is wrong. By hand: two kills of 1,083.3 health; 2.4 pulls a second, a magazine of 20, a reload of
-11.67 s; a pull deals 379.2 once more than ten pulls of its fight are in the status window and nothing before, and its Heat ticks for 10 a second until the kill. The first fight fires 12 pulls and kills in 5 s, the second fires the 8 left and kills in 15 s by Heat, over the reload.
-The run takes 20 s. Asked at 20.001 s, `n1` is 10.0: Q1 needs 5.4 pulls and says nothing, the sharper form needs 10.8 and says the run cannot be. No real build that shows it is known, and the random attack does not find one. So this term rests on the proof, and a test pins the
-example.
-
-**Q1 is not asked of a trigger that never stops** (`P(S) = f S`). `n1` and `n2` are then the same but for the tolerance, and `c1` has at least the windows and the Heat of `c2`: Q2 (a) says as much. Leaving a question out is never wrong. No melee weapon stops, so in today's walk only Q2 is asked.
+**The other question of appendix B is not asked here.** The fight with the fewest pulls says nothing more than the shortest one when the trigger never stops, and no melee weapon stops. Whoever asks it for guns: that fight need not be a short one, so its
+Heat has to count for the whole run. With Heat for `S / K` seconds only the question is wrong. By hand: two kills of 1,083.3 health; 2.4 pulls a second, a magazine of 20, a reload of 11.67 s; a pull deals 379.2 once more than ten pulls of its fight are in
+the status window and nothing before, and its Heat ticks for 10 a second until the kill. The first fight kills with 12 pulls in 5 s, the second with the 8 left in 15 s, by Heat over the reload. The run takes 20 s, and the sharper form says it cannot.
 
 **Where it is asked.** Time to kill and kills a minute, melee only (`makeRunBound`). The claim is about the seconds of the kills:
 
@@ -2758,8 +2751,8 @@ example.
 - **Guns** gain nothing (performance.md).
 
 **Checked** on 773,150 questions about 55,225 random slot orders (three runs of melee weapons, one of all weapons; one of the melee runs against shielded enemies only, one with Eclipse in most plans and one of Sensate Strike, Heat, Cold, Condition Overload and on-kill mods forced into most sets), at 0.3 to 3 times the real run. 185,435 were answered "too slow", none of them for a
-run that fits. The closest limit was 0.999 of its run.
-Tests: `tests/leaf-ceiling-fights.test.ts` (the two questions by hand), `tests/leaf-fight-limit.test.ts` (real runs, and one tick of each status against the build's own), `tests/leaf-fight-limit-walk.test.ts`.
+run that fits. The closest limit was 0.999 of its run. That was with the other question asked as well. On the code as it is now, 224,406 more questions about melee weapons: 57,227 answered "too slow", none wrong.
+Tests: `tests/leaf-ceiling-fights.test.ts` (the question by hand), `tests/leaf-fight-limit.test.ts` (real runs, and one tick of each status against the build's own), `tests/leaf-fight-limit-walk.test.ts`.
 
 ## Appendix D. The room bound for mission searches
 

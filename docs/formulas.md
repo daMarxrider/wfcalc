@@ -901,7 +901,7 @@ trigger pulls the run can take are compared with the pulls the trigger fires in 
    Three further bounds from one fight of a run (the fight with the fewest pulls, the shortest fight, the fight from a
    full magazine) are proven, repaired or refuted in appendix B of `docs/performance_research.md`. Every
    steady run with a time limit uses the first two (`oneFightTooLong`): the brute force's walk, the quick search and
-   the riven picker. `HitOptions.fightBounds: false` turns them off. For melee weapons the walk asks the same two with the
+   the riven picker. `HitOptions.fightBounds: false` turns them off. For melee weapons the walk asks about the shortest fight with the
    numbers of the leaf ceiling first, before the build is resolved (`leaf-ceiling-fights.ts`; appendix C, section 22 there).
 
 A crit multiplier under 1 (a riven with negative Critical Damage) is read as 1: a hit never falls when the multiplier

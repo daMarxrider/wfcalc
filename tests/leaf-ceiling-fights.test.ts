@@ -1,12 +1,11 @@
 /**
- * The two questions about one fight of a slot order's run (leaf-ceiling-fights.ts), on hand-made triggers and ceilings.
+ * The question about the shortest fight of a slot order's run (leaf-ceiling-fights.ts), on hand-made triggers and ceilings.
  * Proof: docs/performance_research.md, appendix C, section 22. Real builds: leaf-fight-limit.test.ts.
  */
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { fightTooLong, type OrderFights } from '../src/engine/leaf-ceiling-fights.ts';
-import { creditedPulls, fewestPulls, killSlack, type FightCeiling, type TickingStatus } from '../src/engine/run-bound.ts';
-import { pullsBy } from '../src/engine/dot.ts';
+import type { FightCeiling, TickingStatus } from '../src/engine/run-bound.ts';
 
 /** Without a magazine and a reload it never stops, as every melee weapon does. */
 const trigger = (fireRate: number, magazineSize = 1, reloadTime = 0): OrderFights['firing'] => ({ fireRate, magazineSize, reloadTime, ammo: { efficiency: 0, cost: 1, buffs: [], multipliers: [] }, spoolSeconds: 0, startPhase: 0 });
@@ -22,41 +21,8 @@ function order(firing: OrderFights['firing'], ceiling: FightCeiling, idleMost = 
   return { firing, idleMost, asked, ceilingAt: (seconds, pulls) => { asked.push([seconds, pulls]); return ceiling; } };
 }
 
-/**
- * Two kills of 1,083.3 health. A pull deals 379.2 once more than ten pulls of its fight are in the status window and nothing before,
- * and its Heat ticks for 10 a second until the kill. 2.4 pulls a second, a magazine of 20, a reload of 11.67 s.
- */
-const HEALTH = 1083.3;
-const HEAT = 10;
-const two = trigger(2.4, 20, 11.67);
-const directAt = (pulls: number): number => (pulls > 10.5 ? 379.2 : 0);
-const heatOnly = (pulls: number): FightCeiling => against(HEALTH, directAt(pulls), [{ type: 'heat', ticks: 6, shield: 0, health: HEAT }]);
-/** What a fight of `pulls` pulls at 2.4 a second has dealt after `seconds`. */
-const dealt = (pulls: number, seconds: number): number => Array.from({ length: pulls }, (_, i) => directAt(i + 1) + HEAT * (seconds - i / 2.4)).reduce((sum, one) => sum + one, 0);
-
-void test('the fight with the fewest pulls can be the long one: its Heat ticks for the whole run', () => {
-  // The run fits in 20 s: 12 pulls kill in 5 s, the 8 left in the magazine kill by their Heat in 15 s, over the reload.
-  assert.ok(dealt(12, 5) >= HEALTH && dealt(8, 15) >= HEALTH);
-  const seconds = 20.001;
-  assert.equal(fightTooLong({ firing: two, idleMost: 11.67, ceilingAt: (_, pulls) => heatOnly(pulls) }, 2, seconds), false);
-  // The danger: with Heat for the mean kill only, its pulls would not be enough.
-  const pulls = creditedPulls(pullsBy(two, seconds), { fireRate: 2.4, kills: 2, seconds }) / 2;
-  assert.ok(fewestPulls(heatOnly(pulls).most, 1, seconds / 2) > pulls);
-});
-
-void test('the fight with the fewest pulls has the run\'s pulls over its kills, and its windows hold them all', () => {
-  // A magazine of 10 in 1 s and 9 s of reload: 20 pulls in a run of 20 s, 5 for each of 4 kills, 10 in a fight of 5 s from a full magazine.
-  const firing = trigger(10, 10, 9);
-  const needs = (pulls: number): ReturnType<typeof order> => order(firing, against(1000, 1000 / pulls));
-  assert.equal(fightTooLong(needs(4.99), 4, 20), false);
-  const refused = needs(5.02);
-  assert.equal(fightTooLong(refused, 4, 20), true);
-  const [[seconds, pulls]] = refused.asked;
-  assert.ok(seconds >= 20 + 1e-6 && seconds < 20.001 && pulls >= 5 + 1e-6 && pulls < 5.001, `asked for ${String(pulls)} pulls in ${String(seconds)} s`);
-});
-
 void test('the shortest fight has the mean seconds, the pulls of a full magazine in them, and windows that hold both', () => {
-  // 4 pulls a second that never stop: 8 in the 2 s a kill has on average. One question is enough.
+  // 4 pulls a second that never stop: 8 in the 2 s a kill has on average.
   const needs = (pulls: number): ReturnType<typeof order> => order(trigger(4), against(1000, 1000 / pulls));
   const fits = needs(7.99);
   assert.equal(fightTooLong(fits, 5, 10), false);
@@ -64,6 +30,13 @@ void test('the shortest fight has the mean seconds, the pulls of a full magazine
   assert.equal(fits.asked.length, 1);
   const [[seconds, pulls]] = fits.asked;
   assert.ok(seconds >= 2 + 1e-6 && seconds < 2.001 && pulls >= 8 + 1e-6 && pulls < 8.001, `asked for ${String(pulls)} pulls in ${String(seconds)} s`);
+});
+
+void test('a magazine that runs out holds fewer pulls: those of a full one first', () => {
+  // 10 pulls in 1 s, then 9 s of reload: 10 in the 5 s a kill has on average.
+  const says = (pulls: number): boolean => fightTooLong(order(trigger(10, 10, 9), against(1000, 1000 / pulls)), 4, 20);
+  assert.equal(says(9.99), false);
+  assert.equal(says(10.02), true);
 });
 
 // 4 pulls a second that never stop, a kill every 2 s: the tick-seconds up to t are 2 x t^2. Each status ticks for 1 a pull and second.
@@ -93,9 +66,4 @@ void test('a fight that may leave its time grid is not asked about, the silence 
   // 173 s: a run of 100 s, 50 s a kill, and the reload.
   assert.equal(asks(trigger(4), 122, 2, 100), 1);
   assert.equal(asks(trigger(4), 124, 2, 100), 0);
-  assert.equal(asks(trigger(4, 10, 5), 72, 2, 100), 1);
-  // Not the run's fight with the fewest pulls any more, but the shortest one.
-  const one = order(trigger(4, 10, 5), weak, 74);
-  assert.equal(fightTooLong(one, 2, 100), true);
-  assert.ok(one.asked[0][0] < 50 + 2 * killSlack(50));
 });
