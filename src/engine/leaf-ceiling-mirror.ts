@@ -16,6 +16,7 @@ export const POOLS = [
   'baseDamage', 'directDamage', 'multishot', 'critChance', 'critDamage', 'statusChance', 'fireRate', 'magazine', 'reloadSpeed',
   'statusDuration', 'statusDamage', 'faction', 'punctureStacks', 'impact', 'puncture', 'slash', 'heat', 'cold', 'electricity', 'toxin',
   'element:blast', 'element:corrosive', 'element:gas', 'element:magnetic', 'element:radiation', 'element:viral', 'element:true', 'element:void',
+  'element:tau', 'physicalMod:impact', 'physicalMod:puncture', 'physicalMod:slash',
 ] as const;
 export type Pool = (typeof POOLS)[number];
 export const POOL_INDEX = new Map<string, number>(POOLS.map((pool, index) => [pool, index]));
@@ -56,15 +57,20 @@ export interface Mirror {
   low: Float64Array;
   /** Base elements it adds, in effect order: the elemental hierarchy's input. */
   elements: BaseElement[];
+  /** Physical types it adds to (PHYSICAL_TYPES indices), in effect order: the first of a build that the weapon has is what Tau pairs with. */
+  leads: number[];
   forced: Forced[];
   /** The fire rate, or the multishot, stays the weapon's own. */
   lock: boolean;
   multishotLock: boolean;
   set: string | null;
-  /** The pools it touches, and the status types it can add as bits (combined types it adds outright, guaranteed procs). */
+  /** The pools it touches, and the status types it can add as bits (combined types it adds outright, guaranteed procs, TAU_MARK). */
   touched: number[];
   marks: number;
 }
+
+/** Mirror.marks: Tau, or what it pairs into. Above the bits of the combined types and the guaranteed procs. */
+const TAU_MARK = 1 << 30;
 
 export interface Forced { type: number; chance: number; crit: boolean }
 
@@ -102,7 +108,7 @@ const neverIdle = ({ baseStats, reloadTime, spoolSeconds }: ResolvedBuild): bool
 /** build.ts collectEffect and routeEffect for one mod, as bounds. */
 export function mirrorOf(context: MirrorContext, mod: ModData, rank: number | undefined): Mirror {
   const { snapshot, resolved } = context;
-  const mirror: Mirror = { opaque: null, plain: new Float64Array(POOLS.length), perType: new Float64Array(POOLS.length), low: new Float64Array(POOLS.length), elements: [], forced: [], lock: false, multishotLock: false, set: mod.set ?? null, touched: [], marks: 0 };
+  const mirror: Mirror = { opaque: null, plain: new Float64Array(POOLS.length), perType: new Float64Array(POOLS.length), low: new Float64Array(POOLS.length), elements: [], leads: [], forced: [], lock: false, multishotLock: false, set: mod.set ?? null, touched: [], marks: 0 };
   const refuse = (why: string): void => { mirror.opaque ??= `${mod.name}: ${why}`; };
   if (mod.name === 'Necrophagic Vigor') refuse('its bonus depends on the frame');
   if (modAmmoEffects(mod.name, rank ?? mod.maxRank, mod.maxRank).length) refuse('it changes the ammo');
@@ -118,6 +124,7 @@ export function mirrorOf(context: MirrorContext, mod: ModData, rank: number | un
   for (let pool = 0; pool < POOLS.length; pool++) if (mirror.plain[pool] !== 0 || mirror.perType[pool] !== 0 || mirror.low[pool] !== 0) mirror.touched.push(pool);
   COMBINED_ADDS.forEach((type, index) => { if (mirror.plain[P[`element:${type}`]] > 0) mirror.marks |= 1 << index; });
   for (const proc of mirror.forced) mirror.marks |= 1 << (COMBINED_ADDS.length + proc.type);
+  if (mirror.plain[P['element:tau']] > 0) mirror.marks |= TAU_MARK;
   return mirror;
 }
 
@@ -167,9 +174,18 @@ function addEffect(mirror: Mirror, effect: Effect, routed: Routed, { value, ampl
       const why = addToPool(mirror, effect, routed.pool, { value, amplified, noIdle });
       // Counted towards the most only: the least stays what it was.
       if (routed.mostOnly) mirror.low[routed.pool] = Math.min(least, mirror.low[routed.pool]);
-      return why;
+      return why ?? notePhysicalMod(mirror, effect, routed.pool, { value, amplified, noIdle });
     }
   }
+}
+
+/** build.ts notePhysicalMod: what a mod adds to a physical type is also the share of it that Tau can take along (leaf-ceiling.ts addTau). */
+function notePhysicalMod(mirror: Mirror, effect: Effect, pool: number, amount: Amount): string | null {
+  const type = pool - P.impact;
+  if (type < 0 || type >= PHYSICAL_TYPES.length || amount.value <= 0) return null;
+  if (effect.perStatusType) return 'a physical bonus per status type';
+  mirror.leads.push(type);
+  return addToPool(mirror, effect, P[`physicalMod:${PHYSICAL_TYPES[type]}`], amount);
 }
 
 /** An effect on a bonus pool: the most it adds into `plain` (or `perType`), the least into `low`. */

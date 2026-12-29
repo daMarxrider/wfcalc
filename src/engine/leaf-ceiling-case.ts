@@ -77,7 +77,7 @@ export interface CaseDamage { typed: Float64Array; least: Float64Array }
 
 const T = {
   puncture: typeIndex('puncture'), cold: typeIndex('cold'), viral: typeIndex('viral'), magnetic: typeIndex('magnetic'),
-  corrosive: typeIndex('corrosive'), heat: typeIndex('heat'), toxin: typeIndex('toxin'),
+  corrosive: typeIndex('corrosive'), heat: typeIndex('heat'), toxin: typeIndex('toxin'), tau: typeIndex('tau'),
 };
 
 /** Procs per pull at the most, by type. */
@@ -116,6 +116,24 @@ function procsOf(target: CaseTarget, s: Scalars, { typed, least }: CaseDamage): 
   return { share, of: (type, crits) => s.multishot * (s.statusChance * share(type) + forced(type, crits)) };
 }
 
+/** The most stacks of a status that lasts `life` seconds: the procs of the pulls that fit in it, a full magazine first. */
+function stacksOf(s: Scalars, perPull: number, life: number, cap: number): number {
+  if (perPull <= 0) return 0;
+  let pulls = s.windows.get(life);
+  if (pulls === undefined) {
+    pulls = pullsBy(s.firing, s.allowed < WHOLE_WINDOWS ? Math.min(s.allowed, life) : life);
+    s.windows.set(life, pulls);
+  }
+  return Math.min(cap, perPull * pulls);
+}
+
+/** damage.ts withStatusCaps: each Tau stack on the target adds 10% to the status chance of everything else, the procs of Tau itself counted without it. */
+function withTau(target: CaseTarget, s: Scalars, damage: CaseDamage): Scalars {
+  if (damage.typed[T.tau] <= 0 && !s.forced.some((proc) => proc.type === T.tau)) return s;
+  const stacks = stacksOf(s, procsOf(target, s, damage).of(T.tau, 1), 8 * s.duration, 10);
+  return { ...s, statusChance: s.statusChance * (1 + 0.1 * stacks) };
+}
+
 /** What the statuses at their caps make of the build's numbers (damage.ts withStatusCaps). */
 interface Raised { critChance: number; critMultiplier: number; crits: number; viral: number; magnetic: number; taken: number }
 /** And the crit factor of a hit on average, and of a hit that did crit (hit.ts profileOf). */
@@ -127,17 +145,8 @@ interface Crit { average: number; onCrit: number }
  * +1.0), Viral and Magnetic amplify, Corrosive and Heat strip armour.
  */
 function statusCaps(target: CaseTarget, s: Scalars, procs: Procs): Raised {
-  const { allowed, duration } = s;
-  // Pulls that fit in a status window, a full magazine first.
-  const within = (life: number): number => {
-    let pulls = s.windows.get(life);
-    if (pulls === undefined) {
-      pulls = pullsBy(s.firing, allowed < WHOLE_WINDOWS ? Math.min(allowed, life) : life);
-      s.windows.set(life, pulls);
-    }
-    return pulls;
-  };
-  const stacks = (perPull: number, life: number, cap: number): number => (perPull > 0 ? Math.min(cap, perPull * within(life)) : 0);
+  const { duration } = s;
+  const stacks = (perPull: number, life: number, cap: number): number => stacksOf(s, perPull, life, cap);
   const critChance = s.critChance + 0.05 * stacks(procs.of(T.puncture, 1), 10 * duration, s.punctureCap);
   const critMultiplier = s.critMultiplier + (procs.of(T.cold, 1) > 0 ? 1 : 0);
   // The share of hits that crit, for the procs only a crit causes.
@@ -293,7 +302,8 @@ function dotCeiling(target: CaseTarget, s: Scalars, { typed, procs }: CaseDamage
 }
 
 /** The pull ceiling of one slot order: every status its damage types can cause at its cap, every other number at its most. */
-export function caseCeiling(target: CaseTarget, s: Scalars, damage: CaseDamage): PullCeiling {
+export function caseCeiling(target: CaseTarget, own: Scalars, damage: CaseDamage): PullCeiling {
+  const s = withTau(target, own, damage);
   const procs = procsOf(target, s, damage);
   const caps = statusCaps(target, s, procs);
   const raised = { ...caps, ...critOf(target, s, caps) };
