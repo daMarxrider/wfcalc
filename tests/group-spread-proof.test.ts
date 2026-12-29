@@ -11,20 +11,25 @@ import type { ScaledEnemy } from '../src/engine/enemy.ts';
 import { makeLeafCeiling, orderCeilings, type CeilingPlan, type OrderCeiling } from '../src/engine/leaf-ceiling.ts';
 import { fewestGroupSeconds, mostCarried } from '../src/engine/leaf-ceiling-seconds.ts';
 import { GRID_SECONDS } from '../src/engine/run-bound.ts';
-import { game } from './leaf-ceiling-check.ts';
+import { game as real } from './leaf-ceiling-check.ts';
 import { defined, weapon } from './builders.ts';
+
+/** The game, a gun that takes a minute to reload, and one so weak that the +1 of a Gas tick (dot.ts dotEntry) is a tenth of it. */
+const SLOW = weapon({ gas: 1000, heat: 25, critChance: 0, critMultiplier: 1, fireRate: 10, magazineSize: 150, reloadTime: 60 }, { name: 'Slow Reloader' });
+const WEAK = weapon({ gas: 10, critChance: 0, critMultiplier: 1, fireRate: 1 }, { name: 'Weak Gas' });
+const game = { ...real, weapons: { ...real.weapons, [SLOW.name]: SLOW, [WEAK.name]: WEAK } };
 
 const named = (...names: string[]): BuildMod[] => names.map((name) => ({ name }));
 const planFor = (weaponName: string): CeilingPlan => ({ weapon: weaponName, base: {}, kills: 2, attenuation: null, targets: GROUP_SIZE });
 
-interface Asked { mods: BuildMod[]; scaled: ScaledEnemy; snapshot?: typeof game }
-function ceilingOf(plan: CeilingPlan, { mods, scaled, snapshot = game }: Asked): OrderCeiling {
-  return defined(orderCeilings(snapshot, plan, scaled)?.([mods], null, 16384), plan.weapon)[0];
+interface Asked { mods: BuildMod[]; scaled: ScaledEnemy }
+function ceilingOf(plan: CeilingPlan, { mods, scaled }: Asked): OrderCeiling {
+  return defined(orderCeilings(game, plan, scaled)?.([mods], null, 16384), plan.weapon)[0];
 }
 /** The seconds of a run's mean kill and of its mean group. */
-function fought(plan: CeilingPlan, { mods, scaled, snapshot = game }: Asked, kills = plan.kills): { kill: number; group: number } {
+function fought(plan: CeilingPlan, { mods, scaled }: Asked, kills = plan.kills): { kill: number; group: number } {
   const input: Build = { ...plan.base, weapon: plan.weapon, mods };
-  const hit = hitEnemy(snapshot, resolveBuild(snapshot, input), scaled, { attenuation: null, steadyStatus: true, kills, targets: GROUP_SIZE, input });
+  const hit = hitEnemy(game, resolveBuild(game, input), scaled, { attenuation: null, steadyStatus: true, kills, targets: GROUP_SIZE, input });
   return { kill: defined(hit.timeToKill), group: defined(hit.groupTimeToKill) };
 }
 
@@ -62,19 +67,17 @@ void test('a kill at the edge of a shot carries what the moment past it fires', 
 
 void test('a fight that leaves the time grid counts as no more than the grid less a reload', () => {
   // Past its 48 steps a fight books the rate of the last one through its reloads: with a reload of a minute far more than was fired.
-  const slow = weapon({ gas: 1000, heat: 25, critChance: 0, critMultiplier: 1, statusChance: 0.1, fireRate: 10, magazineSize: 150, reloadTime: 60 });
-  const snapshot = { ...game, weapons: { ...game.weapons, [slow.name]: slow } };
   const charger = scaleTarget(game, {}, game.enemies.Charger, 1);
   const scaled = { ...charger, health: 1_872_000, pools: charger.pools.map((pool) => (pool.category === 'health' ? { ...pool, amount: 1_872_000 } : pool)) };
-  const plan = planFor(slow.name);
-  const asked = { mods: [], scaled, snapshot };
+  const plan = planFor(SLOW.name);
+  const asked = { mods: [], scaled };
   const { kill, group } = fought(plan, asked);
   assert.ok(kill > 2 * GRID_SECONDS);
   const one = ceilingOf(plan, asked);
   assert.ok(group / kill < 0.7 * groupWork(GROUP_SIZE, mostCarried(one)(kill)), 'the fight carries no more than the ceiling: the case tests nothing');
   const fewest = fewestGroupSeconds(one, { kills: 2, targets: GROUP_SIZE, limit: 16384 });
   assert.ok(fewest > 0 && fewest <= 2 * (GRID_SECONDS - 60), String(fewest));
-  assert.ok(defined(makeLeafCeiling(snapshot, plan, scaled)?.([[]], null, 16384))[0] <= 2 * group);
+  assert.ok(defined(makeLeafCeiling(game, plan, scaled)?.([[]], null, 16384))[0] <= 2 * group);
 });
 
 const SETS: [string, string[]][] = [
@@ -86,6 +89,7 @@ const SETS: [string, string[]][] = [
   ['Gorgon Wraith', ['Stormbringer', 'Vile Precision', 'Magazine Warp', 'Tainted Mag']],
   ['Supra Vandal', ['Hellfire', 'Cryo Rounds', 'Critical Delay']],
   ['Simulor', ['Serration', 'Cryo Rounds']],
+  [WEAK.name, []],
 ];
 
 void test('what a pull spreads, and the longest silence of the trigger, are at least those of the resolved build', () => {
