@@ -1028,8 +1028,8 @@ the mirror's question as 20 to 120 microseconds on the other PC. On Soma Prime t
 cheaper than what it replaces. On Hek, with 3.27 resolve passes an order, it has more room.
 
 **Where it fails or gives nothing.** Plans the cheap bound does not cover (the mirror refuses a base with arcanes,
-buffs, shards, an Incarnon form, and any set holding a mod it cannot follow); all-rounder sets, group and mission
-(no run bound there: `makeRunBound` returns null); searches without simulation; small trees, where planning and the
+buffs, shards, an Incarnon form, and any set holding a mod it cannot follow); all-rounder sets and mission
+(no run bound there: `makeRunBound` returns null; group has one since #526); searches without simulation; small trees, where planning and the
 simulated final order dominate. The mirror answers yes or no for a given time; the queue wants a number, or else a
 first sample priced as today to get a floor to ask with. Whether the mirror can hand out its number as cheaply as
 `fewestRunSeconds` does (24 rounds on one ceiling) is **not checked**.

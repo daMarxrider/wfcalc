@@ -103,7 +103,7 @@ void test('where the score is not one run of kills on one enemy there is no mini
     return makeRunBound(snapshot, plan.weapon, plan.base, targetOf(plan));
   };
   assert.ok(boundOf({}));
-  for (const request of [{ objective: 'group' }, { objective: 'mission', missionCount: 20 }, { kills: 1 }, { simulate: false }] as const) {
+  for (const request of [{ objective: 'mission', missionCount: 20 }, { kills: 1 }, { simulate: false }] as const) {
     assert.equal(boundOf(request), null, JSON.stringify(request));
     const plan = planOf('Soma Prime', RIFLE.slice(0, 9), request);
     assert.deepEqual(runShard(snapshot, plan, { limit: 3 }), runShard(snapshot, plan, { limit: 3, block: 0 }));

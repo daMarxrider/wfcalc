@@ -39,6 +39,8 @@ export interface CeilingPlan {
   base: Partial<Build>;
   kills: number;
   attenuation?: string | AttenuationProfile | null;
+  /** The enemies of the group objective: the seconds are then `kills` times the group's clear. */
+  targets?: number;
 }
 
 /**
@@ -58,6 +60,8 @@ interface Frame extends CaseTarget {
   /** The pools of the weapon without mods, at the most and at the least its base's stacks allow. */
   base: Float64Array;
   baseLow: Float64Array;
+  /** Something of the base besides its damage types hurts the enemies around the target (a kitgun's zone, Exodia Force). */
+  baseSpreads: boolean;
   stats: ResolvedBuild['baseStats'];
   /** The weapon's own amount of each physical type, each combined type (COMBINED_ADDS order) and each base element. */
   physical: number[];
@@ -135,7 +139,7 @@ function bareWeapon(snapshot: Snapshot, plan: CeilingPlan, scaled: ScaledEnemy):
 export const uncovered = (snapshot: Snapshot, plan: CeilingPlan, scaled: ScaledEnemy): string | null => bareWeapon(snapshot, plan, scaled).why;
 
 /** One slot order's ceiling and its trigger, or null when the ceiling does not follow the set. */
-export interface OrderCeiling { most: PullCeiling; firing: Scalars['firing'] }
+export interface OrderCeiling { most: PullCeiling; firing: Scalars['firing']; /** It may hurt the enemies beside the target. */ spreads: boolean }
 
 /** The ceilings of a set's slot orders for runs of at most `allowed` seconds, for the tests. */
 export function orderCeilings(snapshot: Snapshot, plan: CeilingPlan, scaled: ScaledEnemy): ((orders: readonly BuildMod[][], exilus: BuildMod | null, allowed: number) => OrderCeiling[] | null) | null {
@@ -149,8 +153,13 @@ export function orderCeilings(snapshot: Snapshot, plan: CeilingPlan, scaled: Sca
 export function makeLeafCeiling(snapshot: Snapshot, plan: CeilingPlan, scaled: ScaledEnemy): LeafCeiling | null {
   const ceilings = orderCeilings(snapshot, plan, scaled);
   const kills = killsIn(plan.kills);
-  return ceilings && ((orders, exilus, limit) => ceilings(orders, exilus, limit)?.map((one) => fewestSeconds(one, kills, limit)) ?? null);
+  // damage.ts groupClear: with nothing spread every enemy of the group takes a whole kill, else at least the first does.
+  const work = ({ spreads }: OrderCeiling): number => (spreads ? 1 : plan.targets ?? 1);
+  return ceilings && ((orders, exilus, limit) => ceilings(orders, exilus, limit)?.map((one) => work(one) * fewestSeconds(one, kills, limit / work(one))) ?? null);
 }
+
+/** The damage types whose status hurts the enemies around the target. */
+const SPREAD_TYPES = (['electricity', 'gas', 'blast'] as const).map(typeIndex);
 
 /** damage.ts killsOf. */
 const killsIn = (kills: number): number => Math.min(100, Math.max(1, Math.floor(kills)));
@@ -193,6 +202,7 @@ function frameOf(snapshot: Snapshot, plan: CeilingPlan, scaled: ScaledEnemy, { m
     ...targetOf(snapshot, resolved, scaled, plan.kills),
     snapshot, context, base, stats, baseForced, combined, marks, elemental,
     baseLow: basePools(least, context.faction),
+    baseSpreads: resolved.residualZone !== null || resolved.exodiaForceShare > 0,
     mirrors: new Map(),
     riven: riven && mirrorOf({ ...context, pieces: 0 }, riven, undefined),
     rivenSlot: plan.base.rivenSlot ?? Infinity,
@@ -379,6 +389,8 @@ function ceilingsOf(frame: Frame, orders: readonly BuildMod[][], exilus: BuildMo
   const scalars = scalarsOf(frame, first, { pools, lows }, allowed);
   return scalars && orders.map((order, index) => {
     const types = typesOf(frame, index === 0 ? first : mirrorsOf(frame, order, exilus) ?? first);
-    return { most: caseCeiling(frame, scalars, { typed: amountsOf(frame, pools, types), least: amountsOf(frame, lows, types) }), firing: scalars.firing };
+    const typed = amountsOf(frame, pools, types);
+    const spreads = frame.baseSpreads || SPREAD_TYPES.some((type) => typed[type] > 0 || scalars.forced.some((proc) => proc.type === type));
+    return { most: caseCeiling(frame, scalars, { typed, least: amountsOf(frame, lows, types) }), firing: scalars.firing, spreads };
   });
 }

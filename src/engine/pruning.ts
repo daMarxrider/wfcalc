@@ -39,6 +39,8 @@ export function secondsAllowed(objective: Objective, kills: number, floor: numbe
   if (floor <= 0 || kills < 2) return Infinity;
   if (objective === 'ttk') return ((kills * MAX_HIT_NUDGE) / floor) * ROUNDING;
   if (objective === 'kpm') return ((60 * kills) / floor) * ROUNDING;
+  // Clearing a group takes at least as long as one kill: its first enemy counts whole (damage.ts groupClear).
+  if (objective === 'group') return (kills / floor) * ROUNDING;
   if (objective === 'dps' && pools !== undefined) return ((pools * kills) / floor) * ROUNDING;
   return Infinity;
 }

@@ -1318,7 +1318,7 @@ export interface RunBounds {
 
 /**
  * The proven fewest seconds (at most `limit`) of the run of kills makeScorer scores a mod list by, and the run seconds
- * a score of `floor` allows; null where the score is not one such run (an all-rounder set, mission, group, one kill, no
+ * a score of `floor` allows; null where the score is not one such run (an all-rounder set, mission, one kill, no
  * status build-up). A list whose run takes longer than `secondsAllowed` is one the scorer returns -Infinity for at that floor.
  */
 export function makeRunBound(snapshot: Snapshot, weapon: string, base: Partial<Build>, target: ScorerTarget): RunBounds | null {
@@ -1343,8 +1343,8 @@ export function makeRunBound(snapshot: Snapshot, weapon: string, base: Partial<B
     }
   };
   // A dps score needs a build that kills, and a required status one that has it: only a resolved build tells.
-  const covered = (objective === 'ttk' || objective === 'kpm') && !target.requireStatus?.length;
-  const ceiling = covered ? makeLeafCeiling(snapshot, { weapon, base, kills, attenuation: target.attenuation }, scaled) : null;
+  const covered = (objective === 'ttk' || objective === 'kpm' || objective === 'group') && !target.requireStatus?.length;
+  const ceiling = covered ? makeLeafCeiling(snapshot, { weapon, base, kills, attenuation: target.attenuation, targets: objective === 'group' ? GROUP_SIZE : undefined }, scaled) : null;
   return { fewestSeconds, secondsAllowed: allowed, ceiling };
 }
 
@@ -1526,14 +1526,21 @@ export function runShard(snapshot: Snapshot, plan: BruteForcePlan, options: Shar
   let unpriced = 0;
   // Progress up to the last block priced. A block's share is what the walk covered while collecting it.
   let reported = 0;
+  // The last share of a block, the block's end and the walk's end can be one count: it is told once.
+  let told = -1;
+  const tell = (done: number): void => {
+    if (done <= told) return;
+    told = done;
+    onProgress?.(done);
+  };
   const scoreBlock = (bound: RunBounds): void => {
     const span = covered - reported;
-    const counts = priceBlock({ ordersOf, scoreOf, exilus: plan.exilus, bound, kept, keepAbove }, waiting, (share) => { onProgress?.(reported + span * share); });
+    const counts = priceBlock({ ordersOf, scoreOf, exilus: plan.exilus, bound, kept, keepAbove }, waiting, (share) => { tell(reported + span * share); });
     evaluated += counts.orders;
     unpriced += counts.unpriced;
     waiting.length = 0;
     reported = covered;
-    onProgress?.(reported);
+    tell(reported);
   };
 
   const walk = (chosen: number[], start: number): void => {
@@ -1564,7 +1571,7 @@ export function runShard(snapshot: Snapshot, plan: BruteForcePlan, options: Shar
   };
   walk([], 0);
   if (bestFirst && waiting.length) scoreBlock(bestFirst);
-  onProgress?.(covered);
+  tell(covered);
   return { top: kept.top, evaluated, givenUp: kept.givenUp + unpriced, combinations: leaf };
 }
 
