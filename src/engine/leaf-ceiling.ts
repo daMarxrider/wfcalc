@@ -30,7 +30,7 @@ import { lookup } from '../lookup.ts';
 
 /** Base pools a covered search may carry as constants (from the weapon's own traits). */
 const BASE_CONSTANTS = new Set(['critChanceFlat', 'critDamageFlat', 'statusChanceFlat', 'fireRateMult', 'overguardDamage', 'overguardDamageMult', 'weakPointCritChance', 'weakPointDamage',
-  'weakPointOverride', 'headshotMultiplier', 'headshotMultiplierMult', 'bodyshotMultiplier', 'ammoEfficiency', 'physicalMod:impact', 'physicalMod:puncture', 'physicalMod:slash', 'baseDamageFlat']);
+  'weakPointOverride', 'headshotMultiplier', 'headshotMultiplierMult', 'bodyshotMultiplier', 'ammoEfficiency', 'physicalMod:impact', 'physicalMod:puncture', 'physicalMod:slash', 'baseDamageFlat', 'damageMultiplier']);
 /** What `Build` fields a covered search's base may set. The riven is followed as a mod of every build (frameOf), the last line by baseEnds. */
 const BASE_FIELDS = new Set(['riven', 'rivenSlot', 'weapon', 'mods', 'comboHits', 'conditions', 'stackMode', 'hit', 'headshot', 'quantize', 'extraStatusTypes', 'sourceStacks', 'debuffs', 'elementBonus', 'mode', 'aoeDistance', 'frame', 'abilityStrength',
   'arcanes', 'buffs', 'shards', 'incarnon', 'frameMods', 'warframeArcanes']);
@@ -90,6 +90,9 @@ interface Frame extends CaseTarget {
   pairings: Map<string, Int8Array>;
 }
 
+/** Eclipse and its like (build.ts finalFactorOf), which multiply all of the base damage but what Condition Overload adds. */
+const finalMultiplierOf = (resolved: ResolvedBuild): number => lookup(resolved.bonusTotals, 'damageMultiplier') ?? 1;
+
 /** What the weapon without mods may not have, each with the reason given for it: the ceiling does not follow these. */
 const BASE_RULES: [string, (resolved: ResolvedBuild) => unknown][] = [
   ['a spectral Incarnon form', (r) => r.incarnonFormActive && r.weapon.incarnonFormSpectral],
@@ -101,6 +104,7 @@ const BASE_RULES: [string, (resolved: ResolvedBuild) => unknown][] = [
   ['a sniper combo or set bonus outside the mods', (r) => r.sniperComboMultiplier !== 1 || r.critTierBonus],
   ['a thrown attack', (r) => r.mode?.trigger === 'Thrown'],
   ['Tau damage', (r) => r.baseStats.tau + (r.baseStats.bind ?? 0) + (r.baseStats.marrow ?? 0) + (r.baseStats.rend ?? 0) > 0],
+  ['a final multiplier below 1', (r) => finalMultiplierOf(r) < 1],
   ['a reload shorter than its delay', (r) => r.baseStats.reloadTime < (r.baseStats.reloadDelay ?? 0)],
 ];
 
@@ -350,9 +354,12 @@ function scalarsOf(frame: Frame, mirrors: Mirror[], { pools, lows }: Sums, allow
   if (1 + pools[P.reloadSpeed] <= 0 || 1 + lows[P.reloadSpeed] <= 0) return null;
   // A faction factor below 0 would make the ticks, which take it twice, positive again.
   if (1 + lows[P.faction] < 0) return null;
+  // Condition Overload over a base damage below 0 can turn the final factor negative, and a second negative would make damage of it.
+  const finalMultiplier = finalMultiplierOf(frame.resolved);
+  if (finalMultiplier !== 1 && (1 + lows[P.directDamage] < 0 || 1 + lows[P.statusDamage] < 0)) return null;
   const delay = stats.reloadDelay ?? 0;
   const setBonus = (set: string): number => tableValue(snapshot, set, mirrors.filter((mirror) => mirror.set === set).length);
-  const seedBonus = Math.max(0, 1 + pools[P.baseDamage]);
+  const seedBonus = Math.max(0, 1 + pools[P.baseDamage]) * finalMultiplier;
   return {
     firing: {
       fireRate: mirrors.some((mirror) => mirror.lock) ? stats.fireRate : Math.max(0.05, stats.fireRate * (1 + pools[P.fireRate]) * flat.fireRateMult),
