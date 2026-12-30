@@ -107,7 +107,7 @@ async function expectTieOrder(browser: Browser, appPort: number): Promise<void> 
 const STOPS = [
   { weapon: 'Soma Prime', enemy: 'Bombard', form: 'normal' },
   { weapon: 'Acceltra', enemy: 'Bombard', objective: 'kpm', kills: 1 },
-  { weapon: 'Magnus Prime', enemy: 'Heavy Gunner', base: { hit: 'head', stackMode: 'max', arcanes: ['Arcane Pistoleer'] } },
+  { weapon: 'Lex Prime', enemy: 'Heavy Gunner', form: 'normal', base: { hit: 'head', stackMode: 'max', warframeArcanes: ['Arcane Pistoleer'] } },
   { weapon: 'Hek', enemy: 'Corpus Tech', base: { stackMode: 'max', arcanes: ['Primary Blight'] } },
   { weapon: 'Braton Prime', enemy: 'Heavy Gunner', form: 'normal', reloadTiming: true, fixed: ['Spring-Loaded Chamber'], base: { stackMode: 'max', conditions: { aiming: 1 } } },
   { weapon: 'Athodai', enemy: 'Bombard', base: { stackMode: 'max', hit: 'head' } },

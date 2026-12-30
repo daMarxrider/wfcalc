@@ -858,7 +858,7 @@ GPU pass time from timestamp queries, RTX 3050 Ti Mobile, Chromium, 1.6-1.7 GHz,
 | Soma Prime, Bombard, group | 0.392 | 0.129 |
 | Torid Incarnon, Heavy Gunner | 0.435 | 0.154 |
 | Lex Prime, Heavy Gunner | 0.454 | 0.129 |
-| Magnus Prime, Arcane Pistoleer, Secondary Encumber | 0.110 | 0.005 |
+| Magnus Prime, Heavy Gunner, Secondary Encumber | 0.110 | 0.005 |
 | Nikana Prime, Heavy Gunner | 0.814 | 0.286 |
 
 On a pool of 24 mods (735,471 combinations, shortlist 2,000) the third change alone gives 0.050 on Hek and 0.056 on Hek with Primary Blight. Why a smaller program gains this much was not measured; a program that no longer fits the card's instruction cache would explain it.
