@@ -2862,7 +2862,52 @@ carries `c_k`, and its clear is `G_k = T_k x w(c_k)`.
 
 **Checked.** Random builds in seven runs, aimed at tough targets, melee, on-kill stacks, Debilitate and the extras among them: 4,189 runs that spread, asked with 20,945 limits from just above their real seconds upward. None was given up and none changed a bit, and none of their 37,883 fights cleared in less than `least` (closest: 0.9999 of the clear). A second reader wrote an attack of their own: 34,087 runs, 204,522 limits and 1,017,988 fights, 0 wrong. Every deliberate break of the rule was caught, by a refused run that fits or by a fight below `least`.
 
-**Not covered.** Weapons whose fire rate rises with on-kill stacks have no ceiling at the caps, so nothing is claimed for them. The step simulation and missions do not use the rule.
+**Not covered.** Weapons whose fire rate rises with on-kill stacks are in section 25. The step simulation and missions do not use the rule.
+
+#### 25. Runs whose fire rate rises with on-kill stacks
+
+`damage.ts` (`atFullStacks` with `faster`, `firesFaster`, `runCeiling`, `oneFightTooLong`, `fewestRunSeconds`). Berserker Fury adds Attack Speed for each kill. The fire rate is a field that stacks must leave alone (A2 of appendix A), so a resolved build with the mod had no limit at all. The leaf ceiling has followed the mod since 7.15.
+This section gives the resolved build its limits back, for a trigger that is never idle.
+
+**The rule.** `cappedBuild` may be asked with `faster`. The stacks may then also raise the fire rate, when all of these hold:
+
+- at no stacks and at the caps the reload and the spool-up take 0 s and there is no beam ramp (`neverIdle`);
+- the fire rate at the caps is at least that at no stacks (which is above 0: `MIN_FIRE_RATE`);
+- the build has no Secondary Enervate (`enervated`).
+
+Everything else A2 asks for stays. The run limit, the two limits from one fight, `fewestRunSeconds` and the clears of section 24 then count the pulls with the trigger of the caps. For any other build this is the run's own trigger, so nothing changes. The room bound and the step simulation do not ask with `faster`, and still claim nothing.
+
+**Why the trigger of the caps.** The ceiling is one hit at the caps, divided by its pulls a second. For a slower trigger that is *not* a ceiling per pull. Ten stacks of Gas deal the same damage a second at any fire rate, so a slower trigger deals more Gas with each pull. The merged tick of Heat and Gas does the same. What holds is the ceiling per *second*.
+So let a *virtual pull* be `1 / f_max` seconds of a fight, with `f_max` the fire rate at the caps. A ceiling per pull times virtual pulls is a rate per second times seconds. Counting the run's own pulls instead gives up runs that fit.
+
+**Claim.** Take a run that is the build's score (`pricedOnce`), with `cappedBuild(input, true)` not null. (a) When `runTooLong`, `oneFightTooLong` or the clears of section 24 say yes with `m` kills and `s` seconds left, those kills or clears take more than `s` seconds. (b) `fewestRunSeconds` is not above the seconds of the run's kills.
+
+*Proof.* Fight `k` is priced on the build at stacks `s_k`, with fire rate `f_k`, and takes `T_k` seconds.
+
+1. **The build between its ends.** The proof of A2 holds for every field but the fire rate. That one is a sum over the stacks times factors that are not negative, or locked. Every on-kill value is above 0 (F1). So it does not fall along the stacks, and `f_k <= f_max`, also at a mean of stacks. What else reads the modded fire rate: the spool-up (0 at both ends), Primary Plated Round (raises damage with it, a field compared at both ends),
+   Secondary Enervate (refused), and the Impact procs, whose chance doubles below 2.5 pulls a second. `sameProcs` compares those at both ends, and the fire rate moves one way in between, so a run that crosses 2.5 is refused.
+2. **Pulls.** A trigger that is never idle fires `f x seconds` pulls from any phase (7.15, N1 and N2). So fight `k` fires `f_k T_k <= f_max T_k` pulls, its virtual pulls. The seconds it fires in a window are the window, at any fire rate: `firedWithin(t, life) = min(t, life)`.
+3. **Each rate per second is at most the ceiling's.** Go through the lemmas of appendix A for a step of fight `k`.
+   - Crit and the damage of one pull do not read the fire rate (L1, L5). Direct damage a second is that times `f_k <= f_max`.
+   - Every proc rate a second rises with the pulls a second (L3). The windows are the same seconds for both triggers, by 2. So the stacks are at most the ceiling's (L2, L4).
+   - The damage a second of a status (L6) is its rate up to ten stacks of Gas and constant past them, plus the merged tick, which rises with the rate. So it does not fall when the rate rises.
+   - The share of its ticks that land by a step is `firedWithin / ticks`, the same for both. For Heat the damage is `dps x stacks / (procs x ticks)` with `stacks <= procs x t`, so at most `dps x t / ticks`.
+4. **The run limit and the shortest fight.** Section 14 of `formulas.md` and claim 2 of appendix B use the trigger in two places: the step rates are held against it, and the pulls fired are counted with it. With virtual pulls, 3 gives the first and 2 the second. The step that kills may fire `f_k x tol` pulls more, and the limits grant `f_max x tol`.
+5. **The fight with the fewest pulls** (claim 1 of appendix B). Read it in virtual pulls. The fight with the fewest is then the shortest one, with at most `n = f_max S / K` plus the tolerance. Its real pulls are fewer, so the procs of `n` pulls are at least its procs. Its ticks take at most `n x ticks` virtual tick-seconds, and its Heat at most `n x S`. The inequality of claim 1 stands.
+6. **The clears of section 24.** `chain` and `tick` are ceilings per second, by 3, written per pull of the caps' trigger. `burst` and `blastProcs` are ceilings per pull at any fire rate: a proc's damage and the procs of one pull do not read it. They have to be, because the last fuse counts for at least one whole pull. The pulls of a fuse are at most `f_max x fuse`. So steps 3 to 7 of section 24 hold with the trigger of the caps.
+   `fewestClearSeconds` reads the trigger from the build its ceiling was made for, so the two cannot differ.
+7. **`fewestRunSeconds`** looks for the time where the inequality of the run limit stops holding, and returns a point where it holds. That is 4. QED
+
+**Why each condition is there.**
+
+- *Never idle.* With a reload step 2 is false. A Gorgon with Gorgon Frenzy at 12.5 shots a second fires through a window of 7.2 s; at 16.25 its magazine is empty after 5.5 s. Counted in seconds of its own mean rate the slower one has 12.2 s in that window, the faster one 10.3 s. So a status of the slower trigger can tick more than the caps grant. No run was found that is given up wrongly because of it. The test therefore holds the lemma itself, and a gun with a reload has to stay without a limit.
+- *No beam ramp.* A held trigger's ticks also depend on how long it has fired. The proof does not look at that.
+- *A fire rate that does not fall.* All of today's on-kill effects raise it. This guards against a change in the data.
+- *Secondary Enervate.* Its crit chance reads the hits a second, and can peak between two fire rates. No weapon of the game can have it together with such a mod today; the test makes one.
+
+**Checked.** Random melee builds with an on-kill fire rate, on the code as merged, most of them in a group: 1,547 runs asked with 7,735 limits from just above their real seconds upward. None was given up and none changed a bit. `fewestRunSeconds` was never above a run, and none of 10,908 fights dealt more a second than the ceiling. 185 dealt more *per pull*, which is why the pulls are counted with the trigger of the caps. A second reader found no fault, and attacked it with 60,800 limits of their own, 0 wrong.
+
+**Not covered.** Triggers that reload, spool up or ramp up while kills change their fire rate (Gorgon Frenzy). The room bound and the step simulation.
 
 ## Appendix D. The room bound for mission searches
 

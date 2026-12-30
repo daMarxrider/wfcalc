@@ -907,6 +907,8 @@ trigger pulls the run can take are compared with the pulls the trigger fires in 
    limits of a resolved build are asked about the kills' share of the seconds (`group-share.ts`; appendix C, section 23 there).
    One that spreads by Electricity, Gas or Blast procs is also asked whether the clears left fit, each taking at least what its
    shortest kill and the most its pulls can spread allow (`fewestClearSeconds`; section 24 there).
+   On-kill stacks may raise the fire rate of a trigger that never reloads, spools up or ramps up (Berserker Fury); the pulls
+   are then counted at the caps' fire rate (section 25 there). Any other fire rate that changes with kills has no limit.
 
 A crit multiplier under 1 (a riven with negative Critical Damage) is read as 1: a hit never falls when the multiplier
 rises. Nothing is claimed for such a build in a run with on-kill stacks, for a bonus for not critting (more crits could

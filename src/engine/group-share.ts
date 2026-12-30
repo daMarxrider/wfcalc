@@ -47,6 +47,8 @@ export function spreadPerPull(capped: ResolvedBuild, { hit, pulls }: { hit: { do
   // Secondary Irradiate may stay: a clear does not read it. Debilitate adds Electricity to the hit at the caps too, but then the proof would lean on rounding.
   if (!exceeds(targets, 1) || !isPositive(health) || spreadsByItself(capped) || capped.debilitateChance !== 0) return null;
   const spread: SpreadCeiling = { chain: 0, tick: 0, burst: 0, blastProcs: 0, fuse: 1.5 * (1 + Math.max(-0.9, capped.statusDurationBonus)) };
+  // Electricity and Gas hold for each second, divided by the pulls of the caps' trigger: a pull of a slower one can deal more (Gas past ten stacks).
+  // Blast holds for each pull at any fire rate, and it has to: the last fuse counts for at least one pull (damage.ts blastPendingOf).
   for (const { type, dps, ticks, procsPerSecond } of hit.dot) {
     if (type === 'electricity' || type === 'gas') {
       spread.chain += dps / pulls;
