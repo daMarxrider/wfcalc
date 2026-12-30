@@ -137,13 +137,18 @@ const BEAM_CYCLES = 64;
 /** Heat's armour strip rises by these every 0.5 s of the chain (damage.ts HEAT_RAMP_STEPS). */
 const HEAT_RAMP = [0.15, 0.15, 0.1, 0.1];
 
+/** Below this mean atLeastTen adds the chance up from 10 on (dot.ts RARE_TEN). */
+const RARE_TEN = 2;
 /** Chance a Poisson count with this mean is 10 or more (dot.ts atLeastTen). */
-function atLeastTen(mean) {
+export function atLeastTen(mean) {
   if (!(mean > 0)) return 0;
   let term = Math.exp(-mean);
   let below = term;
   for (let i = 1; i < 10; i++) { term *= mean / i; below += term; }
-  return Math.max(0, 1 - below);
+  if (mean >= RARE_TEN) return Math.max(0, 1 - below);
+  let reached = 0;
+  for (let i = 10; i < 24; i++) { term *= mean / i; reached += term; }
+  return reached;
 }
 
 /** Combined statuses Primed Debilitate splits: [combined, part, part, seconds a stack lasts] (dot.ts COMBINED_PARTS). */
@@ -972,7 +977,9 @@ function scoreState(params, A, B, order, plain, killSpacing, out = {}) {
     t = next;
     step *= 1.6;
   }
-  return finish(secondsToFire(firedBy(t) + (spendLayers(pools, Infinity, full) ?? Infinity) * pulls));
+  const rest = spendLayers(pools, Infinity, full);
+  if (rest === null) return 0; // the settled rates never kill (WGSL: rest < 0)
+  return finish(secondsToFire(firedBy(t) + rest * pulls));
 }
 
 /**
@@ -1815,7 +1822,10 @@ fn atLeastTen(mean: f32) -> f32 {
   var term = exp(-mean);
   var below = term;
   for (var i = 1u; i < 10u; i++) { term *= mean / f32(i); below += term; }
-  return max(0.0, 1.0 - below);
+  if (mean >= ${RARE_TEN.toFixed(1)}) { return max(0.0, 1.0 - below); }
+  var reached = 0.0;
+  for (var i = 10u; i < 24u; i++) { term *= mean / f32(i); reached += term; }
+  return reached;
 }
 var<private> DEB_TYPES: array<u32, ${DEBILITATE.length * 3}> = array<u32, ${DEBILITATE.length * 3}>(${DEBILITATE.flatMap(([c, a, b]) => [c, a, b]).map((v) => `${v}u`).join(', ')});
 var<private> DEB_SECONDS: array<f32, ${DEBILITATE.length}> = array<f32, ${DEBILITATE.length}>(${DEBILITATE.map(([, , , sec]) => sec.toFixed(1)).join(', ')});
