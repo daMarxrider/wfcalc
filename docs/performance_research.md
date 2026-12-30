@@ -2806,7 +2806,63 @@ spreading nothing, and each cleared its groups in exactly `n` kills, also in 2,2
 `tests/group-run-limit-walk.test.ts` (whole searches). Faults put in on purpose, each caught by a test: one kill too many, the share taken without a group, each of the three types not looked for, an enemy without health not looked for, the share
 rounded down by 0.1% and by 1e-9, each of the four extras and Debilitate not looked for, the rule for every build and for none, and the ceiling's conditions on the on-kill stacks left out.
 
-**Not covered.** Builds that spread keep the limits of one kill here. A limit on what they can spread, as section 19 has for the leaf, would be the next step. The step simulation and missions do not use the rule.
+**Not covered.** Builds that spread keep the limits of one kill here; section 24 has the limit on what they can spread. The step simulation and missions do not use the rule.
+
+#### 24. A group run that spreads is given up by what each clear takes at least
+
+`group-share.ts` (`spreadPerPull`), `damage.ts` (`fewestClearSeconds`, `runCeiling`), and `leaf-ceiling-seconds.ts` (`fewestGroupSeconds`) unchanged. A build that spreads damage kept the limits of one kill in section 23: a clear is never shorter than its kill. For many builds that is far too little.
+Tonkor's Blast takes so little from the neighbours that a clear is still worth 4.9 of 5 kills. Section 19 has asked the leaf ceiling how much one pull can spread. This section asks the same of a resolved build, with the numbers of its own hit.
+
+**The rule.** Take a run of `K >= 2` kills with a limit of `S` group seconds. Let `n` be `targets` rounded down, `capped` the build at its on-kill caps (`cappedBuild`), and `hit` and `p` the hit and the pulls a second of `pullCeiling`, asked with `S`. The rule needs all of these, else it claims nothing:
+
+- `clears = 1` in section 23, so the build may spread, or has Secondary Irradiate;
+- `n >= 2`, and the enemy has health;
+- `capped` has no kitgun zone, no Exodia Force and no overspheres (`spreadsByItself`);
+- `debilitateChance` of `capped` is 0.
+
+What one pull spreads at most (`SpreadCeiling`), with `e` the status entries of `hit`:
+
+    chain      = sum over Electricity and Gas of e.dps / p
+    tick       = sum over Electricity and Gas of e.dps / (p x e.ticks)
+    burst      = 10 x e.dps / p             for Blast (a burst deals 300%, a proc 30%)
+    blastProcs = e.procsPerSecond / p       for Blast
+    fuse       = 1.5 x (1 + max(-0.9, Status Duration bonus))
+
+`least` is `fewestGroupSeconds` of section 19 for one kill, `n` enemies and the limit `S`, with these numbers, the ceiling `most` of the hit, the run's trigger from a full magazine (`fresh`), and `idleMost` = its spool-up + its reload. It is worked out once a run, and only when the limits on the kills do not
+answer. Before the first fight (`m = K`, `s = S`) and after each kill (`m` kills left, `s` seconds left) the run is given up when `m x least > s`.
+
+**Claim.** Take a run of `K >= 2` kills that is the build's score (`pricedOnce`) and a limit of `S` seconds. If the rule gives the run up, the run priced to its end has a fight that does not kill, or its clears take more than `S` seconds.
+
+*Proof.* Section 19 needs three things of the numbers it is fed: a trigger that fires no less than the fight's, a ceiling on what a pull deals, and a ceiling on what a pull spreads. Each is shown here for a resolved build. Its arithmetic (lemmas S1 and S3, claim G) then holds as it stands. Fight `k` takes `T_k` seconds,
+carries `c_k`, and its clear is `G_k = T_k x w(c_k)`.
+
+1. **What a fight is priced on.** Every fight, also one priced again at its mean stacks, is priced on the build at some stacks `s` between none and the caps, whole or not, from some point of the magazine. By A2 of appendix A the fire rate, magazine, reload, spool-up, Status Duration and ammo cost are the same at every `s`. So there is one
+   trigger, one `p`, one number of ticks for each status and one fuse.
+2. **The trigger.** `fresh` is that trigger from a full magazine. No window of the fight's seconds holds more pulls than the same window from a full magazine (L1 of appendix B). `idleMost` is its silence exactly, so a fight that leaves the time grid takes at least `173 - idleMost` seconds.
+3. **The five numbers are ceilings**, for every step of a fight of at most `S` seconds. For such a step A1 holds, since the ceiling was asked with `S`.
+   - *Which entries.* A step has an entry of Electricity, Gas or Blast only from a share of the damage, a guaranteed proc, or the rate of Encumber or Scourge. By step 1 of section 23, read for one type, the ceiling's hit then has the entry too, with at least the step's rate (L3 of appendix A).
+   - *`chain` and `tick`.* Before the share of its ticks that land in the step, an entry deals at most the ceiling's `e.dps` (A1). That share is the mean over the step of the pulls in the status's window over `p x ticks`, times a beam ramp of at most 1 (F4). So over the fight a status deals at most `e.dps / (p x ticks)` times its tick-seconds,
+     and those are at most `min(pulls x ticks, PI_0(T))` (L4, L1). Summed over the two, that is at most `min(chain x pulls, tick x PI_0(T))`: a sum of minima is at most the minimum of the sums.
+   - *`burst`.* Each step books `procs a second x seconds x 10 x damage a proc x beam`. The damage a proc is `dps / procsPerSecond` of before the share. So a step of `q` pulls adds at most `q x burst`. The pending stacks are the procs of the pulls in the last fuse, at least one pull's, so they deal at most `burst` times those pulls.
+   - *`blastProcs` and `fuse`.* The stacks that decide between the two are `procsPerSecond / p` times the pulls of the last fuse. The first is at most the ceiling's, the second at most `P_0(fuse)`.
+4. **What a kill carries.** `capped` has no zone, no Exodia Force and no overspheres, and no on-kill effect adds one (section 23, step 2). So `carried` in `groupClear` is only the chain and the Blast over the health, as section 19 has it. With 2 and 3, lemma S1 holds: a fight that kills in at most `T <= S` seconds on the grid has `c_k <= C(T)`.
+5. **No kill is shorter.** `most` is the run limit's own ceiling. Lemma S3 with it is the run limit of `formulas.md` section 14 for one kill.
+6. **One clear.** With 2 to 5, claim G of section 19 for one kill says: every fight of at most `S` seconds that kills has `G_k >= least`, on the grid or off it. One edge: the step that kills is priced for up to 1e-6 of its length past the kill, so its status windows can reach past `S`. Strictly this holds for fights of at most `S - killSlack(S)` seconds (4e-6 of the longest step).
+7. **The run.** Say the rule answers with `m` kills and `s` seconds left, and the `m` fights all kill. If one of them takes more than `s` seconds, its clear does too. Else each takes at most `s <= S` seconds, and by 6 the clears left take at least `m x least > s`. With the clears so far that is more than `S`. Before the first fight it is the same with `s = S`. A fight inside the edge of step 6 clears in at least its own seconds, so the run fits only if all its other fights together take less than `killSlack(S)`. That one case is not proven: a kill that takes the whole limit beside kills of a few microseconds in all. The limits of sections 14 and 23 read the same ceiling and have the same edge.
+8. **Rounding.** `fewestGroupSeconds` takes 1e-9 off its answer and adds 1e-9 to what a kill carries. The five numbers add two divisions and a sum of two each, one product and one subtraction, all below 1e-14. `secondsAllowed` adds 1e-9 to `S` for the sum of the clears, as in section 23. QED
+
+**Why each condition is there.**
+
+- *The zone, Exodia Force, overspheres.* They hurt the neighbours without a proc, so step 4 is false with them. Without the condition runs that fit are given up; the tests have one for each.
+- *Fights off the time grid.* Past its 48 steps a fight books the rate of its last step through its reloads, so it can carry more than its pulls. Section 19 counts such a fight as `173 - idleMost` seconds and nothing else. The test has a gun with a reload of a minute that needs it.
+- *The build at the caps.* The first kills of a run are slower and spread less than the later ones. A ceiling from the run's first build gives up runs that fit.
+- *Debilitate.* No run is known that needs it refused. As in section 23, the proof then needs nothing about the rounding of `atLeastTen`.
+- *Health.* Without health there is no clear. `mostCarried` then answers 1 and `least` is the shortest kill, which would still be right. The condition keeps the claim to what it says.
+- *Secondary Irradiate is allowed.* `groupClear` reads it for the group's damage per second only. Section 23 refuses it because its list is shared with the mission room.
+
+**Checked.** Random builds in seven runs, aimed at tough targets, melee, on-kill stacks, Debilitate and the extras among them: 4,189 runs that spread, asked with 20,945 limits from just above their real seconds upward. None was given up and none changed a bit, and none of their 37,883 fights cleared in less than `least` (closest: 0.9999 of the clear). A second reader wrote an attack of their own: 34,087 runs, 204,522 limits and 1,017,988 fights, 0 wrong. Every deliberate break of the rule was caught, by a refused run that fits or by a fight below `least`.
+
+**Not covered.** Weapons whose fire rate rises with on-kill stacks have no ceiling at the caps, so nothing is claimed for them. The step simulation and missions do not use the rule.
 
 ## Appendix D. The room bound for mission searches
 

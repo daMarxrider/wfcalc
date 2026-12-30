@@ -20,7 +20,8 @@ import { StepRates } from './step-rates.ts';
 import { AMMO_EFFICIENCY_CAP, ammoBuffUptime, expectedAmmoCost } from './ammo.ts';
 import { BEAM_DECAY_DELAY, BEAM_DECAY_TIME, BEAM_RAMP_TIME, beamStart, RunFights, simulationCeiling, type SimulationOptions, type SimulationResult } from './simulate.ts';
 import { OVERSPHERE, spawnsOverspheres } from './exalted.ts';
-import { clearsOfKill, hasExtras, killShare } from './group-share.ts';
+import { clearsOfKill, hasExtras, killShare, spreadPerPull } from './group-share.ts';
+import { fewestGroupSeconds } from './leaf-ceiling-seconds.ts';
 import { marrowNote } from './marrow.ts';
 import { chainOf, gasCloudOf, KnotCurve, knotScales, LinearCurve, movementOf, NO_PULL, nextPhase, rangeOf, roomOf, statusSeconds, swingOf, TraceCurve, type CurveFight, type RoomInput, type TracePoint } from './room-fight.ts';
 import { cannotKill, creditedPulls, fewestPulls, fewestPullsAt, GRID_SECONDS, killSlack, mostPerPull, tickSecondsBy, type FightCeiling, type PullCeiling } from './run-bound.ts';
@@ -537,19 +538,43 @@ function runCeiling(snapshot: Snapshot, build: ResolvedBuild, scaled: ScaledEnem
   const input = { snapshot, build, scaled, options };
   const capped = cappedBuild(input);
   if (!capped) return null;
-  const { most, hit } = pullCeiling(input, capped, allowed);
+  const ceiling = pullCeiling(input, capped, allowed);
+  const { most, hit } = ceiling;
   const oneFight = options.fightBounds === false ? null : oneFightTooLong(input, capped);
   const fresh = fromFullMagazine(build);
   const clears = clearsOfKill(capped, hit.dot, { targets: options.targets, health: scaled.health });
   const killSeconds = (seconds: number): number => killShare(seconds, clears);
+  // A build that spreads is asked about its clears too, once the limits on its kills say nothing. The answer holds for every clear of the run.
+  let clear: number | undefined;
+  const clearsTooLong: TooLong = (kills, seconds) => {
+    if (clears !== 1) return false;
+    clear ??= fewestClearSeconds(input, { capped, ceiling, allowed });
+    return kills * clear > seconds;
+  };
   return {
     hit, killSeconds,
     tooLong: (kills, seconds) => {
       const each = killSeconds(seconds);
-      return runTooLong(most, fresh, kills, each) || oneFight?.(kills, each) === true;
+      return runTooLong(most, fresh, kills, each) || oneFight?.(kills, each) === true || clearsTooLong(kills, seconds);
     },
   };
 }
+
+/**
+ * The fewest seconds in which any kill of a run of at most `allowed` group seconds clears its group (docs/performance_research.md,
+ * appendix C, section 24), at most `allowed`; 0 when nothing is proven. `ceiling` is pullCeiling of `capped` for `allowed` seconds.
+ * Its numbers are divided by the pulls of the trigger of `capped`, so the pulls are counted with that trigger as well. Exported for the tests.
+ */
+export function fewestClearSeconds({ scaled, options }: FightInput, { capped, ceiling, allowed }: { capped: ResolvedBuild; ceiling: ReturnType<typeof pullCeiling>; allowed: number }): number {
+  const targets = Math.floor(options.targets ?? 1);
+  const spread = spreadPerPull(capped, ceiling, { targets, health: scaled.health });
+  if (!spread) return 0;
+  const fresh = fromFullMagazine(capped);
+  return fewestGroupSeconds({ most: { ...ceiling.most, spread }, firing: fresh, idleMost: idleSeconds(fresh) }, { kills: 1, targets, limit: allowed });
+}
+
+/** The longest a trigger stays silent between two magazines. */
+const idleSeconds = (build: ResolvedBuild): number => Math.max(0, build.spoolSeconds) + Math.max(0, build.reloadTime);
 
 /**
  * Whether the fight of a run with the fewest pulls, or the shortest one, already cannot kill (docs/performance_research.md, appendix B,
@@ -559,7 +584,7 @@ function runCeiling(snapshot: Snapshot, build: ResolvedBuild, scaled: ScaledEnem
 function oneFightTooLong(input: FightInput, capped: ResolvedBuild): TooLong {
   const fresh = fromFullMagazine(input.build);
   const { fireRate } = fresh;
-  const idle = Math.max(0, fresh.spoolSeconds) + Math.max(0, fresh.reloadTime);
+  const idle = idleSeconds(fresh);
   let byPulls: { pulls: number; ceiling: FightCeiling } | undefined;
   let byTime: { seconds: number; ceiling: FightCeiling } | undefined;
   const fewestPullsFight: TooLong = (kills, seconds) => {

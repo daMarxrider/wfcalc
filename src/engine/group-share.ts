@@ -1,11 +1,13 @@
 /**
  * What of a build hurts the enemies beside its target in a group's clear (damage.ts groupClear). A build with none of it clears a
  * group in exactly as many kills as the group has enemies, so the limits on its kills may be asked about a kill's share of the
- * clear's seconds. Proof: docs/performance_research.md, appendix C, section 23.
+ * clear's seconds. One that spreads by its procs alone is asked how much one pull of them takes from each of those enemies. Proofs:
+ * docs/performance_research.md, appendix C, sections 23 and 24.
  */
 import type { ResolvedBuild } from './build.ts';
 import type { DotEntry } from './dot.ts';
 import { spawnsOverspheres } from './exalted.ts';
+import type { SpreadCeiling } from './run-bound.ts';
 import type { DamageType } from '../types.ts';
 import { exceeds, isPositive } from '../numbers.ts';
 
@@ -35,3 +37,25 @@ export function clearsOfKill(capped: ResolvedBuild, dot: readonly Pick<DotEntry,
 
 /** The most seconds the kills of a run can take when their clears take `seconds` and each clear is `clears` kills: rounded up, far above the rounding of a sum of 100 clears. */
 export const killShare = (seconds: number, clears: number): number => (clears === 1 ? seconds : (seconds / clears) * (1 + 1e-9));
+
+/**
+ * What one pull's procs take off the health of each enemy beside the target at most, for leaf-ceiling-seconds.ts; null for a build that
+ * may hurt them in another way, and without a group or health to clear. `capped` is the build at its on-kill caps, `hit` its hit there
+ * with every status at the most stacks it can reach, and `pulls` its pulls a second (damage.ts pullCeiling).
+ */
+export function spreadPerPull(capped: ResolvedBuild, { hit, pulls }: { hit: { dot: readonly DotEntry[] }; pulls: number }, { targets, health }: { targets: number; health: number }): SpreadCeiling | null {
+  // Secondary Irradiate may stay: a clear does not read it. Debilitate adds Electricity to the hit at the caps too, but then the proof would lean on rounding.
+  if (!exceeds(targets, 1) || !isPositive(health) || spreadsByItself(capped) || capped.debilitateChance !== 0) return null;
+  const spread: SpreadCeiling = { chain: 0, tick: 0, burst: 0, blastProcs: 0, fuse: 1.5 * (1 + Math.max(-0.9, capped.statusDurationBonus)) };
+  for (const { type, dps, ticks, procsPerSecond } of hit.dot) {
+    if (type === 'electricity' || type === 'gas') {
+      spread.chain += dps / pulls;
+      spread.tick += dps / pulls / ticks;
+    } else if (type === 'blast') {
+      // A burst deals 300% where a proc deals 30% (damage.ts blastStretchOf).
+      spread.burst += (10 * dps) / pulls;
+      spread.blastProcs += procsPerSecond / pulls;
+    }
+  }
+  return spread;
+}

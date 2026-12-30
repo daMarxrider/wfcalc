@@ -839,6 +839,23 @@ Plain enemies at level 150 (Bombard is not Corrupted Bombard), 10 kills, one thr
 
 The last row is a control: without a group the rule never applies. "Given up" counts orders that were never priced and orders stopped part-way. It rises only a little: most of the gain is that the same builds are given up sooner. Builds that spread damage gain nothing here.
 
+## Group objective: a build that spreads is given up by what each clear takes at least (2026-12-30, laptop)
+
+The rule above gains nothing for builds that spread damage: how many kills a clear takes depends on how much they spread. The leaf ceiling already had a proven limit on that. Now a resolved build is asked the same with the numbers of its own hit, before its first fight and after every kill. Proof: `docs/performance_research.md`, appendix C, section 24.
+
+Bombard at level 150, 10 kills, default shortlist, 1/256 of the tree, one thread that did not plan, 800 builds kept, CPU time, old and new in turns after a warm-up. The copy loaded second runs a few percent slower whatever it is, so each pair ran in both load orders and the ratio is the geometric mean of the two. Kept builds and scores are the same in every run:
+
+| Weapon | Objective | Shortlist | Slot orders | Given up | Old | New | new / old |
+|---|---|---|---|---|---|---|---|
+| Tonkor | group | 27 | 8,724 | 7,578 → 7,674 | 9.7 s | 7.4 s | 0.78 |
+| Torid | group | 29 | 15,603 | 14,306 → 14,339 | 14.1 s | 13.2 s | 0.92 |
+| Amprex | group | 27 | 8,167 | 7,103 → 7,114 | 5.8 s | 5.2 s | 0.92 |
+| Soma Prime | group | 28 | 14,197 | 13,061 → 13,071 | 6.3 s | 5.6 s | 0.97 |
+| Hek | group | 25 | 2,681 | 1,731 | 3.0 s | 2.8 s | 0.96 |
+| Soma Prime | ttk | 27 | 9,629 | 8,577 | 3.4 s | 3.3 s | 1.00 |
+
+The seconds are from the run with the old copy loaded first. The last row is a control: without a group the rule never applies. Most of the gain is again that the same builds are given up sooner. Tonkor gains most: its Blast takes so little from the neighbours that a clear is still worth 4.9 of 5 kills.
+
 ## GPU pre-filter: fewer orders, an early stop and a smaller shader (2026-12-30)
 
 Three changes to `src/web/gpu-search.js`. None of them changes a score's formula.

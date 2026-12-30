@@ -905,6 +905,8 @@ trigger pulls the run can take are compared with the pulls the trigger fires in 
    numbers of the leaf ceiling first, before the build is resolved (`leaf-ceiling-fights.ts`; appendix C, section 22 there).
    For a group (`targets`) a build that spreads nothing clears in as many kills as there are enemies, so the
    limits of a resolved build are asked about the kills' share of the seconds (`group-share.ts`; appendix C, section 23 there).
+   One that spreads by Electricity, Gas or Blast procs is also asked whether the clears left fit, each taking at least what its
+   shortest kill and the most its pulls can spread allow (`fewestClearSeconds`; section 24 there).
 
 A crit multiplier under 1 (a riven with negative Critical Damage) is read as 1: a hit never falls when the multiplier
 rises. Nothing is claimed for such a build in a run with on-kill stacks, for a bonus for not critting (more crits could
