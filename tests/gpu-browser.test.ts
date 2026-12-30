@@ -98,6 +98,21 @@ async function expectTieOrder(browser: Browser, appPort: number): Promise<void> 
   }
 }
 
+/**
+ * The shader gives a fight up once it is too slow for the shortlist (scoreAmmo's kStop). That may never change
+ * the shortlist: a small keep, whose bar rises early, must return the top slice of a search that keeps
+ * everything and so never has a bar. One request per way a score comes about: a run of kills, kills per minute,
+ * two passes (an ammo buff on kill, a build-up arcane), reload buffs timed over several passes, a timed trait buff.
+ */
+const STOPS = [
+  { weapon: 'Soma Prime', enemy: 'Bombard', form: 'normal' },
+  { weapon: 'Acceltra', enemy: 'Bombard', objective: 'kpm', kills: 1 },
+  { weapon: 'Magnus Prime', enemy: 'Heavy Gunner', base: { hit: 'head', stackMode: 'max', arcanes: ['Arcane Pistoleer'] } },
+  { weapon: 'Hek', enemy: 'Corpus Tech', base: { stackMode: 'max', arcanes: ['Primary Blight'] } },
+  { weapon: 'Braton Prime', enemy: 'Heavy Gunner', form: 'normal', reloadTiming: true, fixed: ['Spring-Loaded Chamber'], base: { stackMode: 'max', conditions: { aiming: 1 } } },
+  { weapon: 'Athodai', enemy: 'Bombard', base: { stackMode: 'max', hit: 'head' } },
+];
+
 // One server and one browser for every test of the file. Each case is its own test, so CI can split
 // the file over runners by name (tools/test-shard.ts, #312). 15 minutes each: the slowest case alone
 // is far below that, but a whole part of the file ran past 10 minutes on CI before the split.
@@ -169,4 +184,17 @@ for (const replaceRiven of [false, true]) void test(`GPU riven picker${replaceRi
 
 void test('GPU tie order: the kept combinations at the cut are the name-ordered ties, whatever order the batches arrive in (#247)', { skip, timeout: TIMEOUT }, async () => {
   await expectTieOrder(opened(), appPort);
+});
+
+for (const request of STOPS) void test(`GPU early stop: ${request.weapon} vs ${request.enemy} keeps what a search without a bar ranks first`, { skip, timeout: TIMEOUT }, async () => {
+  const keep = 40;
+  const lists = await opened().evaluate(page, `(async () => {
+    const { gpuSearch } = await import('/gpu-search.js');
+    const post = (path, body) => fetch(path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }).then((r) => r.json());
+    const model = await post('/api/bruteforce/gpu-model', ${JSON.stringify({ level: 150, pool: 13, simulate: true, limit: 1, ...request, keep })});
+    const list = async (keep) => (await gpuSearch({ ...model, keep }, { allowFallback: true })).winners.map(({ score, combo }) => [score, combo.join()]);
+    return { small: await list(${String(keep)}), every: await list(model.combinations) };
+  })()`) as Record<'small' | 'every', [number, string][]>;
+  assert.ok(lists.every.length > 4 * keep, `only ${String(lists.every.length)} builds: the bar would drop next to nothing`);
+  assert.deepEqual(lists.small, lists.every.slice(0, keep));
 });

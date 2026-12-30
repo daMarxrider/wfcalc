@@ -122,6 +122,8 @@ const GAS_CAP = 10;
 /** The steady fight's first step, and the longest one early in the fight (damage.ts, #352). */
 const FIRST_STEP = 0.05;
 const LONGEST_STEP = 0.5;
+/** The shader gives a fight up only this far below the bar, so that rounding never drops a build at it. */
+const STOP_MARGIN = 0.9999;
 /** Beam ramp (simulate.ts): climb to full over this many seconds of fire, decay after a pause. */
 const BEAM_RAMP_TIME = 0.6;
 const BEAM_DECAY_DELAY = 0.8;
@@ -298,16 +300,16 @@ export function critTierAverage(crit, tier, perTier) {
 const viralMultiplier = (stacks) => (stacks <= 0 ? 1 : 1 + Math.min(3.25, 1 + 0.25 * (stacks - 1)));
 const corrosiveMultiplier = (stacks) => (stacks <= 0 ? 1 : 1 - Math.min(1, 0.26 + 0.06 * (stacks - 1)));
 
-/** All orders of the elements in `mask` (bits 0-3), as arrays. */
-function permutations(mask) {
+/**
+ * The orders of the elements in `mask` (bits 0-3) that pair up differently: composition reads an order only
+ * as pairs, and a pair makes the same element either way round. So one order for up to two elements, and three
+ * for three (which one is left for the elements behind them) and for four (which pairs), not 6 and 24.
+ */
+export function pairings(mask) {
   const items = [0, 1, 2, 3].filter((bit) => mask & (1 << bit));
-  const out = [];
-  const walk = (rest, chosen) => {
-    if (!rest.length) { out.push(chosen); return; }
-    rest.forEach((item, i) => walk([...rest.slice(0, i), ...rest.slice(i + 1)], [...chosen, item]));
-  };
-  walk(items, []);
-  return out;
+  if (items.length < 3) return [items];
+  const [a, b, c, ...last] = items;
+  return last.length ? [[a, b, c, ...last], [a, c, b, ...last], [b, c, a, ...last]] : [[a, b, c], [a, c, b], [b, c, a]];
 }
 
 /**
@@ -401,7 +403,7 @@ export function proxyScore(model, combo) {
   const reloads = reloadMask(params, combo);
   let best = 0;
   for (const pair of tauPairs(params, A, B)) {
-    for (const elements of permutations(mask)) best = Math.max(best, scoreOrder(params, A, B, { elements, pair }, reloads));
+    for (const elements of pairings(mask)) best = Math.max(best, scoreOrder(params, A, B, { elements, pair }, reloads));
   }
   return best;
 }
@@ -1134,8 +1136,10 @@ function scoringWgsl(unroll) {
   const repeat = (name, values, body) => (unroll
     ? values.map((value) => `{ let ${name} = ${value}u; ${body} }`).join('\n  ')
     : `for (var ${name} = 0u; ${name} < ${values.length}u; ${name}++) { ${body} }`);
-  // Orders of 1, 2, 3 and 4 elements, rows of 4 (unused entries 0), starting at rows 0, 1, 3, 9.
-  const rows = [1, 3, 7, 15].flatMap((mask) => permutations(mask)).map((order) => [...order, 0, 0, 0].slice(0, 4));
+  // The orders of 0 to 4 elements that pair up differently, rows of 4 (unused entries 0).
+  const orders = [0, 1, 3, 7, 15].map((mask) => pairings(mask));
+  const rows = orders.flat().map((order) => [...order, 0, 0, 0, 0].slice(0, 4));
+  const starts = orders.map((_, count) => orders.slice(0, count).flat().length);
   return /* wgsl */ `
 const NC: u32 = ${NC}u;
 const NT: u32 = ${NT}u;
@@ -1145,8 +1149,8 @@ const STRIDE: u32 = ${STRIDE}u;
 
 var<private> PERMS: array<u32, ${rows.length * 4}> = array<u32, ${rows.length * 4}>(${rows.flat().map((v) => `${v}u`).join(',')});
 var<private> COMBINE: array<i32, 16> = array<i32, 16>(${COMBINE.flat().join(',')});
-var<private> PERM_START: array<u32, 5> = array<u32, 5>(0u, 0u, 1u, 3u, 9u);
-var<private> PERM_COUNT: array<u32, 5> = array<u32, 5>(1u, 1u, 2u, 6u, 24u);
+var<private> PERM_START: array<u32, 5> = array<u32, 5>(${starts.map((v) => `${v}u`).join(', ')});
+var<private> PERM_COUNT: array<u32, 5> = array<u32, 5>(${orders.map((list) => `${list.length}u`).join(', ')});
 
 fn armorDr(a: f32) -> f32 {
   if (a <= 0.0) { return 0.0; }
@@ -1264,6 +1268,11 @@ fn scoreAmmo(order: array<u32, 4>, len: u32, plain: bool) -> f32 {
   for (var k = 0u; k < passes; k++) {
     if (k >= 1u) { applyUps(1.0); }
     if (moved) { applyReloads(1.0); }
+    // The pass whose score is the answer may stop at a fight too slow to matter; an earlier one feeds the next
+    // pass, except where the check below ends the order on the same bar. A timed buff blends two scores.
+    let last = k + 1u >= passes || (passes == 2u && !(params[${P.killBuffs}u] > 0.0 || kUps > 0u));
+    kStop = 0.0;
+    if (!(params[${P.timedSeconds}u] > 0.0) && (last || (params[${P.upPrune}u] > 0.0 && kReloads == 0u))) { kStop = max(kBound, kBest) * ${STOP_MARGIN}; }
     score = scoreState(order, len, plain, spacing);
     if (k >= 1u) { applyUps(-1.0); }
     if (moved) { applyReloads(-1.0); }
@@ -1582,6 +1591,8 @@ fn scoreState(order: array<u32, 4>, len: u32, plain: bool, killSpacing: f32) -> 
   var side = 0;
   var checked = false;
   for (var turn = 0u; turn < 240u; turn++) {
+    // The kill comes after t (and after the root's lower end), and a later kill never scores higher.
+    if (kStop > 0.0 && t + rootLow > 0.0 && finish(t + rootLow) < kStop) { return 0.0; }
     kPools = pools;
     let kill = progress(t, next);
     if (!rooting && kill >= 0.0) {
@@ -1737,6 +1748,8 @@ var<private> kUpFrac: array<f32, ${UP_SLOTS}>;
 // The score an order must beat to matter: the shortlist's threshold, and the best order so far (upPrune).
 var<private> kBound: f32;
 var<private> kBest: f32;
+// The score below which this pass's fight is given up; 0 runs it to the kill (scoreAmmo).
+var<private> kStop: f32;
 var<private> kKill: f32;
 // Active reload slots (bit j) and each one's share of the fight in the current pass (scoreAmmo).
 var<private> kReloads: u32;
@@ -2113,7 +2126,7 @@ fn spendLayers(seconds: f32, r: vec4<f32>) -> f32 {
   return used;
 }
 
-// The best score over every order of the distinct elements in mask (at most 4! = 24), for each
+// The best score over the orders of the distinct elements in mask that pair up differently (JS pairings), for each
 // physical type a Tau mod may pair with (JS tauPairs; tauPair = ${NO_TAU_PAIR}: none).
 fn bestScore(mask: u32) -> f32 {
   // The amplify set's bonus once its pieces are all there (the JS sums).

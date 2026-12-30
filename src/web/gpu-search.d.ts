@@ -17,6 +17,10 @@ export const SET_VECTOR: number;
 export const UP: { status: number; anyStatus: number; crit: number; hit: number; kill: number };
 export function binomial(n: number, k: number): number;
 export function critTierAverage(crit: number, tier: number, perTier: number): number;
+/** The orders of the base elements in `mask` that pair up differently (heat 0, cold 1, electricity 2, toxin 3). */
+export function pairings(mask: number): number[][];
+/** WGSL of the combination search; `unroll` off for software adapters. */
+export function shaderSource(model: { slots: number }, unroll?: boolean): string;
 export function proxyScore(model: GpuModel, combo: number[]): number;
 /** The riven at a position of a riven model (rivenIndex), as the server takes it. */
 export function rivenAt(model: { rivenIndex: number[]; candidates: string[] }, riven: number): { stats: string[]; malus?: string };
