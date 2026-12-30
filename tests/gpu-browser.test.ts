@@ -206,3 +206,19 @@ for (const request of STOPS) void test(`GPU early stop: ${request.weapon} vs ${r
     assert.ok(close(score, defined(scoreOf.get(combo))), `place ${String(place)}: ${combo} scores ${String(score)}, without a bar ${String(scoreOf.get(combo))}`);
   });
 });
+
+// Many of these builds kill during a reload, on exactly whole magazines, where rounding once added a reload (up to 4% of the score).
+void test('GPU drift: the shader scores every build as its JS copy does, kills during a reload included', { skip, timeout: TIMEOUT }, async () => {
+  const { gaps } = await opened().evaluate(page, `(async () => {
+    const { gpuSearch, proxyScore } = await import('/gpu-search.js');
+    const body = ${JSON.stringify({ weapon: 'Soma Prime', enemy: 'Bombard', level: 150, pool: 14, simulate: true, limit: 1, form: 'normal' })};
+    const model = await fetch('/api/bruteforce/gpu-model', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }).then((r) => r.json());
+    const found = await gpuSearch({ ...model, keep: model.combinations }, { allowFallback: true });
+    return { gaps: found.winners.map(({ score, combo }) => Math.abs(score / proxyScore(model, combo) - 1)) };
+  })()`) as { gaps: number[] };
+  assert.ok(gaps.length > 1000, `only ${String(gaps.length)} builds`);
+  assert.ok(Math.max(...gaps) < 1e-3, `worst gap ${String(Math.max(...gaps))}`);
+  // A Cold freeze that ends exactly on a grid step is a tie double precision settles by luck: a few builds in 10,000.
+  const apart = gaps.filter((gap) => gap >= 1e-4).length;
+  assert.ok(apart < gaps.length / 1000, `${String(apart)} of ${String(gaps.length)} builds over 1e-4`);
+});
