@@ -196,5 +196,13 @@ for (const request of STOPS) void test(`GPU early stop: ${request.weapon} vs ${r
     return { small: await list(${String(keep)}), every: await list(model.combinations) };
   })()`) as Record<'small' | 'every', [number, string][]>;
   assert.ok(lists.every.length > 4 * keep, `only ${String(lists.every.length)} builds: the bar would drop next to nothing`);
-  assert.deepEqual(lists.small, lists.every.slice(0, keep));
+  // Same places, same builds, up to rounding: the second pass of a build-up arcane adds its bonus and takes it off
+  // again, so a score can move in its last bits with the orders that ran before it.
+  const close = (a: number, b: number): boolean => Math.abs(a - b) <= 1e-6 * b;
+  const scoreOf = new Map(lists.every.map(([score, combo]) => [combo, score]));
+  assert.equal(lists.small.length, keep);
+  lists.small.forEach(([score, combo], place) => {
+    assert.ok(close(score, lists.every[place][0]), `place ${String(place)}: ${String(score)}, without a bar ${String(lists.every[place][0])}`);
+    assert.ok(close(score, defined(scoreOf.get(combo))), `place ${String(place)}: ${combo} scores ${String(score)}, without a bar ${String(scoreOf.get(combo))}`);
+  });
 });

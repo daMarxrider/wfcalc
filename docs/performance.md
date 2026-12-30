@@ -839,6 +839,33 @@ Plain enemies at level 150 (Bombard is not Corrupted Bombard), 10 kills, one thr
 
 The last row is a control: without a group the rule never applies. "Given up" counts orders that were never priced and orders stopped part-way. It rises only a little: most of the gain is that the same builds are given up sooner. Builds that spread damage gain nothing here.
 
+## GPU pre-filter: fewer orders, an early stop and a smaller shader (2026-12-30)
+
+Three changes to `src/web/gpu-search.js`. None of them changes a score's formula.
+
+- **Three element orders instead of 24.** An order only matters by which elements it pairs up: one way for up to two elements, three ways for three or four (`pairings`). The CPU walk already did this; the shader and its JS copy tried all 6 or 24.
+- **A fight too slow for the shortlist is given up** (`kStop`). The kill comes after the time stepped so far, and a later kill never scores higher. So once the score of a kill at that time is under the bar (the shortlist's last score, or this build's best order), the fight ends. It applies only to a pass whose score is the final one, not to a pass that feeds the next (ammo buffs on kill, build-up arcanes, reload buffs), nor to the blended score of a timed buff. The bar is lowered by 0.01% against rounding.
+- **A smaller program.** `layerDps` had two call sites, and the compiler copies a function per call site; the settled rates are now turn 0 of the step loop. The share of ticks that land mid-fight was worked out for each of the six status types, though they share three timings. The slot count is now a value, not part of the text, so there is one shader for every search instead of one per slot count.
+
+GPU pass time from timestamp queries, RTX 3050 Ti Mobile, Chromium, 1.6-1.7 GHz, versions in turns (2 rounds). Pools cut to 18 mods (43,758 combinations) with a shortlist of 300, because main would need hours for a whole one (extrapolated from these pools). Default 10 kills unless noted. The shortlists were identical in every case, with scores at most 2.2e-7 apart.
+
+| Search | Orders and early stop | All three |
+|---|---|---|
+| Hek, Corpus Tech, 1 kill | 0.093 | 0.025 |
+| Hek, Corpus Tech | 0.119 | 0.009 |
+| Hek, Primary Blight | 0.735 | 0.031 |
+| Soma Prime, Bombard, dps | 0.112 | 0.014 |
+| Soma Prime, Bombard, group | 0.392 | 0.129 |
+| Torid Incarnon, Heavy Gunner | 0.435 | 0.154 |
+| Lex Prime, Heavy Gunner | 0.454 | 0.129 |
+| Magnus Prime, Arcane Pistoleer, Secondary Encumber | 0.110 | 0.005 |
+| Nikana Prime, Heavy Gunner | 0.814 | 0.286 |
+
+On a pool of 24 mods (735,471 combinations, shortlist 2,000) the third change alone gives 0.050 on Hek and 0.056 on Hek with Primary Blight. Why a smaller program gains this much was not measured; a program that no longer fits the card's instruction cache would explain it.
+
+@@WHOLE@@
+Compile time with nothing cached (a salted constant), one run each: 137.5 s on main, 139.0 s after the first two changes, 29.8 s after the third.
+
 ## Attempts
 
 | Idea | Baseline → result | Verdict | Why |
