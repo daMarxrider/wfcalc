@@ -856,6 +856,21 @@ Bombard at level 150, 10 kills, default shortlist, 1/256 of the tree, one thread
 
 The seconds are from the run with the old copy loaded first. The last row is a control: without a group the rule never applies. Most of the gain is again that the same builds are given up sooner. Tonkor gains most: its Blast takes so little from the neighbours that a clear is still worth 4.9 of 5 kills.
 
+## Runs with Berserker Fury have the limits of every other run (2026-12-30, laptop)
+
+Berserker Fury raises the attack speed with every kill. The limits on a resolved build needed a fixed fire rate, so a build with the mod had none and was fought until its clears had taken too long. Now the pulls are counted at the fire rate of the full stacks, for weapons that never reload. Proof: `docs/performance_research.md`, appendix C, section 25.
+
+Same method as above (Bombard 150, 10 kills, default shortlist, 1/256 of the tree, 800 builds kept, both load orders, 4 rounds each). Old is `main` with the limit on spreading builds. Kept builds and scores are the same in every run:
+
+| Weapon | Objective | Shortlist | Slot orders | Given up | Old | New | new / old |
+|---|---|---|---|---|---|---|---|
+| Nikana Prime | group | 27 | 11,386 | 10,107 → 10,133 | 12.8 s | 10.7 s | 0.84 |
+| Kronen Prime | group | 27 | 11,276 | 10,026 → 10,049 | 12.7 s | 10.8 s | 0.85 |
+| Glaive Prime | group | 27 | 12,156 | 10,976 → 11,000 | 13.5 s | 11.5 s | 0.86 |
+| Gram Prime | group | 27 | 11,316 | 9,989 → 10,022 | 12.4 s | 10.7 s | 0.87 |
+
+For time to kill the gain is lost in the noise: 0.96 on Nikana Prime (12 rounds, one load order, single rounds from 0.83 to 1.15). Hek, which cannot have the mod, came out at 0.89 and 0.99 in the two load orders with the same work done, so a few percent mean nothing there.
+
 ## GPU pre-filter: fewer orders, an early stop and a smaller shader (2026-12-30)
 
 Three changes to `src/web/gpu-search.js`. None of them changes a score's formula.
@@ -916,7 +931,7 @@ Compile time with nothing cached (a salted constant), one run each: 137.5 s on m
 | A sharper cheap limit: on-kill stacks by the index of the kill, status stacks that build up in a fight's first 4 s (2026-12-29) | refuses 15% to 46% of the orders that are priced; walk CPU 1.01 on Hek, 1.01 on Soma Prime, 0.97 on Lex Prime, 0.99 on Torid, 1.02 on Nikana Prime, 0.93 on Hek for a group | not built | what it refuses is 8% to 16% of the pricing time: most of that time is spent on orders that fit or miss by under 1.5 times |
 | Better give-up tests for time to kill, first as tests that know the answer and cost nothing (2026-12-29) | walk CPU saved on Hek, Soma Prime, Lex Prime, Torid and Nikana Prime: on-kill levels and status ramps in the run limit 0.1-3% on the first three and 4-16% on the last two, every kill left at least as long as the fastest one 7-22%, longest kills first 0.0-0.1% | not built | a perfect refusal before a build is resolved would save 34-45%, but with its real cost no idea was worth it: a miss is mostly its first three or four fights, each at a new stack count |
 | A floor for the kills left from one fight at the on-kill caps (2026-12-29) | the proven form saves 0.0-2.6% of a walk and costs 1.5-6.0%; 9.3% for 8.5% on Soma Prime | dropped | without its limits it looks better but is false: a fight that starts late in a magazine can take half as long as one from a full magazine |
-| A limit for runs with Berserker Fury, which have none (2026-12-30) | time to kill: walk CPU 0.95-1.00 on Nikana Prime (5 runs), 0.96 on Glaive Prime, 0.98 on Hek as a control; group: 0.89 on Nikana Prime (one run) | not built | about 9% fewer fights, but under 5% of the time for time to kill. A proof exists for weapons that never reload, with one reader so far |
+| A limit for runs with Berserker Fury, which had none (2026-12-30) | group: 0.84-0.87 of the walk's CPU time on four melee weapons; time to kill: within the noise | kept | for weapons that never reload; a proof with a second reading (appendix C, section 25) |
 | GPU pre-filter: add up only the channels some mod moves, about 34 of 194 (2026-12-30) | GPU time 0.94 on Soma Prime (dps) and 0.94 on Hek, pool of 34 mods, one run each; packed four to a read 1.02 and 0.92 | not built | adding the mods is about a quarter of the time on Soma Prime, but reading fewer values wins back little of it |
 
 ## Open leads (measured, not yet done)
