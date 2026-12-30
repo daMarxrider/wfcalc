@@ -839,6 +839,59 @@ Plain enemies at level 150 (Bombard is not Corrupted Bombard), 10 kills, one thr
 
 The last row is a control: without a group the rule never applies. "Given up" counts orders that were never priced and orders stopped part-way. It rises only a little: most of the gain is that the same builds are given up sooner. Builds that spread damage gain nothing here.
 
+## Group objective: a build that spreads is given up by what each clear takes at least (2026-12-30, laptop)
+
+The rule above gains nothing for builds that spread damage: how many kills a clear takes depends on how much they spread. The leaf ceiling already had a proven limit on that. Now a resolved build is asked the same with the numbers of its own hit, before its first fight and after every kill. Proof: `docs/performance_research.md`, appendix C, section 24.
+
+Bombard at level 150, 10 kills, default shortlist, 1/256 of the tree, one thread that did not plan, 800 builds kept, CPU time, old and new in turns after a warm-up. The copy loaded second runs a few percent slower whatever it is, so each pair ran in both load orders and the ratio is the geometric mean of the two. Kept builds and scores are the same in every run:
+
+| Weapon | Objective | Shortlist | Slot orders | Given up | Old | New | new / old |
+|---|---|---|---|---|---|---|---|
+| Tonkor | group | 27 | 8,724 | 7,578 → 7,674 | 9.7 s | 7.4 s | 0.78 |
+| Torid | group | 29 | 15,603 | 14,306 → 14,339 | 14.1 s | 13.2 s | 0.92 |
+| Amprex | group | 27 | 8,167 | 7,103 → 7,114 | 5.8 s | 5.2 s | 0.92 |
+| Soma Prime | group | 28 | 14,197 | 13,061 → 13,071 | 6.3 s | 5.6 s | 0.97 |
+| Hek | group | 25 | 2,681 | 1,731 | 3.0 s | 2.8 s | 0.96 |
+| Soma Prime | ttk | 27 | 9,629 | 8,577 | 3.4 s | 3.3 s | 1.00 |
+
+The seconds are from the run with the old copy loaded first. The last row is a control: without a group the rule never applies. Most of the gain is again that the same builds are given up sooner. Tonkor gains most: its Blast takes so little from the neighbours that a clear is still worth 4.9 of 5 kills.
+
+## GPU pre-filter: fewer orders, an early stop and a smaller shader (2026-12-30)
+
+Three changes to `src/web/gpu-search.js`. None of them changes a score's formula.
+
+- **Three element orders instead of 24.** An order only matters by which elements it pairs up: one way for up to two elements, three ways for three or four (`pairings`). The CPU walk already did this; the shader and its JS copy tried all 6 or 24.
+- **A fight too slow for the shortlist is given up** (`kStop`). The kill comes after the time stepped so far, and a later kill never scores higher. So once the score of a kill at that time is under the bar (the shortlist's last score, or this build's best order), the fight ends. It applies only to a pass whose score is the final one, not to a pass that feeds the next (ammo buffs on kill, build-up arcanes, reload buffs), nor to the blended score of a timed buff. The bar is lowered by 0.01% against rounding.
+- **A smaller program.** `layerDps` had two call sites, and the compiler copies a function per call site; the settled rates are now turn 0 of the step loop. The share of ticks that land mid-fight was worked out for each of the six status types, though they share three timings. The slot count is now a value, not part of the text, so there is one shader for every search instead of one per slot count.
+
+GPU pass time from timestamp queries, RTX 3050 Ti Mobile, Chromium, 1.6-1.7 GHz, versions in turns (2 rounds). Pools cut to 18 mods (43,758 combinations) with a shortlist of 300, because main would need hours for a whole one (extrapolated from these pools). Default 10 kills unless noted. The shortlists were identical in every case, with scores at most 2.3e-7 apart.
+
+| Search | Orders and early stop | All three |
+|---|---|---|
+| Hek, Corpus Tech, 1 kill | 0.093 | 0.025 |
+| Hek, Corpus Tech | 0.119 | 0.009 |
+| Hek, Primary Blight | 0.735 | 0.031 |
+| Soma Prime, Bombard, dps | 0.112 | 0.014 |
+| Soma Prime, Bombard, group | 0.392 | 0.129 |
+| Torid Incarnon, Heavy Gunner | 0.435 | 0.154 |
+| Lex Prime, Heavy Gunner | 0.454 | 0.129 |
+| Magnus Prime, Heavy Gunner, Secondary Encumber | 0.110 | 0.005 |
+| Lex Prime, Heavy Gunner, Arcane Pistoleer, head shots | 0.352 | 0.010 |
+| Nikana Prime, Heavy Gunner | 0.814 | 0.286 |
+
+On a pool of 24 mods (735,471 combinations, shortlist 2,000) the third change alone gives 0.050 on Hek and 0.056 on Hek with Primary Blight. Why a smaller program gains this much was not measured; a program that no longer fits the card's instruction cache would explain it.
+
+Whole searches with the new shader (shortlist 20,000), and the CPU search for the same request. Both find the same best build. The GPU search covers every candidate mod, the CPU search its default shortlist of mods. CPU time is user + system over all threads, 3 threads, one run each.
+
+| Search | GPU: combinations | GPU time | Exact pass, CPU time | CPU search: combinations | CPU time |
+|---|---|---|---|---|---|
+| Hek, Corpus Tech | 377,348,994 | 60.9 s | 26.0 s | 5,476,073 | 409.5 s |
+| Soma Prime, Bombard, dps | 215,553,195 | 51.1 s | 44.7 s | 1,715,120 | 167.0 s |
+| Torid Incarnon, Heavy Gunner | 260,932,815 | 104.4 s | not measured | not measured | not measured |
+
+The riven picker shares the damage model. On 4,000 rivens spread evenly over all of them, times 8 slots, its GPU time is 0.004 of main's on Soma Prime (17 s to 0.07 s) and 0.006 on Hek (9 s to 0.06 s), with the same slot chosen for every riven. All 130,825 rivens of Soma Prime take 2.0-2.3 s, all 112,828 of Hek 1.5 s.
+Compile time with nothing cached (a salted constant), one run each: 137.5 s on main, 139.0 s after the first two changes, 29.8 s after the third.
+
 ## Attempts
 
 | Idea | Baseline → result | Verdict | Why |
@@ -864,6 +917,7 @@ The last row is a control: without a group the rule never applies. "Given up" co
 | Better give-up tests for time to kill, first as tests that know the answer and cost nothing (2026-12-29) | walk CPU saved on Hek, Soma Prime, Lex Prime, Torid and Nikana Prime: on-kill levels and status ramps in the run limit 0.1-3% on the first three and 4-16% on the last two, every kill left at least as long as the fastest one 7-22%, longest kills first 0.0-0.1% | not built | a perfect refusal before a build is resolved would save 34-45%, but with its real cost no idea was worth it: a miss is mostly its first three or four fights, each at a new stack count |
 | A floor for the kills left from one fight at the on-kill caps (2026-12-29) | the proven form saves 0.0-2.6% of a walk and costs 1.5-6.0%; 9.3% for 8.5% on Soma Prime | dropped | without its limits it looks better but is false: a fight that starts late in a magazine can take half as long as one from a full magazine |
 | A limit for runs with Berserker Fury, which have none (2026-12-30) | time to kill: walk CPU 0.95-1.00 on Nikana Prime (5 runs), 0.96 on Glaive Prime, 0.98 on Hek as a control; group: 0.89 on Nikana Prime (one run) | not built | about 9% fewer fights, but under 5% of the time for time to kill. A proof exists for weapons that never reload, with one reader so far |
+| GPU pre-filter: add up only the channels some mod moves, about 34 of 194 (2026-12-30) | GPU time 0.94 on Soma Prime (dps) and 0.94 on Hek, pool of 34 mods, one run each; packed four to a read 1.02 and 0.92 | not built | adding the mods is about a quarter of the time on Soma Prime, but reading fewer values wins back little of it |
 
 ## Open leads (measured, not yet done)
 
@@ -873,3 +927,5 @@ The last row is a control: without a group the rule never applies. "Given up" co
 - What remains of the slow scenario is the tree walk (about 22 s on 16 workers).
 - PR #225 (#220) adds 18–58 s of single-threaded planning to simulated searches: one anchored quick search per left-out mod. Those searches are independent of each other, so they could go to the same pool.
 - `tests/gpu-browser.test.ts` runs its CPU reference with `workers: 1`, so it gains nothing from the pool. Locally it can pass its 15-minute timeout when the machine is busy.
+- GPU pre-filter, where the time goes on a whole Soma Prime dps search (51 s of GPU time, 2026-12-30): picking the combination and the filters 8 s, adding up the mods about 15 s, pricing before the first step about 3 s, stepping fights about 26 s. Rejecting every hopeless build before its first step would save at most 51% there and 32% on Hek.
+- GPU pre-filter, a limit that rejects a build before its fight is stepped (2026-12-30): the proof exists and had a second reader, who asked for one more guard and a wider rounding margin; the shader version is not written. A stand-in with the same work (one more pricing pass, then every fight dropped) shows the most it can gain: GPU time 0.62 on Soma Prime (dps), 0.79 on Hek, 0.37 on Torid Incarnon, 0.57 on Nikana Prime (pool of 34 mods, 2 rounds). It would add roughly 150 lines to the shader that every change to the damage model has to keep true.
