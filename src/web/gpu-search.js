@@ -137,8 +137,9 @@ const BEAM_CYCLES = 64;
 /** Heat's armour strip rises by these every 0.5 s of the chain (damage.ts HEAT_RAMP_STEPS). */
 const HEAT_RAMP = [0.15, 0.15, 0.1, 0.1];
 
-/** Below this mean atLeastTen adds the chance up from 10 on (dot.ts RARE_TEN). */
-const RARE_TEN = 2;
+/** Below this mean atLeastTen adds the chance up from 10 on (dot.ts RARE_TEN); in the shader's single precision rounding noise reaches further. */
+const RARE_TEN = 0.5;
+const RARE_TEN_SINGLE = 2;
 /** Chance a Poisson count with this mean is 10 or more (dot.ts atLeastTen). */
 export function atLeastTen(mean) {
   if (!(mean > 0)) return 0;
@@ -1822,7 +1823,7 @@ fn atLeastTen(mean: f32) -> f32 {
   var term = exp(-mean);
   var below = term;
   for (var i = 1u; i < 10u; i++) { term *= mean / f32(i); below += term; }
-  if (mean >= ${RARE_TEN.toFixed(1)}) { return max(0.0, 1.0 - below); }
+  if (mean >= ${RARE_TEN_SINGLE.toFixed(1)}) { return max(0.0, 1.0 - below); }
   var reached = 0.0;
   for (var i = 10u; i < 24u; i++) { term *= mean / f32(i); reached += term; }
   return reached;

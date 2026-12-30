@@ -180,7 +180,7 @@ export const COMBINED_PARTS: Partial<Record<DamageType, [DamageType, DamageType]
 export const COMBINED_DURATION: Partial<Record<DamageType, number>> = { viral: 6, corrosive: 8, magnetic: 6, gas: 6, blast: 1.5, radiation: 12 };
 
 /** Below this mean the chance is added up from 10 on: 1 - (nearly 1) would leave rounding noise, 0 or not by luck. */
-const RARE_TEN = 2;
+const RARE_TEN = 0.5;
 
 /** Chance that a Poisson count with this mean is 10 or more: a proc landing on 10+ stacks. */
 export function atLeastTen(mean: number): number {
