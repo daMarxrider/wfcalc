@@ -847,7 +847,7 @@ Three changes to `src/web/gpu-search.js`. None of them changes a score's formula
 - **A fight too slow for the shortlist is given up** (`kStop`). The kill comes after the time stepped so far, and a later kill never scores higher. So once the score of a kill at that time is under the bar (the shortlist's last score, or this build's best order), the fight ends. It applies only to a pass whose score is the final one, not to a pass that feeds the next (ammo buffs on kill, build-up arcanes, reload buffs), nor to the blended score of a timed buff. The bar is lowered by 0.01% against rounding.
 - **A smaller program.** `layerDps` had two call sites, and the compiler copies a function per call site; the settled rates are now turn 0 of the step loop. The share of ticks that land mid-fight was worked out for each of the six status types, though they share three timings. The slot count is now a value, not part of the text, so there is one shader for every search instead of one per slot count.
 
-GPU pass time from timestamp queries, RTX 3050 Ti Mobile, Chromium, 1.6-1.7 GHz, versions in turns (2 rounds). Pools cut to 18 mods (43,758 combinations) with a shortlist of 300, because main would need hours for a whole one (extrapolated from these pools). Default 10 kills unless noted. The shortlists were identical in every case, with scores at most 2.2e-7 apart.
+GPU pass time from timestamp queries, RTX 3050 Ti Mobile, Chromium, 1.6-1.7 GHz, versions in turns (2 rounds). Pools cut to 18 mods (43,758 combinations) with a shortlist of 300, because main would need hours for a whole one (extrapolated from these pools). Default 10 kills unless noted. The shortlists were identical in every case, with scores at most 2.3e-7 apart.
 
 | Search | Orders and early stop | All three |
 |---|---|---|
@@ -859,11 +859,20 @@ GPU pass time from timestamp queries, RTX 3050 Ti Mobile, Chromium, 1.6-1.7 GHz,
 | Torid Incarnon, Heavy Gunner | 0.435 | 0.154 |
 | Lex Prime, Heavy Gunner | 0.454 | 0.129 |
 | Magnus Prime, Heavy Gunner, Secondary Encumber | 0.110 | 0.005 |
+| Lex Prime, Heavy Gunner, Arcane Pistoleer, head shots | 0.352 | 0.010 |
 | Nikana Prime, Heavy Gunner | 0.814 | 0.286 |
 
 On a pool of 24 mods (735,471 combinations, shortlist 2,000) the third change alone gives 0.050 on Hek and 0.056 on Hek with Primary Blight. Why a smaller program gains this much was not measured; a program that no longer fits the card's instruction cache would explain it.
 
-@@WHOLE@@
+Whole searches with the new shader (shortlist 20,000), and the CPU search for the same request. Both find the same best build. The GPU search covers every candidate mod, the CPU search its default shortlist of mods. CPU time is user + system over all threads, 3 threads, one run each.
+
+| Search | GPU: combinations | GPU time | Exact pass, CPU time | CPU search: combinations | CPU time |
+|---|---|---|---|---|---|
+| Hek, Corpus Tech | 377,348,994 | 60.9 s | 26.0 s | 5,476,073 | 409.5 s |
+| Soma Prime, Bombard, dps | 215,553,195 | 51.1 s | 44.7 s | 1,715,120 | 167.0 s |
+| Torid Incarnon, Heavy Gunner | 260,932,815 | 104.4 s | not measured | not measured | not measured |
+
+The riven picker shares the damage model. On 4,000 rivens spread evenly over all of them, times 8 slots, its GPU time is 0.004 of main's on Soma Prime (17 s to 0.07 s) and 0.006 on Hek (9 s to 0.06 s), with the same slot chosen for every riven. All 130,825 rivens of Soma Prime take 2.0-2.3 s, all 112,828 of Hek 1.5 s.
 Compile time with nothing cached (a salted constant), one run each: 137.5 s on main, 139.0 s after the first two changes, 29.8 s after the third.
 
 ## Attempts
