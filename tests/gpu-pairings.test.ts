@@ -26,7 +26,7 @@ void test('pairings: every result a permutation can make, each of them once, wha
 });
 
 void test('the shader tries as many orders as pairings lists, from the row where they start', () => {
-  const code = shaderSource({ slots: 8 });
+  const code = shaderSource();
   const table = (name: string): number[] => (new RegExp(`${name}: array<u32, \\d+> = array<u32, \\d+>\\(([^)]*)\\)`).exec(code)?.[1] ?? '').split(',').map((value) => parseInt(value, 10));
   const [orders, starts, counts] = ['PERMS', 'PERM_START', 'PERM_COUNT'].map(table);
   [0, 1, 3, 7, 15].forEach((mask, size) => {
