@@ -536,12 +536,12 @@ function runCeiling(snapshot: Snapshot, build: ResolvedBuild, scaled: ScaledEnem
   const allowed = options.giveUpSeconds ?? Infinity;
   if (killsOf(options) === 1 || !Number.isFinite(allowed)) return null;
   const input = { snapshot, build, scaled, options };
-  const capped = cappedBuild(input);
+  const capped = cappedBuild(input, true);
   if (!capped) return null;
   const ceiling = pullCeiling(input, capped, allowed);
   const { most, hit } = ceiling;
   const oneFight = options.fightBounds === false ? null : oneFightTooLong(input, capped);
-  const fresh = fromFullMagazine(build);
+  const fresh = fromFullMagazine(capped);
   const clears = clearsOfKill(capped, hit.dot, { targets: options.targets, health: scaled.health });
   const killSeconds = (seconds: number): number => killShare(seconds, clears);
   // A build that spreads is asked about its clears too, once the limits on its kills say nothing. The answer holds for every clear of the run.
@@ -582,7 +582,7 @@ const idleSeconds = (build: ResolvedBuild): number => Math.max(0, build.spoolSec
  * unless the kills left have more pulls or seconds each than they were asked for.
  */
 function oneFightTooLong(input: FightInput, capped: ResolvedBuild): TooLong {
-  const fresh = fromFullMagazine(input.build);
+  const fresh = fromFullMagazine(capped);
   const { fireRate } = fresh;
   const idle = idleSeconds(fresh);
   let byPulls: { pulls: number; ceiling: FightCeiling } | undefined;
@@ -591,7 +591,9 @@ function oneFightTooLong(input: FightInput, capped: ResolvedBuild): TooLong {
     const pulls = creditedPulls(pullsBy(fresh, seconds), { fireRate, kills, seconds }) / kills;
     if (seconds + idle >= GRID_SECONDS) return false;
     byPulls ??= { pulls, ceiling: pullCeiling(input, capped, seconds + killSlack(seconds), pulls) };
-    // This fight need not be a short one: its Heat may tick for the whole run.
+    // Counted in its own pulls this fight need not be a short one: its Heat may tick for the whole run. Where the stacks raise the fire rate
+    // `pulls` are seconds at the caps' rate, and the fight with the fewest of those is the shortest one. It fires no more, so the same test
+    // holds for it (docs/performance_research.md, appendix C, section 25).
     return pulls <= byPulls.pulls && cannotKill(byPulls.ceiling, pulls, ({ type, ticks }) => pulls * ((type === 'heat' ? seconds : ticks) + killSlack(seconds)));
   };
   const shortestFight: TooLong = (kills, seconds) => {
@@ -606,7 +608,10 @@ function oneFightTooLong(input: FightInput, capped: ResolvedBuild): TooLong {
   return (kills, seconds) => seconds > 0 && (fewestPullsFight(kills, seconds) || shortestFight(kills, seconds));
 }
 
-/** The build with its trigger at the start of a full magazine. A copy of some 80 fields: take it once, not for each question. */
+/**
+ * The build with its trigger at the start of a full magazine. A copy of some 80 fields: take it once, not for each question.
+ * The limits ask it of the build at the on-kill caps (cappedBuild): no fight of the run fires more in the same seconds.
+ */
 const fromFullMagazine = (build: ResolvedBuild): ResolvedBuild => ({ ...build, startPhase: 0 });
 
 /**
@@ -631,22 +636,25 @@ const runTooLong = (most: PullCeiling, fresh: ResolvedBuild, kills: number, seco
  * without the stacks too; a run that starts with them all (stack mode "max") was held against itself before, and passed
  * whatever its stacks did. The two ends cover what is between them because every field moves one way along the stacks
  * (docs/formulas.md, section 14), with one exception: `enervated`.
+ *
+ * With `faster` they may also raise the fire rate of a trigger that is never idle. What the caps deal is then a ceiling for each second,
+ * not for each pull, so the caller has to count the pulls with the trigger of the caps (docs/performance_research.md, appendix C, section 25).
  */
-function atFullStacks(snapshot: Snapshot, build: ResolvedBuild, from: Build | undefined, run: BuildUpSource[]): ResolvedBuild | null {
+function atFullStacks(snapshot: Snapshot, build: ResolvedBuild, from: Build | undefined, { run, faster = false }: { run: BuildUpSource[]; faster?: boolean }): ResolvedBuild | null {
   if (!run.length) return build;
   if (!from) return null;
   const at = (count: (source: BuildUpSource) => number): ResolvedBuild =>
     resolveBuild(snapshot, { ...from, sourceStacks: { ...(from.sourceStacks ?? {}), ...Object.fromEntries(run.map((source) => [source.name, count(source)])) } });
   // A build already at every cap would resolve to itself.
   const full = run.every((source) => source.stacks >= (source.cap ?? source.stacks)) ? build : at((source) => Math.max(source.stacks, source.cap ?? source.stacks));
-  if (!onlyRaised(build, full)) return null;
+  if (!onlyRaised(build, full, faster)) return null;
   // A run that starts without stacks: `build` is the build without them.
   if (run.every((source) => source.stacks <= 0)) return onlyAdds(build, full) ? full : null;
   const none = at(() => 0);
   if (!onlyAdds(none, full)) return null;
   // One that deals nothing without its stacks (a riven with -150% damage) has no mix of damage types to compare.
   const least = none.damage.projectileTotal > 0 ? none : { ...none, damage: full.damage };
-  return onlyRaised(least, full) ? full : null;
+  return onlyRaised(least, full, faster) ? full : null;
 }
 
 /**
@@ -656,17 +664,23 @@ function atFullStacks(snapshot: Snapshot, build: ResolvedBuild, from: Build | un
 const onlyAdds = (none: ResolvedBuild, full: ResolvedBuild): boolean => none.critMultiplier >= 1 && (none.statusChance > 0 || full.statusChance <= 0);
 
 /** Whether `full` differs from `low`, the same build at fewer on-kill stacks, only in what stacks may raise (atFullStacks). */
-const onlyRaised = (low: ResolvedBuild, full: ResolvedBuild): boolean =>
-  FIXED_BY_STACKS.every((key) => full[key] === low[key]) && RAISED_BY_STACKS.every((key) => full[key] >= low[key])
+const onlyRaised = (low: ResolvedBuild, full: ResolvedBuild, faster: boolean): boolean =>
+  FIXED_BY_STACKS.every((key) => full[key] === low[key] || (faster && key === 'fireRate' && firesFaster(low, full))) && RAISED_BY_STACKS.every((key) => full[key] >= low[key])
   && full.ammo.cost === low.ammo.cost && full.damage.projectileTotal >= low.damage.projectileTotal && sameShares(full, low) && sameProcs(full, low)
   && !enervated(low, full);
+
+/** Whether a trigger fires its fire rate times the seconds from any moment on: no reload, no spool-up, no beam ramp (docs/performance_research.md, appendix C 7.15, N1 and N2). */
+const neverIdle = (build: ResolvedBuild): boolean => idleSeconds(build) === 0 && beamStart(build) === null;
+/** Stacks that raise the fire rate of such a trigger. With a reload a slower trigger can fire for more of a status's window than a faster one, which is reloading by then. */
+const firesFaster = (low: ResolvedBuild, full: ResolvedBuild): boolean => neverIdle(low) && neverIdle(full) && full.fireRate >= low.fireRate && low.fireRate > 0;
 
 /**
  * Secondary Enervate's crit chance is not monotone in the multishot (arcanes.ts enervateCritChance): on a projectile weapon
  * more pellets build the bonus faster, up to 30 hits a second, and past that they only end the cycle sooner. So the crit
- * chance can peak between two stack counts, above both, and the ends say nothing about the counts between them.
+ * chance can peak between two stack counts, above both, and the ends say nothing about the counts between them. The fire rate
+ * builds the bonus in the same way.
  */
-const enervated = (low: ResolvedBuild, full: ResolvedBuild): boolean => (lookup(full.bonusTotals, 'enervateResets') ?? 0) > 0 && full.multishot !== low.multishot;
+const enervated = (low: ResolvedBuild, full: ResolvedBuild): boolean => (lookup(full.bonusTotals, 'enervateResets') ?? 0) > 0 && (full.multishot !== low.multishot || full.fireRate !== low.fireRate);
 
 /** What the price of a step reads from a build and on-kill stacks must leave alone (atFullStacks). Exported with RAISED_BY_STACKS for the tests. */
 export const FIXED_BY_STACKS = [
@@ -694,13 +708,13 @@ const sameProcs = (a: ResolvedBuild, b: ResolvedBuild): boolean =>
  * A crit multiplier under 1x is read as 1x (docs/performance_research.md, appendix B, section 6): a hit only rises with
  * the multiplier at any crit chance, so each step deals at most what it would at 1x, and from 1x on more crits never
  * deal less. Only a run without on-kill stacks comes here with one (atFullStacks, `onlyAdds`).
- * Exported with pullCeiling for the tests of the leaf ceiling.
+ * Exported with pullCeiling for the tests of the leaf ceiling. `faster`: see atFullStacks.
  */
-export function cappedBuild({ snapshot, build: own, scaled, options }: FightInput): ResolvedBuild | null {
+export function cappedBuild({ snapshot, build: own, scaled, options }: FightInput, faster = false): ResolvedBuild | null {
   const profile = options.attenuation === undefined ? automaticAttenuation(scaled.enemy) : options.attenuation;
   if (resolveAttenuation(profile, scaled.health)) return null;
   const from = options.runFrom ?? options.input;
-  const build = atFullStacks(snapshot, own, from, from ? runKillSources(snapshot, from, own) : []);
+  const build = atFullStacks(snapshot, own, from, { run: from ? runKillSources(snapshot, from, own) : [], faster });
   if (!build) return null;
   if (build.nonCritBonus !== 0 || dilutesGasCrits(build)) return null;
   return build.critMultiplier < 1 ? { ...build, critMultiplier: 1 } : build;
@@ -813,10 +827,10 @@ export function fewestRunSeconds(snapshot: Snapshot, build: ResolvedBuild, scale
   const { limit } = options;
   if (kills === 1 || !Number.isFinite(limit) || limit <= 0) return 0;
   const input = { snapshot, build, scaled, options };
-  const capped = cappedBuild(input);
+  const capped = cappedBuild(input, true);
   if (!capped) return 0;
   const ceiling = pullCeiling(input, capped, limit);
-  const fresh = fromFullMagazine(build);
+  const fresh = fromFullMagazine(capped);
   if (runTooLong(ceiling.most, fresh, kills, limit)) return limit;
   // A longer run needs fewer pulls and has more: the time where the two meet, from below.
   const needed = fewestPullsAt(ceiling.most, kills);
@@ -2018,7 +2032,7 @@ function stepsTooLong(context: HitContext, run: SimulationOptions, allowed: numb
   if (kills === 1 || !Number.isFinite(allowed)) return false;
   const earned = options.input ? runKillSources(snapshot, options.input, build) : [];
   if (run.buildUp && (build.reloadBuffSeconds.length || run.buildUp.sources.length !== earned.length)) return false;
-  const top = atFullStacks(snapshot, build, options.input, earned);
+  const top = atFullStacks(snapshot, build, options.input, { run: earned });
   const ceiling = top && simulationCeiling(snapshot, top, scaled, { ...run, seconds: allowed });
   if (!ceiling) return false;
   const fresh = { ...top, startPhase: 0 };
