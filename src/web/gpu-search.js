@@ -957,7 +957,8 @@ function scoreState(params, A, B, order, plain, killSpacing, out = {}) {
   const breaks = [...(heatChain ? [0.5 * duration, duration, 1.5 * duration, 2 * duration] : []), 1, 1.5, 1.75].sort((x, y) => x - y);
   // Seconds to fire `p` pulls with whole reloads (damage.ts secondsToFire).
   const secondsToFire = (p) => {
-    const cycles = Math.max(0, Math.ceil(p / magazine) - 1);
+    // Whole magazines (a kill during a reload) must not round up to one reload more.
+    const cycles = Math.max(0, Math.ceil(p / magazine - 1e-9) - 1);
     return cycles * cycle + (p - cycles * magazine) / fireRate;
   };
   let t = 0;
@@ -1683,7 +1684,8 @@ fn nextBreak(t: f32, heat: bool) -> f32 {
 fn laterBreak(best: f32, x: f32, t: f32) -> f32 { return select(best, min(best, x), x > t + 1e-6); }
 // Seconds to fire p pulls with whole reloads (JS secondsToFire).
 fn secondsToFire(p: f32) -> f32 {
-  let cycles = max(0.0, ceil(p / kMagazine) - 1.0);
+  // Single precision: whole magazines come out up to a few 1e-7 off, relative.
+  let cycles = max(0.0, ceil(p / kMagazine * (1.0 - 1e-6)) - 1.0);
   return cycles * kCycle + (p - cycles * kMagazine) / kFireRate;
 }
 // The beam ramp summed over the first x seconds of a magazine that starts at level.
@@ -1952,7 +1954,8 @@ fn coldStepBonus(a: f32, b: f32) -> f32 {
     let t = f32(i) * ${COLD_DT};
     if (i >= cWindow) { total -= coldEntry(i - cWindow, cleared); }
     var entry = 0.0;
-    if (frozen >= 0.0 && t >= frozen) { frozen = -1.0; entry = 3.0; total += 3.0; }
+    // A freeze often ends exactly on a grid step: in single precision it must not slip to the next one.
+    if (frozen >= 0.0 && t >= frozen - 1e-4) { frozen = -1.0; entry = 3.0; total += 3.0; }
     if (frozen < 0.0 && total >= 10.0) { frozen = t + 3.0 * kDuration; cleared = i + 1; total = 0.0; entry = 0.0; }
     let isFrozen = frozen >= 0.0;
     var bonus = 1.0;
