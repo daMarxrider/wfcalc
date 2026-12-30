@@ -117,11 +117,17 @@ const COMBINE = [
  * before it ticks, seconds it ticks (Blast: a short window, unscaled).
  */
 const DOT = [[T.slash, 0.35, 0, 1, 6], [T.heat, 0.5, 0, 1, 6], [T.toxin, 0.5, 0, 1, 6], [T.electricity, 0.5, 0, 0, 6], [T.gas, 0.5, 0, 0, 6], [T.blast, 0.3, 1, 1.5, 0.25]];
+/** Two DOT rows with the same timing: ticks and delay (Blast's length goes with its one tick). */
+const sameTiming = (a, b) => a[2] === b[2] && a[3] === b[3];
+/** One DOT row per different timing. */
+const DOT_TIMINGS = DOT.filter((row, i) => DOT.findIndex((other) => sameTiming(row, other)) === i);
 /** Gas stacks on a target (dot.ts GAS_CAP). */
 const GAS_CAP = 10;
 /** The steady fight's first step, and the longest one early in the fight (damage.ts, #352). */
 const FIRST_STEP = 0.05;
 const LONGEST_STEP = 0.5;
+/** The shader gives a fight up only this far below the bar, so that rounding never drops a build at it. */
+const STOP_MARGIN = 0.9999;
 /** Beam ramp (simulate.ts): climb to full over this many seconds of fire, decay after a pause. */
 const BEAM_RAMP_TIME = 0.6;
 const BEAM_DECAY_DELAY = 0.8;
@@ -298,16 +304,16 @@ export function critTierAverage(crit, tier, perTier) {
 const viralMultiplier = (stacks) => (stacks <= 0 ? 1 : 1 + Math.min(3.25, 1 + 0.25 * (stacks - 1)));
 const corrosiveMultiplier = (stacks) => (stacks <= 0 ? 1 : 1 - Math.min(1, 0.26 + 0.06 * (stacks - 1)));
 
-/** All orders of the elements in `mask` (bits 0-3), as arrays. */
-function permutations(mask) {
+/**
+ * The orders of the elements in `mask` (bits 0-3) that pair up differently: composition reads an order only
+ * as pairs, and a pair makes the same element either way round. So one order for up to two elements, and three
+ * for three (which one is left for the elements behind them) and for four (which pairs), not 6 and 24.
+ */
+export function pairings(mask) {
   const items = [0, 1, 2, 3].filter((bit) => mask & (1 << bit));
-  const out = [];
-  const walk = (rest, chosen) => {
-    if (!rest.length) { out.push(chosen); return; }
-    rest.forEach((item, i) => walk([...rest.slice(0, i), ...rest.slice(i + 1)], [...chosen, item]));
-  };
-  walk(items, []);
-  return out;
+  if (items.length < 3) return [items];
+  const [a, b, c, ...last] = items;
+  return last.length ? [[a, b, c, ...last], [a, c, b, ...last], [b, c, a, ...last]] : [[a, b, c], [a, c, b], [b, c, a]];
 }
 
 /**
@@ -401,7 +407,7 @@ export function proxyScore(model, combo) {
   const reloads = reloadMask(params, combo);
   let best = 0;
   for (const pair of tauPairs(params, A, B)) {
-    for (const elements of permutations(mask)) best = Math.max(best, scoreOrder(params, A, B, { elements, pair }, reloads));
+    for (const elements of pairings(mask)) best = Math.max(best, scoreOrder(params, A, B, { elements, pair }, reloads));
   }
   return best;
 }
@@ -1134,8 +1140,10 @@ function scoringWgsl(unroll) {
   const repeat = (name, values, body) => (unroll
     ? values.map((value) => `{ let ${name} = ${value}u; ${body} }`).join('\n  ')
     : `for (var ${name} = 0u; ${name} < ${values.length}u; ${name}++) { ${body} }`);
-  // Orders of 1, 2, 3 and 4 elements, rows of 4 (unused entries 0), starting at rows 0, 1, 3, 9.
-  const rows = [1, 3, 7, 15].flatMap((mask) => permutations(mask)).map((order) => [...order, 0, 0, 0].slice(0, 4));
+  // The orders of 0 to 4 elements that pair up differently, rows of 4 (unused entries 0).
+  const orders = [0, 1, 3, 7, 15].map((mask) => pairings(mask));
+  const rows = orders.flat().map((order) => [...order, 0, 0, 0, 0].slice(0, 4));
+  const starts = orders.map((_, count) => orders.slice(0, count).flat().length);
   return /* wgsl */ `
 const NC: u32 = ${NC}u;
 const NT: u32 = ${NT}u;
@@ -1145,8 +1153,8 @@ const STRIDE: u32 = ${STRIDE}u;
 
 var<private> PERMS: array<u32, ${rows.length * 4}> = array<u32, ${rows.length * 4}>(${rows.flat().map((v) => `${v}u`).join(',')});
 var<private> COMBINE: array<i32, 16> = array<i32, 16>(${COMBINE.flat().join(',')});
-var<private> PERM_START: array<u32, 5> = array<u32, 5>(0u, 0u, 1u, 3u, 9u);
-var<private> PERM_COUNT: array<u32, 5> = array<u32, 5>(1u, 1u, 2u, 6u, 24u);
+var<private> PERM_START: array<u32, 5> = array<u32, 5>(${starts.map((v) => `${v}u`).join(', ')});
+var<private> PERM_COUNT: array<u32, 5> = array<u32, 5>(${orders.map((list) => `${list.length}u`).join(', ')});
 
 fn armorDr(a: f32) -> f32 {
   if (a <= 0.0) { return 0.0; }
@@ -1264,6 +1272,11 @@ fn scoreAmmo(order: array<u32, 4>, len: u32, plain: bool) -> f32 {
   for (var k = 0u; k < passes; k++) {
     if (k >= 1u) { applyUps(1.0); }
     if (moved) { applyReloads(1.0); }
+    // The pass whose score is the answer may stop at a fight too slow to matter; an earlier one feeds the next
+    // pass, except where the check below ends the order on the same bar. A timed buff blends two scores.
+    let last = k + 1u >= passes || (passes == 2u && !(params[${P.killBuffs}u] > 0.0 || kUps > 0u));
+    kStop = 0.0;
+    if (!(params[${P.timedSeconds}u] > 0.0) && (last || (params[${P.upPrune}u] > 0.0 && kReloads == 0u))) { kStop = max(kBound, kBest) * ${STOP_MARGIN}; }
     score = scoreState(order, len, plain, spacing);
     if (k >= 1u) { applyUps(-1.0); }
     if (moved) { applyReloads(-1.0); }
@@ -1547,13 +1560,9 @@ fn scoreState(order: array<u32, 4>, len: u32, plain: bool, killSpacing: f32) -> 
   // Kill progress summed over time steps, as damage.ts fightLengthHit does.
   let start = vec3<f32>(params[${P.overguard}u], params[${P.shield}u], params[${P.health}u]);
   let pooled = start.x + start.y + start.z;
-  kColdStep = -1.0;
-  let full = layerDps(0.0, 1.0, true, beamShare(0.0, 0.0, true));
-  coldStart();
-  kPools = start;
-  let killTime = spendLayers(1e30, full);
-  if (!(killTime > 0.0)) { return 0.0; }
-  if (!kSteady) { return 1.0 / killTime; }
+  // Turn 0 prices the settled rates, the turns after it the steps: progress and the layerDps in it have one
+  // call site, since the compiler copies a function per call site.
+  var full = vec4<f32>(0.0);
   var settled = 8.0 * kDuration + 1.5;
   // A refreshing Heat chain keeps growing: with Heat, step to the kill (JS heatChain).
   // Encumber can proc Heat; Debilitate does on Gas, Blast or Radiation procs.
@@ -1565,8 +1574,7 @@ fn scoreState(order: array<u32, 4>, len: u32, plain: bool, killSpacing: f32) -> 
   // The grid depends on the time alone (JS, damage.ts SteadyFight.stepEnd, #352).
   let heatChain = settled > 1e29;
   var step = ${FIRST_STEP};
-  // The JS loop with its inner shrink loop, flattened: progress has one call site, since the
-  // compiler copies it (and layerDps inside) per call site. Each turn spends the step on a copy.
+  // The JS loop with its inner shrink loop, flattened. Each turn spends the step on a copy.
   var next = min(t + min(min(step, max(${FIRST_STEP}, t)), max(${LONGEST_STEP}, t / 8.0)), nextBreak(t, heatChain));
   var steps = 0u;
   var shrinks = 0u;
@@ -1581,9 +1589,18 @@ fn scoreState(order: array<u32, 4>, len: u32, plain: bool, killSpacing: f32) -> 
   var rootHighF = 0.0;
   var side = 0;
   var checked = false;
-  for (var turn = 0u; turn < 240u; turn++) {
+  for (var turn = 0u; turn <= 240u; turn++) {
+    // The kill comes after t (and after the root's lower end), and a later kill never scores higher.
+    if (kStop > 0.0 && t + rootLow > 0.0 && finish(t + rootLow) < kStop) { return 0.0; }
     kPools = pools;
-    let kill = progress(t, next);
+    let kill = progress(t, next, turn == 0u);
+    if (turn == 0u) {
+      full = kRates;
+      if (!(kill > 0.0)) { return 0.0; }
+      if (!kSteady) { return 1.0 / kill; }
+      coldStart();
+      continue;
+    }
     if (!rooting && kill >= 0.0) {
       rooting = true;
       rootLength = next - t;
@@ -1737,6 +1754,8 @@ var<private> kUpFrac: array<f32, ${UP_SLOTS}>;
 // The score an order must beat to matter: the shortlist's threshold, and the best order so far (upPrune).
 var<private> kBound: f32;
 var<private> kBest: f32;
+// The score below which this pass's fight is given up; 0 runs it to the kill (scoreAmmo).
+var<private> kStop: f32;
 var<private> kKill: f32;
 // Active reload slots (bit j) and each one's share of the fight in the current pass (scoreAmmo).
 var<private> kReloads: u32;
@@ -1845,14 +1864,22 @@ fn arcaneExtra(chance: f32, pCrit: f32) {
 fn rateAt(t: u32, chance: f32, pCrit: f32) -> f32 {
   return kMultishot * kPulls * (chance * (dmg[t] / kTotal) + S[${CH['forcedCrit:impact']}u + t] * pCrit + S[${CH['forced:impact']}u + t]);
 }
-fn progress(a: f32, b: f32) -> f32 {
-  kHalf = (b - a) / 2.0;
-  if (cOn) { kColdStep = coldStepBonus(a, b); }
-  let rates = layerDps((a + b) / 2.0, (firedBy(b) - firedBy(a)) / ((b - a) * kPulls), false, beamShare(a, b, false));
+// The step from a to b spent on kPools (spendLayers), or with inf a fight at the settled rates.
+fn progress(a: f32, b: f32, inf: bool) -> f32 {
+  var at = 0.0;
+  var firing = 1.0;
+  var seconds = 1e30;
   kHalf = 0.0;
   kColdStep = -1.0;
-  kRates = rates;
-  return spendLayers(b - a, rates);
+  if (!inf) {
+    at = (a + b) / 2.0;
+    firing = (firedBy(b) - firedBy(a)) / ((b - a) * kPulls);
+    seconds = b - a;
+    kHalf = seconds / 2.0;
+    if (cOn) { kColdStep = coldStepBonus(a, b); }
+  }
+  kRates = layerDps(at, firing, inf, beamShare(a, b, inf));
+  return spendLayers(seconds, kRates);
 }
 
 // Cold through the fight on a ${COLD_DT} s grid (JS coldTimeline, damage.ts ColdTimeline): coldA holds
@@ -2032,6 +2059,21 @@ fn layerDps(at: f32, firing: f32, inf: bool, beam: f32) -> vec4<f32> {
   var dotTicks = array<f32, 6>(${DOT.map(([, , n]) => n.toFixed(1)).join(', ')});
   var dotDelay = array<f32, 6>(${DOT.map(([, , , delay]) => delay.toFixed(2)).join(', ')});
   var dotLength = array<f32, 6>(${DOT.map(([, , , , length]) => length.toFixed(2)).join(', ')});
+  // The share of a type's ticks that land mid-fight, with the beam ramp of the fire that seeded them (JS
+  // seededBeam). It depends on the type's timing alone, and the types share ${DOT_TIMINGS.length} timings.
+  var landedShares: array<f32, ${DOT_TIMINGS.length}>;
+  var timingDelay = array<f32, ${DOT_TIMINGS.length}>(${DOT_TIMINGS.map(([, , , delay]) => delay.toFixed(2)).join(', ')});
+  var timingWindow = array<f32, ${DOT_TIMINGS.length}>(${DOT_TIMINGS.map(([, , ticks, , length]) => (ticks ? length : 0).toFixed(2)).join(', ')});
+  for (var w2 = 0u; w2 < ${DOT_TIMINGS.length}u; w2++) {
+    landedShares[w2] = 1.0;
+    if (!kSteady || inf) { continue; }
+    // A proc ticks once a second whatever its duration: the window is its ticks (JS layerDps, #352).
+    var ticking = timingWindow[w2];
+    if (ticking == 0.0) { ticking = max(1.0, floor(6.0 * d + 1e-6)); }
+    let seeded = at - timingDelay[w2];
+    landedShares[w2] = within(seeded, ticking, false, kHalf) / ticking * seededBeam(seeded, ticking);
+  }
+  var dotTiming = array<u32, 6>(${DOT.map((row) => `${DOT_TIMINGS.findIndex((timing) => sameTiming(row, timing))}u`).join(', ')});
   ${repeat('e', DOT.map((_, e) => e), `
     let t = dotTypes[e];
     let share = dmg[t] / kTotal;
@@ -2056,12 +2098,7 @@ fn layerDps(at: f32, firing: f32, inf: bool, beam: f32) -> vec4<f32> {
     if (t == ${T.blast}u) { span = dotLength[e]; }
     var ticks = dotTicks[e];
     if (ticks == 0.0) { ticks = max(1.0, floor(6.0 * d + 1e-6)); }
-    // A proc ticks once a second whatever its duration: the window is its ticks (JS layerDps, #352).
-    var ticking = ticks;
-    if (t == ${T.blast}u) { ticking = span; }
-    var landedShare = 1.0;
-    // Mid-fight a beam's ticks take the ramp of the fire that seeded them (JS seededBeam).
-    if (kSteady && !inf) { landedShare = within(at - dotDelay[e], ticking, false, kHalf) / ticking * seededBeam(at - dotDelay[e], ticking); }
+    var landedShare = landedShares[dotTiming[e]];
     let procs = natural + forcedPlain + forcedCrit;
     if (t == ${T.heat}u && kSteady && !inf) {
       // A refreshing Heat chain ticks every stack it has once 1 s old (JS layerDps).
@@ -2113,7 +2150,7 @@ fn spendLayers(seconds: f32, r: vec4<f32>) -> f32 {
   return used;
 }
 
-// The best score over every order of the distinct elements in mask (at most 4! = 24), for each
+// The best score over the orders of the distinct elements in mask that pair up differently (JS pairings), for each
 // physical type a Tau mod may pair with (JS tauPairs; tauPair = ${NO_TAU_PAIR}: none).
 fn bestScore(mask: u32) -> f32 {
   // The amplify set's bonus once its pieces are all there (the JS sums).
@@ -2158,12 +2195,13 @@ fn bestScore(mask: u32) -> f32 {
 `;
 }
 
-/** WGSL for the combination search of one model. */
-export function shaderSource(model, unroll = true) {
-  const k = model.slots;
+/** Mod slots a search fills at most. */
+const MAX_SLOTS = 8;
+
+/** WGSL for the combination search, the same for every model: a compile takes tens of seconds on some drivers. */
+export function shaderSource(unroll = true) {
   return scoringWgsl(unroll) + /* wgsl */ `
-const K: u32 = ${k}u;
-struct Batch { top: u32, base: u32, count: u32, threshold: f32 }
+struct Batch { top: u32, base: u32, count: u32, threshold: f32, slots: u32 }
 struct Hit { score: f32, rank: u32 }
 @group(0) @binding(2) var<storage, read> clash: array<u32>;
 @group(0) @binding(3) var<storage, read> choose: array<u32>;
@@ -2179,7 +2217,8 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>, @builtin(num_workgroups) 
   let idx = gid.x + gid.y * groups.x * 256u;
   if (idx >= batch.count) { return; }
   // Unrank (colex): the top element is fixed per batch, the other K-1 come from [0, top).
-  var combo: array<u32, ${Math.max(1, k)}>;
+  let K = batch.slots;
+  var combo: array<u32, ${MAX_SLOTS}>;
   combo[K - 1u] = batch.top;
   var r = batch.base + idx;
   var c = batch.top;
@@ -2340,7 +2379,7 @@ export async function gpuSearch(model, { onProgress, signal, allowFallback = fal
   const adapter = await gpuAdapter(allowFallback);
   if (!adapter) throw new Error('WebGPU: no hardware GPU adapter in this browser');
   const setupStarted = performance.now();
-  const { device, pipeline } = await devicePipeline(adapter, shaderSource(model, !isFallback(adapter)));
+  const { device, pipeline } = await devicePipeline(adapter, shaderSource(!isFallback(adapter)));
   const setupMs = performance.now() - setupStarted;
   const buffers = [];
   try {
@@ -2361,7 +2400,7 @@ export async function gpuSearch(model, { onProgress, signal, allowFallback = fal
     const clash = storage(new Uint32Array(model.clash));
     const chooseBuffer = storage(choose);
     const requiresBuffer = storage(new Int32Array(model.requires ?? new Array(n).fill(-1)));
-    const uniform = track(device.createBuffer({ size: 16, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST }));
+    const uniform = track(device.createBuffer({ size: 32, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST }));
     const counter = track(device.createBuffer({ size: 4, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC | GPUBufferUsage.COPY_DST }));
     const hits = track(device.createBuffer({ size: capacity * 8, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC }));
     const readCounter = track(device.createBuffer({ size: 4, usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST }));
@@ -2381,6 +2420,7 @@ export async function gpuSearch(model, { onProgress, signal, allowFallback = fal
     const run = async (topIndex, base, count, threshold) => {
       device.queue.writeBuffer(uniform, 0, new Uint32Array([topIndex, base, count, 0]));
       device.queue.writeBuffer(uniform, 12, new Float32Array([threshold]));
+      device.queue.writeBuffer(uniform, 16, new Uint32Array([k]));
       device.queue.writeBuffer(counter, 0, new Uint32Array([0]));
       const groups = Math.ceil(count / 256);
       const encoder = device.createCommandEncoder();
