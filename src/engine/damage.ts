@@ -672,7 +672,7 @@ const onlyRaised = (low: ResolvedBuild, full: ResolvedBuild, faster: boolean): b
 /** Whether a trigger fires its fire rate times the seconds from any moment on: no reload, no spool-up, no beam ramp (docs/performance_research.md, appendix C 7.15, N1 and N2). */
 const neverIdle = (build: ResolvedBuild): boolean => idleSeconds(build) === 0 && beamStart(build) === null;
 /** Stacks that raise the fire rate of such a trigger. With a reload a slower trigger can fire for more of a status's window than a faster one, which is reloading by then. */
-const firesFaster = (low: ResolvedBuild, full: ResolvedBuild): boolean => neverIdle(low) && neverIdle(full) && full.fireRate >= low.fireRate && low.fireRate > 0;
+const firesFaster = (low: ResolvedBuild, full: ResolvedBuild): boolean => neverIdle(low) && neverIdle(full) && full.fireRate >= low.fireRate;
 
 /**
  * Secondary Enervate's crit chance is not monotone in the multishot (arcanes.ts enervateCritChance): on a projectile weapon

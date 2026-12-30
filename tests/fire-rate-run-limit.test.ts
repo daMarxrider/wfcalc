@@ -5,7 +5,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { resolveBuild, type Build, type ResolvedBuild } from '../src/engine/build.ts';
-import { cappedBuild, fewestClearSeconds, fewestRunSeconds, firedWithin, GROUP_SIZE, hitEnemy, mostSteadyRoom, pullCeiling, type CollectedFight } from '../src/engine/damage.ts';
+import { cappedBuild, fewestClearSeconds, fewestRunSeconds, fewestSimulatedRunSeconds, firedWithin, GROUP_SIZE, hitEnemy, mostSteadyRoom, pullCeiling, type CollectedFight } from '../src/engine/damage.ts';
 import { missionOptions } from '../src/engine/room.ts';
 import type { ModData, Snapshot, WeaponData } from '../src/types.ts';
 import { defined, weapon } from './builders.ts';
@@ -47,11 +47,23 @@ for (const { what, fewest, level = 60, ...one } of RUNS) {
   });
 }
 
+void test('the clears are asked with the trigger of the caps, as their ceiling is: ten stacks of Gas deal the same each second at any fire rate', () => {
+  // With the run's own, slower trigger its first two fights spread more with each pull than the ceiling grants.
+  const run = runOf({ input: { weapon: 'Nikana Prime', mods: mods(FURY, 'Primed Fever Strike', 'Molten Impact', 'Weeping Wounds'), comboHits: 220 }, kills: KILLS, level: 30, targets: GROUP_SIZE });
+  checkFits(run, 'Gas');
+  const { build, scaled, options, seconds } = run;
+  const input = { snapshot: game, build, scaled, options };
+  const capped = defined(cappedBuild(input, true));
+  assert.ok(capped.fireRate > 1.5 * build.fireRate);
+  const least = fewestClearSeconds(input, { capped, ceiling: pullCeiling(input, capped, seconds), allowed: seconds });
+  assert.ok(Math.abs(least / 11.6374586782 - 1) < 1e-9, String(least));
+});
+
 // Fury on a trigger of our own, for the conditions no weapon of the game needs today.
-const frenzy = (value: number): ModData => ({ ...game.mods[FURY], id: 'Frenzy', name: 'Frenzy', classes: ['Pistol'], effects: game.mods[FURY].effects.map((effect) => ({ ...effect, value })) });
+const frenzy = (value: number, more: string[]): ModData => ({ ...game.mods[FURY], id: 'Frenzy', name: 'Frenzy', classes: ['Pistol'], effects: game.mods[FURY].effects.flatMap((effect) => [effect.target, ...more].map((target) => ({ ...effect, target, value }))) });
 const pistol = (reloadTime: number, data: Partial<WeaponData> = {}): WeaponData => weapon({ slash: 40, statusChance: 0.3, reloadTime }, { name: 'Test Pistol', category: 'secondary', type: 'Pistol', modClasses: ['Pistol'], ...data });
-function pistolRun(gun: WeaponData, { value = 0.35, ...rest }: Partial<Build> & { value?: number } = {}): { run: Run; world: Snapshot } {
-  const world = { ...game, weapons: { ...game.weapons, [gun.name]: gun }, mods: { ...game.mods, Frenzy: frenzy(value) } };
+function pistolRun(gun: WeaponData, { value = 0.35, more = [], ...rest }: Partial<Build> & { value?: number; more?: string[] } = {}): { run: Run; world: Snapshot } {
+  const world = { ...game, weapons: { ...game.weapons, [gun.name]: gun }, mods: { ...game.mods, Frenzy: frenzy(value, more) } };
   return { world, run: runOf({ input: { weapon: gun.name, mods: mods('Frenzy'), ...rest }, kills: KILLS, level: 20, world }) };
 }
 
@@ -66,6 +78,7 @@ const REFUSED: [string, ...Parameters<typeof pistolRun>][] = [
   ['it is a beam, which ramps up', pistol(0, { trigger: 'Held' })],
   ['it spools up', pistol(0, { name: 'Twin Kohmak' })],
   ['kills slow it down', pistol(0), { value: -0.2 }],
+  ['they lengthen its statuses as well', pistol(0), { more: ['statusDuration'] }],
   ['its crit chance reads the fire rate (Secondary Enervate)', pistol(0), { arcanes: ['Secondary Enervate'] }],
 ];
 for (const [what, ...given] of REFUSED) {
@@ -103,6 +116,15 @@ void test('the limits that count pulls with the trigger of the run stay without 
   assert.equal(mostSteadyRoom(world, build, scaled, { ...options, mission }), Infinity);
   const { run: plain } = pistolRun(pistol(0), { mods: mods('Galvanized Diffusion') });
   assert.ok(mostSteadyRoom(world, plain.build, plain.scaled, { ...plain.options, mission }) < Infinity);
+});
+
+void test('the step simulation claims nothing for them either: it was proven for a fixed trigger', () => {
+  const least = (names: string[]): number => {
+    const { build, scaled, options: { input } } = runOf({ input: { weapon: 'Nikana Prime', mods: mods(...names) }, kills: KILLS });
+    return fewestSimulatedRunSeconds(game, build, scaled, { simulate: true, kills: KILLS, input, limit: 1e-3 });
+  };
+  assert.equal(least([FURY, 'Primed Pressure Point']), 0);
+  assert.equal(least(['Primed Pressure Point']), 1e-3);
 });
 
 const SHAPES: (Shape & { enemy: string; level: number; targets?: number })[] = [
