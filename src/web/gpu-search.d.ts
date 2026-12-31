@@ -20,7 +20,7 @@ export function critTierAverage(crit: number, tier: number, perTier: number): nu
 /** The orders of the base elements in `mask` that pair up differently (heat 0, cold 1, electricity 2, toxin 3). */
 export function pairings(mask: number): number[][];
 /** WGSL of the combination search; `unroll` off for software adapters. */
-export function shaderSource(unroll?: boolean): string;
+export function shaderSource(unroll?: boolean, single?: boolean): string;
 /** Chance a Poisson count with this mean is 10 or more (dot.ts atLeastTen). */
 export function atLeastTen(mean: number): number;
 export function proxyScore(model: GpuModel, combo: number[]): number;

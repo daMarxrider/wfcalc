@@ -107,6 +107,8 @@ export const P = (() => {
   field('typeMult', NT);
   // The base elements the weapon brings itself, a primary's violet shard Electricity included (build.ts innateElements).
   field('innate', 4);
+  // Where `single` is on: the explosion in `stats` that multishot does not repeat (traits.ts ignoresMultishot).
+  field('single'); field('radial', NT);
   // compressionAdd and compressionScale: how CH.compression counts, 1 or 0; compressionAmmo: Ammo Efficiency per CH.compression; plated: whether CH.plated is Plated Round's.
   field('sniperCombo'); field('compressionAdd'); field('compressionScale'); field('compressionAmmo'); field('plated'); field('perShot'); field('fireRateMult'); field('headshotFactor');
   // Changes to the crit, status and multishot after their sums (gpu-model.ts lateParams); all skipped unless lateStats is on.
@@ -337,8 +339,7 @@ export function pairings(mask) {
  * Damage per projectile by type (pre-crit) for one order, with `db` as the base damage bonus. An
  * order is the elements in hierarchy order and the physical type a Tau mod pairs with (NO_TAU_PAIR: none).
  */
-function composition(params, S, db, order) {
-  const stats = params.slice(P.stats, P.stats + NT);
+function composition(params, S, { db, order, stats, innate }) {
   const baseTotal = stats.reduce((sum, value) => sum + value, 0);
   const damage = new Array(NT).fill(0);
   // A physical malus never takes a type below 0 (build.ts physicalDamage).
@@ -360,14 +361,14 @@ function composition(params, S, db, order) {
       damage[T.bind + order.pair] += moved + tau;
     }
   }
-  const amount = [0, 1, 2, 3].map((e) => baseTotal * S[4 + 3 + e] * db + params[P.innate + e] * db);
+  const amount = [0, 1, 2, 3].map((e) => baseTotal * S[4 + 3 + e] * db + innate[e] * db);
   const hierarchy = [...order.elements];
   // The fixed arcanes' elements after the mods' (build.ts combineElements), then the innate ones.
   for (let code = params[P.tailElements]; code > 0; code = Math.floor(code / 5)) {
     const e = (code % 5) - 1;
     if (!hierarchy.includes(e)) hierarchy.push(e);
   }
-  for (let e = 0; e < 4; e++) if (!hierarchy.includes(e) && params[P.innate + e] > 0) hierarchy.push(e);
+  for (let e = 0; e < 4; e++) if (!hierarchy.includes(e) && innate[e] > 0) hierarchy.push(e);
   for (let i = 0; i < hierarchy.length; i += 2) {
     const first = hierarchy[i];
     if (i + 1 >= hierarchy.length) { damage[3 + first] += amount[first]; continue; }
@@ -658,6 +659,26 @@ function ammoCostOf(params, S, plain, { shells, fireRate, reload, multishot }, k
   return cost;
 }
 
+/** Pellets a shot, with the floors of build.ts: not below 1 (a held beam: 0). */
+function multishotOf(params, S) {
+  const floor = params[P.beamStart] > 0 ? 0 : Math.min(1, params[P.multishot]);
+  return S[CH.multishotLock] > 0 ? params[P.multishot] : Math.max(floor, params[P.multishot] * (1 + S[CH.multishot]));
+}
+
+/**
+ * The attack's base damage per pellet. An explosion that ignores multishot is shared out over the pellets (build.ts resolveOnce);
+ * `directScale` is how much larger the direct hit's share of a pellet gets by that.
+ */
+function attackAt(params, multishot) {
+  const stats = params.slice(P.stats, P.stats + NT);
+  const innate = params.slice(P.innate, P.innate + 4);
+  if (params[P.single] === 0) return { stats, innate, directScale: 1 };
+  const less = 1 - params[P.multishot] / multishot;
+  const sum = (values) => values.reduce((all, value) => all + value, 0);
+  const shared = stats.map((value, t) => value - params[P.radial + t] * less);
+  return { stats: shared, innate: innate.map((value, e) => value - params[P.radial + 3 + e] * less), directScale: sum(stats) / sum(shared) };
+}
+
 /** Primary Plated Round's share of the base damage bucket (build.ts platedRoundOf). */
 function platedRound(params, S, shells, fireRate) {
   return params[P.plated] > 0 ? 0.15 * Math.sqrt(5 * shells) * Math.min(1, (S[CH.plated] * fireRate * params[P.perShot]) / shells) : 0;
@@ -705,9 +726,9 @@ function lateStats(params, S, { critBase, critMods, status, multishot, fireRate,
  * `killSpacing` seconds between kills for kill-triggered ammo buffs (0: off).
  */
 function scoreState(params, A, B, order, plain, killSpacing, out = {}) {
-  const stats = params.slice(P.stats, P.stats + NT);
   // Status types: the build's own (types it deals, forced ones) plus the extra ones, unless pinned.
-  const shape = composition(params, A.map((a, c) => a + B[c]), 1, order);
+  const oneType = A.map((a, c) => a + B[c]);
+  const shape = composition(params, oneType, { ...attackAt(params, multishotOf(params, oneType)), db: 1, order });
   const status0 = params[P.statusChance] * (1 + A[CH.statusChance] + B[CH.statusChance]) + A[CH.statusChanceFlat] + B[CH.statusChanceFlat];
   let own = 0;
   const scourge = scourgeUpShare(params, A);
@@ -718,6 +739,14 @@ function scoreState(params, A, B, order, plain, killSpacing, out = {}) {
   }
   const types = params[P.fixedStatusTypes] >= 0 ? params[P.fixedStatusTypes] : Math.max(1, own + params[P.extraStatusTypes]);
   const S = A.map((a, c) => a + B[c] * (types - 1));
+  let multishot = multishotOf(params, S);
+  const attack = attackAt(params, multishot);
+  const { stats, directScale } = attack;
+  // What only the direct hit gets (Galvanized Aptitude) counts for more once the explosion is the smaller part of a pellet.
+  if (directScale !== 1) {
+    S[CH.baseDamage] += S[CH.overloadAdd] * (directScale - 1);
+    S[CH.overloadAdd] *= directScale;
+  }
 
   // Floor as in build.ts: a damage bonus of -100% or worse deals no damage, so the build scores nothing.
   const swingRate = S[CH.fireRateLock] > 0 ? params[P.fireRate] : Math.max(0.05, params[P.fireRate] * (1 + S[CH.fireRate] - (plain ? params[P.timedFireRate] : 0)) * params[P.fireRateMult]);
@@ -730,7 +759,7 @@ function scoreState(params, A, B, order, plain, killSpacing, out = {}) {
   const overloadShare = S[CH.overloadAdd] / bucket;
   const finalFactor = (1 - overloadShare) * (1 + S[CH.damageMultiplier]) + overloadShare;
   const direct = (1 + S[CH.directDamage]) * finalFactor * params[P.sniperCombo];
-  const damage = composition(params, S, db, order).map((value) => value * direct);
+  const damage = composition(params, S, { ...attack, db, order }).map((value) => value * direct);
   const baseTotal = stats.reduce((sum, value) => sum + value, 0);
   const flat = S[CH.baseDamageFlat] * db;
   let total = damage.reduce((sum, value) => sum + value, 0);
@@ -749,9 +778,6 @@ function scoreState(params, A, B, order, plain, killSpacing, out = {}) {
   const pieces = (table, count) => params[table + Math.min(7, Math.max(0, Math.round(count)))];
   let critBase = params[P.critChance] * (1 + S[CH.critChance] + pieces(P.gladiator, S[CH.gladiator]) * params[P.comboFactor]) + S[CH.critChanceFlat];
   let critMods = params[P.critMultiplier] * (1 + S[CH.critDamage]) + S[CH.critDamageFlat];
-  // Floors as in build.ts: multishot not below 1 (a held beam: 0), fire rate not below 0.05.
-  const multishotFloor = params[P.beamStart] > 0 ? 0 : Math.min(1, params[P.multishot]);
-  let multishot = S[CH.multishotLock] > 0 ? params[P.multishot] : Math.max(multishotFloor, params[P.multishot] * (1 + S[CH.multishot]));
   const timedReload = (params[P.reloadTime] + params[P.reloadPerShell] * shells) / (1 + S[CH.reloadSpeed]);
   // Pax Charge battery (build.ts batteryCycle): delay at least 0.5 s, then the refill per round.
   const reload = params[P.reloadFixed] + (params[P.rechargePerRound] > 0 ? Math.max(0.5, timedReload) + params[P.rechargePerRound] * shells : timedReload);
@@ -765,7 +791,7 @@ function scoreState(params, A, B, order, plain, killSpacing, out = {}) {
   const head = params[P.head] > 0;
   // Radial damage gets no headshot bonus (hit.ts hitProfile): the head share is the direct hit's,
   // `headWeight` its share of the damage; the body share keeps plain crits.
-  const share = head ? params[P.headShare] : 0;
+  const share = head ? params[P.headShare] * directScale : 0;
   const bodyLocation = Math.max(0, 1 + S[CH.bodyshotMultiplier]);
   const headLocation = ((params[P.weakPointOverride] || params[P.weakPointBase]) + 1.5 * S[CH.weakPointDamage]) * (1 + S[CH.headshotMultiplier]) * params[P.headshotFactor];
   const location = share * headLocation + (1 - share) * bodyLocation;
@@ -1229,7 +1255,10 @@ export function cpuSearch(model, limit = model.keep) {
  * layerDps's two loops out per type: 1.7x faster on hardware GPUs in Chromium and Firefox, but
  * SwiftShader's compiler needs over 5 GB for it, so software adapters get the loops.
  */
-function scoringWgsl(unroll) {
+function scoringWgsl(unroll, single) {
+  // The base damage of a pellet; only the few weapons with an explosion that ignores multishot pay for the difference (JS attackAt).
+  const base = (t) => (single ? `(params[${P.stats}u + ${t}] - params[${P.radial}u + ${t}] * kLess)` : `params[${P.stats}u + ${t}]`);
+  const innate = (e) => (single ? `(params[${P.innate}u + ${e}] - params[${P.radial + 3}u + ${e}] * kLess)` : `params[${P.innate}u + ${e}]`);
   const repeat = (name, values, body) => (unroll
     ? values.map((value) => `{ let ${name} = ${value}u; ${body} }`).join('\n  ')
     : `for (var ${name} = 0u; ${name} < ${values.length}u; ${name}++) { ${body} }`);
@@ -1279,20 +1308,39 @@ var<private> dmg: array<f32, ${NT}>;
 // The physical type a Tau mod pairs with in this order (JS composition, NO_TAU_PAIR: none); bestScore sets it.
 var<private> tauPair: u32;
 
+// Pellets a shot (JS multishotOf).
+fn multishotOf() -> f32 {
+  if (S[${CH.multishotLock}u] > 0.0) { return params[${P.multishot}u]; }
+  var multishotFloor = min(1.0, params[${P.multishot}u]);
+  if (params[${P.beamStart}u] > 0.0) { multishotFloor = 0.0; }
+  return max(multishotFloor, params[${P.multishot}u] * (1.0 + S[${CH.multishot}u]));
+}
+${single ? `
+// The explosion that ignores multishot, shared out over the pellets (JS attackAt).
+var<private> kLess: f32;
+var<private> kDirectScale: f32;
+fn shareExplosion() {
+  kLess = 1.0 - params[${P.multishot}u] / multishotOf();
+  var whole = 0.0;
+  var perPellet = 0.0;
+  for (var t = 0u; t < NT; t++) { whole += params[${P.stats}u + t]; perPellet += ${base('t')}; }
+  kDirectScale = whole / perPellet;
+}
+` : ''}
 fn compose(db: f32, orderIn: array<u32, 4>, len: u32) {
   var order = orderIn;
   var baseTotal = 0.0;
-  for (var t = 0u; t < NT; t++) { baseTotal += params[${P.stats}u + t]; dmg[t] = 0.0; }
-  for (var t = 0u; t < 3u; t++) { dmg[t] = max(0.0, params[${P.stats}u + t] * (1.0 + S[4u + t]) * db); }
+  for (var t = 0u; t < NT; t++) { baseTotal += ${base('t')}; dmg[t] = 0.0; }
+  for (var t = 0u; t < 3u; t++) { dmg[t] = max(0.0, ${base('t')} * (1.0 + S[4u + t]) * db); }
   let physical = dmg[0] + dmg[1] + dmg[2];
   if (params[${P.madurai}u] > 0.0 && physical > 0.0) {
     let added = baseTotal * params[${P.madurai}u] * db;
     for (var t = 0u; t < 3u; t++) { dmg[t] += added * dmg[t] / physical; }
   }
-  for (var t = 7u; t < NT; t++) { dmg[t] = params[${P.stats}u + t] * db + baseTotal * S[4u + t] * db; }
+  for (var t = 7u; t < NT; t++) { dmg[t] = ${base('t')} * db + baseTotal * S[4u + t] * db; }
   if (tauPair != ${NO_TAU_PAIR}u) {
     let tauAdd = baseTotal * S[${4 + T.tau}u] * db;
-    let moved = min(max(0.0, dmg[tauPair]), params[${P.stats}u + tauPair] * S[${CH['physicalMod:impact']}u + tauPair] * db);
+    let moved = min(max(0.0, dmg[tauPair]), ${base('tauPair')} * S[${CH['physicalMod:impact']}u + tauPair] * db);
     if (tauAdd > 0.0) {
       dmg[tauPair] -= moved;
       dmg[${T.tau}u] -= tauAdd;
@@ -1312,16 +1360,16 @@ fn compose(db: f32, orderIn: array<u32, 4>, len: u32) {
     code = code / 5u;
   }
   for (var e = 0u; e < 4u; e++) {
-    if ((used & (1u << e)) == 0u && params[${P.innate}u + e] > 0.0) { hierarchy[n] = e; n++; }
+    if ((used & (1u << e)) == 0u && ${innate('e')} > 0.0) { hierarchy[n] = e; n++; }
   }
   var i = 0u;
   loop {
     if (i >= n) { break; }
     let first = hierarchy[i];
-    let a = baseTotal * S[7u + first] * db + params[${P.innate}u + first] * db;
+    let a = baseTotal * S[7u + first] * db + ${innate('first')} * db;
     if (i + 1u >= n) { dmg[3u + first] += a; break; }
     let second = hierarchy[i + 1u];
-    let b = baseTotal * S[7u + second] * db + params[${P.innate}u + second] * db;
+    let b = baseTotal * S[7u + second] * db + ${innate('second')} * db;
     dmg[u32(COMBINE[first * 4u + second])] += a + b;
     i += 2u;
   }
@@ -1574,7 +1622,8 @@ fn scoreState(order: array<u32, 4>, len: u32, plain: bool, killSpacing: f32) -> 
   var db = 1.0;
   var bucket = 1.0;
   var shells = 1.0;
-  for (var round2 = 0u; round2 < 2u; round2++) {
+${single ? `  shareExplosion();
+` : ''}  for (var round2 = 0u; round2 < 2u; round2++) {
     compose(db, order, len);
     if (round2 == 1u) { break; }
     let status0 = params[${P.statusChance}u] * (1.0 + S[${CH.statusChance}u]) + S[${CH.statusChanceFlat}u];
@@ -1596,7 +1645,10 @@ fn scoreState(order: array<u32, 4>, len: u32, plain: bool, killSpacing: f32) -> 
     var types = max(1.0, own + params[${P.extraStatusTypes}u]);
     if (params[${P.fixedStatusTypes}u] >= 0.0) { types = params[${P.fixedStatusTypes}u]; }
     for (var c = 0u; c < NC; c++) { S[c] = A[c] + B[c] * (types - 1.0); }
-    var timedFireRate = 0.0;
+${single ? `    shareExplosion();
+    S[${CH.baseDamage}u] += S[${CH.overloadAdd}u] * (kDirectScale - 1.0);
+    S[${CH.overloadAdd}u] *= kDirectScale;
+` : ''}    var timedFireRate = 0.0;
     if (plain) { timedFireRate = params[${P.timedFireRate}u]; }
     kFireRate = max(0.05, params[${P.fireRate}u] * (1.0 + S[${CH.fireRate}u] - timedFireRate) * params[${P.fireRateMult}u]);
     if (S[${CH.fireRateLock}u] > 0.0) { kFireRate = params[${P.fireRate}u]; }
@@ -1616,7 +1668,7 @@ fn scoreState(order: array<u32, 4>, len: u32, plain: bool, killSpacing: f32) -> 
   let direct = (1.0 + S[${CH.directDamage}u]) * finalFactor * params[${P.sniperCombo}u];
   var baseTotal = 0.0;
   var total = 0.0;
-  for (var t = 0u; t < NT; t++) { baseTotal += params[${P.stats}u + t]; dmg[t] *= direct; total += dmg[t]; }
+  for (var t = 0u; t < NT; t++) { baseTotal += ${base('t')}; dmg[t] *= direct; total += dmg[t]; }
   let flatAdd = S[${CH.baseDamageFlat}u] * db;
   if (flatAdd > 0.0 && total > 0.0) {
     let grow = 1.0 + flatAdd / total;
@@ -1632,10 +1684,7 @@ fn scoreState(order: array<u32, 4>, len: u32, plain: bool, killSpacing: f32) -> 
 
   var critBase = params[${P.critChance}u] * (1.0 + S[${CH.critChance}u] + pieces(${P.gladiator}u, S[${CH.gladiator}u]) * params[${P.comboFactor}u]) + S[${CH.critChanceFlat}u];
   kCritMods = params[${P.critMultiplier}u] * (1.0 + S[${CH.critDamage}u]) + S[${CH.critDamageFlat}u];
-  var multishotFloor = min(1.0, params[${P.multishot}u]);
-  if (params[${P.beamStart}u] > 0.0) { multishotFloor = 0.0; }
-  kMultishot = max(multishotFloor, params[${P.multishot}u] * (1.0 + S[${CH.multishot}u]));
-  if (S[${CH.multishotLock}u] > 0.0) { kMultishot = params[${P.multishot}u]; }
+  kMultishot = multishotOf();
   var reload = (params[${P.reloadTime}u] + params[${P.reloadPerShell}u] * shells) / (1.0 + S[${CH.reloadSpeed}u]);
   if (params[${P.rechargePerRound}u] > 0.0) { reload = max(0.5, reload) + params[${P.rechargePerRound}u] * shells; }
   reload += params[${P.reloadFixed}u];
@@ -1662,7 +1711,7 @@ fn scoreState(order: array<u32, 4>, len: u32, plain: bool, killSpacing: f32) -> 
     var wp = params[${P.weakPointOverride}u];
     if (wp == 0.0) { wp = params[${P.weakPointBase}u]; }
     let headLocation = (wp + 1.5 * S[${CH.weakPointDamage}u]) * (1.0 + S[${CH.headshotMultiplier}u]) * params[${P.headshotFactor}u];
-    let share = params[${P.headShare}u];
+    let share = params[${P.headShare}u]${single ? ' * kDirectScale' : ''};
     let blended = share * headLocation + (1.0 - share) * kZoneMul;
     kHeadWeight = share;
     if (blended > 0.0) { kHeadWeight = share * headLocation / blended; }
@@ -2346,8 +2395,8 @@ fn bestScore(mask: u32) -> f32 {
 const MAX_SLOTS = 8;
 
 /** WGSL for the combination search, the same for every model: a compile takes tens of seconds on some drivers. */
-export function shaderSource(unroll = true) {
-  return scoringWgsl(unroll) + /* wgsl */ `
+export function shaderSource(unroll = true, single = false) {
+  return scoringWgsl(unroll, single) + /* wgsl */ `
 struct Batch { top: u32, base: u32, count: u32, threshold: f32, slots: u32 }
 struct Hit { score: f32, rank: u32 }
 @group(0) @binding(2) var<storage, read> clash: array<u32>;
@@ -2428,8 +2477,8 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>, @builtin(num_workgroups) 
  * WGSL for the riven picker: thread (riven r, slot i) scores the build without its mod i plus the
  * riven's four stat vectors (candidates slots + ... in the model; an empty one for a stat it lacks).
  */
-export function rivenShaderSource(unroll = true) {
-  return scoringWgsl(unroll) + /* wgsl */ `
+export function rivenShaderSource(unroll = true, single = false) {
+  return scoringWgsl(unroll, single) + /* wgsl */ `
 struct RivenBatch { base: u32, count: u32, slots: u32, pad: u32 }
 @group(0) @binding(2) var<storage, read> rivens: array<u32>;
 @group(0) @binding(3) var<uniform> rivenBatch: RivenBatch;
@@ -2536,7 +2585,7 @@ export async function gpuSearch(model, { onProgress, signal, allowFallback = fal
   // Every slot is fixed: one build, nothing to dispatch. The exact pass scores it.
   if (model.slots === 0) return { winners: [{ score: proxyScore(model, []), combo: [] }], drift: 0, adapter: adapterName(adapter), timing: { dispatches: 0, waitMs: 0, setupMs: 0 } };
   const setupStarted = performance.now();
-  const { device, pipeline } = await devicePipeline(adapter, shaderSource(!isFallback(adapter)));
+  const { device, pipeline } = await devicePipeline(adapter, shaderSource(!isFallback(adapter), model.params[P.single] > 0));
   const setupMs = performance.now() - setupStarted;
   const buffers = [];
   try {
@@ -2671,7 +2720,7 @@ export async function gpuRivenSearch(model, { onProgress, signal, allowFallback 
   const adapter = await gpuAdapter(allowFallback);
   if (!adapter) throw new Error('WebGPU: no hardware GPU adapter in this browser');
   const started = performance.now();
-  const { device, pipeline } = await devicePipeline(adapter, rivenShaderSource(!isFallback(adapter)));
+  const { device, pipeline } = await devicePipeline(adapter, rivenShaderSource(!isFallback(adapter), model.params[P.single] > 0));
   const buffers = [];
   try {
     const slots = model.slots;

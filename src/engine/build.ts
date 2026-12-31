@@ -38,7 +38,7 @@ import { shardEffects, type ShardSpec } from './shards.ts';
 import { hasRivenSlot, rivenEffects, type RivenSpec } from './riven.ts';
 import { arcaneEffectsAt, arcaneScopeMiss, GATED_OFF, energyDepletedUptime, enervateCritChance, enervateHitsPerShot, isDualPistols, reloadBuffSeconds, reloadConditionUptime, reloadUptimeIn, RESIDUAL_ARCANE_ELEMENT, type ResidualElement } from './arcanes.ts';
 import { ammoCost, incarnonAmmoEffects, modAmmoEffects, roundsPerTick, weaponAmmoEffects, type AmmoBuff } from './ammo.ts';
-import { COMBO, isBatteryWeapon, NEXT_SHOT, necrophagicVigor, shellReload, spoolSeconds, weaponTraitEffects } from './traits.ts';
+import { COMBO, ignoresMultishot, isBatteryWeapon, necrophagicVigor, NEXT_SHOT, shellReload, spoolSeconds, weaponTraitEffects } from './traits.ts';
 import { arcaneProcRates, ENCUMBER_TYPES, procRates, sustainedPulls } from './dot.ts';
 import { critTierAverage, hitProfile } from './hit.ts';
 import { InputError } from '../errors.ts';
@@ -138,6 +138,11 @@ export interface Build {
    * falloff-reduced one.
    */
   aoeDistance?: number;
+  /**
+   * Internal: the share of an explosion that ignores multishot counted on each pellet (traits.ts ignoresMultishot). resolveOnce sets
+   * it to 1 / multishot bonus, so all pellets together deal it once; the GPU model asks for 1 and does that itself.
+   */
+  explosionPerPellet?: number;
   /** Melee combo counter (hits), which drives the combo multiplier. */
   comboHits?: number;
   /** True when the attack is a heavy attack (the combo multiplier applies to damage). */
@@ -207,6 +212,8 @@ export interface ResolvedBuild {
   incarnonFormActive: boolean;
   /** Blast-centre distance used for AoE falloff, if any. */
   aoeDistance: number | null;
+  /** The radial part of the shot that multishot does not repeat, or null: every pellet's profile holds an equal part of it (traits.ts). */
+  singleExplosion: WeaponStats | null;
   damage: ResolvedDamage;
   critChance: number;
   critMultiplier: number;
@@ -779,6 +786,8 @@ interface Resolving {
   windUp: number;
   /** Share of base damage in the direct hit: direct-only multipliers scale by it. */
   directShare: number;
+  /** ResolvedBuild.singleExplosion. */
+  singleExplosion: WeaponStats | null;
   /** Equipped pieces per set. */
   setPieces: Map<string, number>;
   /** Durations of the on-reload buffs counted so far (reloadGate). */
@@ -944,6 +953,9 @@ function radialAsBody(build: Build, attack: { weapon: WeaponData; mode: WeaponMo
 /** Share of the damage a headshot multiplies: the direct hit's (radial damage lands as a body hit, Update 32). Burston's Incarnon forms wait for the in-game check of #486. */
 const headShareOf = (r: Resolving): number => (r.incarnonFormActive && r.weapon.name.startsWith('Burston') ? 1 : r.directShare);
 
+/** The name of the explosion when the hit is nothing else: one resolved on its own, or an AoE mode. */
+const explosionAlone = (mode: WeaponMode | null, explosion?: ExplosionAttack): string | undefined => explosion?.name ?? (mode?.trigger === 'AoE' ? mode.name : undefined);
+
 /** The attack, the profile and its setup warnings: everything before the effect sources. */
 function startResolving(snapshot: Snapshot, build: Build, weapon: WeaponData, explosion?: ExplosionAttack): { r: Resolving; innateProcs: DamageType[]; elementBonus: ReturnType<typeof weaponElementBonus> } {
   const { throwing, throwMode, resolved } = attackOf(weapon, build);
@@ -963,6 +975,7 @@ function startResolving(snapshot: Snapshot, build: Build, weapon: WeaponData, ex
     comboMultiplier: comboMultiplierOf(snapshot, weapon, build),
     windUp: 0,
     directShare: 1,
+    singleExplosion: null,
     setPieces: new Map(),
     reloadBuffs: new Set(),
   };
@@ -974,6 +987,8 @@ function startResolving(snapshot: Snapshot, build: Build, weapon: WeaponData, ex
   useElementBonus(r, elementBonus);
   const aoeWarning = explosion ? null : useRadial(r, resolved.stats);
   if (explosion) r.directShare = 0;
+  // The explosion alone is one hit a shot, whatever multishot the build has.
+  if (ignoresMultishot(weapon.name, explosionAlone(mode, explosion))) addTo(r.collected.byTarget, 'multishotLock', 1);
   const innateProcs = explosion ? snapshot.forcedProcs?.[weapon.name]?.[explosion.name] ?? [] : innateProcsOf(snapshot, weapon, mode, incarnonFormActive);
   for (const type of innateProcs) r.collected.forcedProcs.push({ type, chance: 1, requiresCrit: false });
   if (perShotOf(r) < 1) r.collected.ammoMultipliers.push(1 - perShotOf(r));
@@ -1006,13 +1021,17 @@ function useRadial(r: Resolving, modeStats: WeaponStats): string | null {
   const radial = radialOf(weapon, mode);
   const distance = r.build.aoeDistance;
   const atDistance = distance !== undefined && distance >= 0;
-  const radialFactor = radial?.falloff && atDistance ? falloffFactor(radial.falloff, distance) : 1;
+  const falloff = radial?.falloff && atDistance ? falloffFactor(radial.falloff, distance) : 1;
+  const single = radial !== null && radial !== mode && mode !== null && ignoresMultishot(weapon.name, radial.name);
+  const radialFactor = single ? falloff * (r.build.explosionPerPellet ?? 1) : falloff;
+  if (single) r.singleExplosion = scaledRadial(radial.stats, radialFactor);
   r.directShare = radial ? directShareOf(radial, radialFactor, modeStats) : 1;
-  if (!atDistance) return null;
-  if (!radial?.falloff) return `no AoE falloff data for ${weapon.name}`;
-  r.stats = radialAtFactor(r.stats, radial, radialFactor);
-  return null;
+  if (radial && radialFactor !== 1) r.stats = radialAtFactor(r.stats, radial, radialFactor);
+  return atDistance && !radial?.falloff ? `no AoE falloff data for ${weapon.name}` : null;
 }
+
+/** A radial hit's stats with its damage scaled. */
+const scaledRadial = (stats: WeaponStats, factor: number): WeaponStats => ({ ...stats, ...Object.fromEntries(DAMAGE_TYPES.map((type) => [type, (lookup(stats, type) ?? 0) * factor])) });
 
 /** The arsenal block counts the radial hit at the blast centre: its portion swapped for the falloff-reduced value. */
 function radialAtFactor(stats: WeaponStats, radial: WeaponMode, radialFactor: number): WeaponStats {
@@ -2141,7 +2160,8 @@ function moddedDamage(r: Resolving, bonus: Bonus, { compressionRank, shards, sni
 /** "Multishot cannot be modified" (Acuity mods): multishot stays the weapon's own, whatever mods, riven, arcanes and buffs add or take. */
 function multishotLocked(r: Resolving, bonus: Bonus): boolean {
   const locked = bonus('multishotLock') > 0;
-  if (locked && bonus('multishot') !== 0) r.collected.warnings.push('multishot cannot be modified with an Acuity mod: every multishot bonus and penalty is ignored');
+  const why = ignoresMultishot(r.weapon.name, explosionAlone(r.mode)) ? 'for this explosion' : 'with an Acuity mod';
+  if (locked && bonus('multishot') !== 0) r.collected.warnings.push(`multishot cannot be modified ${why}: every multishot bonus and penalty is ignored`);
   return locked;
 }
 
@@ -2431,6 +2451,14 @@ export function resolveExplosion(snapshot: Snapshot, build: ResolvedBuild, explo
 }
 
 function resolveOnce(snapshot: Snapshot, build: Build, explosion?: ExplosionAttack): ResolvedBuild {
+  const whole = resolveAsGiven(snapshot, build, explosion);
+  // More pellets, one explosion: the multishot does not depend on the damage, so a second look with the explosion shared out is exact.
+  const bonus = whole.multishot / whole.baseStats.multishot;
+  if (!whole.singleExplosion || build.explosionPerPellet !== undefined || bonus === 1) return whole;
+  return { ...resolveAsGiven(snapshot, { ...build, explosionPerPellet: 1 / bonus }, explosion), from: build };
+}
+
+function resolveAsGiven(snapshot: Snapshot, build: Build, explosion?: ExplosionAttack): ResolvedBuild {
   const weapon = lookup(snapshot.weapons, build.weapon);
   if (!weapon) throw new InputError(`unknown weapon: ${build.weapon}`, 'unknown_weapon');
   checkDuplicateMods(snapshot, build);
@@ -2461,6 +2489,7 @@ function resolveOnce(snapshot: Snapshot, build: Build, explosion?: ExplosionAtta
     mode: r.mode,
     incarnonFormActive: r.incarnonFormActive,
     aoeDistance: build.aoeDistance ?? null,
+    singleExplosion: r.singleExplosion,
     damage: { perProjectile: damage, projectileTotal },
     critChance: shot.critChance,
     critMultiplier: shot.crit,

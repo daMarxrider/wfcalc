@@ -197,6 +197,10 @@ function damageParams({ snapshot, plan, weapon, enemy, zero, params }: ParamSour
   // Violet shards on a primary: Electricity that pairs like the weapon's own, but is no base damage (build.ts innateElements).
   const violet = shardEffects(plan.base.shards, weapon.category).electricity * DAMAGE_TYPES.reduce((sum, type) => sum + (lookup(stats, type) ?? 0), 0);
   BASE_ELEMENTS.forEach((element, e) => { params[P.innate + e] = (lookup(stats, element) ?? 0) + (element === 'electricity' ? violet : 0); });
+  // An explosion that ignores multishot: whole here, shared out over the pellets by the shader (gpu-search.js single).
+  const single = zero.singleExplosion;
+  if (single) DAMAGE_TYPES.forEach((type, t) => { params[P.radial + t] = lookup(single, type) ?? 0; });
+  params[P.single] = single ? 1 : 0;
   params[P.sniperCombo] = zero.sniperComboMultiplier;
   params[P.compressionAdd] = zero.compression.add > 0 ? 1 : 0;
   params[P.compressionScale] = zero.compression.multiplier > 1 ? 1 : 0;
@@ -488,7 +492,7 @@ export function vectorModel(snapshot: Snapshot, plan: ModelPlan, items: ModelIte
   const amplifySet = amplifySetOf(snapshot, baseMods, items);
   const target: ChannelTarget = { faction, amplifySet: amplifySet?.name };
   const resolve = (mods: BuildMod[], statusTypes: number, riven?: RivenSpec, stacks: Record<string, number> = {}, reloadedAgo?: number): Resolved => resolveBuild(snapshot, {
-    ...plan.base, weapon: weapon.name, mods, quantize: false, ...(riven ? { riven } : {}),
+    ...plan.base, weapon: weapon.name, mods, quantize: false, explosionPerPellet: 1, ...(riven ? { riven } : {}),
     conditions: { ...(plan.base.conditions ?? {}), statusTypes },
     sourceStacks: { ...(plan.base.sourceStacks ?? {}), ...stacks },
     ...(reloadedAgo === undefined ? {} : { reloadedAgo }),
@@ -537,7 +541,7 @@ export function vectorModel(snapshot: Snapshot, plan: ModelPlan, items: ModelIte
   reloads.forEach((slot, j) => { source.params.splice(P.reload + j * RELOAD_FIELDS, RELOAD_FIELDS, 1, slot.item, slot.seconds, slot.share); });
   // Pruning the second pass needs a slot that only adds; a kill buff's spacing or a timed trait's blend can raise it, and
   // more crit chance or multishot can lose damage to Enervate, Duplicate or Prelude of Might (lateParams).
-  source.params[P.upPrune] = ups.length && upVectors.flat().every((value) => value >= 0) && !(source.params[P.killBuffs] > 0) && !(source.params[P.timedSeconds] > 0) && source.params[P.lateStats] === 0 ? 1 : 0;
+  source.params[P.upPrune] = ups.length && upVectors.flat().every((value) => value >= 0) && !(source.params[P.killBuffs] > 0) && !(source.params[P.timedSeconds] > 0) && source.params[P.lateStats] === 0 && !zero.singleExplosion ? 1 : 0;
 
   const slots = Math.min(plan.freeSlots, items.length);
   const params = [...source.params, ...baseA.map((value, c) => upVectors.reduce((sum, up) => sum + up[c], value)),
