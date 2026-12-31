@@ -250,6 +250,8 @@ as the best build there) and `aggregateRatio`; the build's own fields are the fi
 `GET /api/bruteforce/all-rounder` lists the default set. The GPU path (`/api/bruteforce/gpu-model`,
 then `/api/bruteforce/gpu-finish` with the GPU's shortlist) runs once per enemy; the Find tab then
 sends the union of the shortlists with each enemy's `best` to `gpu-finish` for the whole set.
+Its `gpu.margin` (`setMargin`, `src/web/gpu-search.js`) says how far the shortlists reach: from 1.001 on, no build outside
+them can be the set's best by the reduced model, and the result's note says so.
 The finish request may be up to 24 MB (every other route: 1 MB).
 `steelPath` is also accepted by `/api/calc` and `/api/search`.
 

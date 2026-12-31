@@ -491,6 +491,7 @@ async function gpuFinishRoute(api: ApiRequest): Promise<ApiReply> {
     elapsedMs,
     adapter,
     drift: numberField(gpu, 'drift', undefined),
+    margin: numberField(gpu, 'margin', undefined),
   }));
 }
 

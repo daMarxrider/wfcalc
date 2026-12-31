@@ -2037,7 +2037,7 @@ export async function bruteForceFromCombinations(
   snapshot: Snapshot,
   request: BruteForceRequest,
   combinations: string[][],
-  gpu: { combinations: number; elapsedMs: number; adapter?: string; drift?: number },
+  gpu: { combinations: number; elapsedMs: number; adapter?: string; drift?: number; margin?: number },
 ): Promise<BruteForceResult> {
   const started = performance.now() - gpu.elapsedMs;
   // A short list is scored in this thread, where nothing else looks at the signal.
@@ -2080,8 +2080,11 @@ export async function bruteForceFromCombinations(
   return result;
 }
 
+/** From this margin on (gpu-search.js setMargin) the shortlists surely hold the set's best build: 1, and the shader's rounding. */
+const SURE_MARGIN = 1.001;
+
 /** What the GPU pre-filter did, and what it can miss. */
-function gpuNote(plan: BruteForcePlan, gpu: { combinations: number; adapter?: string }, shortlist: { sent: number; scored: number }): string {
+function gpuNote(plan: BruteForcePlan, gpu: { combinations: number; adapter?: string; margin?: number }, shortlist: { sent: number; scored: number }): string {
   const on = gpu.adapter ? ` on ${gpu.adapter}` : '';
   const count = (value: number): string => value.toLocaleString('en-US');
   if (!plan.set) {
@@ -2089,10 +2092,14 @@ function gpuNote(plan: BruteForcePlan, gpu: { combinations: number; adapter?: st
       + `the best ${count(shortlist.sent)} were scored exactly. A build the reduced model ranks far too low can be missed.`;
   }
   const skipped = shortlist.sent - shortlist.scored;
+  // With skipped builds the best one of the shortlists may not have been scored, so nothing is proven.
+  const proven = skipped === 0 && (gpu.margin ?? 0) >= SURE_MARGIN;
   const skippedNote = skipped > 0 ? ` (${count(skipped)} with mods outside the set's candidates skipped)` : '';
   return `GPU pre-filter${on}, once per enemy: ${count(gpu.combinations)} combinations scored with a reduced model; `
     + `the ${count(shortlist.scored)} on some enemy's shortlist were scored exactly on the whole set${skippedNote}. `
-    + "A compromise build on no single enemy's shortlist can be missed.";
+    + (proven
+      ? "By the reduced model no build outside the shortlists can beat the set's best one."
+      : "A compromise build on no single enemy's shortlist can be missed.");
 }
 
 function candidateIndex(index: Map<string, number>, name: string): number {
