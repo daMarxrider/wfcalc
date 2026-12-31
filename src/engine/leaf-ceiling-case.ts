@@ -52,8 +52,12 @@ export interface CaseTarget {
 
 /** The numbers of a set of mods that do not depend on the slot order: each the largest the build can have. */
 export interface Scalars {
-  damageBonus: number;
+  /** The damage bonus a status tick starts from. */
   seedBonus: number;
+  /** The same for the damage of evolutions, which an adding per-status bonus leaves out. */
+  flatSeedBonus: number;
+  /** What only the hit takes on top: a multiplying per-status bonus. */
+  directBonus: number;
   multishot: number;
   critChance: number;
   critMultiplier: number;
@@ -205,9 +209,10 @@ function directCeiling(target: CaseTarget, s: Scalars, { typed, least: lowest }:
   }
   // Flat base damage is spread in proportion to the types, so a point of it does their mean: at most what the best one does,
   // and at most what all types do at their most over all damage at its least.
-  const flat = target.flatBase * s.seedBonus;
+  const flat = target.flatBase * s.flatSeedBonus * s.directBonus;
+  const damageBonus = s.seedBonus * s.directBonus;
   const total = leastOf(target, lowest);
-  const withFlat = (sum: number, one: number): number => sum * s.damageBonus + (flat > 0 ? flat * Math.min(one, sum / total) : 0);
+  const withFlat = (sum: number, one: number): number => sum * damageBonus + (flat > 0 ? flat * Math.min(one, sum / total) : 0);
   const pellets = raised.average * s.multishot * s.faction;
   const perPull = target.location * pellets;
   // With armour each type deals at least 1 a pellet (damage.ts typeDamage).
@@ -251,7 +256,7 @@ function partOf(some: TickSum[]): OnLayers {
  */
 function dotCeiling(target: CaseTarget, s: Scalars, { typed, procs, ticking }: Asked & { procs: Procs }, raised: Raised & Crit): Pick<PullCeiling, 'dot' | 'parts' | 'heatPerSecond' | 'heatSeconds' | 'spread'> {
   const { duration, multishot } = s;
-  const seed = (target.baseTotal + target.flatBase) * s.seedBonus * s.faction;
+  const seed = (target.baseTotal * s.seedBonus + target.flatBase * s.flatSeedBonus) * s.faction;
   const ticks = dotTicks(duration);
   const heat = { health: 0, shield: 0 };
   // By timing class (damage.ts DOT_TIMING): statuses that tick at other times can land on other layers (run-bound.ts `parts`).

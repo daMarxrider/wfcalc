@@ -6,7 +6,7 @@
  * bonuses (Galvanized Aptitude, Condition Overload) scale with each combination's own types.
  */
 import type { BuildMod } from './build.ts';
-import { framePiecesOf, quantizeCritBase, resolveBuild, resolveCounted } from './build.ts';
+import { extraStatusTypesOf, framePiecesOf, quantizeCritBase, resolveBuild, resolveCounted } from './build.ts';
 import { arcaneBuildUp, enervateHitsPerShot, meanRunStacks, reloadConditionUptime, runKillSources, type BuildUpSource } from './arcanes.ts';
 import { exilusCost, gpuPlan, twinRequirements, type BruteForcePlan, type BruteForceRequest } from './bruteforce.ts';
 import { modElement } from './element-orders.ts';
@@ -339,7 +339,7 @@ function targetParams({ enemy, zero, scaled, params }: ParamSource): void {
 /** Status-type counts, required types, the fixed mods' elements and the set bonus tables. */
 function statusParams({ snapshot, plan, zero, params }: ParamSource): void {
   params[P.fixedStatusTypes] = plan.base.conditions?.statusTypes !== undefined ? Number(plan.base.conditions.statusTypes) : -1;
-  params[P.extraStatusTypes] = Math.max(0, plan.base.extraStatusTypes ?? 0);
+  params[P.extraStatusTypes] = extraStatusTypesOf(zero.from);
   // Where the riven sits decides when it leads the Tau pairing (gpu-search.js tauPairs); -1: after the mods.
   params[P.tauRivenSlot] = plan.base.rivenSlot ?? -1;
   params[P.requireMask] = plan.requireStatus.reduce((mask, type) => mask | (1 << DAMAGE_TYPES.indexOf(type)), 0);

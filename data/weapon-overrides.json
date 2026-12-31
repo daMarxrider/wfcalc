@@ -109,5 +109,18 @@
     "critMultiplier": 2,
     "statusChance": 0.25,
     "fireRate": 0.917
+  },
+  "Argo & Vel": {
+    "_note": "The wiki module gives the heavy attack's glaive 200 damage and its explosion 100, without the heavy attack multiplier: \"The glaive and its AoE have a 3x damage multiplier\" (wiki Argo & Vel, Characteristics), and Condition Overload (Mechanic) lists the glaive at 600 (#476).",
+    "modes": {
+      "Heavy Attack Glaive": {
+        "impact": 120,
+        "slash": 480
+      },
+      "Heavy Attack Glaive AoE": {
+        "impact": 60,
+        "slash": 240
+      }
+    }
   }
 }

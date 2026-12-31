@@ -44,6 +44,8 @@ const MULTIPLYING: Record<string, string[]> = {
   Latron: ['incarnon', 'Incarnon Form'],
   'Latron Prime': ['incarnon', 'Incarnon Form'],
   Miter: ['incarnon', 'Incarnon Form'],
+  // Not in the table: its own page, Bugs ("multiplicative to base damage sources on direct hits from primary fire").
+  Onos: ['*', 'Normal Attack'],
   Nataruk: ['*', 'Charged Shot', 'Perfect Shot'],
   Nunchasa: ['Alt-Fire'],
   Paracyst: ['Infested Harpoon', 'Infested Harpoon Contact'],
@@ -92,6 +94,7 @@ const MULTIPLYING: Record<string, string[]> = {
   Syam: ['First Shockwave', 'Second Shockwave'],
   'Tenet Grigori': ['Energy Disk'],
   Verdilac: ['Energy Wave'],
+  'Tenet Agendus': ['Energy Disk'],
   // Arch-guns (Secondary Shiver).
   Arbucep: ['1st Attack', '2nd Attack', '3rd Attack', '4th Attack', '5th Attack', '6th Attack'],
   'Kuva Ayanga': ['*', 'Grenade Impact'],
@@ -108,4 +111,28 @@ export function overloadMultiplies(weapon: string, mode: string | null, incarnon
   if (!attacks) return false;
   if (incarnonForm) return attacks.includes('incarnon');
   return attacks.includes(mode ?? '*');
+}
+
+/**
+ * Attacks whose bonus is worked out from another damage than their own, by weapon and mode (the same table, column "CO Damage
+ * Bonus Relative To Base Damage"; #476). `withoutCombo`: the melee combo multiplies the attack and not the bonus.
+ * Left out: charged shots, launcher clusters and Acceltra (#454, waits for the in-game check), Stropha's heavy shot (25%) and
+ * the spectral rapiers of the Destrezas (200%), which the data has no attack for, and Zenistar's disc: the table says 1040%, the
+ * weapon's own page that Condition Overload does nothing for it.
+ */
+interface OverloadShare { share: number; withoutCombo?: boolean }
+const SHARES: Record<string, Record<string, OverloadShare>> = {
+  'Argo & Vel': { 'Heavy Attack Glaive': { share: 1 / 3, withoutCombo: true } },
+  'Arum Spinosa': { 'First Heavy Attack - Toxic Spines': { share: 0.2, withoutCombo: true }, 'Second Heavy Attack - Toxic Spines': { share: 0.1, withoutCombo: true } },
+  Edun: { 'Polearm Throw': { share: 0.25 } },
+  Innodem: { 'Dagger Projectile': { share: 2 } },
+  'Quassus Prime': { 'First Heavy Attack - Ethereal Daggers': { share: 0.4, withoutCombo: true }, 'Second Heavy Attack - Ethereal Daggers': { share: 0.2, withoutCombo: true } },
+  'Tenet Agendus': { 'Energy Disk': { share: 0.2, withoutCombo: true } },
+};
+
+/** What a per-status bonus counts for on this attack, 1 for nearly all. `combo`: the combo multiplier in the attack's damage. */
+export function overloadShare(weapon: string, mode: string | null, combo: number): number {
+  const rule = mode === null ? undefined : lookup(lookup(SHARES, weapon) ?? {}, mode);
+  if (!rule) return 1;
+  return rule.withoutCombo ? rule.share / combo : rule.share;
 }

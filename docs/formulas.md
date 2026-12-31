@@ -169,6 +169,22 @@ direct hit + explosion (Kuva Zarr, Kuva Bramma, Tenet Envoy) the bonus is scaled
 hit's share of base damage, which is exact because every later step is linear. Adding bonuses
 reach status ticks through the base-damage bucket; Multiplying ones do not (the wiki is silent).
 
+**Evolution damage** ("Increase Base Damage by +60") is left out of an Adding bonus and inside a Multiplying one (the page's Math
+section; Dual Toxocyst's page: "this bonus does not apply to the 60 bonus damage provided by this evolution"). Dual Toxocyst's form
+with Carnage Reign, Hornet Strike and +306% from two statuses: `75 x (1 + 2.2 + 3.06) + 60 x (1 + 2.2) = 661.5`. Kunai's form
+multiplies: `(40 + 80) x 3.2 x (1 + bonus)`.
+
+**Shares** (the page's column "CO Damage Bonus Relative To Base Damage", `SHARES` in `overload.ts`): the bonus counts for 20% on Tenet
+Agendus' Energy Disk, 25% on Edun's throw, 33% on Argo & Vel's glaive, 200% on Innodem's daggers, 20% and 10% on Arum Spinosa's
+and 40% and 20% on Quassus Prime's heavy attacks. Except for Edun and Innodem the melee combo multiplies the attack and not the bonus.
+
+**Status types** are the build's own, plus the number the user gives (`extraStatusTypes`), plus one for Microwave, the hidden status of
+Nukor and Kuva Nukor, taken as always there.
+
+Not modelled: charged shots and launcher clusters (#454); Stropha's heavy shot (25%) and the spectral rapiers of the Destrezas (200%),
+attacks the data does not have; Zenistar's disc, where the table (1040%) and the weapon's own page ("does not affect the disc's
+damage") disagree. Lifted, Knockdown and Glue count as status types in the game and not here: add them to `extraStatusTypes`.
+
 ### Faction damage
 
 `Bane of Grineer` and friends are a separate multiplier bucket

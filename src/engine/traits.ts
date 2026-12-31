@@ -251,6 +251,13 @@ export const PLAIN_HEADS: Record<string, PlainHeads> = {
 /** Kitgun chambers of the same kind (wiki: Catchmoon, Sporelacer). */
 export const PLAIN_HEAD_CHAMBERS = new Set(['Catchmoon', 'Sporelacer']);
 
+/**
+ * Weapons that put a hidden status of their own on the target, Microwave, which counts as a status type for Condition Overload
+ * and its like (wiki: Nukor, Kuva Nukor; Status Effect: "Enlarges an enemy's body part when shot at. Has infinite duration").
+ * Taken as always there. shortcut: the wiki gives no chance for it.
+ */
+export const HIDDEN_STATUS: ReadonlySet<string> = new Set(['Nukor', 'Kuva Nukor']);
+
 /** Melee combo rules that differ (wiki): hits per step and the highest multiplier. */
 export const COMBO: Record<string, { hitsPerStep: number; max: number }> = {
   'Venka Prime': { hitsPerStep: 20, max: 13 },
