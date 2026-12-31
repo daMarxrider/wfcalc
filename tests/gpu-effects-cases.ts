@@ -1,0 +1,31 @@
+/** Searches with the effects the GPU's reduced model lacked (#457): one per effect. The tests score every build of four mods. */
+import type { BruteForceRequest } from '../src/engine/bruteforce.ts';
+
+const FIGHT = { enemy: 'Bombard', level: 150, pool: 11, simulate: true, kills: 1, limit: 1, workers: 1 };
+/** `form` is the API's (the browser test); in a request `base.incarnon` decides. */
+type Case = BruteForceRequest & { form?: 'normal' | 'incarnon' };
+const search = (weapon: string, base: BruteForceRequest['base'], rest: Partial<Case> = {}): Case => ({ ...FIGHT, weapon, base, ...rest });
+const MAX = { stackMode: 'max' as const };
+
+export const EFFECTS: [string, Case][] = [
+  ['Secondary Enervate', search('Lex Prime', { arcanes: ['Secondary Enervate'] }, { form: 'normal' })],
+  ['Secondary Enervate on pellets that each hit', search('Laetum', { arcanes: ['Secondary Enervate'] }, { form: 'normal' })],
+  ['Secondary Enervate at rank 0', search('Lex Prime', { arcanes: [{ name: 'Secondary Enervate', rank: 0 }] }, { form: 'normal' })],
+  ['violet shards on a primary', search('Soma Prime', { shards: [{ color: 'violet', bonus: 'primaryElectricity', tauforged: true }, { color: 'violet', bonus: 'primaryElectricity' }] }, { form: 'normal' })],
+  // A small magazine: the fights go on after the first reload, where the arcane starts.
+  ['Primary Plated Round', search('Latron Prime', { ...MAX, arcanes: ['Primary Plated Round'] }, { form: 'normal' })],
+  ['Primary Compression, multiplied', search('Kuva Bramma', { arcanes: ['Primary Compression'], conditions: { aiming: 1 } })],
+  ['Primary Compression, added', search('Ambassador', { arcanes: ['Primary Compression'], conditions: { aiming: 1 } })],
+  ['Melee Doughty', search('Fragor Prime', { arcanes: ['Melee Doughty'] })],
+  ['Melee Duplicate', search('Nikana Prime', { arcanes: ['Melee Duplicate'], comboHits: 100 })],
+  ["Dual Toxocyst's Frenzy", search('Dual Toxocyst', { ...MAX, hit: 'head' }, { form: 'normal' })],
+  ["Pyrana Prime's second Pyrana", search('Pyrana Prime', { conditions: { pyranaTwin: 1 } })],
+  ["Cernos Prime's headshot factor", search('Cernos Prime', { hit: 'head' })],
+  ['sniper combo', search('Vectis Prime', { sniperCombo: 20 }, { form: 'normal' })],
+  ['next shot: status (Sagek Prime)', search('Sagek Prime', {})],
+  ['next shot: crit (Gotva Prime)', search('Gotva Prime', {})],
+  ['Prelude of Might', search('Braton Prime', { incarnon: ['Prelude of Might'] }, { form: 'normal' })],
+  // One of the two forms that reload; the others spend their charges and stop.
+  ['an Incarnon form with a magazine mod', search('Miter', { incarnon: ['form'] }, { form: 'incarnon', fixed: ['Magazine Warp'] })],
+  ['half a round (45 x 1.3 = 58.5)', search('Burston', {}, { form: 'normal', fixed: ['Magazine Warp'] })],
+];

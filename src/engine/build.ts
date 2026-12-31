@@ -45,7 +45,7 @@ import { InputError } from '../errors.ts';
 import { overloadMultiplies } from './overload.ts';
 import { EXALTED, exaltedDefaultMode, exaltedSetup, hasAbilityCombo, hasFixedRate, type ChromaticElement } from './exalted.ts';
 import { lookup } from '../lookup.ts';
-import { arsenalAttack, attackModes, attackTrigger, baseSum, clusterNote, explosionProfile, incarnonFormRate, isFireMode, radialChildren, radialOf, statsForMode, type ExplosionAttack } from './attacks.ts';
+import { arsenalAttack, attackModes, attackTrigger, baseSum, clusterNote, explosionProfile, incarnonFormRate, isFireMode, plainHeadshots, radialChildren, radialOf, statsForMode, type ExplosionAttack } from './attacks.ts';
 
 export { attackModes, pairedRadial, radialOf, statsForMode } from './attacks.ts';
 import { isPositive } from '../numbers.ts';
@@ -265,6 +265,8 @@ export interface ResolvedBuild {
   weakPointCritChance: number;
   /** A replacement weak-point multiplier (Sonar), 0 when none. */
   weakPointOverride: number;
+  /** The shot deals no extra damage on headshots (traits.ts PLAIN_HEADS): 1x, no weak point damage, no doubled crits. */
+  plainHeadshots: boolean;
   /** Total Status Damage bonus (multiplies DoT ticks). */
   statusDamageBonus: number;
   /** Total Status Duration bonus (Continuous Misery): stretches status timers. */
@@ -283,6 +285,10 @@ export interface ResolvedBuild {
    * hit's modded base damage, all types, before physical and elemental mods and quantization.
    */
   dotSeed: number;
+  /** Primary Compression's damage: added to the base damage bucket or multiplied with it (0 and 1 without it), and its Ammo Efficiency. */
+  compression: { add: number; multiplier: number; ammo: number };
+  /** Critical multiplier bonuses that need a crit chance below a limit (Prelude of Might), whether they hold or not. */
+  gatedCrit: { below: number; value: number; base: boolean }[];
   /** Kuva/Tenet/Coda bonus element in effect (the player's pick or the 60% default), null when none. */
   elementBonus: { type: DamageType; value: number } | null;
   /** Primary Debilitate's chance to add a base status on 10+ combined stacks, 0 when none. */
@@ -763,6 +769,8 @@ interface Resolving {
   incarnonFormActive: boolean;
   /** A melee Incarnon form's spectral hits: no melee damage bonus. */
   spectralForm: boolean;
+  /** The shot deals no extra damage on headshots (attacks.ts plainHeadshots). */
+  plainHeadshots: boolean;
   incarnonLines: string[];
   collected: Collected;
   sources: Source[];
@@ -925,7 +933,7 @@ function emptyCollected(): Collected {
  * A radial attack aimed at the head lands as a body hit: the mode fired, or with none named the
  * weapon's own first attack when that is radial (Talons, Glory: the arsenal block is the explosion).
  * The Incarnon form keeps its zone: an Incarnon AoE mode fires the whole form, direct hit included.
- * A direct hit with an explosion (a launcher's default) is split by headShareOf instead.
+ * A direct hit with an explosion (a launcher's default, an Incarnon form) is split by headShareOf instead.
  */
 function radialAsBody(build: Build, attack: { weapon: WeaponData; mode: WeaponMode | null; incarnonFormActive: boolean }): { build: Build; warning: string | null } {
   const radial = attack.mode ?? lookup(attack.weapon.modes, 0);
@@ -933,8 +941,8 @@ function radialAsBody(build: Build, attack: { weapon: WeaponData; mode: WeaponMo
   return { build: { ...build, hit: 'body', headshot: false }, warning: `${radial.name} is radial damage: no headshot bonus (Update 32), counted as a body hit` };
 }
 
-/** Share of the damage a headshot multiplies: the direct hit's (radial damage lands as a body hit, Update 32); all of the Incarnon form. */
-const headShareOf = (r: Resolving): number => (r.incarnonFormActive ? 1 : r.directShare);
+/** Share of the damage a headshot multiplies: the direct hit's (radial damage lands as a body hit, Update 32). Burston's Incarnon forms wait for the in-game check of #486. */
+const headShareOf = (r: Resolving): number => (r.incarnonFormActive && r.weapon.name.startsWith('Burston') ? 1 : r.directShare);
 
 /** The attack, the profile and its setup warnings: everything before the effect sources. */
 function startResolving(snapshot: Snapshot, build: Build, weapon: WeaponData, explosion?: ExplosionAttack): { r: Resolving; innateProcs: DamageType[]; elementBonus: ReturnType<typeof weaponElementBonus> } {
@@ -951,6 +959,7 @@ function startResolving(snapshot: Snapshot, build: Build, weapon: WeaponData, ex
     incarnonLines: [],
     collected: emptyCollected(),
     sources: [],
+    plainHeadshots: plainHeadshots({ weapon, mode, incarnonFormActive }, Boolean(build.heavyAttack)),
     comboMultiplier: comboMultiplierOf(snapshot, weapon, build),
     windUp: 0,
     directShare: 1,
@@ -974,6 +983,14 @@ function startResolving(snapshot: Snapshot, build: Build, weapon: WeaponData, ex
 }
 
 
+/** The Incarnon form's direct share: the data's at the blast centre, more where the falloff has taken part of its explosions (addIncarnonExtra). */
+function formDirectShare({ incarnonFormExtra: extras = [], incarnonFormDirectShare: centre = 1 }: WeaponData, aoeDistance = 0): number {
+  const total = (factor: (extra: (typeof extras)[number]) => number): number => extras.reduce((sum, extra) => sum + factor(extra) * Object.values(extra.damage).reduce((all, value) => all + value, 0), 0);
+  const whole = total(() => 1);
+  const left = whole > 0 ? total(({ falloff }) => (falloff ? falloffFactor(falloff, aoeDistance) : 1)) / whole : 0;
+  return centre > 0 ? centre / (centre + (1 - centre) * left) : 0;
+}
+
 /**
  * The radial hit: the arsenal block's own, or the summed radial modes. The Incarnon form carries
  * its own radial second hit with its own falloff; the base weapon's must not be applied on top.
@@ -983,7 +1000,7 @@ function startResolving(snapshot: Snapshot, build: Build, weapon: WeaponData, ex
 function useRadial(r: Resolving, modeStats: WeaponStats): string | null {
   const { weapon, mode } = r;
   if (r.incarnonFormActive) {
-    r.directShare = weapon.incarnonFormExtra?.length ? weapon.incarnonFormDirectShare ?? 1 : 1;
+    r.directShare = formDirectShare(weapon, r.build.aoeDistance);
     return null;
   }
   const radial = radialOf(weapon, mode);
@@ -1719,6 +1736,7 @@ function collectEffect(r: Resolving, conditional: Map<string, ConditionalSource>
   }
   if (effect.timed) r.collected.timed ??= { name: source.name, ...effect.timed };
   if (spectralIgnores(r, source, effect)) r.collected.inactive.push(`${source.name}: ${effect.raw} (spectral hits ignore melee damage)`);
+  else if (r.plainHeadshots && effect.target === 'weakPointDamage') r.collected.inactive.push(`${source.name}: ${effect.raw} (this shot deals no extra damage on weak points)`);
   else routeEffect(r, source, effect, scaledEffectValue(r, source, effect, stacks));
   return Boolean(effect.perStatusType) || readsStatusTypes;
 }
@@ -1765,8 +1783,8 @@ function compressionEntry(r: Resolving): NonNullable<Snapshot['compression']>[st
  * (Firestorm), read through the wiki's per-attack table; on most weapons the bonus multiplies
  * with Serration-type bonuses, on a few it adds to them.
  */
-function compressionOf(r: Resolving, rank: number | null, bonus: Bonus): { multiplier: number; add: number; radius: number } {
-  const none = { multiplier: 1, add: 0, radius: 1 };
+function compressionOf(r: Resolving, rank: number | null, bonus: Bonus): { multiplier: number; add: number; ammo: number; radius: number } {
+  const none = { multiplier: 1, add: 0, ammo: 0, radius: 1 };
   if (rank === null) return none;
   const aiming: Effect = { target: 'baseDamage', op: 'add', value: 0, condition: 'aiming', raw: 'Primary Compression: on aim' };
   const active = conditionStacks(aiming, r.conditions, {
@@ -1787,8 +1805,9 @@ function compressionOf(r: Resolving, rank: number | null, bonus: Bonus): { multi
   const radius = entry.radius * (1 + bonus('blastRadius'));
   const value = (0.5 + 0.1 * rank) * 0.8 * radius * entry.effectiveness;
   // +3% Ammo Efficiency per metre lost, +0.5% per rank, whatever the damage bonus does (wiki).
-  r.collected.byTarget.set('ammoEfficiency', bonus('ammoEfficiency') + (0.03 + 0.005 * rank) * 0.8 * radius);
-  return entry.stacking === 'adds' ? { multiplier: 1, add: value, radius: 0.2 } : { multiplier: 1 + value, add: 0, radius: 0.2 };
+  const ammo = (0.03 + 0.005 * rank) * 0.8 * radius;
+  r.collected.byTarget.set('ammoEfficiency', bonus('ammoEfficiency') + ammo);
+  return entry.stacking === 'adds' ? { multiplier: 1, add: value, ammo, radius: 0.2 } : { multiplier: 1 + value, add: 0, ammo, radius: 0.2 };
 }
 
 interface Firing { fireRate: number; magazineSize: number; reloadTime: number; shells: ReturnType<typeof shellReload> }
@@ -2075,6 +2094,7 @@ interface Modded extends Firing, DamageScale {
   flatShare: number;
   finalFactor: number;
   withoutOverload: number;
+  compression: { add: number; multiplier: number; ammo: number };
   sniperComboMultiplier: number;
   /** The modded blast radius over the weapon's (Firestorm, Volatile Quick Return; Primary Compression shrinks it to 20% while aiming). */
   blastRadiusMultiplier: number;
@@ -2115,7 +2135,7 @@ function moddedDamage(r: Resolving, bonus: Bonus, { compressionRank, shards, sni
   applyElementMultipliers(damage, r.collected.elementMultipliers);
   const projectileTotal = Object.values(damage).reduce((sum, value) => sum + value, 0);
   const blastRadiusMultiplier = (1 + bonus('blastRadius')) * compression.radius;
-  return { ...firing, baseTotal, damageBonus, damage, projectileTotal, flatBase, flatShare, finalFactor, withoutOverload: withoutOverloadOf(r, bonus, bucket, finalFactor), sniperComboMultiplier, blastRadiusMultiplier, tauLine };
+  return { ...firing, baseTotal, damageBonus, damage, projectileTotal, flatBase, flatShare, finalFactor, withoutOverload: withoutOverloadOf(r, bonus, bucket, finalFactor), compression, sniperComboMultiplier, blastRadiusMultiplier, tauLine };
 }
 
 /** "Multishot cannot be modified" (Acuity mods): multishot stays the weapon's own, whatever mods, riven, arcanes and buffs add or take. */
@@ -2220,17 +2240,17 @@ function weakPointsOf(r: Resolving, bonus: Bonus): { hitZone: HitZone; weakPoint
   const body = Math.max(0, 1 + bonus('bodyshotMultiplier'));
   if (hitZone !== 'head') return { hitZone, weakPointOverride, weakPointCritChance, headshotMultiplier: body, headWeight: 0 };
   // The radial share of the shot lands as a body hit (headShareOf).
-  const head = ((weakPointOverride || 3) + 1.5 * bonus('weakPointDamage')) * (1 + bonus('headshotMultiplier'));
+  const head = ((weakPointOverride || (r.plainHeadshots ? 1 : 3)) + 1.5 * bonus('weakPointDamage')) * (1 + bonus('headshotMultiplier'));
   const share = headShareOf(r);
   const headshotMultiplier = share * head + (1 - share) * body;
   return { hitZone, weakPointOverride, weakPointCritChance, headshotMultiplier, headWeight: headshotMultiplier > 0 ? (share * head) / headshotMultiplier : share };
 }
 
 /** Head crits double the critical multiplier (wiki: Critical Headshots), weak point crit chance included; the body share keeps the plain average. */
-function shownCritOf(hit: { hitZone: HitZone; headWeight: number; critChance: number; weakPointCritChance: number; crit: number; vigilante: number; nonCritBonus: number; averageCritMultiplier: number }): number {
+function shownCritOf(hit: { hitZone: HitZone; plainHeadshots: boolean; headWeight: number; critChance: number; weakPointCritChance: number; crit: number; vigilante: number; nonCritBonus: number; averageCritMultiplier: number }): number {
   if (hit.hitZone !== 'head') return hit.averageCritMultiplier;
   const chance = hit.critChance + hit.weakPointCritChance;
-  const head = critTierAverage(chance, hit.vigilante, 2 * hit.crit - 1) + (1 - Math.min(1, chance)) * hit.nonCritBonus;
+  const head = critTierAverage(chance, hit.vigilante, hit.plainHeadshots ? hit.crit - 1 : 2 * hit.crit - 1) + (1 - Math.min(1, chance)) * hit.nonCritBonus;
   return hit.headWeight * head + (1 - hit.headWeight) * hit.averageCritMultiplier;
 }
 
@@ -2289,7 +2309,7 @@ function shotOf(r: Resolving, bonus: Bonus, modded: Modded): Shot {
   const { hitZone, weakPointOverride, weakPointCritChance, headshotMultiplier, headWeight } = weakPointsOf(r, bonus);
   // A heavy attack's multipliers are in the profile already (useHeavyAttack).
   const shotDamage = modded.projectileTotal * multishot * headshotMultiplier;
-  const averageShotDamage = shotDamage * shownCritOf({ hitZone, headWeight, critChance, weakPointCritChance, crit, vigilante, nonCritBonus, averageCritMultiplier });
+  const averageShotDamage = shotDamage * shownCritOf({ hitZone, plainHeadshots: r.plainHeadshots, headWeight, critChance, weakPointCritChance, crit, vigilante, nonCritBonus, averageCritMultiplier });
   // How many of the pellets crit: with 10 pellets at 35% you get ~3.5 crits, and the
   // chance of a shot with no crit at all is (1 - 0.35)^10 ≈ 1.3%.
   const critVariance = {
@@ -2472,9 +2492,12 @@ function resolveOnce(snapshot: Snapshot, build: Build, explosion?: ExplosionAtta
     bodyshotMultiplierBonus: bonus('bodyshotMultiplier'),
     weakPointCritChance: shot.weakPointCritChance,
     weakPointOverride: shot.weakPointOverride,
+    plainHeadshots: r.plainHeadshots,
     statusDamageBonus: bonus('statusDamage'),
     statusDurationBonus: bonus('statusDuration'),
     sniperComboMultiplier: modded.sniperComboMultiplier,
+    compression: modded.compression,
+    gatedCrit: collected.baseAdds.flatMap(({ target, critChanceBelow: below, value, base }) => (below === undefined || target !== 'critDamage' ? [] : [{ below, value, base }])),
     statusTypes: statusTypesOf(r.conditions),
     usesStatusTypes,
     toxinStatusDamageBonus: shards.toxinStatusDamage,

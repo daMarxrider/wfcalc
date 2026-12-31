@@ -44,3 +44,8 @@ export function setMargin(lists: { model: GpuModel; winners: { combo: number[]; 
 export function justBelow(score: number): number;
 /** The bar for the rerun after a dispatch overflowed the hit buffer; always above `threshold`. */
 export function raisedThreshold(threshold: number, scores: number[], keep: number): number;
+/** What a GPU search returns: the kept combinations (candidate indices), and how far the shader is from proxyScore. */
+export interface GpuFound { winners: { combo: number[]; score: number }[]; drift: number; adapter: string; timing: { dispatches: number; waitMs: number; setupMs: number } }
+export function gpuSearch(model: GpuModel, options?: { onProgress?: (done: number, total: number) => void; signal?: AbortSignal; allowFallback?: boolean }): Promise<GpuFound>;
+/** The device and compiled shader of a source, kept between searches; `adapter` is a GPUAdapter. */
+export function devicePipeline(adapter: unknown, code: string): Promise<{ device: unknown; pipeline: unknown }>;

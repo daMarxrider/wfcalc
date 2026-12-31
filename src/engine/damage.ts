@@ -686,7 +686,7 @@ const enervated = (low: ResolvedBuild, full: ResolvedBuild): boolean => (lookup(
 /** What the price of a step reads from a build and on-kill stacks must leave alone (atFullStacks). Exported with RAISED_BY_STACKS for the tests. */
 export const FIXED_BY_STACKS = [
   'fireRate', 'reloadTime', 'magazineSize', 'spoolSeconds', 'statusDurationBonus', 'headshotFactor', 'headShare', 'hitZone', 'weakPointDamageBonus',
-  'headshotMultiplierBonus', 'bodyshotMultiplierBonus', 'weakPointCritChance', 'weakPointOverride', 'toxinStatusDamageBonus', 'corrosiveCapBonus', 'debilitateChance',
+  'headshotMultiplierBonus', 'bodyshotMultiplierBonus', 'weakPointCritChance', 'weakPointOverride', 'plainHeadshots', 'toxinStatusDamageBonus', 'corrosiveCapBonus', 'debilitateChance',
   'encumberChance', 'scourgeProcs', 'cryogenicStacks', 'punctureCapBonus', 'archonContinuity', 'archonVitality', 'critTierBonus', 'nonCritBonus', 'overguardDamageMultiplier', 'procDamage',
 ] as const satisfies readonly (keyof ResolvedBuild)[];
 export const RAISED_BY_STACKS = ['critChance', 'critMultiplier', 'statusChance', 'multishot', 'dotSeed', 'statusDamageBonus'] as const satisfies readonly (keyof ResolvedBuild)[];

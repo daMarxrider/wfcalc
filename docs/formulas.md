@@ -1010,6 +1010,18 @@ head  multiplier = (base + 1.5 × Σ weak point damage) × (1 + Σ headshot mult
 body  multiplier = 1 + Σ bodyshot damage   (Meticulous Aim −45%)
 ```
 
+Some shots have no headshot bonus (wiki, each weapon's page: "Has a headshot multiplier of 1x"; #475): Arca Plasmor, Tenet Arca
+Plasmor, Alternox, Alternox Prime and the kitgun chambers Catchmoon and Sporelacer; the semi-auto shot of Fulmin and Fulmin
+Prime; Nataruk's charged and perfect shot; Nunchasa's alternate fire; Stropha's shockwave (ranged and heavy attack); the
+Incarnon forms of Lex, Paris and Dread and their variants (`PLAIN_HEADS`, traits.ts). For these
+- the base is 1.0 against every faction, and crits are not doubled "even if the headshot multiplier is raised" (Critical Hit);
+- Weak Point Damage does not count: such projectiles "will not gain increased damage from this mod" (Primary Acuity; the same
+  on Sporelacer's page);
+- headshot multipliers count (Primary Deadhead: "a 1.3x headshot multiplier"), and so do weak point critical chance and
+  everything a headshot triggers.
+
+Assumed: a marked weak point (Sonar) keeps its own multiplier with these shots; the wiki does not say.
+
 Verified against the wiki's worked example: `(3 + 1.5 × (3.5 + 0.75)) × (1 + 0.3 + 0.4) = 15.9375`.
 The multiplier and head crits carry into status ticks.
 
@@ -1028,7 +1040,10 @@ Radial damage gets no headshot bonus and triggers no headshot conditions (Update
   crit       = w × average crit (head chance, doubled tiers) + (1 − w) × average crit (body)
   ```
   Ogris (100 Blast rocket + 600 Blast explosion) at the head: 100 × 3 + 600 = 900, not 2,100.
-- The Incarnon form keeps its zone: its AoE modes fire the whole form, direct hit included.
+- An Incarnon form with an explosion is split the same way, and its AoE modes fire the whole form, direct
+  hit included (#477). Laetum's form (100 + 300) at the head: 600, not 1,200. With `aoeDistance` the explosion's
+  share shrinks with its falloff.
+  Not Burston and Burston Prime: their forms count as a headshot as a whole until the in-game check (#486).
 
 The GPU pre-filter mirrors the split (`headShare`).
 
@@ -1188,8 +1203,8 @@ modes and conditions apply to them:
   and Ax-52 while aiming, and the melee ones (Ekhein, Sibear, Pride, Wrath, Lesion, Dual Viciss,
   Tonkkatt, Pennant, Dorrclave).
 - **Innate**: Cernos Prime x1.5 headshots (its own multiplier), Kuva Chakkhurr +50% and Synapse
-  +20% headshot damage, Daikyu Prime +250% weak-point crit chance, Stropha x1 headshots,
-  Sarpa/Vastilok +25% physical, Cedo +60% damage and Galariak Prime +10% crit per status type,
+  +20% headshot damage, Daikyu Prime +250% weak-point crit chance, x1 headshots on some shots
+  (section 15), Sarpa/Vastilok +25% physical, Cedo +60% damage and Galariak Prime +10% crit per status type,
   Coda Motovore (physical mods x6, strongest one picks +40% attack speed or +100% status),
   Venato Prime (every status hit also procs Tau).
 - **Next shot**: Sagek Prime (a crit: 6% for 500% status next shot), Gotva Prime (a status: 15%
