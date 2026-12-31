@@ -43,7 +43,8 @@ void test('away from the centre the explosion shrinks and the direct hit keeps i
 void test('the per-status bonus of a form follows the same share', () => {
   const share = (aoeDistance: number): number => {
     const bonus = (statusTypes: number): number => resolve('Latron Prime', { hit: 'body', aoeDistance, mods: [{ name: 'Galvanized Aptitude' }], stackMode: 'max', conditions: { statusTypes } }).shotDamage;
-    return (bonus(2) - bonus(1)) / bonus(0);
+    const perType = bonus(2) - bonus(1);
+    return perType / (bonus(1) - perType);
   };
   // 140 explosion at the centre, 112 at 4 m, beside the 50 of the direct hit.
   close(share(4) / share(0), (50 / 162) / (50 / 190));
