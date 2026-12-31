@@ -107,7 +107,7 @@ function channelsOf(snapshot: Snapshot, resolved: Resolved, mods: BuildMod[], { 
   // On a gun these two channels are free (gpu-search.js CH.compression, CH.plated).
   if (!resolved.weapon.category.includes('melee')) {
     out[CH.compression] = resolved.compression.add + resolved.compression.multiplier - 1;
-    out[CH.plated] = totals.platedRound ?? 0;
+    out[CH.plated] = lookup(totals, 'platedRound') ?? 0;
   }
   if (amplifySet) out[CH.setAmplify] = setCount(snapshot, mods, amplifySet);
   for (const lead of resolved.physicalLeads) out[CH[`${lead.kind === 'riven' ? 'tauLeadRiven' : 'tauLead'}:${lead.type}`]] += 1;
@@ -534,7 +534,7 @@ export function vectorModel(snapshot: Snapshot, plan: ModelPlan, items: ModelIte
   reloads.forEach((slot, j) => { source.params.splice(P.reload + j * RELOAD_FIELDS, RELOAD_FIELDS, 1, slot.item, slot.seconds, slot.share); });
   // Pruning the second pass needs a slot that only adds; a kill buff's spacing or a timed trait's blend can raise it, and
   // more crit chance or multishot can lose damage to Enervate, Duplicate or Prelude of Might (lateParams).
-  source.params[P.upPrune] = ups.length && upVectors.flat().every((value) => value >= 0) && !(source.params[P.killBuffs] > 0) && !(source.params[P.timedSeconds] > 0) && !(source.params[P.lateStats] > 0) ? 1 : 0;
+  source.params[P.upPrune] = ups.length && upVectors.flat().every((value) => value >= 0) && !(source.params[P.killBuffs] > 0) && !(source.params[P.timedSeconds] > 0) && source.params[P.lateStats] === 0 ? 1 : 0;
 
   const slots = Math.min(plan.freeSlots, items.length);
   const params = [...source.params, ...baseA.map((value, c) => upVectors.reduce((sum, up) => sum + up[c], value)),
