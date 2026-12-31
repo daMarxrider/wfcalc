@@ -688,7 +688,7 @@ function scoreState(params, A, B, order, plain, killSpacing, out = {}) {
   if (!(total > 0)) return 0;
 
   const pieces = (table, count) => params[table + Math.min(7, Math.max(0, Math.round(count)))];
-  const critBase = params[P.critChance] * (1 + S[CH.critChance]) + S[CH.critChanceFlat] + pieces(P.gladiator, S[CH.gladiator]) * params[P.comboFactor];
+  const critBase = params[P.critChance] * (1 + S[CH.critChance] + pieces(P.gladiator, S[CH.gladiator]) * params[P.comboFactor]) + S[CH.critChanceFlat];
   const critMods = params[P.critMultiplier] * (1 + S[CH.critDamage]) + S[CH.critDamageFlat];
   // Floors as in build.ts: multishot not below 1 (a held beam: 0), fire rate not below 0.05.
   const multishotFloor = params[P.beamStart] > 0 ? 0 : Math.min(1, params[P.multishot]);
@@ -1519,7 +1519,7 @@ fn scoreState(order: array<u32, 4>, len: u32, plain: bool, killSpacing: f32) -> 
   for (var t = 0u; t < NT; t++) { if ((needed & (1u << t)) != 0u && !(dmg[t] > 0.0)) { return 0.0; } }
   if (!(total > 0.0)) { return 0.0; }
 
-  let critBase = params[${P.critChance}u] * (1.0 + S[${CH.critChance}u]) + S[${CH.critChanceFlat}u] + pieces(${P.gladiator}u, S[${CH.gladiator}u]) * params[${P.comboFactor}u];
+  let critBase = params[${P.critChance}u] * (1.0 + S[${CH.critChance}u] + pieces(${P.gladiator}u, S[${CH.gladiator}u]) * params[${P.comboFactor}u]) + S[${CH.critChanceFlat}u];
   kCritMods = params[${P.critMultiplier}u] * (1.0 + S[${CH.critDamage}u]) + S[${CH.critDamageFlat}u];
   var multishotFloor = min(1.0, params[${P.multishot}u]);
   if (params[${P.beamStart}u] > 0.0) { multishotFloor = 0.0; }

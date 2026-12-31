@@ -1401,9 +1401,19 @@ function amplifyFor(r: Resolving, set: string | null | undefined, modName: strin
   return lookup(targets, modName) ?? lookup(targets, `target:${target}`) ?? lookup(targets, '*') ?? 0;
 }
 
-/** Table-style set bonuses at the highest threshold reached (Gladiator, Vigilante). */
+/** The set bonuses that pieces on the Warframe raise, and the weapons each works on (wiki: Gladiator Set "melee", Vigilante Set "Primary Weapons"). */
+const FRAME_SETS: Record<string, string> = { 'Gladiator Set': 'melee', 'Vigilante Set': 'primary' };
+
+/** A set's pieces on the Warframe that count for this weapon (Vigilante Vigor, Gladiator Resolve). */
+export function framePiecesOf(snapshot: Snapshot, build: Pick<Build, 'frameMods'>, weapon: Pick<WeaponData, 'category'>, set: string): number {
+  if (lookup(FRAME_SETS, set) !== weapon.category) return 0;
+  const names = (build.frameMods ?? []).map((entry) => (typeof entry === 'string' ? entry : entry.name));
+  return names.filter((name) => byExactName(snapshot.mods, name)?.set === set).length;
+}
+
+/** Table-style set bonuses at the highest threshold reached (Gladiator, Vigilante), the Warframe's pieces included. */
 function setValue(r: Resolving, set: string): number {
-  const pieces = r.setPieces.get(set) ?? 0;
+  const pieces = (r.setPieces.get(set) ?? 0) + framePiecesOf(r.snapshot, r.build, r.weapon, set);
   if (pieces < 1) return 0;
   const bonus = lookup(r.snapshot.setBonuses, set);
   if (bonus?.kind !== 'table' || !bonus.table) return 0;
@@ -2112,13 +2122,13 @@ function multishotLocked(r: Resolving, bonus: Bonus): boolean {
 }
 
 /**
- * Crit and status chance before the "next shot" traits, and the multishot. Gladiator adds crit
- * chance per combo step (like Blood Rush).
+ * Crit and status chance before the "next shot" traits, and the multishot. Gladiator's crit
+ * chance per combo step adds to the crit mods, like Blood Rush (wiki: Critical Hit, "stacking additively with other critical chance mods").
  */
 function chancesOf(r: Resolving, bonus: Bonus, fireRate: number): { critChanceRaw: number; statusChanceRaw: number; baseMultishot: number } {
   const { stats, weapon, mode } = r;
-  const baseCritChance = (stats.critChance) * (1 + bonus('critChance')) + bonus('critChanceFlat');
   const gladiatorCrit = setValue(r, 'Gladiator Set') * Math.max(0, r.comboMultiplier - 1);
+  const baseCritChance = (stats.critChance) * (1 + bonus('critChance') + gladiatorCrit) + bonus('critChanceFlat');
   // Wiki (Multishot): "When affected by a Multishot curse, Multishot can no longer go below 1". The
   // same sentence lists beam weapons among those a curse still affects, read here as: a held beam
   // has no floor of 1 (its multishot scales the beam), only the floor of 0. Unconfirmed: #129.
@@ -2126,9 +2136,9 @@ function chancesOf(r: Resolving, bonus: Bonus, fireRate: number): { critChanceRa
   const baseMultishot = multishotLocked(r, bonus) ? stats.multishot : Math.max(multishotFloor, (stats.multishot) * (1 + bonus('multishot')));
   const enervateResets = bonus('enervateResets');
   const critChanceRaw = enervateResets > 0
-    ? enervateCritChance(baseCritChance + gladiatorCrit, enervateResets, baseMultishot,
+    ? enervateCritChance(baseCritChance, enervateResets, baseMultishot,
       enervateHitsPerShot(weapon, mode?.trigger ?? weapon.modes[0]?.trigger, baseMultishot, fireRate))
-    : baseCritChance + gladiatorCrit;
+    : baseCritChance;
   // Not clamped to 1: the game allows above-100% status, which means a guaranteed proc plus
   // a chance of another. Clamping threw that information away.
   const statusChanceRaw = (stats.statusChance) * (1 + bonus('statusChance')) + bonus('statusChanceFlat');

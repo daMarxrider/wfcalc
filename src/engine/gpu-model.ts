@@ -6,7 +6,7 @@
  * bonuses (Galvanized Aptitude, Condition Overload) scale with each combination's own types.
  */
 import type { BuildMod } from './build.ts';
-import { quantizeCritBase, resolveBuild, resolveCounted } from './build.ts';
+import { framePiecesOf, quantizeCritBase, resolveBuild, resolveCounted } from './build.ts';
 import { arcaneBuildUp, meanRunStacks, reloadConditionUptime, runKillSources, type BuildUpSource } from './arcanes.ts';
 import { exilusCost, gpuPlan, twinRequirements, type BruteForcePlan, type BruteForceRequest } from './bruteforce.ts';
 import { modElement } from './element-orders.ts';
@@ -303,8 +303,9 @@ function statusParams({ snapshot, plan, zero, params }: ParamSource): void {
     .reduceRight((code, e) => code * 5 + e + 1, 0);
   for (const [key, set] of Object.entries(SETS)) {
     const table = lookup(snapshot.setBonuses, set)?.table ?? {};
+    const worn = framePiecesOf(snapshot, zero.from, zero.weapon, set);
     for (let count = 0; count < 8; count++) {
-      const reached = lookup(Object.keys(table).map(Number).filter((pieces) => pieces <= count).sort((a, b) => b - a), 0);
+      const reached = lookup(Object.keys(table).map(Number).filter((pieces) => pieces <= count + worn).sort((a, b) => b - a), 0);
       params[P[key] + count] = reached !== undefined ? lookup(table, String(reached)) ?? 0 : 0;
     }
   }

@@ -9,7 +9,7 @@
  * search and every mod whose effects it does not mirror, and those get no answer.
  */
 import type { Build, BuildMod, ResolvedBuild } from './build.ts';
-import { quantizeCritBase } from './build.ts';
+import { framePiecesOf, quantizeCritBase } from './build.ts';
 import { attackTrigger } from './attacks.ts';
 import { baseEnds, type BaseEnds } from './leaf-ceiling-base.ts';
 import { shardEffects } from './shards.ts';
@@ -106,7 +106,7 @@ const BASE_RULES: [string, (resolved: ResolvedBuild) => unknown][] = [
   ['a timed, ammo or reload buff', (r) => r.timedBuff ?? (r.ammo.buffs.length || r.ammo.multipliers.length || r.reloadBuffSeconds.length)],
   ['procs from an arcane', (r) => r.debilitateChance || r.encumberChance || r.scourgeProcs || r.cryogenicStacks || r.archonContinuity || r.archonVitality],
   ['a damage rule that is not followed', (r) => r.procDamage || r.nonCritBonus || r.windUp || Object.keys(r.elementMultipliers).length || Object.keys(r.impactProcs).length],
-  ['a sniper combo or set bonus outside the mods', (r) => r.sniperComboMultiplier !== 1 || r.critTierBonus],
+  ['a sniper combo', (r) => r.sniperComboMultiplier !== 1],
   ['a thrown attack', (r) => r.mode?.trigger === 'Thrown'],
   ['Tau damage', (r) => r.baseStats.tau + (r.baseStats.bind ?? 0) + (r.baseStats.marrow ?? 0) + (r.baseStats.rend ?? 0) > 0 || r.bonusTotals['element:tau']],
   ['a final multiplier below 1', (r) => finalMultiplierOf(r) < 1],
@@ -402,7 +402,7 @@ function scalarsOf(frame: Frame, mirrors: Mirror[], { pools, lows }: Sums, allow
   // Tau that some builds of the order have and others do not would pair in some only (addTau).
   if (pools[P['element:tau']] > 0 && lows[P['element:tau']] <= 0) return null;
   const delay = stats.reloadDelay ?? 0;
-  const setBonus = (set: string): number => tableValue(snapshot, set, mirrors.filter((mirror) => mirror.set === set).length);
+  const setBonus = (set: string): number => tableValue(snapshot, set, mirrors.filter((mirror) => mirror.set === set).length + framePiecesOf(snapshot, frame.resolved.from, frame.resolved.weapon, set));
   const seedBonus = Math.max(0, 1 + pools[P.baseDamage]) * finalMultiplier;
   return {
     firing: {
@@ -417,7 +417,7 @@ function scalarsOf(frame: Frame, mirrors: Mirror[], { pools, lows }: Sums, allow
     seedBonus,
     damageBonus: seedBonus * Math.max(0, 1 + pools[P.directDamage]),
     multishot: mirrors.some((mirror) => mirror.multishotLock) ? stats.multishot : Math.max(frame.multishotFloor, stats.multishot * (1 + pools[P.multishot])),
-    critChance: Math.max(0, stats.critChance * (1 + pools[P.critChance]) + flat.critChance) + setBonus('Gladiator Set') * frame.comboSteps,
+    critChance: Math.max(0, stats.critChance * (1 + pools[P.critChance] + setBonus('Gladiator Set') * frame.comboSteps) + flat.critChance),
     critMultiplier: Math.max(0, frame.critBase * (1 + pools[P.critDamage]) + flat.critDamage),
     statusChance: Math.max(0, stats.statusChance * (1 + pools[P.statusChance]) + flat.statusChance),
     duration: 1 + Math.max(-0.9, pools[P.statusDuration]),
