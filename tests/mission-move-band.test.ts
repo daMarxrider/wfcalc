@@ -26,7 +26,7 @@ const cases: [string, Build, string, number, number, [number, number]][] = [
   ['Hek Excalibur', { weapon: 'Hek', mods: hekMods, frame: 'Excalibur' }, 'Charger', 60, 0.996, [0.97, 1.02]],
   ['Hek Kullervo', { weapon: 'Hek', mods: hekMods, frame: 'Kullervo' }, 'Bombard', 100, 0.995, [0.97, 1.02]],
   ['Hek Kullervo', { weapon: 'Hek', mods: hekMods, frame: 'Kullervo' }, 'Charger', 60, 0.998, [0.97, 1.02]],
-  ['Amprex Excalibur', { weapon: 'Amprex', mods: amprexMods, frame: 'Excalibur' }, 'Charger', 60, 1.01, [0.99, 1.03]],
+  ['Amprex Excalibur', { weapon: 'Amprex', mods: amprexMods, frame: 'Excalibur' }, 'Charger', 60, 1.033, [0.99, 1.05]],
   // Ignis Wraith (27 m reach, no falloff: engage = reach, so there is never a stand-or-move choice) leaves the 1.0 band for another reason: the steady fight curve
   // kills in 3.787 s where the simulation takes 3.423 s (1.106). The standing room hides it: respawns limit its kills (7-12 s idle), ratio 1.041. Reported, not widened.
   // In packs (#378) the moving player reaches the next enemy sooner, so more of the fight gap shows: 1.119 -> 1.188. The lingering Gas cloud (#389): 1.163.

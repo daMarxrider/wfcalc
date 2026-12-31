@@ -117,6 +117,12 @@ export function snapshot(
   };
 }
 
+/** The snapshot with a beam that spends a whole round per tick: a fixture measured before #464 keeps the fights it was made for. */
+export function wholeRounds(snap: Snapshot, name: string): Snapshot {
+  const beam = snap.weapons[name];
+  return { ...snap, weapons: { ...snap.weapons, [name]: { ...beam, modes: beam.modes.map((mode) => ({ ...mode, ammoCost: 1 })) } } };
+}
+
 /** An explosion of `centre` enemies' worth of damage per second of the fight at its centre, without statuses (the room's fake curves). */
 export const blastOf = ({ centre, radius, falloff }: Aoe): Explosion => ({
   radius, falloff, flatShare: 0, pulls: (seconds) => seconds, lasts: 6,

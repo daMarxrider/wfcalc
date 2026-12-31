@@ -6,6 +6,7 @@ import { bruteForce, bruteForceFromCombinations, planBruteForce, runShard, type 
 import { leastEstimate, MAX_KEPT, MIN_MARGIN, marginFor, mayBeat, simulateUntilSafe, simulationRatio, type Kept } from '../src/engine/rerank.ts';
 import { roomReaching } from '../src/engine/riven-search.ts';
 import { noKillBelow, roomRateScale } from '../src/engine/room.ts';
+import { wholeRounds } from './builders.ts';
 
 const build = (score: number, name: string): ScoredCombination => ({ mods: [{ name }], score });
 const names = (builds: ScoredCombination[]): string[] => builds.map((b) => b.mods[0].name);
@@ -120,13 +121,13 @@ const hek = { weapon: 'Hek', enemy: 'Corpus Tech', level: 150, pool: 11, objecti
 /**
  * Amprex vs Bombard level 200, group, pool 11: since #240 the group estimate follows the simulation, and Hek's
  * winner (once rank 79) now sits in the first few; this one's simulated winner is estimate rank 32 of 120, past
- * the first keep of 20 a first chunk of 5 gives.
+ * the first keep of 20 a first chunk of 5 gives. With whole rounds per tick: at half rounds (#464) its winner is first in the estimate too.
  */
 const far = { weapon: 'Amprex', enemy: 'Bombard', level: 200, pool: 11, objective: 'group' as const, simulate: true, limit: 1 };
 const simulatedIn = (notes: string[]): number => Number(/the best (\d+) were simulated/.exec(notes.join('\n'))?.[1]);
 
 void test('a simulated search whose winner is far down the estimate order finds it from a tiny first chunk', async () => {
-  const snapshot = loadSnapshot();
+  const snapshot = wholeRounds(loadSnapshot(), 'Amprex');
   const plan = planBruteForce(snapshot, far);
   const candidates = new Set(plan.candidates);
   const combinations = runShard(snapshot, plan, { limit: 120 }).top.map((top) => top.mods.map((mod) => mod.name).filter((name) => candidates.has(name)));

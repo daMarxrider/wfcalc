@@ -463,7 +463,8 @@ void test('sniper zoom buffs and the Shot Combo Counter follow the wiki table an
 });
 
 void test('a beam ramps up from 20%: the simulated kill is slower than the steady state for a non-status beam', () => {
-  const resolved = resolveBuild(snapshot, { weapon: 'Amprex', mods: ['Serration'] });
+  // No reload: the steady rate counts one that this short fight never gets to.
+  const resolved = { ...resolveBuild(snapshot, { weapon: 'Amprex', mods: ['Serration'] }), reloadTime: 0 };
   const scaled = scaleEnemy(snapshot, snapshot.enemies.Bombard, 30);
   const steady = hitEnemy(snapshot, resolved, scaled);
   const simulated = hitEnemy(snapshot, resolved, scaled, { simulate: true });
