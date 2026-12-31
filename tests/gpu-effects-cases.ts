@@ -24,4 +24,7 @@ export const EFFECTS: [string, BruteForceRequest][] = [
   ['Prelude of Might', search('Braton Prime', { incarnon: ['Prelude of Might'] }, { form: 'normal' })],
   ['an Incarnon form with a magazine mod', search('Braton Prime', { incarnon: ['form'] }, { form: 'incarnon', fixed: ['Magazine Warp'] })],
   ['half a round (45 x 1.3 = 58.5)', search('Burston', {}, { form: 'normal', fixed: ['Magazine Warp'] })],
+  // #477: the shader shares the explosion out over the pellets; Galvanized Aptitude counts for the direct hit only, and so does the head.
+  ['an explosion that ignores multishot (Opticor Vandal)', search('Opticor Vandal', { ...MAX, mode: 'Charged Shot', hit: 'head' }, { fixed: ['Galvanized Aptitude'] })],
+  ['an explosion of a type the shot has too (Mausolon)', search('Mausolon', { mode: 'Auto' })],
 ];
