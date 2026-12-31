@@ -907,6 +907,17 @@ function spreadCeilings(build: ResolvedBuild, dot: DotEntry[], { pulls, health }
 const gaveUp = (hit: EnemyHit): EnemyHit => ({ ...hit, timeToKill: null, killsPerMinute: 0, gaveUp: true });
 
 /**
+ * Where in the magazine a fight of a run starts, the seconds of fire in one, and up to which second its steps are shared.
+ * A trigger that never waits (melee) has fired fire rate x seconds pulls from any phase, so all its fights at the same stacks
+ * are one: it gets no phase, runFight reuses the whole fight, and there are no steps to share.
+ */
+function magazinePlace(build: ResolvedBuild, asked: number | undefined): { phase: number | undefined; start: number; fireTime: number; limit: number } {
+  if (neverIdle(build)) return { phase: undefined, start: 0, fireTime: Infinity, limit: 0 };
+  const [start, fireTime] = [asked ?? 0, magazineFireTime(build)];
+  return { phase: asked, start, fireTime, limit: fireTime - start };
+}
+
+/**
  * One fight of fightRun at the run sources' stacks it starts with (in `run` order), from the magazine
  * `phase` (undefined: the build's own). A fight longer than a source's timer is priced again at its
  * mean stacks. The build per stack count is resolved once; without run sources it is `build` itself.
@@ -931,10 +942,9 @@ function runFight(
   // The run's shared steps and fights per stack count (#364); not with `collect`, where the room
   // reads each fight's own record.
   const shared = killsOf(options) > 1 ? new Map<string, RunSteps & { whole?: EnemyHit; record?: CollectedFight }>() : null;
-  const once = (stacks: number[], phase: number | undefined, allowed = Infinity): EnemyHit => {
+  const once = (stacks: number[], asked: number | undefined, allowed = Infinity): EnemyHit => {
     const resolved = at(stacks);
-    const fireTime = magazineFireTime(resolved);
-    const start = phase ?? 0;
+    const { phase, start, fireTime, limit } = magazinePlace(resolved, asked);
     const key = stacks.join(',');
     let mine = shared?.get(key);
     if (shared && !mine) {
@@ -948,7 +958,7 @@ function runFight(
       if (mine?.record) options.collect?.push(mine.record);
       return whole;
     }
-    if (mine) mine.limit = fireTime - start;
+    if (mine) mine.limit = limit;
     const hit = singleFight({ snapshot, build: phase === undefined ? resolved : { ...resolved, startPhase: phase }, scaled, options, allowed, steps: mine });
     if (mine && hit.timeToKill !== null && hit.timeToKill > 0 && start + hit.timeToKill <= fireTime) {
       mine.whole = hit;
