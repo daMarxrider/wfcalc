@@ -1578,10 +1578,10 @@ A conditional lock makes the mod opaque; a lock in the base is not covered.
 
 ##### 7.4 Crit chance and tiers (`scalarsOf`, `critOf`)
 
-Chance: `max(0, base x (1 + pool) + flat) + Gladiator x combo steps`, rising in the pool. The
+Chance: `max(0, base x (1 + pool + Gladiator x combo steps) + flat)`, rising in the pool and in the Gladiator value. The
 ceiling takes the Gladiator table at the most pieces a completion can have, which is at least the
-value at B's pieces because `tableValue` is the largest value of any threshold reached. B floors the
-sum at 0; the ceiling floors the first part, which is not less. Then `+ 0.05 x Puncture stacks`
+value at B's pieces because `tableValue` is the largest value of any threshold reached; the Warframe's
+pieces are the same number in both. Both floor the sum at 0. Then `+ 0.05 x Puncture stacks`
 (7.7).
 
 Average: `critTierAverage(chance, tierBonus, perTier)` with `perTier >= 0` is

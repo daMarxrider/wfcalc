@@ -1124,9 +1124,13 @@ Two shapes, both parsed from the set page:
   effect values scaled by the listed percentage. Verified: Sacrificial Steel 220% x 1.25 =
   275%, so a 0.24 crit weapon reaches 0.9 (matches the game).
 - **table** (Vigilante, Gladiator): the value depends on the pieces equipped.
-  Gladiator adds crit chance per combo step (`value x (multiplier - 1)`); Vigilante is a
-  chance to upgrade a hit one crit tier, so a non-crit becomes a crit with probability X
-  and the expectation is `1 + (cc + (1-cc) x X) x (cd - 1)`.
+  Pieces on the Warframe count too: 3 of the 6 Gladiator mods (melee weapons only) and 2 of the
+  6 Vigilante mods (primary weapons only).
+  Gladiator adds `value x (multiplier - 1)` to the crit chance mods, like Blood Rush (wiki, Critical Hit:
+  "stacking additively with other critical chance mods"): 25% base, 3 pieces and 12x combo give
+  25% x (1 + 30% x 11) = 107.5%. Vigilante is a chance X that a critical hit lands one tier
+  higher; a hit that does not crit stays one. Up to 100% crit chance the expectation is
+  `1 + cc x (1 + X) x (cd - 1)`.
 
 ## Verification
 

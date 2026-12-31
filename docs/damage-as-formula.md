@@ -97,7 +97,7 @@ An effect with 0 stacks is not routed at all (`inactiveReason`), so it adds no l
 - then `x sniper combo`, `x (1 + sigma.directDamage) x finalFactor` with
   `finalFactor = (1 - w) x damageMultiplier + w`, `w = overloadAdd / bucket`; flat base `flatBase x D` spread by share;
   element multipliers.
-- `critChance = max(0, base (1 + sigma.critChance) + flat + Gladiator x (combo - 1))`, then Enervate or the next-shot blend.
+- `critChance = max(0, base (1 + sigma.critChance + Gladiator x (combo - 1)) + flat)`, then Enervate or the next-shot blend.
 - `critMultiplier = max(0, quantized(base + gated base) x (1 + sigma.critDamage + gated) + flat + doughty)`.
 - `statusChance = max(0, base (1 + sigma.statusChance) + flat)` (with the next-shot blend).
 - `multishot = max(floor, base (1 + sigma.multishot)) x (1 + min(1, duplicate) x yellow)`, `floor = min(1, base)`
@@ -232,7 +232,7 @@ Read from `build.ts`. "Tail" means: computed after the pools are complete, from 
 | # | Where | What it reads | Kind |
 |---|---|---|---|
 | 1 | `amplifyFor` | how many mods of the same set are equipped | the mod's value changes with the count |
-| 2 | `setValue` (Gladiator, Vigilante) | pieces of the set | tail, a step function of the count |
+| 2 | `setValue` (Gladiator, Vigilante) | pieces of the set, the Warframe's included | tail, a step function of the count |
 | 3 | `perStatusType` (`resolveCounted`) | the status types the whole build causes, from a first pass | second pass; pools linear in the count |
 | 4 | `resolveGated` | whether the first pass crits or procs a type | a source is set to 0 and the build resolved again; not iterated |
 | 5 | `on_energy_depleted` | the Ammo Efficiency pool and multipliers gathered before it | amps only |

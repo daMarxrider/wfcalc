@@ -1094,8 +1094,8 @@ void test('Gladiator set adds crit chance per combo step', () => {
     set: 'Gladiator Set', kind: 'table', description: 'crit chance per combo stack', table: { '1': 0.1 },
   };
   const at12x = resolveBuild(snap, { weapon: 'Test Weapon', mods: ['Gladiator Might'], comboHits: 220 });
-  // +10% per piece x (12 - 1) = +110% crit chance.
-  close(at12x.critChance, 0.2 + 0.1 * 11);
+  // +10% per piece x (12 - 1) = +110%, added to the crit mods (#444).
+  close(at12x.critChance, 0.2 * (1 + 0.1 * 11));
 });
 
 void test('each damage type deals at least 1 against an armoured target (verified in game)', () => {
