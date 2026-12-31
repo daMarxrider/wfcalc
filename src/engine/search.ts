@@ -17,7 +17,7 @@ import { arcaneEffectsAt, RESIDUAL_ARCANE_ELEMENT, runKillSources } from './arca
 import { DEFAULT_KILLS, GROUP_SIZE, hitEnemy, type EnemyHit, type HitOptions } from './damage.ts';
 import { scaleEnemy, type ScaledEnemy } from './enemy.ts';
 import { automaticAttenuation, resolveAttenuation, type AttenuationProfile, type ResolvedAttenuation } from './attenuation.ts';
-import type { ModData, Snapshot, WeaponData } from '../types.ts';
+import type { BaseElement, ModData, Snapshot, WeaponData } from '../types.ts';
 import { LOWER_IS_BETTER } from '../types.ts';
 import { byExactName, currentModName, modsForWeapon } from '../data.ts';
 import { hasRivenSlot, rivenAsMod } from './riven.ts';
@@ -26,6 +26,7 @@ import { pricedOnce, roomBelow, secondsAllowed } from './pruning.ts';
 import { killsFor, missionAssumption, missionFrom, missionRow, missionScoreOf, noScoreReason, swingAssumption, type MissionFields, type MissionRow, type Objective as ObjectiveName } from './mission.ts';
 import type { MissionOptions } from './room.ts';
 import { lookup } from '../lookup.ts';
+import { elementalOrders, innateElements, modElement, tauRoles } from './element-orders.ts';
 import { byCodeUnit } from '../sort.ts';
 
 /** Effect axes that can change damage, and so are worth searching over. */
@@ -296,40 +297,6 @@ export function fitMods(
     halvedByPolarity: entry.state === 'matched' || entry.formaed,
   }));
   return { drain, formaNeeded, entries };
-}
-
-/**
- * Trying every order of the elemental mods matters: the game combines them in slot order, so
- * heat+cold+toxin can end up viral+heat or viral+cold depending on where each sits.
- */
-function bestElementOrder(
-  names: string[],
-  evaluate: (order: string[]) => number,
-): string[] {
-  const elementPositions = names
-    .map((name, index) => ({ name, index }))
-    .filter((entry) => /Rounds$|Clip$|Fire$|Stormbringer|Charged Shell|Contagious Spread|Fever Strike|North Wind|Molten Impact|Infected Clip|Hellfire|Cryo Rounds/.test(entry.name));
-  if (elementPositions.length < 2 || elementPositions.length > 5) return names;
-
-  const slots = elementPositions.map((entry) => entry.index);
-  const mods = elementPositions.map((entry) => entry.name);
-  let best = names;
-  let bestScore = evaluate(names);
-
-  const permute = (rest: string[], chosen: string[]): void => {
-    if (!rest.length) {
-      const candidate = [...names];
-      slots.forEach((slot, i) => { candidate[slot] = chosen[i]; });
-      const score = evaluate(candidate);
-      if (score > bestScore) { bestScore = score; best = candidate; }
-      return;
-    }
-    for (let i = 0; i < rest.length; i++) {
-      permute([...rest.slice(0, i), ...rest.slice(i + 1)], [...chosen, rest[i]]);
-    }
-  };
-  permute(mods, []);
-  return best;
 }
 
 type Objective = NonNullable<SearchRequest['objective']>;
@@ -906,6 +873,29 @@ class ModSearch {
     };
   }
 
+  /**
+   * `names` in the best order of its elemental mods: the game combines them in slot order, so
+   * Heat, Cold and Toxin can end up as Viral + Heat or Viral + Cold depending on where each sits.
+   * Only those mods trade places. An order whose mods no longer fit the slots' polarities is left out.
+   */
+  bestElementOrder(names: string[]): string[] {
+    const { weapon, base } = this.setup;
+    const fired = { ...base, incarnon: this.incarnonSelection };
+    const elementOf = (name: string): BaseElement | null => modElement(lookup(this.snapshot.mods, name));
+    const tauRoleOf = tauRoles(this.snapshot, weapon, fired);
+    const moves = (name: string): boolean => elementOf(name) !== null || tauRoleOf(name) !== null;
+    let best = names;
+    let bestScore = this.evaluateOrder(names, true);
+    for (const order of elementalOrders(names.map((name) => ({ name })), elementOf, innateElements(weapon, fired), tauRoleOf)) {
+      const moved = order.map((mod) => mod.name).filter(moves);
+      const trial = names.map((name) => (moves(name) ? moved.shift() ?? name : name));
+      if (!this.fits(trial).ok) continue;
+      const score = this.evaluateOrder(trial, true);
+      if (score > bestScore) { bestScore = score; best = trial; }
+    }
+    return best;
+  }
+
   /** The build without `banned`, refilled for two rounds from the other candidates. */
   variantWithout(current: string[], banned: string): string[] {
     let variant = current.filter((name) => name !== banned);
@@ -918,7 +908,7 @@ class ModSearch {
       seen.add(best.name);
       score = best.score;
     }
-    return bestElementOrder(variant, (order) => this.evaluateOrder(order, true));
+    return this.bestElementOrder(variant);
   }
 
   /**
@@ -953,7 +943,7 @@ class ModSearch {
       if (this.incarnonSelection.join('+') !== beforeChoice) current = this.optimizeMods(current);
     }
     // Element order is free to change without touching capacity.
-    current = bestElementOrder(current, (order) => this.evaluateOrder(order, true));
+    current = this.bestElementOrder(current);
     return this.preferAccurate(current);
   }
 }
