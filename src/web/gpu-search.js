@@ -1322,9 +1322,9 @@ var<private> kDirectScale: f32;
 fn shareExplosion() {
   kLess = 1.0 - params[${P.multishot}u] / multishotOf();
   var whole = 0.0;
-  var shared = 0.0;
-  for (var t = 0u; t < NT; t++) { whole += params[${P.stats}u + t]; shared += ${base('t')}; }
-  kDirectScale = whole / shared;
+  var perPellet = 0.0;
+  for (var t = 0u; t < NT; t++) { whole += params[${P.stats}u + t]; perPellet += ${base('t')}; }
+  kDirectScale = whole / perPellet;
 }
 ` : ''}
 fn compose(db: f32, orderIn: array<u32, 4>, len: u32) {
