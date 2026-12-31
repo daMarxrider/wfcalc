@@ -45,7 +45,7 @@ import { InputError } from '../errors.ts';
 import { overloadMultiplies } from './overload.ts';
 import { EXALTED, exaltedDefaultMode, exaltedSetup, hasAbilityCombo, hasFixedRate, type ChromaticElement } from './exalted.ts';
 import { lookup } from '../lookup.ts';
-import { arsenalAttack, attackModes, attackTrigger, baseSum, clusterNote, explosionProfile, incarnonFormRate, isFireMode, radialChildren, radialOf, statsForMode, type ExplosionAttack } from './attacks.ts';
+import { arsenalAttack, attackModes, attackTrigger, baseSum, clusterNote, explosionProfile, incarnonFormRate, isFireMode, plainHeadshots, radialChildren, radialOf, statsForMode, type ExplosionAttack } from './attacks.ts';
 
 export { attackModes, pairedRadial, radialOf, statsForMode } from './attacks.ts';
 import { isPositive } from '../numbers.ts';
@@ -265,6 +265,8 @@ export interface ResolvedBuild {
   weakPointCritChance: number;
   /** A replacement weak-point multiplier (Sonar), 0 when none. */
   weakPointOverride: number;
+  /** The shot deals no extra damage on headshots (traits.ts PLAIN_HEADS): 1x, no weak point damage, no doubled crits. */
+  plainHeadshots: boolean;
   /** Total Status Damage bonus (multiplies DoT ticks). */
   statusDamageBonus: number;
   /** Total Status Duration bonus (Continuous Misery): stretches status timers. */
@@ -763,6 +765,8 @@ interface Resolving {
   incarnonFormActive: boolean;
   /** A melee Incarnon form's spectral hits: no melee damage bonus. */
   spectralForm: boolean;
+  /** The shot deals no extra damage on headshots (attacks.ts plainHeadshots). */
+  plainHeadshots: boolean;
   incarnonLines: string[];
   collected: Collected;
   sources: Source[];
@@ -951,6 +955,7 @@ function startResolving(snapshot: Snapshot, build: Build, weapon: WeaponData, ex
     incarnonLines: [],
     collected: emptyCollected(),
     sources: [],
+    plainHeadshots: plainHeadshots({ weapon, mode, incarnonFormActive }, Boolean(build.heavyAttack)),
     comboMultiplier: comboMultiplierOf(snapshot, weapon, build),
     windUp: 0,
     directShare: 1,
@@ -1719,6 +1724,7 @@ function collectEffect(r: Resolving, conditional: Map<string, ConditionalSource>
   }
   if (effect.timed) r.collected.timed ??= { name: source.name, ...effect.timed };
   if (spectralIgnores(r, source, effect)) r.collected.inactive.push(`${source.name}: ${effect.raw} (spectral hits ignore melee damage)`);
+  else if (r.plainHeadshots && effect.target === 'weakPointDamage') r.collected.inactive.push(`${source.name}: ${effect.raw} (this shot deals no extra damage on weak points)`);
   else routeEffect(r, source, effect, scaledEffectValue(r, source, effect, stacks));
   return Boolean(effect.perStatusType) || readsStatusTypes;
 }
@@ -2220,17 +2226,17 @@ function weakPointsOf(r: Resolving, bonus: Bonus): { hitZone: HitZone; weakPoint
   const body = Math.max(0, 1 + bonus('bodyshotMultiplier'));
   if (hitZone !== 'head') return { hitZone, weakPointOverride, weakPointCritChance, headshotMultiplier: body, headWeight: 0 };
   // The radial share of the shot lands as a body hit (headShareOf).
-  const head = ((weakPointOverride || 3) + 1.5 * bonus('weakPointDamage')) * (1 + bonus('headshotMultiplier'));
+  const head = ((weakPointOverride || (r.plainHeadshots ? 1 : 3)) + 1.5 * bonus('weakPointDamage')) * (1 + bonus('headshotMultiplier'));
   const share = headShareOf(r);
   const headshotMultiplier = share * head + (1 - share) * body;
   return { hitZone, weakPointOverride, weakPointCritChance, headshotMultiplier, headWeight: headshotMultiplier > 0 ? (share * head) / headshotMultiplier : share };
 }
 
 /** Head crits double the critical multiplier (wiki: Critical Headshots), weak point crit chance included; the body share keeps the plain average. */
-function shownCritOf(hit: { hitZone: HitZone; headWeight: number; critChance: number; weakPointCritChance: number; crit: number; vigilante: number; nonCritBonus: number; averageCritMultiplier: number }): number {
+function shownCritOf(hit: { hitZone: HitZone; plainHeadshots: boolean; headWeight: number; critChance: number; weakPointCritChance: number; crit: number; vigilante: number; nonCritBonus: number; averageCritMultiplier: number }): number {
   if (hit.hitZone !== 'head') return hit.averageCritMultiplier;
   const chance = hit.critChance + hit.weakPointCritChance;
-  const head = critTierAverage(chance, hit.vigilante, 2 * hit.crit - 1) + (1 - Math.min(1, chance)) * hit.nonCritBonus;
+  const head = critTierAverage(chance, hit.vigilante, hit.plainHeadshots ? hit.crit - 1 : 2 * hit.crit - 1) + (1 - Math.min(1, chance)) * hit.nonCritBonus;
   return hit.headWeight * head + (1 - hit.headWeight) * hit.averageCritMultiplier;
 }
 
@@ -2289,7 +2295,7 @@ function shotOf(r: Resolving, bonus: Bonus, modded: Modded): Shot {
   const { hitZone, weakPointOverride, weakPointCritChance, headshotMultiplier, headWeight } = weakPointsOf(r, bonus);
   // A heavy attack's multipliers are in the profile already (useHeavyAttack).
   const shotDamage = modded.projectileTotal * multishot * headshotMultiplier;
-  const averageShotDamage = shotDamage * shownCritOf({ hitZone, headWeight, critChance, weakPointCritChance, crit, vigilante, nonCritBonus, averageCritMultiplier });
+  const averageShotDamage = shotDamage * shownCritOf({ hitZone, plainHeadshots: r.plainHeadshots, headWeight, critChance, weakPointCritChance, crit, vigilante, nonCritBonus, averageCritMultiplier });
   // How many of the pellets crit: with 10 pellets at 35% you get ~3.5 crits, and the
   // chance of a shot with no crit at all is (1 - 0.35)^10 ≈ 1.3%.
   const critVariance = {
@@ -2472,6 +2478,7 @@ function resolveOnce(snapshot: Snapshot, build: Build, explosion?: ExplosionAtta
     bodyshotMultiplierBonus: bonus('bodyshotMultiplier'),
     weakPointCritChance: shot.weakPointCritChance,
     weakPointOverride: shot.weakPointOverride,
+    plainHeadshots: r.plainHeadshots,
     statusDamageBonus: bonus('statusDamage'),
     statusDurationBonus: bonus('statusDuration'),
     sniperComboMultiplier: modded.sniperComboMultiplier,

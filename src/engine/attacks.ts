@@ -4,7 +4,7 @@
  */
 import { DAMAGE_TYPES, type WeaponChain, type WeaponData, type WeaponMode, type WeaponStats } from '../types.ts';
 import { normalizeName } from '../data.ts';
-import { GATED_MODES } from './traits.ts';
+import { GATED_MODES, PLAIN_HEAD_CHAMBERS, PLAIN_HEADS } from './traits.ts';
 import { lookup } from '../lookup.ts';
 
 export const baseSum = (block: WeaponStats): number => DAMAGE_TYPES.reduce((sum, type) => sum + (lookup(block, type) ?? 0), 0);
@@ -233,6 +233,16 @@ export function arsenalAttack(weapon: WeaponData): WeaponMode | null {
     arsenalAttacks.set(weapon, shown);
   }
   return shown;
+}
+
+/** Whether the attack fired deals no extra damage on headshots (traits.ts PLAIN_HEADS). */
+export function plainHeadshots({ weapon, mode, incarnonFormActive }: { weapon: WeaponData; mode: WeaponMode | null; incarnonFormActive: boolean }, heavyAttack: boolean): boolean {
+  if (weapon.modular) return weapon.modular.kind.startsWith('kitgun') && PLAIN_HEAD_CHAMBERS.has(weapon.modular.parts[0]);
+  const rule = lookup(PLAIN_HEADS, weapon.name);
+  if (!rule) return false;
+  if (incarnonFormActive) return rule.form ?? false;
+  if (!mode) return (rule.unnamed ?? false) || (heavyAttack && (rule.heavy ?? false));
+  return rule.modes?.includes(mode.name) ?? true;
 }
 
 /** The trigger of the attack fired: the Incarnon form's own when it is active and has one (Torid's beam), else the weapon's. */
