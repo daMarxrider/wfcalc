@@ -105,14 +105,6 @@ export function vulnerability({ vulnerable }: Pick<ResolvedBuild, 'vulnerable'>,
   return more > 0 && !EIDOLON_ATTENUATION.test(enemy.name) ? 1 + more : 1;
 }
 
-/** What a point of damage of a type does to the target's health: its health class, and what makes it vulnerable. */
-export const typeTaken = (snapshot: Snapshot, build: Pick<ResolvedBuild, 'vulnerable'>, enemy: Pick<EnemyData, 'name' | 'healthClass'>, type: DamageType): number =>
-  (1 + healthModifier(snapshot, type, enemy.healthClass)) * vulnerability(build, enemy, type);
-
-/** The same for its Overguard. */
-export const overguardTaken = (snapshot: Snapshot, build: Pick<ResolvedBuild, 'vulnerable'>, enemy: Pick<EnemyData, 'name'>, type: DamageType): number =>
-  (1 + healthModifier(snapshot, type, 'Overguard')) * vulnerability(build, enemy, type);
-
 export interface DotContext {
   /** Viral stacks on the target: +100% damage to health at 1 stack, +25% each more. */
   viralStacks?: number;
@@ -496,7 +488,7 @@ function fixedDot(shared: DotShared, type: DamageType): FixedDot | null {
   const scale = tickScale(shared, type);
   const merged = MERGED_TICKS.has(type);
   const dotType = TICK_DAMAGE_TYPE[type];
-  const taken = dotType === 'true' ? 1 : typeTaken(shared.snapshot, build, shared.scaled.enemy, dotType);
+  const taken = dotType === 'true' ? 1 : (1 + healthModifier(shared.snapshot, dotType, shared.scaled.enemy.healthClass)) * vulnerability(build, shared.scaled.enemy, dotType);
   // Stacks on the target at once: procs per second x seconds each lasts.
   const active = procsPerSecond * 6 * shared.durationScale;
   return {

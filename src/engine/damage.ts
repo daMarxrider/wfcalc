@@ -13,7 +13,7 @@ import { DAMAGE_TYPES, type DamageType, type Snapshot, type WeaponChain } from '
 import { radialOf, resolveBuild, resolveExplosion, statsForMode, type Build, type ResolvedBuild } from './build.ts';
 import { arcaneBuildUp, buildUpStacksAt, runKillSources, type BuildUpSource } from './arcanes.ts';
 import { armorDamageReduction, type ScaledEnemy } from './enemy.ts';
-import { arcaneProcRates, atLeastTen, computeDot, firingStretches, GAS_CAP, procRates, pullsBy, pullsIntegral, shieldTakes, sustainedPulls, effectiveArmor, TICK_DAMAGE_TYPE, overguardTaken, typeTaken, viralMultiplier, type DotContext, type DotEntry } from './dot.ts';
+import { arcaneProcRates, atLeastTen, computeDot, firingStretches, GAS_CAP, procRates, pullsBy, pullsIntegral, shieldTakes, sustainedPulls, effectiveArmor, TICK_DAMAGE_TYPE, viralMultiplier, vulnerability, type DotContext, type DotEntry } from './dot.ts';
 import { automaticAttenuation, resolveAttenuation, type AttenuationProfile, type ResolvedAttenuation } from './attenuation.ts';
 import { hitProfile, type HitProfile } from './hit.ts';
 import { StepRates } from './step-rates.ts';
@@ -1773,17 +1773,19 @@ function hitContext(snapshot: Snapshot, build: ResolvedBuild, scaled: ScaledEnem
 
 /** One damage type of a projectile on each layer, and its Overguard damage. */
 function typeDamage(context: HitContext, type: DamageType, raw: number): { entry: TypeBreakdown; overguard: number } {
-  const { snapshot, scaled, build, magnetic } = context;
-  const landed = raw * context.hit.location;
-  const taken = typeTaken(snapshot, build, scaled.enemy, type);
-  const toHealth = Math.max(landed * taken * (1 - context.dr) * context.viral, context.armorFloor);
+  const { snapshot, scaled, healthClass, magnetic } = context;
+  const more = vulnerability(context.build, scaled.enemy, type);
+  const landed = raw * context.hit.location * more;
+  const healthMod = healthModifier(snapshot, type, healthClass);
+  const toHealth = Math.max(landed * (1 + healthMod) * (1 - context.dr) * context.viral, context.armorFloor);
   // Overguard is a health class of its own: Void +50%, neutral to everything else, no
   // armour, and not bypassed by Toxin; Magnetic stacks amplify it.
-  const overguard = landed * overguardTaken(snapshot, build, scaled.enemy, type) * build.overguardDamageMultiplier * magnetic;
+  const overguard = landed * (1 + healthModifier(snapshot, type, 'Overguard')) * (context.build.overguardDamageMultiplier) * magnetic;
+  const shieldMod = healthModifier(snapshot, type, healthClass);
   const bypassesShield = type === 'toxin' && scaled.enemy.toxinBypassesShields;
-  const toShield = context.shieldType && !bypassesShield ? landed * taken * shieldTakes(scaled.enemy, type) * magnetic : 0;
+  const toShield = context.shieldType && !bypassesShield ? landed * (1 + shieldMod) * shieldTakes(scaled.enemy, type) * magnetic : 0;
   return {
-    entry: { type, raw, healthMultiplier: taken * (1 - context.dr), toHealth, toShield, procShare: raw / context.totalRaw },
+    entry: { type, raw, healthMultiplier: (1 + healthMod) * more * (1 - context.dr), toHealth, toShield, procShare: raw / context.totalRaw },
     overguard,
   };
 }
@@ -1821,7 +1823,7 @@ function procDamage(context: HitContext, shots: number): { health: number; shiel
   for (const [type, chance] of procs) {
     if (chance <= 0) continue;
     const amount = build.procDamage * chance * shots * context.factionMultiplier;
-    const modifier = typeTaken(snapshot, build, scaled.enemy, type);
+    const modifier = (1 + healthModifier(snapshot, type, context.healthClass)) * vulnerability(build, scaled.enemy, type);
     health += amount * modifier * (1 - context.dr) * context.viral;
     if (context.shieldType && !(type === 'toxin' && scaled.enemy.toxinBypassesShields)) shield += amount * modifier * shieldTakes(scaled.enemy, type) * context.magnetic;
   }

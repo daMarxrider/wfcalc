@@ -14,7 +14,7 @@ import { attackTrigger } from './attacks.ts';
 import { baseEnds, type BaseEnds } from './leaf-ceiling-base.ts';
 import { shardEffects } from './shards.ts';
 import type { ScaledEnemy } from './enemy.ts';
-import { armorBeforeStatus, shieldTakes, overguardTaken, typeTaken } from './dot.ts';
+import { armorBeforeStatus, healthModifier, shieldTakes, vulnerability } from './dot.ts';
 import { hitProfile } from './hit.ts';
 import { bareBaseKills, killsAtLeast, type LeastOfOrder } from './leaf-ceiling-kills.ts';
 import { overloadMultiplies } from './overload.ts';
@@ -293,6 +293,8 @@ function targetOf(snapshot: Snapshot, resolved: ResolvedBuild, scaled: ScaledEne
   const profile = hitProfile(resolved, scaled.enemy.faction);
   const hasShield = scaled.pools.some((pool) => pool.category === 'shield');
   const bypass = scaled.enemy.toxinBypassesShields;
+  const healthClass = scaled.enemy.healthClass;
+  const taken = (type: DamageType, against: string): number => (1 + healthModifier(snapshot, type, against)) * vulnerability(resolved, scaled.enemy, type);
   // Bypassing Toxin and its ticks never touch the shields.
   const shielded = (type: DamageType): boolean => hasShield && !(type === 'toxin' && bypass);
   return {
@@ -300,9 +302,9 @@ function targetOf(snapshot: Snapshot, resolved: ResolvedBuild, scaled: ScaledEne
     baseTotal: DAMAGE_TYPES.reduce((sum, type) => sum + (lookup(resolved.baseStats, type) ?? 0), 0),
     flatBase: lookup(resolved.bonusTotals, 'baseDamageFlat') ?? 0,
     kills: killsIn(kills),
-    onHealth: Float64Array.from(DAMAGE_TYPES, (type) => typeTaken(snapshot, resolved, scaled.enemy, type)),
-    onShield: Float64Array.from(DAMAGE_TYPES, (type) => (shielded(type) ? typeTaken(snapshot, resolved, scaled.enemy, type) * shieldTakes(scaled.enemy, type) : 0)),
-    onOverguard: Float64Array.from(DAMAGE_TYPES, (type) => overguardTaken(snapshot, resolved, scaled.enemy, type)),
+    onHealth: Float64Array.from(DAMAGE_TYPES, (type) => taken(type, healthClass)),
+    onShield: Float64Array.from(DAMAGE_TYPES, (type) => (shielded(type) ? taken(type, healthClass) * shieldTakes(scaled.enemy, type) : 0)),
+    onOverguard: Float64Array.from(DAMAGE_TYPES, (type) => taken(type, 'Overguard')),
     tickOnShield: DOTS.map(({ type, tick }) => (shielded(type) ? shieldTakes(scaled.enemy, tick) : 0)),
     hasArmor: scaled.pools.some((pool) => pool.category === 'armor'),
     armor: armorBeforeStatus(scaled.armor, { ...resolved.debuffs, armorBase: scaled.pools.find((pool) => pool.category === 'armor')?.amount }),

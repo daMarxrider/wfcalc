@@ -244,7 +244,7 @@ export interface ResolvedBuild {
   headShare: number;
   /** What a per-status bonus (Condition Overload) counts for on the whole shot: the direct hit's share, times the attack's own (overload.ts). */
   overloadScale: number;
-  /** How much more damage of a type the target takes, whatever deals it (Magus Accelerant); not an Eidolon (dot.ts typeTaken). */
+  /** How much more damage of a type the target takes, whatever deals it (Magus Accelerant); not an Eidolon (dot.ts vulnerability). */
   vulnerable: Partial<Record<DamageType, number>>;
   /** Seconds a magazine loses to spool-up (traits.ts), 0 for weapons without one. */
   spoolSeconds: number;
