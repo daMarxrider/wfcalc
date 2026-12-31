@@ -7,7 +7,7 @@
  */
 import type { BuildMod } from './build.ts';
 import { framePiecesOf, quantizeCritBase, resolveBuild, resolveCounted } from './build.ts';
-import { arcaneBuildUp, meanRunStacks, reloadConditionUptime, runKillSources, type BuildUpSource } from './arcanes.ts';
+import { arcaneBuildUp, enervateHitsPerShot, meanRunStacks, reloadConditionUptime, runKillSources, type BuildUpSource } from './arcanes.ts';
 import { exilusCost, gpuPlan, twinRequirements, type BruteForcePlan, type BruteForceRequest } from './bruteforce.ts';
 import { modElement } from './element-orders.ts';
 import { MAX_KILLS } from './damage.ts';
@@ -16,7 +16,8 @@ import { scaleEnemy, type ScaledEnemy } from './enemy.ts';
 import { headBaseOf, hitProfile } from './hit.ts';
 import { rivenAsMod, type RivenSpec } from './riven.ts';
 import { beamStart } from './simulate.ts';
-import { spoolSeconds } from './traits.ts';
+import { shardEffects } from './shards.ts';
+import { NEXT_SHOT, spoolSeconds } from './traits.ts';
 import { BASE_ELEMENTS, DAMAGE_TYPES, type BaseElement, type EnemyData, type Snapshot, type WeaponData } from '../types.ts';
 import { AMMO_FIELDS, AMMO_SLOTS, CH, CHANNELS, P, RELOAD_FIELDS, RELOAD_FOREVER, RELOAD_SLOTS, SET_VECTOR, STRIDE, UP, UP_FIELDS, UP_SLOTS, binomial } from '../web/gpu-search.js';
 import { lookup } from '../lookup.ts';
@@ -41,7 +42,7 @@ const SETS = { vigilante: 'Vigilante Set', gladiator: 'Gladiator Set' } as const
 /**
  * `reloadTiming` turns on the reload buffs' timing in the pre-filter (#127: off until the first
  * reload). Off, they keep their long-fight share there, as before: the timing costs up to 3x the
- * GPU time on a pool with a reload mod. The exact pass times them either way.
+ * GPU time on a pool with a reload mod. The exact pass times them either way. Primary Plated Round is timed in any case (#457).
  */
 export function gpuModel(snapshot: Snapshot, request: BruteForceRequest, keep = 20_000, { reloadTiming = false } = {}): GpuModel {
   const plan = gpuPlan(snapshot, request);
@@ -92,6 +93,8 @@ function channelsOf(snapshot: Snapshot, resolved: Resolved, mods: BuildMod[], { 
   const totals = resolved.bonusTotals;
   const out = new Array<number>(NC).fill(0);
   for (const name of SUMMED_CHANNELS) out[CH[name]] = totals[name] ?? 0;
+  // The Incarnon form's charges are no magazine: mods do not change them (build.ts firingOf, #141).
+  if (resolved.incarnonFormActive) out[CH.magazine] = 0;
   // A product of (1 + x) factors, not a sum: kept as its excess over 1.
   out[CH.damageMultiplier] = (lookup(totals, 'damageMultiplier') ?? 1) - 1;
   typeChannels(out, resolved);
@@ -101,6 +104,11 @@ function channelsOf(snapshot: Snapshot, resolved: Resolved, mods: BuildMod[], { 
   out[CH['impactProc:slash']] = totals['impactProc:slash'] ?? 0;
   out[CH['impactProc:magnetic']] = totals['impactProc:magnetic'] ?? 0;
   out[CH.gladiator] = setCount(snapshot, mods, SETS.gladiator);
+  // On a gun these two channels are free (gpu-search.js CH.compression, CH.plated).
+  if (!resolved.weapon.category.includes('melee')) {
+    out[CH.compression] = resolved.compression.add + resolved.compression.multiplier - 1;
+    out[CH.plated] = lookup(totals, 'platedRound') ?? 0;
+  }
   if (amplifySet) out[CH.setAmplify] = setCount(snapshot, mods, amplifySet);
   for (const lead of resolved.physicalLeads) out[CH[`${lead.kind === 'riven' ? 'tauLeadRiven' : 'tauLead'}:${lead.type}`]] += 1;
   return out;
@@ -176,7 +184,7 @@ interface ParamSource {
 }
 
 /** Per damage type: the weapon's base damage and the target's modifiers. */
-function damageParams({ snapshot, enemy, zero, params }: ParamSource): void {
+function damageParams({ snapshot, plan, weapon, enemy, zero, params }: ParamSource): void {
   const stats = zero.baseStats;
   const modifier = (type: string, healthClass: string): number => (lookup(snapshot.modifiers, type)?.[healthClass] ?? 0) / 100;
   DAMAGE_TYPES.forEach((type, t) => {
@@ -186,15 +194,23 @@ function damageParams({ snapshot, enemy, zero, params }: ParamSource): void {
     params[P.shieldTakes + t] = shieldTakes(enemy, type);
     params[P.typeMult + t] = lookup(zero.elementMultipliers, type) ?? 1;
   });
+  // Violet shards on a primary: Electricity that pairs like the weapon's own, but is no base damage (build.ts innateElements).
+  const violet = shardEffects(plan.base.shards, weapon.category).electricity * DAMAGE_TYPES.reduce((sum, type) => sum + (lookup(stats, type) ?? 0), 0);
+  BASE_ELEMENTS.forEach((element, e) => { params[P.innate + e] = (lookup(stats, element) ?? 0) + (element === 'electricity' ? violet : 0); });
+  params[P.sniperCombo] = zero.sniperComboMultiplier;
+  params[P.compressionAdd] = zero.compression.add > 0 ? 1 : 0;
+  params[P.compressionScale] = zero.compression.multiplier > 1 ? 1 : 0;
+  params[P.plated] = platedRoundOn(zero) ? 1 : 0;
+  params[P.perShot] = zero.ammo.perShot;
 }
 
-/** The fixed build's crit, status, fire rate and reload. */
 /** Pax Charge (build.ts batteryRefill): seconds of refill per round, not shortened by reload speed; 0 without a battery. */
 function rechargePerRound(zero: Resolved): number {
   const rate = zero.baseStats.rechargeRate ?? 0;
   return (lookup(zero.bonusTotals, 'battery') ?? 0) > 0 && rate > 0 ? 1 / rate : 0;
 }
 
+/** The fixed build's crit, status, fire rate and reload. */
 function weaponParams({ plan, weapon, zero, params }: ParamSource): void {
   const stats = zero.baseStats;
   params[P.critChance] = stats.critChance;
@@ -208,6 +224,7 @@ function weaponParams({ plan, weapon, zero, params }: ParamSource): void {
   params[P.statusChance] = stats.statusChance;
   params[P.multishot] = stats.multishot;
   params[P.fireRate] = stats.fireRate;
+  params[P.fireRateMult] = lookup(zero.bonusTotals, 'fireRateMult') ?? 1;
   params[P.windUp] = zero.windUp;
   // Shell-by-shell reloads (traits.ts): the delay here, the per-shell part scales with the capacity.
   params[P.reloadFixed] = zero.shellReload ? 0 : stats.reloadDelay ?? 0;
@@ -215,6 +232,34 @@ function weaponParams({ plan, weapon, zero, params }: ParamSource): void {
   params[P.reloadPerShell] = zero.shellReload?.perShell ?? 0;
   params[P.rechargePerRound] = rechargePerRound(zero);
   params[P.shellMagazine] = stats.magazineSize;
+}
+
+/** Primary Plated Round; it does nothing on a bow (build.ts platedRoundOf). */
+const platedRoundOn = (zero: Resolved): boolean => zero.weapon.type !== 'Bow' && (lookup(zero.bonusTotals, 'platedRound') ?? 0) > 0;
+
+/**
+ * What changes the crit chance, the crit multiplier, the status chance or the multishot after their sums (build.ts chancesOf,
+ * finalChances, critMultiplierOf, shotOf). P.lateStats is on when the fixed build has one of them: the shader skips the rest without it.
+ * shortcut: one crit chance limit; only Prelude of Might has one.
+ */
+function lateParams({ plan, weapon, zero, params }: ParamSource): void {
+  const total = (key: string): number => lookup(zero.bonusTotals, key) ?? 0;
+  const next = lookup(NEXT_SHOT, weapon.name);
+  params[P.doughty] = total('doughty');
+  params[P.duplicate] = Math.min(1, total('duplicateChance'));
+  params[P.enervate] = total('enervateResets');
+  // Pellets that are hits of their own: two of them count two.
+  params[P.enervatePellets] = enervateHitsPerShot(weapon, zero.mode?.trigger ?? weapon.modes[0]?.trigger, 2, 1) > 1 ? 1 : 0;
+  params[P.nextChance] = next?.chance ?? 0;
+  params[P.nextOnCrit] = next?.trigger === 'crit' ? 1 : 0;
+  params[P.nextCrit] = next?.sets === 'critChance' ? next.value : -1;
+  params[P.nextStatus] = next?.sets === 'statusChance' ? next.value : -1;
+  const sum = (base: boolean): number => zero.gatedCrit.filter((add) => add.base === base).reduce((all, add) => all + add.value, 0);
+  const critBase = zero.baseStats.critMultiplier + sum(true);
+  params[P.gatedBelow] = zero.gatedCrit.at(0)?.below ?? 0;
+  params[P.gatedMultiplier] = plan.base.quantize === false ? critBase : quantizeCritBase(critBase);
+  params[P.gatedBonus] = sum(false);
+  params[P.lateStats] = [P.doughty, P.duplicate, P.enervate, P.nextChance, P.gatedBelow].some((at) => params[at] > 0) ? 1 : 0;
 }
 
 /**
@@ -228,7 +273,10 @@ function ammoParams({ zero, params }: ParamSource): void {
   params[P.timedSeconds] = timed?.off ? timed.seconds : 0;
   params[P.timedFireRate] = plain ? (lookup(zero.bonusTotals, 'fireRate') ?? 0) - (lookup(plain.bonusTotals, 'fireRate') ?? 0) : 0;
   const scale = (multipliers: number[]) => multipliers.reduce((cost, value) => cost * (1 - Math.min(1, value)), 1);
-  params[P.ammoEfficiency] = zero.ammo.efficiency;
+  // Primary Compression's part grows with the radius, like its damage bonus: counted from that channel.
+  const bonus = zero.compression.add + zero.compression.multiplier - 1;
+  params[P.compressionAmmo] = bonus > 0 ? zero.compression.ammo / bonus : 0;
+  params[P.ammoEfficiency] = zero.ammo.efficiency - params[P.compressionAmmo] * bonus;
   params[P.ammoScale] = scale(zero.ammo.multipliers);
   params[P.plainAmmoScale] = scale((plain ?? zero).ammo.multipliers);
   // shortcut: the first AMMO_SLOTS timed buffs only (no build has more today); a bigger table if one does.
@@ -276,6 +324,7 @@ function targetParams({ enemy, zero, scaled, params }: ParamSource): void {
   params[P.weakPointBase] = headBaseOf(zero, enemy.faction);
   params[P.critHeadshot] = hitProfile({ ...zero, hitZone: 'head' }, enemy.faction).critHeadshot ? 1 : 0;
   params[P.weakPointOverride] = zero.weakPointOverride;
+  params[P.headshotFactor] = zero.headshotFactor;
   params[P.viralFloor] = zero.debuffs.viralStacks ?? 0;
   params[P.corrosiveFloor] = zero.debuffs.corrosiveStacks ?? 0;
   params[P.corrosiveCap] = 10 + (zero.corrosiveCapBonus);
@@ -474,19 +523,21 @@ export function vectorModel(snapshot: Snapshot, plan: ModelPlan, items: ModelIte
   const clash = clashMasks(snapshot, names);
 
   const zero = resolve(baseMods, Number(plan.base.conditions?.statusTypes ?? 1), undefined, atZero);
-  const reloads = !selection.reloadTiming ? [] : reloadSlots({
+  // Plated Round is nothing before the first reload and up to several times the damage after it, so it is always timed.
+  const reloads = !selection.reloadTiming && !platedRoundOn(zero) ? [] : reloadSlots({
     items, baseMods, zero,
     resolve: (mods, types, riven, reloadedAgo) => channelsOf(snapshot, resolve(mods, types, riven, atZero, reloadedAgo), mods, target),
     secondsOf: (mods, riven) => resolve(mods, 1, riven, atZero).reloadBuffSeconds,
   });
   const scaled = scaleEnemy(snapshot, enemy, plan.level, { eximus: plan.eximus, overguard: plan.overguard, steelPath: plan.steelPath });
   const source: ParamSource = { snapshot, plan, weapon, enemy, zero, scaled, params: new Array<number>(P.size).fill(0) };
-  for (const fill of [damageParams, weaponParams, ammoParams, extraParams, targetParams, statusParams, capacityParams]) fill(source);
+  for (const fill of [damageParams, weaponParams, lateParams, ammoParams, extraParams, targetParams, statusParams, capacityParams]) fill(source);
   ups.forEach((up, i) => { source.params.splice(P.buildUp + i * UP_FIELDS, UP_FIELDS, ...upFields(up)); });
   source.params[P.setThreshold] = amplifySet?.threshold ?? 0;
   reloads.forEach((slot, j) => { source.params.splice(P.reload + j * RELOAD_FIELDS, RELOAD_FIELDS, 1, slot.item, slot.seconds, slot.share); });
-  // Pruning the second pass needs a slot that only adds; a kill buff's spacing or a timed trait's blend can raise it.
-  source.params[P.upPrune] = ups.length && upVectors.flat().every((value) => value >= 0) && !(source.params[P.killBuffs] > 0) && !(source.params[P.timedSeconds] > 0) ? 1 : 0;
+  // Pruning the second pass needs a slot that only adds; a kill buff's spacing or a timed trait's blend can raise it, and
+  // more crit chance or multishot can lose damage to Enervate, Duplicate or Prelude of Might (lateParams).
+  source.params[P.upPrune] = ups.length && upVectors.flat().every((value) => value >= 0) && !(source.params[P.killBuffs] > 0) && !(source.params[P.timedSeconds] > 0) && source.params[P.lateStats] === 0 ? 1 : 0;
 
   const slots = Math.min(plan.freeSlots, items.length);
   const params = [...source.params, ...baseA.map((value, c) => upVectors.reduce((sum, up) => sum + up[c], value)),

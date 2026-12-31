@@ -12,6 +12,7 @@ import { loadSnapshot } from '../src/data.ts';
 import { bruteForce } from '../src/engine/bruteforce.ts';
 import { rivenPicker } from '../src/engine/riven-picker.ts';
 import { defined } from './builders.ts';
+import { EFFECTS } from './gpu-effects-cases.ts';
 import { browserName, launchBrowser, type Browser } from './browser.ts';
 
 // Hek runs the default run of 10 kills (the shader's run-of-kills finish); the rest one kill at a time, which
@@ -221,4 +222,27 @@ void test('GPU drift: the shader scores every build as its JS copy does, kills d
   // A Cold freeze that ends exactly on a grid step is a tie double precision settles by luck: a few builds in 10,000.
   const apart = gaps.filter((gap) => gap >= 1e-4).length;
   assert.ok(apart < gaps.length / 1000, `${String(apart)} of ${String(gaps.length)} builds over 1e-4`);
+});
+
+// Effects the model once lacked in both copies (#457), where the drift check could not see them. Builds of four mods
+// keep it short and the fights long; one page, so the shader compiles once.
+void test('GPU drift: the shader scores each effect of #457 as its JS copy does', { skip, timeout: TIMEOUT }, async () => {
+  const found = await opened().evaluate(page, `(async () => {
+    const { gpuSearch, proxyScore } = await import('/gpu-search.js');
+    const out = [];
+    for (const [name, body] of ${JSON.stringify(EFFECTS)}) {
+      const model = await fetch('/api/bruteforce/gpu-model', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }).then((r) => r.json());
+      if (model.error) { out.push({ name, error: model.error, gaps: [] }); continue; }
+      const { winners } = await gpuSearch({ ...model, slots: 4, keep: 20000 }, { allowFallback: true });
+      out.push({ name, gaps: winners.map(({ score, combo }) => Math.abs(score / proxyScore(model, combo) - 1)) });
+    }
+    return out;
+  })()`) as { name: string; error?: string; gaps: number[] }[];
+  assert.equal(found.length, EFFECTS.length);
+  const wrong = found.flatMap(({ name, error, gaps }) => {
+    // As above: a few builds sit on a tie that single precision settles the other way.
+    const apart = gaps.filter((gap) => gap >= 1e-4).length;
+    return gaps.length < 100 || apart > gaps.length / 100 || Math.max(...gaps) > 5e-3 ? [`${name}: ${error ?? ''} ${String(apart)} of ${String(gaps.length)} builds apart, worst ${String(Math.max(...gaps))}`] : [];
+  });
+  assert.deepEqual(wrong, []);
 });
