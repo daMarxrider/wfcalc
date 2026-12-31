@@ -1152,6 +1152,8 @@ Three layers, in `npm run validate` and `tests/`:
   the wiki's worked examples do; treating it as a flat +1 would drift ~1%.
 - Multishot and crit are treated as expectations, not per-pellet rolls.
 - Fire rate is the trigger rate; charge weapons use the dataset's charge-inclusive rate.
+- With no fire mode named, a charged weapon fires the charged shot whose damage the arsenal shows, with that shot's charge time,
+  crit, status and guaranteed procs (`arsenalAttack`; the export gives the uncharged crit and status: Nataruk 20%, charged 50%, #455).
 - Area-of-effect falloff and punch-through multi-hits are not modelled.
 
 ## 21. Weapon traits (`src/engine/traits.ts`, each weapon's wiki page)
@@ -1161,7 +1163,8 @@ modes and conditions apply to them:
 
 - **Guaranteed procs** per attack from the wiki's `ForcedProcs` (`tools/fetch-forced-procs.ts`,
   `snapshot.forcedProcs`): one proc of that type per hit, on top of the status rolls (Daikyu Impact,
-  Epitaph Impact + Cold, Hystrix per quill...). The default profile is the first attack and its AoE.
+  Epitaph Impact + Cold, Hystrix per quill...). The default profile is the first attack and its AoE,
+  or the charged attack where that is what the arsenal shows (Nataruk: no Impact proc, #455).
 - **Impact-triggered procs** (Internal Bleeding, Hemorrhage, Magnetic Welt): one roll per hit that
   landed an Impact proc, however many it landed (wiki `Internal Bleeding`: "Proccing impact more than
   once in a single instance of damage will not allow this mod to proc more than once, nor will it

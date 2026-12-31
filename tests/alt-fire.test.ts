@@ -295,7 +295,7 @@ void test('gated attacks (a kill gauge, charges, a meter) are not ranked by best
   assert.ok(fireModeChoices(real.weapons.Stahlta).includes('Alt-Fire'));
 });
 
-/** The grenade rifle whose arsenal block shows its charged grenade, not the first attack (Opticor, Staticor, Epitaph). */
+/** The grenade rifle whose arsenal block shows its charged grenade, not the first attack (Nataruk, Staticor). */
 function chargedArsenal(): Snapshot {
   const snap = grenadeRange();
   const rifle = snap.weapons['Test Weapon'];
@@ -313,11 +313,12 @@ void test('best fire mode tries the first attack when the arsenal block shows an
   const best = search(chargedArsenal(), { ...request, bestMode: true });
   assert.equal(best.mode, 'Uncharged');
   const real = loadSnapshot();
-  for (const [name, first] of [['Staticor', 'Uncharged Projectile'], ['Opticor', 'Charged Shot'], ['Epitaph', 'Charged Shot'], ['Lenz', 'Charged Shot']]) {
+  for (const [name, first] of [['Staticor', 'Uncharged Projectile'], ['Opticor', 'Charged Shot'], ['Nataruk', 'Quick Shot'], ['Lenz', 'Charged Shot']]) {
     assert.ok(fireModeChoices(real.weapons[name]).includes(first), `${name} ${first}`);
   }
   // A first attack that resolves to the arsenal block itself is not searched twice.
   assert.ok(!fireModeChoices(real.weapons.Stahlta).includes('Auto'));
+  assert.ok(!fireModeChoices(real.weapons.Epitaph).includes('Charged Shot'));
 });
 
 void test('shots per magazine divide the wiki magazine by the ammo cost once (Ballistica Prime 32 / 4, Staticor 48 / 5)', () => {
