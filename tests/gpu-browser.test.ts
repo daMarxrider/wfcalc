@@ -224,19 +224,25 @@ void test('GPU drift: the shader scores every build as its JS copy does, kills d
   assert.ok(apart < gaps.length / 1000, `${String(apart)} of ${String(gaps.length)} builds over 1e-4`);
 });
 
-// Effects the model once lacked in both copies (#457), where the drift check could not see them. One page, so the shader compiles once.
+// Effects the model once lacked in both copies (#457), where the drift check could not see them. Builds of four mods
+// keep it short and the fights long; one page, so the shader compiles once.
 void test('GPU drift: the shader scores each effect of #457 as its JS copy does', { skip, timeout: TIMEOUT }, async () => {
-  const worst = await opened().evaluate(page, `(async () => {
+  const found = await opened().evaluate(page, `(async () => {
     const { gpuSearch, proxyScore } = await import('/gpu-search.js');
     const out = [];
     for (const [name, body] of ${JSON.stringify(EFFECTS)}) {
       const model = await fetch('/api/bruteforce/gpu-model', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }).then((r) => r.json());
-      if (model.error) { out.push([name, 0, model.error]); continue; }
-      const { winners } = await gpuSearch({ ...model, keep: model.combinations }, { allowFallback: true });
-      out.push([name, winners.length, Math.max(...winners.map(({ score, combo }) => Math.abs(score / proxyScore(model, combo) - 1)))]);
+      if (model.error) { out.push({ name, error: model.error, gaps: [] }); continue; }
+      const { winners } = await gpuSearch({ ...model, slots: 4, keep: 20000 }, { allowFallback: true });
+      out.push({ name, gaps: winners.map(({ score, combo }) => Math.abs(score / proxyScore(model, combo) - 1)) });
     }
     return out;
-  })()`) as [string, number, number | string][];
-  assert.equal(worst.length, EFFECTS.length);
-  for (const [name, builds, gap] of worst) assert.ok(builds >= 8 && Number(gap) < 1e-3, `${name}: ${String(builds)} builds, worst gap ${String(gap)}`);
+  })()`) as { name: string; error?: string; gaps: number[] }[];
+  assert.equal(found.length, EFFECTS.length);
+  const wrong = found.flatMap(({ name, error, gaps }) => {
+    // As above: a build in a thousand may sit on a tie that single precision settles the other way.
+    const apart = gaps.filter((gap) => gap >= 1e-4).length;
+    return gaps.length < 100 || apart > gaps.length / 1000 ? [`${name}: ${error ?? ''} ${String(apart)} of ${String(gaps.length)} builds apart, worst ${String(Math.max(...gaps))}`] : [];
+  });
+  assert.deepEqual(wrong, []);
 });

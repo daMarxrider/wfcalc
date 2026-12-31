@@ -2,7 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { loadSnapshot } from '../src/data.ts';
-import { bruteForce, bruteForceFromCombinations, gpuPlan, scoreCombinations } from '../src/engine/bruteforce.ts';
+import { bruteForce, bruteForceFromCombinations, gpuPlan, scoreCombinations, type BruteForceRequest } from '../src/engine/bruteforce.ts';
 import { gpuModel } from '../src/engine/gpu-model.ts';
 import { cpuSearch, devicePipeline, gpuSearch, P, proxyScore } from '../src/web/gpu-search.js';
 import { byCodeUnit } from '../src/sort.ts';
@@ -14,11 +14,12 @@ const key = (names: readonly string[]): string => [...names].sort(byCodeUnit).jo
 
 for (const [name, request] of EFFECTS) {
   void test(`the reduced model scores every build like the exact ranking: ${name}`, () => {
-    const model = gpuModel(snapshot, request, 1000);
+    // Builds of four mods: few enough to score every one, and the fights are long enough for reloads to count.
+    const model = { ...gpuModel(snapshot, request, 5000), slots: 4 };
     const top = cpuSearch(model).map(({ combo, score }) => ({ score, names: combo.map((i) => model.candidates[i]) }));
-    assert.ok(top.length >= 8, `only ${String(top.length)} builds`);
+    assert.ok(top.length >= 100, `only ${String(top.length)} builds`);
     const fixed = new Set((request.fixed ?? []).map(String));
-    const exact = new Map(scoreCombinations(snapshot, gpuPlan(snapshot, request), top.map(({ names }) => names), 1000, { prune: false }).top
+    const exact = new Map(scoreCombinations(snapshot, gpuPlan(snapshot, request), top.map(({ names }) => names), 5000, { prune: false }).top
       .map((build) => [key(build.mods.map((entry) => entry.name).filter((entry) => !fixed.has(entry))), build.score]));
     for (const { score, names } of top) {
       const ratio = score / defined(exact.get(key(names)));
@@ -63,9 +64,9 @@ async function withIdleGpu<T>(run: () => Promise<T>): Promise<T> {
 for (const [label, fixed, base] of [
   ['eight fixed mods', EIGHT, {}],
   ['seven and a riven', EIGHT.slice(1), { riven: { stats: ['damage', 'multishot'], roll: 1 } }],
-] as const) {
+] as [string, string[], BruteForceRequest['base']][]) {
   void test(`with every slot fixed the GPU search returns the one build: ${label}`, async () => {
-    const request = { weapon: 'Soma Prime', enemy: 'Bombard', level: 100, simulate: false, limit: 1, workers: 1, form: 'normal' as const, fixed: [...fixed], base };
+    const request = { weapon: 'Soma Prime', enemy: 'Bombard', level: 100, simulate: false, limit: 1, workers: 1, form: 'normal' as const, fixed, base };
     const model = gpuModel(snapshot, request, 100);
     assert.equal(model.slots, 0);
     const found = await withIdleGpu(() => gpuSearch(model));
