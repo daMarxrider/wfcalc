@@ -17,9 +17,10 @@ const enemy = (name: string, toxinBypassesShields: boolean): EnemyData => ({
 // Every status that ticks: Slash, Gas and Blast from the weapon, the others from the mods. All shares differ.
 const world = snapshot([weapon({ impact: 12, slash: 31, gas: 17, blast: 9, critChance: 0.3, critMultiplier: 2.2, statusChance: 0.45, multishot: 1.5 })], MODS, [enemy('Shielded', false), enemy('Bypassed', true)]);
 
-const numbersOf = ({ direct, dot, parts, heatPerSecond, spread }: PullCeiling): number[] => [
-  direct.health, direct.shield, direct.bypass, dot.health, dot.shield, parts.length, heatPerSecond.health, heatPerSecond.shield, spread.chain, spread.tick, spread.burst, spread.blastProcs,
-];
+function numbersOf({ direct, dot, parts, heatPerSecond, spread }: PullCeiling): number[] {
+  const { chain, tick, burst, blastProcs } = defined(spread);
+  return [direct.health, direct.shield, direct.bypass, dot.health, dot.shield, defined(parts).length, heatPerSecond.health, heatPerSecond.shield, chain, tick, burst, blastProcs];
+}
 
 const PINNED: [string, string, number[]][] = [
   ['Shielded', '', [121.18138402102014, 149.67834831252694, 0, 106.22689161648721, 119.66228235843992, 3, 0, 0, 39.24935655889597, 6.610479012131679, 21.650057203134146, 0.10177068723702666]],
