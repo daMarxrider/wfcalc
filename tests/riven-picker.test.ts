@@ -106,6 +106,19 @@ void test('riven picker: a riven with Viral on it may free one of the build\'s C
   for (let i = 1; i < result.picks.length; i++) assert.ok(best(result.picks[i - 1]) >= best(result.picks[i]));
 });
 
+void test('riven picker: the freed slot may take a weak point mod when the shots hit heads', async () => {
+  const acuity = mod('Weak Point Test', 5, ['+350% Weak Point Damage']);
+  const swappedIn = async (base: RivenPickerRequest['base']): Promise<Set<string>> => {
+    const snap = world();
+    // Nothing else is worth the slot.
+    snap.mods = Object.fromEntries([...MODS.filter(({ name }) => name !== 'Split Chamber' && name !== 'Hellfire'), acuity].map((entry) => [entry.name, entry]));
+    const { picks } = await rivenPicker(snap, request({ stats: ['viral'], base }));
+    return new Set(picks.flatMap((pick) => (pick.swap ? [pick.swap.in] : [])));
+  };
+  assert.deepEqual(await swappedIn({ hit: 'head' }), new Set(['Weak Point Test']));
+  assert.deepEqual(await swappedIn({ hit: 'body' }), new Set());
+});
+
 void test('riven picker: a riven without a combined element never offers a swap', async () => {
   const result = await rivenPicker(world(), request());
   assert.ok(result.picks.filter((pick) => !pick.stats.includes('viral')).every((pick) => pick.swap === undefined));

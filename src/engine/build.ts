@@ -392,7 +392,7 @@ export interface StackContext {
  * the stackable one carries a count: aiming is a boolean (1), onWeakPointKill can be 3.
  * Taking the minimum would silently cap the stacks at 1.
  */
-function conditionStacks(effect: Effect, conditions: Conditions, context: StackContext = { mode: 'custom', hit: 'body' }): number {
+export function conditionStacks(effect: Effect, conditions: Conditions, context: StackContext = { mode: 'custom', hit: 'body' }): number {
   let stacks = 1;
   // An effect whose text gives no "Stacks up to Nx" does not stack: it refreshes. DE's export
   // states a cap for every effect that has one (checked by tools/public-export.ts), so a missing
