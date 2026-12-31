@@ -275,13 +275,12 @@ function dotCeiling(target: CaseTarget, s: Scalars, { typed, procs, ticking }: A
   // Of the first class, Electricity and Gas, also what ticks in one second.
   const second = noTicks();
   let blastProcs = 0;
-  for (let index = 0; index < DOTS.length; index++) {
-    const { type, tick, merged, blast, timing } = DOTS[index];
+  DOTS.forEach(({ type, tick, merged, blast, timing }, index) => {
     const { at, tickAt, pool } = DOTS_AT[index];
     const whole = typed[at] > 0 ? multishot * s.statusChance : 0;
     const natural = whole * procs.share(at);
     const { always, onCrits } = forcedOf(s, at, raised.crits);
-    if (whole + always + onCrits <= 0) continue;
+    if (whole + always + onCrits <= 0) return;
     const scale = TICK_COEFFICIENT[type] * Math.max(0, 1 + (pool === null ? 0 : s.pools[pool])) * s.statusDamage * s.faction
       * (type === 'toxin' ? 1 + target.resolved.toxinStatusDamageBonus : 1);
     const raw = (seed + (merged || blast ? 0 : 1)) * scale;
@@ -297,7 +296,7 @@ function dotCeiling(target: CaseTarget, s: Scalars, { typed, procs, ticking }: A
       // Per second of the fight.
       heat.health = each * toHealth;
       heat.shield = each * onShield;
-      continue;
+      return;
     }
     // A merged tick adds one +1 a tick while a stack is up: at most 6 x duration a proc (dot.ts dotEntry `plusOne`).
     const extra = merged ? 6 * duration * scale : 0;
@@ -314,7 +313,7 @@ function dotCeiling(target: CaseTarget, s: Scalars, { typed, procs, ticking }: A
     add(classes[timing], (crit) => crit * raw * count + extra);
     if (timing === 0) add(second, oneTick);
     if (blast) blastProcs = natural + always + onCrits;
-  }
+  });
   // One layer for the ticks (no shields, or Toxin passes them): the classes cannot split.
   const split = target.hasShield && !(target.bypass && typed[T.toxin] > 0);
   const parts = split ? classes.map((one) => partOf([one])) : [partOf(classes)];
