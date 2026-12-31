@@ -1360,6 +1360,7 @@ Options: --mod NAME[:R<rank>]  --arcane NAME[:R<rank>] (search: auto)  --buff ro
          --augment "Chromatic Blade:R3"  (the frame's augments for its exalted weapon)
          --chromatic cold            (Chromatic Blade element on Exalted Blade; default heat)
          --stacks surgeShot=1400     (Secondary Surge: Energy on the next shot)
+         --stacks voidSlings=3       (Magus Accelerant, Magus Destruct: Void Slings at the target)
          --stacks mercyOpen=1        (target open to a Mercy Kill: Exploitation, Death Sender, Final Mercy)
          --aoe-distance 4            (AoE falloff distance in metres)
          --capacity 30|60            (Orokin Catalyst: 60, default)

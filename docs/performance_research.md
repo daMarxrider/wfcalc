@@ -2355,7 +2355,9 @@ ceiling holds for it although `fewestRunSeconds` says nothing there.
 
 **Flat base damage** (217 of 748 Incarnon effects). `spreadFlatBase` adds `F x D`, `D` the damage bonus, in proportion to the types' amounts `q_t`.
 What a point of it deals on a layer is the mean `sum q_t on[t] / sum q_t`: at most the largest `on[t]`, and at most
-`sum most_t on[t] / sum least_t`. The ceiling takes the smaller one. The ticks' seed uses `base + F`.
+`sum most_t on[t] / sum least_t`. The ceiling takes the smaller one. The ticks' seed uses `base x D + F x D'`.
+Since #476 `D' = 1 + pool - overload` stands for `D` here, times `1 + directDamage` in the hit: an adding per-status bonus is not on `F`.
+Every other part of the pool only rises with the stacks, so `D'` at the largest sums is the largest `D'`.
 
 **Read apart:** a Violet shard's Electricity is an amount of the weapon's own and pairs like it, Emerald shards raise the Toxin ticks and the Corrosive
 cap, a form has its own trigger and its charges ignore magazine mods.

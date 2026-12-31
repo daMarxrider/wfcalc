@@ -6,12 +6,12 @@
  * bonuses (Galvanized Aptitude, Condition Overload) scale with each combination's own types.
  */
 import type { BuildMod } from './build.ts';
-import { framePiecesOf, quantizeCritBase, resolveBuild, resolveCounted } from './build.ts';
+import { extraStatusTypesOf, framePiecesOf, quantizeCritBase, resolveBuild, resolveCounted } from './build.ts';
 import { arcaneBuildUp, enervateHitsPerShot, meanRunStacks, reloadConditionUptime, runKillSources, type BuildUpSource } from './arcanes.ts';
 import { exilusCost, gpuPlan, twinRequirements, type BruteForcePlan, type BruteForceRequest } from './bruteforce.ts';
 import { modElement } from './element-orders.ts';
 import { MAX_KILLS } from './damage.ts';
-import { effectiveArmor, shieldTakes } from './dot.ts';
+import { effectiveArmor, shieldTakes, vulnerability } from './dot.ts';
 import { scaleEnemy, type ScaledEnemy } from './enemy.ts';
 import { headBaseOf, hitProfile } from './hit.ts';
 import { rivenAsMod, type RivenSpec } from './riven.ts';
@@ -189,8 +189,8 @@ function damageParams({ snapshot, plan, weapon, enemy, zero, params }: ParamSour
   const modifier = (type: string, healthClass: string): number => (lookup(snapshot.modifiers, type)?.[healthClass] ?? 0) / 100;
   DAMAGE_TYPES.forEach((type, t) => {
     params[P.stats + t] = lookup(stats, type) ?? 0;
-    params[P.healthMod + t] = modifier(type, enemy.healthClass);
-    params[P.overguardMod + t] = modifier(type, 'Overguard');
+    params[P.healthMod + t] = (1 + modifier(type, enemy.healthClass)) * vulnerability(zero, enemy, type) - 1;
+    params[P.overguardMod + t] = (1 + modifier(type, 'Overguard')) * vulnerability(zero, enemy, type) - 1;
     params[P.shieldTakes + t] = shieldTakes(enemy, type);
     params[P.typeMult + t] = lookup(zero.elementMultipliers, type) ?? 1;
   });
@@ -339,7 +339,7 @@ function targetParams({ enemy, zero, scaled, params }: ParamSource): void {
 /** Status-type counts, required types, the fixed mods' elements and the set bonus tables. */
 function statusParams({ snapshot, plan, zero, params }: ParamSource): void {
   params[P.fixedStatusTypes] = plan.base.conditions?.statusTypes !== undefined ? Number(plan.base.conditions.statusTypes) : -1;
-  params[P.extraStatusTypes] = Math.max(0, plan.base.extraStatusTypes ?? 0);
+  params[P.extraStatusTypes] = extraStatusTypesOf(zero.from);
   // Where the riven sits decides when it leads the Tau pairing (gpu-search.js tauPairs); -1: after the mods.
   params[P.tauRivenSlot] = plan.base.rivenSlot ?? -1;
   params[P.requireMask] = plan.requireStatus.reduce((mask, type) => mask | (1 << DAMAGE_TYPES.indexOf(type)), 0);

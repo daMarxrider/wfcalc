@@ -153,6 +153,9 @@ const MULTIPLYING_ATTACKS: [string, string, Kit, string][] = [
   ['Mandonel', 'Horizontal Spread', 'archgun', 'Uncharged Attack'],
   ['Velocitus', 'Uncharged Shot', 'archgun', 'Uncharged attack'],
   ['Velocitus', 'Charged Shot', 'archgun', 'Charged attack'],
+  // #476: the melee's heavy attack waves, and Onos by its own page's Bugs section
+  ['Tenet Agendus', 'Energy Disk', 'melee', 'Heavy Attack Waves'],
+  ['Onos', 'Normal Attack', 'pistol', 'Onos: "multiplicative to base damage sources on direct hits from primary fire"'],
 ];
 
 for (const [weapon, mode, kit, wikiAttack] of MULTIPLYING_ATTACKS) {

@@ -55,7 +55,7 @@
 import { DAMAGE_TYPES, type DamageType, type Snapshot } from '../types.ts';
 import type { ResolvedBuild } from './build.ts';
 import { armorDamageReduction, type ScaledEnemy } from './enemy.ts';
-import { atLeastTen, COMBINED_DURATION, COMBINED_PARTS, dotTicks, effectiveArmor, ENCUMBER_TYPES, GAS_CAP, healthModifier, impactHitRatio, MERGED_TICKS, pullsBy, shieldTakes, TICK_COEFFICIENT, TICK_DAMAGE_TYPE, type DotContext } from './dot.ts';
+import { atLeastTen, COMBINED_DURATION, COMBINED_PARTS, dotTicks, effectiveArmor, ENCUMBER_TYPES, GAS_CAP, healthModifier, impactHitRatio, MERGED_TICKS, pullsBy, shieldTakes, TICK_COEFFICIENT, TICK_DAMAGE_TYPE, vulnerability, type DotContext } from './dot.ts';
 import type { PullCeiling } from './run-bound.ts';
 import { profileCrit, hitProfile, type HitProfile } from './hit.ts';
 import { lookup } from '../lookup.ts';
@@ -628,7 +628,7 @@ class KillSimulation {
   }
 
   modOf(type: DamageType, against = this.healthClass): number {
-    return 1 + healthModifier(this.snapshot, type, against);
+    return (1 + healthModifier(this.snapshot, type, against)) * vulnerability(this.build, this.scaled.enemy, type);
   }
 
   elementBonus(type: string): number {

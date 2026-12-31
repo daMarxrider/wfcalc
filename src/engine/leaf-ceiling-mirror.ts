@@ -33,7 +33,7 @@ export const KEYS_READ = [
   'exodiaForce', 'fireRate', 'fireRateLock', 'fireRateMult', 'headshotMultiplier', 'headshotMultiplierMult', 'heavyAttackSpeed', 'impactProc:', 'influence',
   'influenceSeconds', 'irradiate', 'maduraiPhysical', 'magazine', 'multishot', 'multishotLock', 'nonCritDamage', 'overguardDamage', 'overguardDamageMult', 'overloadAdd',
   'overloadDirect', 'physicalMod:', 'platedRound', 'procDamage', 'punchThrough', 'punctureStacks', 'reloadSpeed', 'residualZone', 'residualZoneSeconds',
-  'scourge', 'statusChance', 'statusChanceFlat', 'statusDamage', 'statusDuration', 'weakPointCritChance', 'weakPointDamage', 'weakPointOverride',
+  'scourge', 'statusChance', 'statusChanceFlat', 'statusDamage', 'statusDuration', 'vulnerability:', 'weakPointCritChance', 'weakPointDamage', 'weakPointOverride',
 ] as const;
 /** Keys that are read but change nothing a run's time depends on (the mission room, display). */
 export const READ_BUT_INERT = new Set(['blastRadius', 'blastRadiusFlat', 'punchThrough', 'exodiaForce', 'influence', 'influenceSeconds', 'irradiate', 'residualZone', 'residualZoneSeconds']);
@@ -56,6 +56,8 @@ export interface Mirror {
   plain: Float64Array;
   /** Per pool: what it adds per status type on the target (never negative). */
   perType: Float64Array;
+  /** What of its base damage is a per-status bonus: the damage of evolutions does not take it (build.ts moddedDamage). */
+  overload: { plain: number; perType: number };
   /** Per pool: the least it adds (a bonus without its set, a malus with it; conditional bonuses off). */
   low: Float64Array;
   /** Base elements it adds, in effect order: the elemental hierarchy's input. */
@@ -111,7 +113,7 @@ const neverIdle = ({ baseStats, reloadTime, spoolSeconds }: ResolvedBuild): bool
 /** build.ts collectEffect and routeEffect for one mod, as bounds. */
 export function mirrorOf(context: MirrorContext, mod: ModData, rank: number | undefined): Mirror {
   const { snapshot, resolved } = context;
-  const mirror: Mirror = { opaque: null, plain: new Float64Array(POOLS.length), perType: new Float64Array(POOLS.length), low: new Float64Array(POOLS.length), elements: [], leads: [], forced: [], lock: false, multishotLock: false, set: mod.set ?? null, touched: [], marks: 0 };
+  const mirror: Mirror = { opaque: null, plain: new Float64Array(POOLS.length), perType: new Float64Array(POOLS.length), overload: { plain: 0, perType: 0 }, low: new Float64Array(POOLS.length), elements: [], leads: [], forced: [], lock: false, multishotLock: false, set: mod.set ?? null, touched: [], marks: 0 };
   const refuse = (why: string): void => { mirror.opaque ??= `${mod.name}: ${why}`; };
   if (mod.name === 'Necrophagic Vigor') refuse('its bonus depends on the frame');
   if (modAmmoEffects(mod.name, rank ?? mod.maxRank, mod.maxRank).length) refuse('it changes the ammo');
@@ -121,8 +123,12 @@ export function mirrorOf(context: MirrorContext, mod: ModData, rank: number | un
   for (const effect of mod.effects) {
     if (isMovementEffect(effect)) continue;
     const amplified = 1 + amplifyMost(snapshot, mod, effect.target, context.pieces);
+    const before = { plain: mirror.plain[P.baseDamage], perType: mirror.perType[P.baseDamage] };
     const why = addEffect(mirror, effect, routeOf(context, effect), { value: effect.value * rankFraction * scaleOf(resolved, effect), amplified, noIdle });
     if (why) refuse(why);
+    if (!isOverload(effect)) continue;
+    mirror.overload.plain += mirror.plain[P.baseDamage] - before.plain;
+    mirror.overload.perType += mirror.perType[P.baseDamage] - before.perType;
   }
   for (let pool = 0; pool < POOLS.length; pool++) if (mirror.plain[pool] !== 0 || mirror.perType[pool] !== 0 || mirror.low[pool] !== 0) mirror.touched.push(pool);
   COMBINED_ADDS.forEach((type, index) => { if (mirror.plain[P[`element:${type}`]] > 0) mirror.marks |= 1 << index; });
@@ -141,11 +147,11 @@ export function rivenMod(effects: Effect[]): ModData {
 
 const isOverload = (effect: Effect): boolean => Boolean(effect.perStatusType) || Boolean(effect.overloadBucket);
 
-/** build.ts scaledEffectValue without the rank and the stacks: the combo steps, a bow's double, the direct share of an overload bonus. */
+/** build.ts scaledEffectValue without the rank and the stacks: the combo steps, a bow's double, what an overload bonus counts for. */
 function scaleOf(resolved: ResolvedBuild, effect: Effect): number {
   const combo = effect.scalesWithCombo ? Math.max(0, resolved.comboMultiplier - 1) : 1;
   const bow = effect.doublesForBows && /bow/i.test(resolved.weapon.type) ? 2 : 1;
-  return combo * bow * (isOverload(effect) ? resolved.headShare : 1);
+  return combo * bow * (isOverload(effect) ? resolved.overloadScale : 1);
 }
 
 /** `amplified`: the most a set multiplies the value by. `noIdle`: neverIdle. */
