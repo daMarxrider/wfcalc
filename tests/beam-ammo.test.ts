@@ -105,12 +105,11 @@ void test('a reload buff is up for its seconds of the longer magazine cycle', ()
 });
 
 const RIFLE = ['Serration', 'Split Chamber', 'Point Strike', 'Vital Sense', 'Speed Trigger', 'Hellfire', 'Infected Clip', 'Vile Acceleration', 'Fast Hands', 'Magazine Warp'];
-const SHOTGUN = ['Primed Point Blank', 'Galvanized Hell', 'Critical Deceleration', 'Primed Ravage', 'Blunderbuss', 'Toxic Barrage', 'Scattering Inferno', 'Ammo Stock', 'Tactical Pump', 'Accelerated Blast'];
 const PISTOL = ['Hornet Strike', 'Barrel Diffusion', 'Lethal Torrent', 'Primed Pistol Gambit', 'Primed Target Cracker', 'Heated Charge', 'Pathogen Rounds', 'Quickdraw', 'Slip Magazine', 'Gunslinger'];
 const WALKS: [string, string[], Partial<Build>][] = [
   ['Amprex', RIFLE, {}],
   ['Amprex', RIFLE, { buffs: ['energized-munitions'] }],
-  ['Phantasma Prime', SHOTGUN, {}],
+  ['Tenet Glaxion', RIFLE, {}],
   ['Synoid Gammacor', PISTOL, {}],
 ];
 
