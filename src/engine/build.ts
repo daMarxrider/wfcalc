@@ -290,8 +290,8 @@ export interface ResolvedBuild {
    * hit's modded base damage, all types, before physical and elemental mods and quantization.
    */
   dotSeed: number;
-  /** Primary Compression's damage: added to the base damage bucket or multiplied with it (0 and 1 without it). */
-  compression: { add: number; multiplier: number };
+  /** Primary Compression's damage: added to the base damage bucket or multiplied with it (0 and 1 without it), and its Ammo Efficiency. */
+  compression: { add: number; multiplier: number; ammo: number };
   /** Critical multiplier bonuses that need a crit chance below a limit (Prelude of Might), whether they hold or not. */
   gatedCrit: { below: number; value: number; base: boolean }[];
   /** Kuva/Tenet/Coda bonus element in effect (the player's pick or the 60% default), null when none. */
@@ -1796,8 +1796,8 @@ function compressionEntry(r: Resolving): NonNullable<Snapshot['compression']>[st
  * (Firestorm), read through the wiki's per-attack table; on most weapons the bonus multiplies
  * with Serration-type bonuses, on a few it adds to them.
  */
-function compressionOf(r: Resolving, rank: number | null, bonus: Bonus): { multiplier: number; add: number; radius: number } {
-  const none = { multiplier: 1, add: 0, radius: 1 };
+function compressionOf(r: Resolving, rank: number | null, bonus: Bonus): { multiplier: number; add: number; ammo: number; radius: number } {
+  const none = { multiplier: 1, add: 0, ammo: 0, radius: 1 };
   if (rank === null) return none;
   const aiming: Effect = { target: 'baseDamage', op: 'add', value: 0, condition: 'aiming', raw: 'Primary Compression: on aim' };
   const active = conditionStacks(aiming, r.conditions, {
@@ -1818,8 +1818,9 @@ function compressionOf(r: Resolving, rank: number | null, bonus: Bonus): { multi
   const radius = entry.radius * (1 + bonus('blastRadius'));
   const value = (0.5 + 0.1 * rank) * 0.8 * radius * entry.effectiveness;
   // +3% Ammo Efficiency per metre lost, +0.5% per rank, whatever the damage bonus does (wiki).
-  r.collected.byTarget.set('ammoEfficiency', bonus('ammoEfficiency') + (0.03 + 0.005 * rank) * 0.8 * radius);
-  return entry.stacking === 'adds' ? { multiplier: 1, add: value, radius: 0.2 } : { multiplier: 1 + value, add: 0, radius: 0.2 };
+  const ammo = (0.03 + 0.005 * rank) * 0.8 * radius;
+  r.collected.byTarget.set('ammoEfficiency', bonus('ammoEfficiency') + ammo);
+  return entry.stacking === 'adds' ? { multiplier: 1, add: value, ammo, radius: 0.2 } : { multiplier: 1 + value, add: 0, ammo, radius: 0.2 };
 }
 
 interface Firing { fireRate: number; magazineSize: number; reloadTime: number; shells: ReturnType<typeof shellReload> }
@@ -2106,7 +2107,7 @@ interface Modded extends Firing, DamageScale {
   flatShare: number;
   finalFactor: number;
   withoutOverload: number;
-  compression: { add: number; multiplier: number };
+  compression: { add: number; multiplier: number; ammo: number };
   sniperComboMultiplier: number;
   /** The modded blast radius over the weapon's (Firestorm, Volatile Quick Return; Primary Compression shrinks it to 20% while aiming). */
   blastRadiusMultiplier: number;

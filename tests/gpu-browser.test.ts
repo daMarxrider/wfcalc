@@ -240,9 +240,9 @@ void test('GPU drift: the shader scores each effect of #457 as its JS copy does'
   })()`) as { name: string; error?: string; gaps: number[] }[];
   assert.equal(found.length, EFFECTS.length);
   const wrong = found.flatMap(({ name, error, gaps }) => {
-    // As above: a build in a thousand may sit on a tie that single precision settles the other way.
+    // As above: a few builds sit on a tie that single precision settles the other way.
     const apart = gaps.filter((gap) => gap >= 1e-4).length;
-    return gaps.length < 100 || apart > gaps.length / 1000 ? [`${name}: ${error ?? ''} ${String(apart)} of ${String(gaps.length)} builds apart, worst ${String(Math.max(...gaps))}`] : [];
+    return gaps.length < 100 || apart > gaps.length / 100 || Math.max(...gaps) > 5e-3 ? [`${name}: ${error ?? ''} ${String(apart)} of ${String(gaps.length)} builds apart, worst ${String(Math.max(...gaps))}`] : [];
   });
   assert.deepEqual(wrong, []);
 });

@@ -277,7 +277,10 @@ function ammoParams({ zero, params }: ParamSource): void {
   params[P.timedSeconds] = timed?.off ? timed.seconds : 0;
   params[P.timedFireRate] = plain ? (lookup(zero.bonusTotals, 'fireRate') ?? 0) - (lookup(plain.bonusTotals, 'fireRate') ?? 0) : 0;
   const scale = (multipliers: number[]) => multipliers.reduce((cost, value) => cost * (1 - Math.min(1, value)), 1);
-  params[P.ammoEfficiency] = zero.ammo.efficiency;
+  // Primary Compression's part grows with the radius, like its damage bonus: counted from that channel.
+  const bonus = zero.compression.add + zero.compression.multiplier - 1;
+  params[P.compressionAmmo] = bonus > 0 ? zero.compression.ammo / bonus : 0;
+  params[P.ammoEfficiency] = zero.ammo.efficiency - params[P.compressionAmmo] * bonus;
   params[P.ammoScale] = scale(zero.ammo.multipliers);
   params[P.plainAmmoScale] = scale((plain ?? zero).ammo.multipliers);
   // shortcut: the first AMMO_SLOTS timed buffs only (no build has more today); a bigger table if one does.

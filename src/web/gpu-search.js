@@ -109,8 +109,8 @@ export const P = (() => {
   field('innate', 4);
   // Where `single` is on: the explosion in `stats` that multishot does not repeat (traits.ts ignoresMultishot).
   field('single'); field('radial', NT);
-  // compressionAdd and compressionScale: how CH.compression counts, 1 or 0; plated: whether CH.plated is Plated Round's.
-  field('sniperCombo'); field('compressionAdd'); field('compressionScale'); field('plated'); field('perShot'); field('fireRateMult'); field('headshotFactor');
+  // compressionAdd and compressionScale: how CH.compression counts, 1 or 0; compressionAmmo: Ammo Efficiency per CH.compression; plated: whether CH.plated is Plated Round's.
+  field('sniperCombo'); field('compressionAdd'); field('compressionScale'); field('compressionAmmo'); field('plated'); field('perShot'); field('fireRateMult'); field('headshotFactor');
   // Changes to the crit, status and multishot after their sums (gpu-model.ts lateParams); all skipped unless lateStats is on.
   field('lateStats'); field('doughty'); field('duplicate'); field('enervate'); field('enervatePellets');
   field('nextChance'); field('nextOnCrit'); field('nextCrit'); field('nextStatus'); field('gatedBelow'); field('gatedMultiplier'); field('gatedBonus');
@@ -627,9 +627,10 @@ function ammoUptime(chance, seconds, refresh, interval) {
  * multiplicative sources, with the timed buffs at their uptimes. Hit-triggered buffs depend on the
  * pellet rate, which depends on the cost: iterated as damage.ts ammoHit does.
  */
-function ammoCostOf(params, plain, shells, fireRate, reload, multishot, killSpacing) {
+function ammoCostOf(params, S, plain, { shells, fireRate, reload, multishot }, killSpacing) {
   const scale = params[plain ? P.plainAmmoScale : P.ammoScale];
-  const costWith = (extra) => (1 - Math.min(AMMO_CAP, Math.max(0, params[P.ammoEfficiency] + extra))) * scale;
+  const efficiency = params[P.ammoEfficiency] + S[CH.compression] * params[P.compressionAmmo];
+  const costWith = (extra) => (1 - Math.min(AMMO_CAP, Math.max(0, efficiency + extra))) * scale;
   const slot = (i, field) => params[P.ammoBuffs + i * AMMO_FIELDS + field];
   const chances = Array.from({ length: AMMO_SLOTS }, (_, i) => slot(i, 0));
   let cost = costWith(0);
@@ -783,7 +784,7 @@ function scoreState(params, A, B, order, plain, killSpacing, out = {}) {
   // Ammo Efficiency stretches the magazine: shots per reload.
   // Spool-up (traits.ts) restarts with every magazine: a pause of its own, like the reload.
   const pause = reload + params[P.spoolSum] / Math.max(0.01, fireRate);
-  const magazine = shells / Math.max(1e-6, ammoCostOf(params, plain, shells, fireRate, pause, multishot, killSpacing));
+  const magazine = shells / Math.max(1e-6, ammoCostOf(params, S, plain, { shells, fireRate, reload: pause, multishot }, killSpacing));
   let status = Math.max(0, params[P.statusChance] * (1 + S[CH.statusChance]) + S[CH.statusChanceFlat]);
   if (params[P.lateStats] > 0) ({ critBase, critMods, status, multishot } = lateStats(params, S, { critBase, critMods, status, multishot, fireRate, puncture: damage[T.puncture] / total }));
   const tier = pieces(P.vigilante, S[CH.vigilante]);
@@ -1521,7 +1522,7 @@ fn ammoSlot(i: u32, field: u32) -> f32 { return params[${P.ammoBuffs}u + i * ${A
 fn ammoCostWith(extra: f32, plain: bool) -> f32 {
   var scale = params[${P.ammoScale}u];
   if (plain) { scale = params[${P.plainAmmoScale}u]; }
-  return (1.0 - min(${AMMO_CAP}, max(0.0, params[${P.ammoEfficiency}u] + extra))) * scale;
+  return (1.0 - min(${AMMO_CAP}, max(0.0, params[${P.ammoEfficiency}u] + S[${CH.compression}u] * params[${P.compressionAmmo}u] + extra))) * scale;
 }
 // Average ammo per shot with the timed buffs at their uptimes (JS ammoCostOf).
 fn ammoCost(plain: bool, shells: f32, fireRate: f32, reload: f32, multishot: f32, killSpacing: f32) -> f32 {
@@ -1653,8 +1654,8 @@ ${single ? `    shareExplosion();
     if (S[${CH.fireRateLock}u] > 0.0) { kFireRate = params[${P.fireRate}u]; }
     // A heavy attack winds up first (JS fireRate).
     if (params[${P.windUp}u] > 0.0) { kFireRate = 1.0 / (params[${P.windUp}u] / max(0.01, 1.0 + S[${CH.heavyAttackSpeed}u]) + 1.0 / kFireRate); }
-    // Half a round goes up, as in the engine: round() goes to the even number.
-    shells = max(1.0, floor(params[${P.shellMagazine}u] * (1.0 + S[${CH.magazine}u]) + 0.5));
+    // Half a round goes up, as in the engine: round() goes to the even number, and in single precision 45 x 1.3 is just below 58.5.
+    shells = max(1.0, floor(params[${P.shellMagazine}u] * (1.0 + S[${CH.magazine}u]) * 1.000001 + 0.5));
     // Floor as in build.ts: a damage bonus of -100% or worse deals no damage (the JS mirror).
     bucket = 1.0 + S[${CH.baseDamage}u] + S[${CH.compression}u] * params[${P.compressionAdd}u];
     // Primary Plated Round (JS platedRound).
