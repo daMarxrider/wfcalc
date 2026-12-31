@@ -45,6 +45,10 @@ export const CHANNELS = [
   'setAmplify',
 ];
 export const CH = Object.fromEntries(CHANNELS.map((name, index) => [name, index]));
+// Two melee channels carry a gun's Primary Compression (its damage bonus, which Firestorm raises) and Primary Plated Round
+// (seconds after a reload): no channel more for every other build to add up. A gun has no wind-up and no combo to read them by.
+CH.compression = CH.heavyAttackSpeed;
+CH.plated = CH.gladiator;
 const NC = CHANNELS.length;
 /** Floats per candidate: A channels, B channels, half drain, base element index (-1 none). */
 export const STRIDE = 2 * NC + 2;
@@ -105,6 +109,7 @@ export const P = (() => {
   field('innate', 4);
   // Where `single` is on: the explosion in `stats` that multishot does not repeat (traits.ts ignoresMultishot).
   field('single'); field('radial', NT);
+  // compressionAdd and compressionScale: how CH.compression counts, 1 or 0; plated: whether CH.plated is Plated Round's.
   field('sniperCombo'); field('compressionAdd'); field('compressionScale'); field('plated'); field('perShot'); field('fireRateMult'); field('headshotFactor');
   // Changes to the crit, status and multishot after their sums (gpu-model.ts lateParams); all skipped unless lateStats is on.
   field('lateStats'); field('doughty'); field('duplicate'); field('enervate'); field('enervatePellets');
@@ -674,8 +679,8 @@ function attackAt(params, multishot) {
 }
 
 /** Primary Plated Round's share of the base damage bucket (build.ts platedRoundOf). */
-function platedRound(params, shells, fireRate) {
-  return params[P.plated] > 0 ? 0.15 * Math.sqrt(5 * shells) * Math.min(1, (params[P.plated] * fireRate * params[P.perShot]) / shells) : 0;
+function platedRound(params, S, shells, fireRate) {
+  return params[P.plated] > 0 ? 0.15 * Math.sqrt(5 * shells) * Math.min(1, (S[CH.plated] * fireRate * params[P.perShot]) / shells) : 0;
 }
 
 /** Shots after which an Enervate cycle is cut off; it ends long before (each adds up to 10% crit chance). */
@@ -746,9 +751,9 @@ function scoreState(params, A, B, order, plain, killSpacing, out = {}) {
   const fireRate = heavyRate(params, S, swingRate);
   // Shell-by-shell reloads load the real capacity, not the Ammo Efficiency stretched magazine.
   const shells = Math.max(1, Math.round(params[P.shellMagazine] * (1 + S[CH.magazine])));
-  const bucket = 1 + S[CH.baseDamage] + params[P.compressionAdd] + platedRound(params, shells, fireRate);
+  const bucket = 1 + S[CH.baseDamage] + S[CH.compression] * params[P.compressionAdd] + platedRound(params, S, shells, fireRate);
   if (bucket <= 0) return 0;
-  const db = bucket * params[P.compressionScale];
+  const db = bucket * (1 + S[CH.compression] * params[P.compressionScale]);
   const overloadShare = S[CH.overloadAdd] / bucket;
   const finalFactor = (1 - overloadShare) * (1 + S[CH.damageMultiplier]) + overloadShare;
   const direct = (1 + S[CH.directDamage]) * finalFactor * params[P.sniperCombo];
@@ -1650,11 +1655,11 @@ ${single ? `    shareExplosion();
     // Half a round goes up, as in the engine: round() goes to the even number.
     shells = max(1.0, floor(params[${P.shellMagazine}u] * (1.0 + S[${CH.magazine}u]) + 0.5));
     // Floor as in build.ts: a damage bonus of -100% or worse deals no damage (the JS mirror).
-    bucket = 1.0 + S[${CH.baseDamage}u] + params[${P.compressionAdd}u];
+    bucket = 1.0 + S[${CH.baseDamage}u] + S[${CH.compression}u] * params[${P.compressionAdd}u];
     // Primary Plated Round (JS platedRound).
-    if (params[${P.plated}u] > 0.0) { bucket += 0.15 * sqrt(5.0 * shells) * min(1.0, params[${P.plated}u] * kFireRate * params[${P.perShot}u] / shells); }
+    if (params[${P.plated}u] > 0.0) { bucket += 0.15 * sqrt(5.0 * shells) * min(1.0, S[${CH.plated}u] * kFireRate * params[${P.perShot}u] / shells); }
     if (!(bucket > 0.0)) { return 0.0; }
-    db = bucket * params[${P.compressionScale}u];
+    db = bucket * (1.0 + S[${CH.compression}u] * params[${P.compressionScale}u]);
   }
   let overloadShare = S[${CH.overloadAdd}u] / bucket;
   let finalFactor = (1.0 - overloadShare) * (1.0 + S[${CH.damageMultiplier}u]) + overloadShare;
