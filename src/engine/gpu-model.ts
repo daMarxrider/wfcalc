@@ -42,7 +42,7 @@ const SETS = { vigilante: 'Vigilante Set', gladiator: 'Gladiator Set' } as const
 /**
  * `reloadTiming` turns on the reload buffs' timing in the pre-filter (#127: off until the first
  * reload). Off, they keep their long-fight share there, as before: the timing costs up to 3x the
- * GPU time on a pool with a reload mod. The exact pass times them either way.
+ * GPU time on a pool with a reload mod. The exact pass times them either way. Primary Plated Round is timed in any case (#457).
  */
 export function gpuModel(snapshot: Snapshot, request: BruteForceRequest, keep = 20_000, { reloadTiming = false } = {}): GpuModel {
   const plan = gpuPlan(snapshot, request);
@@ -104,6 +104,11 @@ function channelsOf(snapshot: Snapshot, resolved: Resolved, mods: BuildMod[], { 
   out[CH['impactProc:slash']] = totals['impactProc:slash'] ?? 0;
   out[CH['impactProc:magnetic']] = totals['impactProc:magnetic'] ?? 0;
   out[CH.gladiator] = setCount(snapshot, mods, SETS.gladiator);
+  // On a gun these two channels are free (gpu-search.js CH.compression, CH.plated).
+  if (!resolved.weapon.category.includes('melee')) {
+    out[CH.compression] = resolved.compression.add + resolved.compression.multiplier - 1;
+    out[CH.plated] = totals.platedRound ?? 0;
+  }
   if (amplifySet) out[CH.setAmplify] = setCount(snapshot, mods, amplifySet);
   for (const lead of resolved.physicalLeads) out[CH[`${lead.kind === 'riven' ? 'tauLeadRiven' : 'tauLead'}:${lead.type}`]] += 1;
   return out;
@@ -193,9 +198,9 @@ function damageParams({ snapshot, plan, weapon, enemy, zero, params }: ParamSour
   const violet = shardEffects(plan.base.shards, weapon.category).electricity * DAMAGE_TYPES.reduce((sum, type) => sum + (lookup(stats, type) ?? 0), 0);
   BASE_ELEMENTS.forEach((element, e) => { params[P.innate + e] = (lookup(stats, element) ?? 0) + (element === 'electricity' ? violet : 0); });
   params[P.sniperCombo] = zero.sniperComboMultiplier;
-  params[P.compressionAdd] = zero.compression.add;
-  params[P.compressionScale] = zero.compression.multiplier;
-  params[P.plated] = weapon.type === 'Bow' ? 0 : lookup(zero.bonusTotals, 'platedRound') ?? 0;
+  params[P.compressionAdd] = zero.compression.add > 0 ? 1 : 0;
+  params[P.compressionScale] = zero.compression.multiplier > 1 ? 1 : 0;
+  params[P.plated] = platedRoundOn(zero) ? 1 : 0;
   params[P.perShot] = zero.ammo.perShot;
 }
 
@@ -228,6 +233,9 @@ function weaponParams({ plan, weapon, zero, params }: ParamSource): void {
   params[P.rechargePerRound] = rechargePerRound(zero);
   params[P.shellMagazine] = stats.magazineSize;
 }
+
+/** Primary Plated Round; it does nothing on a bow (build.ts platedRoundOf). */
+const platedRoundOn = (zero: Resolved): boolean => zero.weapon.type !== 'Bow' && (lookup(zero.bonusTotals, 'platedRound') ?? 0) > 0;
 
 /**
  * What changes the crit chance, the crit multiplier, the status chance or the multishot after their sums (build.ts chancesOf,
@@ -512,7 +520,8 @@ export function vectorModel(snapshot: Snapshot, plan: ModelPlan, items: ModelIte
   const clash = clashMasks(snapshot, names);
 
   const zero = resolve(baseMods, Number(plan.base.conditions?.statusTypes ?? 1), undefined, atZero);
-  const reloads = !selection.reloadTiming ? [] : reloadSlots({
+  // Plated Round is nothing before the first reload and up to several times the damage after it, so it is always timed.
+  const reloads = !selection.reloadTiming && !platedRoundOn(zero) ? [] : reloadSlots({
     items, baseMods, zero,
     resolve: (mods, types, riven, reloadedAgo) => channelsOf(snapshot, resolve(mods, types, riven, atZero, reloadedAgo), mods, target),
     secondsOf: (mods, riven) => resolve(mods, 1, riven, atZero).reloadBuffSeconds,

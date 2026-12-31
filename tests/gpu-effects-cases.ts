@@ -2,10 +2,12 @@
 import type { BruteForceRequest } from '../src/engine/bruteforce.ts';
 
 const FIGHT = { enemy: 'Bombard', level: 150, pool: 11, simulate: true, kills: 1, limit: 1, workers: 1 };
-const search = (weapon: string, base: BruteForceRequest['base'], rest: Partial<BruteForceRequest> = {}): BruteForceRequest => ({ ...FIGHT, weapon, base, ...rest });
+/** `form` is the API's (the browser test); in a request `base.incarnon` decides. */
+type Case = BruteForceRequest & { form?: 'normal' | 'incarnon' };
+const search = (weapon: string, base: BruteForceRequest['base'], rest: Partial<Case> = {}): Case => ({ ...FIGHT, weapon, base, ...rest });
 const MAX = { stackMode: 'max' as const };
 
-export const EFFECTS: [string, BruteForceRequest][] = [
+export const EFFECTS: [string, Case][] = [
   ['Secondary Enervate', search('Lex Prime', { arcanes: ['Secondary Enervate'] }, { form: 'normal' })],
   ['Secondary Enervate on pellets that each hit', search('Laetum', { arcanes: ['Secondary Enervate'] }, { form: 'normal' })],
   ['Secondary Enervate at rank 0', search('Lex Prime', { arcanes: [{ name: 'Secondary Enervate', rank: 0 }] }, { form: 'normal' })],
