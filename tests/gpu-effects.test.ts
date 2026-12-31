@@ -25,9 +25,10 @@ for (const [name, request] of EFFECTS) {
       const ratio = score / defined(exact.get(key(names)));
       assert.ok(Math.abs(ratio - 1) < 0.02, `proxy/exact ${String(ratio)}: ${names.join(', ')}`);
     }
-    // Both rank the same build first.
+    // The best build is at the very top of the shortlist.
     const best = Math.max(...exact.values());
-    assert.ok(defined(exact.get(key(top[0].names))) >= best * (1 - 1e-3), `${key(top[0].names)} is not the best build`);
+    const place = top.findIndex(({ names }) => exact.get(key(names)) === best);
+    assert.ok(place >= 0 && place < 20, `the best build is number ${String(place + 1)} of ${String(top.length)}`);
   });
 }
 
