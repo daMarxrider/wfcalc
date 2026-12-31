@@ -907,6 +907,31 @@ Whole searches with the new shader (shortlist 20,000), and the CPU search for th
 The riven picker shares the damage model. On 4,000 rivens spread evenly over all of them, times 8 slots, its GPU time is 0.004 of main's on Soma Prime (17 s to 0.07 s) and 0.006 on Hek (9 s to 0.06 s), with the same slot chosen for every riven. All 130,825 rivens of Soma Prime take 2.0-2.3 s, all 112,828 of Hek 1.5 s.
 Compile time with nothing cached (a salted constant), one run each: 137.5 s on main, 139.0 s after the first two changes, 29.8 s after the third.
 
+## GPU all-rounder: old and new shader, and what its shortlists can miss (2026-12-31)
+
+The all-rounder scans once per enemy, so it gains what the single searches gained in #536 to #538. GPU pass time from timestamp queries, RTX 3050 Ti Mobile, versions in turns (2 rounds), the nine default enemies at level 150, pools cut to 18 mods, shortlist of 300. New over old, lowest and highest of the nine enemies:
+
+| Weapon | New / old GPU time |
+|---|---|
+| Hek | 0.003 to 0.011 |
+| Soma Prime | 0.004 to 0.259 |
+| Torid Incarnon | 0.003 to 0.199 |
+| Nikana Prime | 0.007 to 0.322 |
+
+The same 300 builds were kept in all 36 cases. In three of them some scores differ by 3% to 12%, nearly all from the reload fix (#538): on pools of 16 mods, builds more than 0.01% off the JS copy went from 272 to 3 of about 15,900. Those 3 are not explained yet.
+
+**Can the shortlists miss the best build? (#542)** Only builds on some enemy's shortlist are compared on the whole set. `setMargin` now checks after every search whether that was enough: a build on no list scores at most the last kept score on every enemy, so its mean of best / score is at least the mean of best / last kept score. If a kept build does better than that, the best one is on the lists, by the reduced model.
+
+A trial shader that scores every combination on the whole set (one run each, all mods, 11,111 kept per enemy) found the same best build and the same best 200:
+
+| Weapon | Combinations | Nine scans | Extra scan over the set | Limit for builds outside / best build |
+|---|---|---|---|---|
+| Hek | 377,348,994 | 775 s | 434 s | 1.89 / 1.20 |
+| Soma Prime | 215,553,195 | 645 s | 360 s | not recorded |
+| Torid Incarnon | 260,932,815 | 942 s | 448 s | not recorded |
+
+The extra scan is not built: 0.48 to 0.56 of the nine scans on top, for nothing found.
+
 ## Attempts
 
 | Idea | Baseline → result | Verdict | Why |
