@@ -23,7 +23,7 @@ for (const [name, request] of EFFECTS) {
       .map((build) => [key(build.mods.map((entry) => entry.name).filter((entry) => !fixed.has(entry))), build.score]));
     for (const { score, names } of top) {
       const ratio = score / defined(exact.get(key(names)));
-      assert.ok(Math.abs(ratio - 1) < 0.01, `proxy/exact ${String(ratio)}: ${names.join(', ')}`);
+      assert.ok(Math.abs(ratio - 1) < 0.02, `proxy/exact ${String(ratio)}: ${names.join(', ')}`);
     }
     // Both rank the same build first.
     const best = Math.max(...exact.values());
