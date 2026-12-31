@@ -1199,7 +1199,7 @@ modes and conditions apply to them:
   and Ax-52 while aiming, and the melee ones (Ekhein, Sibear, Pride, Wrath, Lesion, Dual Viciss,
   Tonkkatt, Pennant, Dorrclave).
 - **Innate**: Cernos Prime x1.5 headshots (its own multiplier), Kuva Chakkhurr +50% and Synapse
-  +20% headshot damage, Daikyu Prime +250% weak-point crit chance, x1 headshots
+  +20% headshot damage, Daikyu Prime +250% weak-point crit chance, x1 headshots on some shots
   (section 15), Sarpa/Vastilok +25% physical, Cedo +60% damage and Galariak Prime +10% crit per status type,
   Coda Motovore (physical mods x6, strongest one picks +40% attack speed or +100% status),
   Venato Prime (every status hit also procs Tau).
