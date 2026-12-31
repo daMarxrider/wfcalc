@@ -12,7 +12,7 @@
  */
 import { isMovementEffect } from './frame-stats.ts';
 import type { Build, ResolvedBuild } from './build.ts';
-import { arcaneGroupOf, arcaneSlotsOf, COMPRESSION_NOT_AIMING, fireModeChoices, needsAiming, resolveBuild } from './build.ts';
+import { arcaneGroupOf, arcaneSlotsOf, COMPRESSION_NOT_AIMING, conditionStacks, fireModeChoices, hitZoneOf, needsAiming, resolveBuild, statsForMode } from './build.ts';
 import { arcaneEffectsAt, RESIDUAL_ARCANE_ELEMENT, runKillSources } from './arcanes.ts';
 import { DEFAULT_KILLS, GROUP_SIZE, hitEnemy, type EnemyHit, type HitOptions } from './damage.ts';
 import { scaleEnemy, type ScaledEnemy } from './enemy.ts';
@@ -34,8 +34,27 @@ export const DAMAGE_TARGETS = new Set([
   'baseDamage', 'multishot', 'critChance', 'critDamage', 'statusChance', 'statusDuration',
   'statusDamage', 'fireRate', 'reloadSpeed', 'magazine', 'element', 'forcedProc',
   'directDamage', 'factionDamage', 'headshotMultiplier', 'heavyAttackDamage', 'heavyAttackSpeed', 'comboDuration',
-  'convert', 'ammoMax', 'blastRadius',
+  'convert', 'ammoMax', 'blastRadius', 'impactProc', 'weakPointDamage', 'weakPointCritChance', 'throwDamage',
 ]);
+
+/**
+ * Damage effects the searches leave out, with the reason. A test holds every mod effect the engine
+ * counts against these two lists.
+ */
+export const LEFT_OUT_TARGETS: Record<string, string> = {
+  initialCombo: 'only the ability combo weapons (Whipclaw) read it, a melee search assumes a full combo anyway, and the GPU search cannot add it per mod',
+};
+
+/** Whether an effect can count in the fights asked for: head hits, throws and open mercy kills are the request's to say. */
+function canCount(mod: ModData, effect: ModData['effects'][number], weapon: WeaponData, base: Partial<Build>): boolean {
+  if (!DAMAGE_TARGETS.has(String(effect.target))) return false;
+  const headOnly = effect.target === 'weakPointDamage' || effect.target === 'weakPointCritChance';
+  if (effect.target === 'throwDamage') return Boolean(base.mode ? statsForMode(weapon, base.mode).mode?.trigger === 'Thrown' : base.conditions?.throwing);
+  if (!headOnly) return true;
+  // At "max" stacks everything counts but what the player has to switch on.
+  return hitZoneOf(base) === 'head'
+    && conditionStacks(effect, base.conditions ?? {}, { mode: base.stackMode === 'none' ? 'none' : 'max', override: base.sourceStacks?.[mod.name], hit: 'head' }) > 0;
+}
 
 export { LOWER_IS_BETTER };
 export const isDrawback = (effect: { value: number; target: unknown }): boolean =>
@@ -202,6 +221,8 @@ export function isFactionMod(mod: ModData): boolean {
 export interface SearchableOptions {
   exilus?: boolean;
   factionMods?: boolean;
+  /** How the build is played: without head hits, a mod with weak point effects only is left out, and so on (canCount). */
+  base?: Partial<Build>;
 }
 
 /** Says that faction mods were left out, when one would fit the weapon. */
@@ -215,7 +236,7 @@ export function factionModsAssumption(snapshot: Snapshot, weapon: WeaponData, fa
  * Exilus, and the player owns them (`excluded` holds lower-cased names). Faction mods only when asked.
  */
 export function searchableMods(snapshot: Snapshot, weapon: WeaponData, excluded = new Set<string>(), options: SearchableOptions = {}): ModData[] {
-  const { exilus = false, factionMods = false } = options;
+  const { exilus = false, factionMods = false, base = {} } = options;
   // modsForWeapon also accepts the category-wide classes ("Primary": Hunter Munitions), which a
   // match on the weapon's own class ("Rifle") alone left out of every search.
   return modsForWeapon(snapshot, weapon).filter((mod) => {
@@ -229,7 +250,7 @@ export function searchableMods(snapshot: Snapshot, weapon: WeaponData, excluded 
     // A set piece counts towards its set bonus even when its own line does nothing for damage
     // (Vigilante Supplies: enhanced crits), so it is worth searching too.
     if (mod.set && DAMAGE_SETS.has(mod.set)) return true;
-    return mod.effects.some((effect) => DAMAGE_TARGETS.has(String(effect.target)));
+    return mod.effects.some((effect) => canCount(mod, effect, weapon, base));
   });
 }
 
@@ -416,7 +437,7 @@ function searchSetup(snapshot: Snapshot, request: SearchRequest): SearchSetup {
   const assumedCombo = weapon.category === 'melee' && request.base?.comboHits === undefined;
   const given = hasRivenSlot(weapon) ? request.base ?? {} : { ...request.base, riven: undefined };
   const base = assumedCombo ? { ...given, comboHits: 220 } : given;
-  const fitsWeapon = searchableMods(snapshot, weapon, excluded, { factionMods: request.factionMods });
+  const fitsWeapon = searchableMods(snapshot, weapon, excluded, { factionMods: request.factionMods, base });
   const rivenMod = base.riven ? rivenAsMod(base.riven) : null;
   const rivenSlots = rivenMod ? 1 : 0;
   const slots = SEARCH_SLOTS - rivenSlots;
