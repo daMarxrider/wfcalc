@@ -59,7 +59,7 @@ export type LeafCeiling = (orders: readonly BuildMod[][], exilus: BuildMod | nul
 interface Frame extends CaseTarget {
   snapshot: Snapshot;
   context: Omit<MirrorContext, 'pieces'>;
-  /** The mirrors of the mods met so far, by name, rank and pieces of their set. */
+  /** The mirrors of the mods met so far (mirrorOfMod): by name, and by rank and pieces of their set where they have one. */
   mirrors: Map<string, Mirror>;
   riven: Mirror | null;
   rivenSlot: number;
@@ -88,8 +88,8 @@ interface Frame extends CaseTarget {
   marks: number;
   innate: BaseElement[];
   baseForced: Forced[];
-  /** pairedTypes by the hierarchy's elements. */
-  pairings: Map<string, Int8Array>;
+  /** pairedTypes by the hierarchy's elements (typesOf). */
+  pairings: Map<number, Int8Array>;
 }
 
 /** What stands for an amount that rounding alone can make: far above any rounding error, far below any damage or round that counts. */
@@ -205,7 +205,7 @@ export function orderFights(snapshot: Snapshot, plan: CeilingPlan, scaled: Scale
     const sums = sumPools(frame, mirrors);
     const scalars = scalarsOf(frame, mirrors, sums, seconds);
     if (!scalars) return null;
-    const damage = damageOf(frame, mirrors, sums);
+    const damage = damageOf(frame, mirrors, sums, noDamage());
     const ceilingAt = (allowed: number, mostPulls: number): FightCeiling => {
       const ticking: TickingStatus[] = [];
       return { most: caseCeiling(frame, { ...scalars, allowed, mostPulls, windows: new Map() }, { ...damage, ticking }), ticking };
@@ -332,19 +332,28 @@ function bits(mask: number): number {
   return count;
 }
 
+/** The mirror of one of `mods`, worked out once a search; null for a mod the game does not have. */
+function mirrorOfMod({ snapshot, context, mirrors }: Frame, { name, rank }: BuildMod, mods: readonly BuildMod[]): Mirror | null {
+  const mod = lookup(snapshot.mods, name);
+  if (!mod) return null;
+  const pieces = mod.set ? mods.filter((other) => lookup(snapshot.mods, other.name)?.set === mod.set).length : 0;
+  // Nearly every mod of a search has no set and no rank of its own: its name says it all, and no text is built for every slot.
+  const key = rank === undefined && !mod.set ? name : `${name}|${String(rank)}|${String(pieces)}`;
+  let mirror = mirrors.get(key);
+  if (!mirror) {
+    mirror = mirrorOf({ ...context, pieces }, mod, rank);
+    mirrors.set(key, mirror);
+  }
+  return mirror;
+}
+
 /** The mods of one slot order as mirrors, in slot order, the riven in its place; null when one is not followed. */
 function mirrorsOf(frame: Frame, order: readonly BuildMod[], exilus: BuildMod | null): Mirror[] | null {
-  const { snapshot, mirrors } = frame;
   const mods = exilus ? [...order, exilus] : order;
-  const setOf = (name: string): string | null | undefined => lookup(snapshot.mods, name)?.set;
   const list: Mirror[] = [];
-  for (const { name, rank } of mods) {
-    const mod = lookup(snapshot.mods, name);
-    if (!mod) return null;
-    const pieces = mod.set ? mods.filter((other) => setOf(other.name) === mod.set).length : 0;
-    const key = `${name}|${String(rank)}|${String(pieces)}`;
-    const mirror = mirrors.get(key) ?? mirrorOf({ ...frame.context, pieces }, mod, rank);
-    mirrors.set(key, mirror);
+  for (const slot of mods) {
+    const mirror = mirrorOfMod(frame, slot, mods);
+    if (!mirror) return null;
     list.push(mirror);
   }
   if (frame.riven) list.splice(Math.max(0, Math.min(frame.rivenSlot, list.length)), 0, frame.riven);
@@ -352,13 +361,24 @@ function mirrorsOf(frame: Frame, order: readonly BuildMod[], exilus: BuildMod | 
 }
 
 /** The base elements of a slot order as build.ts pairs them: the mods' in slot order, then the weapon's own. */
-const hierarchyOf = (frame: Frame, mirrors: Mirror[]): BaseElement[] => [...new Set([...mirrors.flatMap((mirror) => mirror.elements), ...frame.innate])];
+function hierarchyOf(frame: Frame, mirrors: Mirror[]): BaseElement[] {
+  const hierarchy: BaseElement[] = [];
+  const add = (element: BaseElement): void => { if (!hierarchy.includes(element)) hierarchy.push(element); };
+  for (const mirror of mirrors) mirror.elements.forEach(add);
+  frame.innate.forEach(add);
+  return hierarchy;
+}
 
 function typesOf(frame: Frame, mirrors: Mirror[]): Int8Array {
   const hierarchy = hierarchyOf(frame, mirrors);
-  const key = hierarchy.join();
-  const types = frame.pairings.get(key) ?? pairedTypes(hierarchy);
-  frame.pairings.set(key, types);
+  // The elements in their order as one number, a digit of 1 to 4 each.
+  let key = 0;
+  for (const element of hierarchy) key = key * 10 + BASE_ELEMENTS.indexOf(element) + 1;
+  let types = frame.pairings.get(key);
+  if (!types) {
+    types = pairedTypes(hierarchy);
+    frame.pairings.set(key, types);
+  }
   return types;
 }
 
@@ -378,8 +398,8 @@ interface Sums { pools: Float64Array; lows: Float64Array }
 
 function sumPools(frame: Frame, mirrors: Mirror[]): Sums {
   const statusTypes = statusTypesAtMost(frame, mirrors);
-  const pools = Float64Array.from(frame.base);
-  const lows = Float64Array.from(frame.baseLow);
+  const pools = frame.base.slice();
+  const lows = frame.baseLow.slice();
   for (const mirror of mirrors) {
     for (const pool of mirror.touched) {
       pools[pool] += mirror.plain[pool] + statusTypes * mirror.perType[pool];
@@ -432,22 +452,27 @@ function scalarsOf(frame: Frame, mirrors: Mirror[], { pools, lows }: Sums, allow
   };
 }
 
-/** The damage of a slot order by type, before the damage bonus, at the pools' `sums`: `types` says what each base element ends up as. */
-function amountsOf(frame: Frame, sums: Float64Array, types: Int8Array): Float64Array {
-  const amounts = new Float64Array(DAMAGE_TYPES.length);
-  PHYSICAL_TYPES.forEach((type, index) => {
+/** The pool and the damage type of each physical type and each combined type (COMBINED_ADDS), looked up once. */
+const PHYSICAL_AT = PHYSICAL_TYPES.map((type) => ({ pool: P[type], at: typeIndex(type) }));
+const COMBINED_AT = COMBINED_ADDS.map((type) => ({ pool: P[`element:${type}`], at: typeIndex(type) }));
+
+const noDamage = (): CaseDamage => ({ typed: new Float64Array(DAMAGE_TYPES.length), least: new Float64Array(DAMAGE_TYPES.length) });
+
+/** The damage of a slot order by type, before the damage bonus, at the pools' `sums`, into `amounts`: `types` says what each base element ends up as. */
+function amountsInto(amounts: Float64Array, frame: Frame, sums: Float64Array, types: Int8Array): void {
+  amounts.fill(0);
+  PHYSICAL_AT.forEach(({ pool, at }, index) => {
     // At exactly -100% the build's own sum, in its slot order, can be a rounding crumb above 0 where this one is not, and any amount counts as a type (1 a pellet against armour).
-    const factor = 1 + sums[P[type]];
-    amounts[typeIndex(type)] = factor > -CRUMB ? frame.physical[index] * Math.max(CRUMB, factor) : 0;
+    const factor = 1 + sums[pool];
+    amounts[at] = factor > -CRUMB ? frame.physical[index] * Math.max(CRUMB, factor) : 0;
   });
-  COMBINED_ADDS.forEach((type, index) => { amounts[typeIndex(type)] = frame.combined[index] + frame.baseTotal * Math.max(0, sums[P[`element:${type}`]]); });
+  COMBINED_AT.forEach(({ pool, at }, index) => { amounts[at] = frame.combined[index] + frame.baseTotal * Math.max(0, sums[pool]); });
   // An element no mod adds has a sum of 0 and keeps the weapon's own amount.
   types.forEach((type, element) => { if (type >= 0) amounts[type] += frame.elemental[element] + frame.baseTotal * Math.max(0, sums[P.heat + element]); });
-  return amounts;
 }
 
 /**
- * build.ts addInnateCombined and pairTau: the Tau of the mods, into the damage of a slot order (amountsOf). Without a physical
+ * build.ts addInnateCombined and pairTau: the Tau of the mods, into the damage of a slot order (amountsInto). Without a physical
  * mod it stays Tau. With one it joins the type of the first as Bind, Marrow or Rend, and takes along what the mods added to that type.
  */
 function addTau(frame: Frame, mirrors: Mirror[], { pools, lows }: Sums, { typed, least }: CaseDamage): void {
@@ -472,10 +497,11 @@ function addTau(frame: Frame, mirrors: Mirror[], { pools, lows }: Sums, { typed,
   least[from] = Math.max(0, least[from] - movedMost);
 }
 
-/** The damage of a slot order by type, its Tau paired, at the most and at the least. */
-function damageOf(frame: Frame, mirrors: Mirror[], { pools, lows }: Sums): CaseDamage {
+/** The damage of a slot order by type, its Tau paired, at the most and at the least, written over what `damage` held. */
+function damageOf(frame: Frame, mirrors: Mirror[], { pools, lows }: Sums, damage: CaseDamage): CaseDamage {
   const types = typesOf(frame, mirrors);
-  const damage = { typed: amountsOf(frame, pools, types), least: amountsOf(frame, lows, types) };
+  amountsInto(damage.typed, frame, pools, types);
+  amountsInto(damage.least, frame, lows, types);
   addTau(frame, mirrors, { pools, lows }, damage);
   return damage;
 }
@@ -508,9 +534,11 @@ function ceilingsOf(frame: Frame, orders: readonly BuildMod[][], exilus: BuildMo
   const scalars = scalarsOf(frame, first, { pools, lows }, allowed);
   if (!scalars) return null;
   const idleMost = frame.baseSpreads ? null : idleMostOf(frame, first, lows, scalars.firing);
+  // One pair of lists for all orders: what is made of an order below keeps numbers only.
+  const damage = noDamage();
   return orders.map((order, index) => {
     const mirrors = index === 0 ? first : mirrorsOf(frame, order, exilus) ?? first;
-    const { typed, least } = damageOf(frame, mirrors, { pools, lows });
+    const { typed, least } = damageOf(frame, mirrors, { pools, lows }, damage);
     const spreads = frame.baseSpreads || SPREADING.some((type) => typed[type] > 0 || scalars.forced.some((proc) => proc.type === type));
     return { most: caseCeiling(frame, scalars, { typed, least }), firing: scalars.firing, spreads, idleMost, kills: !frame.mustKill || killsAtLeast(frame, leastOf(frame, first, scalars, { lows, amounts: least })) };
   });

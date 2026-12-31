@@ -240,10 +240,25 @@ const noTicks = (): TickSum => ({ sure: { health: 0, shield: 0 }, rolled: { heal
 
 /** The status rolls: each type at its largest share, and never more than all of them on the type they do most on. */
 function partOf(some: TickSum[]): OnLayers {
-  const on = (layer: keyof OnLayers): number => some.reduce((sum, { sure }) => sum + sure[layer], 0)
-    + Math.min(Math.max(...some.map(({ best }) => best[layer])), some.reduce((sum, { rolled }) => sum + rolled[layer], 0));
-  return { health: on('health'), shield: on('shield') };
+  const sure = { health: 0, shield: 0 };
+  const rolled = { health: 0, shield: 0 };
+  const best = { health: 0, shield: 0 };
+  for (const one of some) {
+    sure.health += one.sure.health;
+    sure.shield += one.sure.shield;
+    rolled.health += one.rolled.health;
+    rolled.shield += one.rolled.shield;
+    best.health = Math.max(best.health, one.best.health);
+    best.shield = Math.max(best.shield, one.best.shield);
+  }
+  return { health: sure.health + Math.min(best.health, rolled.health), shield: sure.shield + Math.min(best.shield, rolled.shield) };
 }
+
+/** Of each DOTS entry, looked up once: the damage type of the status and of its tick, and the pool of its element's bonus (null: no base element). */
+const DOTS_AT = DOTS.map(({ type, tick }) => {
+  const element = (BASE_ELEMENTS as readonly string[]).indexOf(type);
+  return { at: typeIndex(type), tickAt: typeIndex(tick), pool: element >= 0 ? P.heat + element : null };
+});
 
 /**
  * dot.ts computeDot: the most one pull's procs deal over their ticks, by the layer the ticks land
@@ -259,17 +274,17 @@ function dotCeiling(target: CaseTarget, s: Scalars, { typed, procs, ticking }: A
   // Of the first class, Electricity and Gas, also what ticks in one second.
   const second = noTicks();
   let blastProcs = 0;
-  DOTS.forEach(({ type, tick, merged, blast, timing }, index) => {
-    const at = typeIndex(type);
+  for (let index = 0; index < DOTS.length; index++) {
+    const { type, tick, merged, blast, timing } = DOTS[index];
+    const { at, tickAt, pool } = DOTS_AT[index];
     const whole = typed[at] > 0 ? multishot * s.statusChance : 0;
     const natural = whole * procs.share(at);
     const { always, onCrits } = forcedOf(s, at, raised.crits);
-    if (whole + always + onCrits <= 0) return;
-    const element = (BASE_ELEMENTS as readonly string[]).indexOf(type);
-    const scale = TICK_COEFFICIENT[type] * Math.max(0, 1 + (element >= 0 ? s.pools[P.heat + element] : 0)) * s.statusDamage * s.faction
+    if (whole + always + onCrits <= 0) continue;
+    const scale = TICK_COEFFICIENT[type] * Math.max(0, 1 + (pool === null ? 0 : s.pools[pool])) * s.statusDamage * s.faction
       * (type === 'toxin' ? 1 + target.resolved.toxinStatusDamageBonus : 1);
     const raw = (seed + (merged || blast ? 0 : 1)) * scale;
-    const toShield = target.location * (tick === 'true' ? 1 : target.onHealth[typeIndex(tick)]);
+    const toShield = target.location * (tick === 'true' ? 1 : target.onHealth[tickAt]);
     const toHealth = toShield * (tick === 'true' ? 1 : raised.taken) * raised.viral;
     const onShield = toShield * target.tickOnShield[index] * raised.magnetic;
     // One tick of a proc: its own, and the merged tick's +1 (at most twice a tick's worth).
@@ -281,23 +296,24 @@ function dotCeiling(target: CaseTarget, s: Scalars, { typed, procs, ticking }: A
       // Per second of the fight.
       heat.health = each * toHealth;
       heat.shield = each * onShield;
-      return;
+      continue;
     }
     // A merged tick adds one +1 a tick while a stack is up: at most 6 x duration a proc (dot.ts dotEntry `plusOne`).
     const extra = merged ? 6 * duration * scale : 0;
     const add = (into: TickSum, ofProc: (crit: number) => number): void => {
       const each = ofProc(raised.average);
       const sure = always * each + onCrits * ofProc(raised.onCrit);
-      for (const [layer, onLayer] of [['health', toHealth], ['shield', onShield]] as const) {
-        into.sure[layer] += sure * onLayer;
-        into.rolled[layer] += natural * each * onLayer;
-        into.best[layer] = Math.max(into.best[layer], whole * each * onLayer);
-      }
+      into.sure.health += sure * toHealth;
+      into.sure.shield += sure * onShield;
+      into.rolled.health += natural * each * toHealth;
+      into.rolled.shield += natural * each * onShield;
+      into.best.health = Math.max(into.best.health, whole * each * toHealth);
+      into.best.shield = Math.max(into.best.shield, whole * each * onShield);
     };
     add(classes[timing], (crit) => crit * raw * count + extra);
     if (timing === 0) add(second, oneTick);
     if (blast) blastProcs = natural + always + onCrits;
-  });
+  }
   // One layer for the ticks (no shields, or Toxin passes them): the classes cannot split.
   const split = target.hasShield && !(target.bypass && typed[T.toxin] > 0);
   const parts = split ? classes.map((one) => partOf([one])) : [partOf(classes)];
