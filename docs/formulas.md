@@ -1027,7 +1027,10 @@ Radial damage gets no headshot bonus and triggers no headshot conditions (Update
   crit       = w × average crit (head chance, doubled tiers) + (1 − w) × average crit (body)
   ```
   Ogris (100 Blast rocket + 600 Blast explosion) at the head: 100 × 3 + 600 = 900, not 2,100.
-- The Incarnon form keeps its zone: its AoE modes fire the whole form, direct hit included.
+- An Incarnon form with an explosion is split the same way, and its AoE modes fire the whole form, direct
+  hit included (#477). Laetum's form (100 + 300) at the head: 600, not 1,200. With `aoeDistance` the explosion's
+  share shrinks with its falloff.
+  Not Burston and Burston Prime: their forms count as a headshot as a whole until the in-game check (#486).
 
 The GPU pre-filter mirrors the split (`headShare`).
 
