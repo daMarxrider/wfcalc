@@ -356,6 +356,9 @@ Notes:
 - Weapon arcanes are parsed from the same text format as mods and obey their stack
   conditions (`--stacks onKill=5`). Arcane slots are enforced (a Melee arcane on a rifle
   gives a warning, not a silent wrong answer).
+- **Beam kitguns** (Gaze, Vermisplicer; `BEAM_FIRE_RATE` in modular.ts): 12 ticks a second with every grip. The wiki's FireRate
+  table for these two holds the beam's range, and its text says that the grip changes range and damage, not the fire rate. 12 is
+  what Overframe's builds show; not yet read in the game's arsenal (#465).
 - **Pax Charge** (kitgun slot; DE: "Battery Recharge Delay is reduced by 12.5/25/37.5/50%",
   wiki `Pax_Charge`): every kitgun becomes a battery weapon.
   ```
