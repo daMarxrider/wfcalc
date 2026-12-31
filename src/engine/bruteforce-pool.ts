@@ -137,27 +137,31 @@ async function runJobs<T>(snapshotPath: string | undefined, jobs: object[], sign
   // A thread cannot be interrupted mid-job: it is terminated (its 'exit' rejects the job below) and leaves the pool.
   const stop = (): void => { for (const worker of used) { drop(pool, worker); void worker.terminate(); } };
   signal?.addEventListener('abort', stop, { once: true });
+  const failures: Error[] = [];
   try {
     // Every job settles before the first failure is thrown: a worker still busy with a failed search's slice
-    // would otherwise answer the next search's listener with the old result.
+    // would otherwise answer the next search's listener with the old result. The first failure ends the other workers.
     const settled = await Promise.allSettled(jobs.map((job, shard) => new Promise<T>((resolve, reject) => {
       const worker = used[shard];
+      const fail = (error: Error): void => {
+        reject(error);
+        if (failures.push(error) === 1) stop();
+      };
       const detach = (): void => { worker.off('message', done); worker.off('error', failed); worker.off('exit', exited); };
       const done = (message: { type: 'done'; result: T } | { type: 'error'; message: string } | { type: 'progress'; done: number }): void => {
         if (message.type === 'progress') { onProgress?.(shard, message.done); return; }
         detach();
         if (message.type === 'done') resolve(message.result);
-        else reject(new Error(message.message));
+        else fail(new Error(message.message));
       };
-      const failed = (error: Error): void => { detach(); reject(error); };
-      const exited = (): void => { detach(); reject(signal?.aborted ? abortReason(signal) : new Error('worker thread exited during a job')); };
+      const failed = (error: Error): void => { detach(); fail(error); };
+      const exited = (): void => { detach(); fail(signal?.aborted ? abortReason(signal) : new Error('worker thread exited during a job')); };
       worker.on('message', done);
       worker.once('error', failed);
       worker.once('exit', exited);
       worker.postMessage(job);
     })));
-    const failure = settled.find((outcome): outcome is PromiseRejectedResult => outcome.status === 'rejected');
-    if (failure) throw failure.reason;
+    if (failures.length) throw failures[0];
     return settled.map((outcome) => (outcome as PromiseFulfilledResult<T>).value);
   } finally {
     signal?.removeEventListener('abort', stop);
