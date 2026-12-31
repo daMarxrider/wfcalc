@@ -932,6 +932,26 @@ A trial shader that scores every combination on the whole set (one run each, all
 
 The extra scan is not built: 0.48 to 0.56 of the nine scans on top, for nothing found.
 
+## GPU pre-filter: one call of the fight in the shader (2027-01-01)
+
+`scoreOrder` called `scoreAmmo` in two places: the second one is for a timed buff, which only Athodai's Overdrive is. The compiler copies a function into every place that calls it, so every weapon's shader held the whole fight twice. Now a loop calls it in one place. No formula changes: all shortlists and scores are the same to the last bit.
+
+GPU pass time from timestamp queries, RTX 3050 Ti Mobile, Chromium, versions in turns, 3 rounds, pools cut to 22 to 29 mods, shortlist of 2,000, Bombard or Heavy Gunner at level 150, 10 kills. "Same code" is the old shader measured a second time.
+
+| Search | Combinations | New / old | Same code / old |
+|---|---|---|---|
+| Soma Prime | 4,292,145 | 0.82 | 0.92 |
+| Hek | 1,081,575 | 0.82 | 0.99 |
+| Torid Incarnon | 3,108,105 | 0.85 | 0.99 |
+| Nikana Prime | 1,562,275 | 0.79 | 1.00 |
+| Lex Prime, Arcane Pistoleer | 4,292,145 | 0.57 | not measured |
+| Hek, Primary Blight | 735,471 | 0.68 | not measured |
+| Latron Prime, Primary Plated Round | 319,770 | 0.61 | not measured |
+| Soma Prime, Primary Plated Round | 319,770 | 0.61 | not measured |
+| Athodai (Overdrive) | 2,220,075 | 0.48 | not measured |
+
+Compile time with nothing cached, one run each: 35.9 s to 11.9 s. Why a smaller program runs faster was not measured, as with the change of 2026-12-30.
+
 ## Attempts
 
 | Idea | Baseline → result | Verdict | Why |
@@ -962,6 +982,7 @@ The extra scan is not built: 0.48 to 0.56 of the nine scans on top, for nothing 
 | CPU all-rounder: one more greedy search, on the score of the whole set, as a seed for the shortlist of mods (2026-12-31) | the shortlist changed on Hek, Soma Prime, Nikana Prime, Kuva Nukor and Kohm, the best build on none (three enemies) | not built | the extra seed raises the bar for the mods added later, so the shortlist mostly gets shorter |
 | A run's equal fights walked once for weapons that never wait: no reload, spool-up or beam ramp, mostly melee (2026-12-31) | time to kill, 10 kills: 0.85 of the walk's CPU time on Orthos Prime, 0.89 on Nikana Prime, 0.96 on Hek, where nothing changes (noise); the same 800 builds in the same order | kept | scores move by up to 8e-16, because the later fights differed by rounding only |
 | The cheap limit and the tree walk without their bookkeeping: no text keys, one pair of damage lists for all slot orders of a set, one growing list in the walk (2026-12-31) | time to kill, 10 kills, whole walks of 16 workers: 0.81 of the CPU time on Hek, 0.83 on Soma Prime, 0.78 on Torid Incarnon, 0.73 on Nikana Prime (old, new, new, old; two runs of the same code differ by up to 13%); the same 800 builds and scores to the last bit | kept | the limit is about half the CPU time of such a walk, and more than half of its cost was keys and lists; a few more steps (set bonuses kept by the number of pieces, the element order as a number without a list) would save about 2% more of a walk (estimate) and were left out as harder to read |
+| GPU pre-filter: the fight called in one place of the shader instead of two (2027-01-01) | GPU time 0.79 to 0.85 on Soma Prime, Hek, Torid Incarnon and Nikana Prime, 0.48 to 0.68 with a buff that needs several passes; compile 35.9 s to 11.9 s | kept | the compiler copies a function per call; same lists, scores to the last bit |
 
 ## Open leads (measured, not yet done)
 
