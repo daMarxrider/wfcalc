@@ -796,7 +796,7 @@ Without a Sensate mod in the shortlist nothing changes: Torid 0.97, and with the
 
 ## Melee: a build is ruled out by one of its fights before it is resolved (2026-12-29, laptop)
 
-A run is given up when its shortest fight, or the one with the fewest pulls, cannot kill. That was asked after the build was resolved and its first hit priced. For melee weapons the shortest fight is now asked about first with the numbers of the cheap limit, which need no resolved build. Time to kill and kills a minute only. Proof: `docs/performance_research.md`, appendix C, section 22.
+A run is given up when its shortest fight, or the one with the fewest pulls, cannot kill. That was asked after the build was resolved and its first hit priced. Both are now asked about first with the numbers of the cheap limit, which need no resolved build (melee weapons since 2026-12-29, guns since 2026-12-31). Time to kill and kills a minute only. Proof: `docs/performance_research.md`, appendix C, section 22.
 
 Plain enemies at level 150 (Bombard is not Corrupted Bombard), 10 kills, one thread that did not plan, 800 builds kept, CPU time, old and new in turns (old, new, new, old) after a warm-up. Kept builds and the number of slot orders counted are the same in every run. Shortlist 18 is the whole tree:
 

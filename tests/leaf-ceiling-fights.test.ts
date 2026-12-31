@@ -76,9 +76,10 @@ void test('a trigger that stops: the fight with the fewest pulls has the mean of
   assert.equal(fewestPullsTooLong(tooMuch, 2, 4.5), true);
   assert.equal(fightTooLong(asked(350), 2, 4.5), false);
   assert.equal(fewestPullsTooLong(asked(290), 2, 4.5), false);
-  // It may be as long as the run, and it has those pulls: both with a little more for the kill's own rounding.
+  // It may be as long as the run, and it has those pulls: both with a little more for the kill's own rounding, 2.25e-6 s. That is
+  // 9e-6 pulls credited to each kill, and as many again fired by its last step.
   const [[seconds, pulls]] = tooMuch.asked;
-  assert.ok(seconds >= 4.5 + 1e-6 && seconds < 4.501 && pulls >= 3 + 1e-6 && pulls < 3.001, `asked for ${String(pulls)} pulls in ${String(seconds)} s`);
+  assert.ok(seconds >= 4.5 + 1e-6 && seconds < 4.501 && pulls >= 3 + 1.7e-5 && pulls < 3.001, `asked for ${String(pulls)} pulls in ${String(seconds)} s`);
 });
 
 void test('the fight with the fewest pulls: 5 a kill where the shortest one may have a magazine of 10', () => {
