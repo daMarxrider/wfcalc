@@ -918,7 +918,7 @@ The all-rounder scans once per enemy, so it gains what the single searches gaine
 | Torid Incarnon | 0.003 to 0.199 |
 | Nikana Prime | 0.007 to 0.322 |
 
-The same 300 builds were kept in all 36 cases. In three of them some scores differ by 3% to 12%, nearly all from the reload fix (#538): on pools of 16 mods, builds more than 0.01% off the JS copy went from 272 to 3 of about 15,900. Those 3 are not explained yet.
+The same 300 builds were kept in all 36 cases. In three of them some scores differ by 3% to 12%, nearly all from the reload fix (#538): on pools of 16 mods, builds more than 0.01% off the JS copy went from 272 to 3 of about 15,900. Two of those 3 were followed up: a change of the fire rate by 1e-7 in the JS copy gives exactly the shader's score, so they sit on a jump of the firing cycle and single precision lands on its other side. The shader scores all 3 too high, which only puts them on the shortlist; the exact pass then scores them right.
 
 **Can the shortlists miss the best build? (#542)** Only builds on some enemy's shortlist are compared on the whole set. `setMargin` now checks after every search whether that was enough: a build on no list scores at most the last kept score on every enemy, so its mean of best / score is at least the mean of best / last kept score. If a kept build does better than that, the best one is on the lists, by the reduced model.
 
@@ -958,6 +958,8 @@ The extra scan is not built: 0.48 to 0.56 of the nine scans on top, for nothing 
 | A floor for the kills left from one fight at the on-kill caps (2026-12-29) | the proven form saves 0.0-2.6% of a walk and costs 1.5-6.0%; 9.3% for 8.5% on Soma Prime | dropped | without its limits it looks better but is false: a fight that starts late in a magazine can take half as long as one from a full magazine |
 | A limit for runs with Berserker Fury, which had none (2026-12-30) | group: 0.84-0.87 of the walk's CPU time on four melee weapons; time to kill: within the noise | kept | for weapons that never reload; a proof with a second reading (appendix C, section 25) |
 | GPU pre-filter: add up only the channels some mod moves, about 34 of 194 (2026-12-30) | GPU time 0.94 on Soma Prime (dps) and 0.94 on Hek, pool of 34 mods, one run each; packed four to a read 1.02 and 0.92 | not built | adding the mods is about a quarter of the time on Soma Prime, but reading fewer values wins back little of it |
+| GPU all-rounder: one scan that prices each combination on all nine enemies, instead of a scan per enemy (2026-12-31) | GPU time 0.69-0.72 on Soma Prime, 0.86-0.92 on Hek, 1.02 on Torid Incarnon, 1.07 on Nikana Prime (pools of 22 mods, 2 rounds; Soma Prime and Hek also 34); summing the mods again per enemy: 0.75, 1.01, 1.06, 1.10 | not built | same lists where the enemies share the mods' values, but on Nikana Prime one enemy has others and its list came out wrong, so it would need a check; about 80 lines for a gain on some weapons and a loss on others |
+| CPU all-rounder: one more greedy search, on the score of the whole set, as a seed for the shortlist of mods (2026-12-31) | the shortlist changed on Hek, Soma Prime, Nikana Prime, Kuva Nukor and Kohm, the best build on none (three enemies) | not built | the extra seed raises the bar for the mods added later, so the shortlist mostly gets shorter |
 
 ## Open leads (measured, not yet done)
 
