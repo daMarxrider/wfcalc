@@ -9,7 +9,7 @@
  * search and every mod whose effects it does not mirror, and those get no answer.
  */
 import type { Build, BuildMod, ResolvedBuild } from './build.ts';
-import { framePiecesOf, quantizeCritBase } from './build.ts';
+import { extraStatusTypesOf, framePiecesOf, quantizeCritBase } from './build.ts';
 import { attackTrigger } from './attacks.ts';
 import { baseEnds, type BaseEnds } from './leaf-ceiling-base.ts';
 import { shardEffects } from './shards.ts';
@@ -271,7 +271,7 @@ function frameOf(snapshot: Snapshot, plan: CeilingPlan, scaled: ScaledEnemy, { m
     comboSteps: Math.max(0, resolved.comboMultiplier - 1),
     multishotFloor: attackTrigger(resolved) === 'Held' ? 0 : Math.min(1, stats.multishot),
     statusTypesGiven: given === undefined ? null : Math.max(1, Number(given)),
-    statusTypesSure: PHYSICAL_TYPES.filter((type) => (lookup(stats, type) ?? 0) > 0).length + Math.max(0, plan.base.extraStatusTypes ?? 0),
+    statusTypesSure: PHYSICAL_TYPES.filter((type) => (lookup(stats, type) ?? 0) > 0).length + extraStatusTypesOf(resolved.from),
     innate: BASE_ELEMENTS.filter((_, index) => elemental[index] > 0),
     pairings: new Map(),
   };
@@ -381,23 +381,25 @@ function statusTypesAtMost(frame: Frame, mirrors: Mirror[]): number {
 }
 
 /** The pools' sums of a set of mods, at the most and at the least. */
-interface Sums { pools: Float64Array; lows: Float64Array }
+interface Sums { pools: Float64Array; lows: Float64Array; /** What of the largest base damage sum is per-status bonuses (Mirror.overload). */ overload: number }
 
 function sumPools(frame: Frame, mirrors: Mirror[]): Sums {
   const statusTypes = statusTypesAtMost(frame, mirrors);
   const pools = frame.base.slice();
   const lows = frame.baseLow.slice();
+  let overload = 0;
   for (const mirror of mirrors) {
+    overload += mirror.overload.plain + statusTypes * mirror.overload.perType;
     for (const pool of mirror.touched) {
       pools[pool] += mirror.plain[pool] + statusTypes * mirror.perType[pool];
       lows[pool] += mirror.low[pool];
     }
   }
-  return { pools, lows };
+  return { pools, lows, overload };
 }
 
 /** build.ts moddedDamage, chancesOf, critMultiplierOf and firingOf, each at the pools' largest sums; null when the reload has no answer. */
-function scalarsOf(frame: Frame, mirrors: Mirror[], { pools, lows }: Sums, allowed: number): Scalars | null {
+function scalarsOf(frame: Frame, mirrors: Mirror[], { pools, lows, overload }: Sums, allowed: number): Scalars | null {
   const { stats, flat, snapshot } = frame;
   // At -100% reload speed or below the reload time is no longer a time (dot.ts pullsBy takes it as 0).
   if (1 + pools[P.reloadSpeed] <= 0 || 1 + lows[P.reloadSpeed] <= 0) return null;
@@ -410,7 +412,6 @@ function scalarsOf(frame: Frame, mirrors: Mirror[], { pools, lows }: Sums, allow
   if (pools[P['element:tau']] > 0 && lows[P['element:tau']] <= 0) return null;
   const delay = stats.reloadDelay ?? 0;
   const setBonus = (set: string): number => tableValue(snapshot, set, mirrors.filter((mirror) => mirror.set === set).length + framePiecesOf(snapshot, frame.resolved.from, frame.resolved.weapon, set));
-  const seedBonus = Math.max(0, 1 + pools[P.baseDamage]) * finalMultiplier;
   return {
     firing: {
       fireRate: mirrors.some((mirror) => mirror.lock) ? stats.fireRate : Math.max(0.05, stats.fireRate * (1 + pools[P.fireRate]) * flat.fireRateMult),
@@ -421,8 +422,9 @@ function scalarsOf(frame: Frame, mirrors: Mirror[], { pools, lows }: Sums, allow
       spoolSeconds: 0,
       startPhase: 0,
     },
-    seedBonus,
-    damageBonus: seedBonus * Math.max(0, 1 + pools[P.directDamage]),
+    seedBonus: Math.max(0, 1 + pools[P.baseDamage]) * finalMultiplier,
+    flatSeedBonus: Math.max(0, 1 + pools[P.baseDamage] - overload) * finalMultiplier,
+    directBonus: Math.max(0, 1 + pools[P.directDamage]),
     multishot: mirrors.some((mirror) => mirror.multishotLock) ? stats.multishot : Math.max(frame.multishotFloor, stats.multishot * (1 + pools[P.multishot])),
     critChance: Math.max(0, stats.critChance * (1 + pools[P.critChance] + setBonus('Gladiator Set') * frame.comboSteps) + flat.critChance),
     critMultiplier: Math.max(0, frame.critBase * (1 + pools[P.critDamage]) + flat.critDamage),
@@ -455,7 +457,7 @@ function amountsInto(amounts: Float64Array, frame: Frame, sums: Float64Array, ty
  * build.ts addInnateCombined and pairTau: the Tau of the mods, into the damage of a slot order (amountsInto). Without a physical
  * mod it stays Tau. With one it joins the type of the first as Bind, Marrow or Rend, and takes along what the mods added to that type.
  */
-function addTau(frame: Frame, mirrors: Mirror[], { pools, lows }: Sums, { typed, least }: CaseDamage): void {
+function addTau(frame: Frame, mirrors: Mirror[], { pools, lows }: Pick<Sums, 'pools' | 'lows'>, { typed, least }: CaseDamage): void {
   if (pools[P['element:tau']] <= 0) return;
   const most = frame.baseTotal * pools[P['element:tau']];
   const low = frame.baseTotal * lows[P['element:tau']];
@@ -478,7 +480,7 @@ function addTau(frame: Frame, mirrors: Mirror[], { pools, lows }: Sums, { typed,
 }
 
 /** The damage of a slot order by type, its Tau paired, at the most and at the least, written over what `damage` held. */
-function damageOf(frame: Frame, mirrors: Mirror[], { pools, lows }: Sums, damage: CaseDamage): CaseDamage {
+function damageOf(frame: Frame, mirrors: Mirror[], { pools, lows }: Pick<Sums, 'pools' | 'lows'>, damage: CaseDamage): CaseDamage {
   const types = typesOf(frame, mirrors);
   amountsInto(damage.typed.fill(0), frame, pools, types);
   amountsInto(damage.least.fill(0), frame, lows, types);
@@ -510,15 +512,16 @@ function ceilingsOf(frame: Frame, orders: readonly BuildMod[][], exilus: BuildMo
   const first = mirrorsOf(frame, orders[0], exilus);
   if (!first) return null;
   // The orders of a set hold the same mods: only what their elements and their Tau pair with differs.
-  const { pools, lows } = sumPools(frame, first);
-  const scalars = scalarsOf(frame, first, { pools, lows }, allowed);
+  const sums = sumPools(frame, first);
+  const { lows } = sums;
+  const scalars = scalarsOf(frame, first, sums, allowed);
   if (!scalars) return null;
   const idleMost = frame.baseSpreads ? null : idleMostOf(frame, first, lows, scalars.firing);
   // One pair of lists for all orders: what is made of an order below keeps numbers only.
   const damage = noDamage();
   return orders.map((order, index) => {
     const mirrors = index === 0 ? first : mirrorsOf(frame, order, exilus) ?? first;
-    const { typed, least } = damageOf(frame, mirrors, { pools, lows }, damage);
+    const { typed, least } = damageOf(frame, mirrors, sums, damage);
     const spreads = frame.baseSpreads || SPREADING.some((type) => typed[type] > 0 || scalars.forced.some((proc) => proc.type === type));
     return { most: caseCeiling(frame, scalars, { typed, least }), firing: scalars.firing, spreads, idleMost, kills: !frame.mustKill || killsAtLeast(frame, leastOf(frame, first, scalars, { lows, amounts: least })) };
   });

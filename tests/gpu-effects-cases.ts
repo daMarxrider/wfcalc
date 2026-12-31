@@ -31,4 +31,9 @@ export const EFFECTS: [string, Case][] = [
   // #477: the shader shares the explosion out over the pellets; Galvanized Aptitude counts for the direct hit only, and so does the head.
   ['an explosion that ignores multishot (Opticor Vandal)', search('Opticor Vandal', { ...MAX, mode: 'Charged Shot', hit: 'head' }, { fixed: ['Galvanized Aptitude'] })],
   ['an explosion of a type the shot has too (Mausolon)', search('Mausolon', { mode: 'Auto' })],
+  // #476: the bonus is not on the evolution's damage where it adds, and on all of it where it multiplies.
+  ['evolution damage and Galvanized Shot, added (Dual Toxocyst)', search('Dual Toxocyst', { ...MAX, incarnon: ['Carnage Reign', 'form'], buffs: ['eclipse'] }, { form: 'incarnon', fixed: ['Galvanized Shot'] })],
+  ['evolution damage and Galvanized Shot, multiplied (Kunai)', search('Kunai', { ...MAX, incarnon: ["Sage's Resolve", 'form'] }, { form: 'incarnon', fixed: ['Galvanized Shot'] })],
+  ['Microwave counts as a status type (Kuva Nukor)', search('Kuva Nukor', MAX, { fixed: ['Galvanized Shot'] })],
+  ['a share of its own (Innodem)', search('Innodem', { mode: 'Dagger Projectile' }, { fixed: ['Condition Overload'] })],
 ];
