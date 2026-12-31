@@ -24,8 +24,8 @@ import { SPREAD_TYPES, spreadsByItself } from './group-share.ts';
 import { isBatteryWeapon, NEXT_SHOT, shellReload, spoolSeconds } from './traits.ts';
 import type { FightCeiling, PullCeiling, TickingStatus } from './run-bound.ts';
 import { automaticAttenuation, resolveAttenuation, type AttenuationProfile } from './attenuation.ts';
-import { caseCeiling, DOTS, type CaseDamage, type CaseTarget, type Scalars } from './leaf-ceiling-case.ts';
-import { COMBINED_ADDS, isRead, mirrorOf, P, POOL_INDEX, POOLS, READ_BUT_INERT, rivenMod, tableValue, typeIndex, type Forced, type Mirror, type MirrorContext } from './leaf-ceiling-mirror.ts';
+import { caseCeiling, DOTS, noDamage, type CaseDamage, type CaseTarget, type Scalars } from './leaf-ceiling-case.ts';
+import { COMBINED_ADDS, COMBINED_AT, isRead, mirrorOf, P, PHYSICAL_AT, POOL_INDEX, POOLS, READ_BUT_INERT, rivenMod, tableValue, typeIndex, type Forced, type Mirror, type MirrorContext } from './leaf-ceiling-mirror.ts';
 import { hasRivenSlot, rivenEffects } from './riven.ts';
 import { BASE_ELEMENTS, DAMAGE_TYPES, ELEMENT_COMBINATIONS, PHYSICAL_TYPES, TAU_COMBINATIONS, type BaseElement, type DamageType, type Snapshot } from '../types.ts';
 import { lookup } from '../lookup.ts';
@@ -59,7 +59,7 @@ export type LeafCeiling = (orders: readonly BuildMod[][], exilus: BuildMod | nul
 interface Frame extends CaseTarget {
   snapshot: Snapshot;
   context: Omit<MirrorContext, 'pieces'>;
-  /** The mirrors of the mods met so far (mirrorOfMod): by name, and by rank and pieces of their set where they have one. */
+  /** The mirrors of the mods met so far (mirrorsOf): by name, and by rank and pieces of their set where they have one. */
   mirrors: Map<string, Mirror>;
   riven: Mirror | null;
   rivenSlot: number;
@@ -332,28 +332,20 @@ function bits(mask: number): number {
   return count;
 }
 
-/** The mirror of one of `mods`, worked out once a search; null for a mod the game does not have. */
-function mirrorOfMod({ snapshot, context, mirrors }: Frame, { name, rank }: BuildMod, mods: readonly BuildMod[]): Mirror | null {
-  const mod = lookup(snapshot.mods, name);
-  if (!mod) return null;
-  const pieces = mod.set ? mods.filter((other) => lookup(snapshot.mods, other.name)?.set === mod.set).length : 0;
-  // Nearly every mod of a search has no set and no rank of its own: its name says it all, and no text is built for every slot.
-  const key = rank === undefined && !mod.set ? name : `${name}|${String(rank)}|${String(pieces)}`;
-  let mirror = mirrors.get(key);
-  if (!mirror) {
-    mirror = mirrorOf({ ...context, pieces }, mod, rank);
-    mirrors.set(key, mirror);
-  }
-  return mirror;
-}
-
 /** The mods of one slot order as mirrors, in slot order, the riven in its place; null when one is not followed. */
 function mirrorsOf(frame: Frame, order: readonly BuildMod[], exilus: BuildMod | null): Mirror[] | null {
+  const { snapshot, mirrors } = frame;
   const mods = exilus ? [...order, exilus] : order;
+  const setOf = (name: string): string | null | undefined => lookup(snapshot.mods, name)?.set;
   const list: Mirror[] = [];
-  for (const slot of mods) {
-    const mirror = mirrorOfMod(frame, slot, mods);
-    if (!mirror) return null;
+  for (const { name, rank } of mods) {
+    const mod = lookup(snapshot.mods, name);
+    if (!mod) return null;
+    const pieces = mod.set ? mods.filter((other) => setOf(other.name) === mod.set).length : 0;
+    // Nearly every mod of a search has no set and no rank of its own: its name says it all, and no text is built for every slot.
+    const key = rank === undefined && !mod.set ? name : `${name}|${String(rank)}|${String(pieces)}`;
+    const mirror = mirrors.get(key) ?? mirrorOf({ ...frame.context, pieces }, mod, rank);
+    mirrors.set(key, mirror);
     list.push(mirror);
   }
   if (frame.riven) list.splice(Math.max(0, Math.min(frame.rivenSlot, list.length)), 0, frame.riven);
@@ -363,22 +355,16 @@ function mirrorsOf(frame: Frame, order: readonly BuildMod[], exilus: BuildMod | 
 /** The base elements of a slot order as build.ts pairs them: the mods' in slot order, then the weapon's own. */
 function hierarchyOf(frame: Frame, mirrors: Mirror[]): BaseElement[] {
   const hierarchy: BaseElement[] = [];
-  const add = (element: BaseElement): void => { if (!hierarchy.includes(element)) hierarchy.push(element); };
-  for (const mirror of mirrors) mirror.elements.forEach(add);
-  frame.innate.forEach(add);
+  for (const { elements } of [...mirrors, { elements: frame.innate }]) for (const element of elements) if (!hierarchy.includes(element)) hierarchy.push(element);
   return hierarchy;
 }
 
 function typesOf(frame: Frame, mirrors: Mirror[]): Int8Array {
   const hierarchy = hierarchyOf(frame, mirrors);
   // The elements in their order as one number, a digit of 1 to 4 each.
-  let key = 0;
-  for (const element of hierarchy) key = key * 10 + BASE_ELEMENTS.indexOf(element) + 1;
-  let types = frame.pairings.get(key);
-  if (!types) {
-    types = pairedTypes(hierarchy);
-    frame.pairings.set(key, types);
-  }
+  const key = hierarchy.reduce((digits, element) => digits * 10 + BASE_ELEMENTS.indexOf(element) + 1, 0);
+  const types = frame.pairings.get(key) ?? pairedTypes(hierarchy);
+  frame.pairings.set(key, types);
   return types;
 }
 
@@ -451,12 +437,6 @@ function scalarsOf(frame: Frame, mirrors: Mirror[], { pools, lows }: Sums, allow
     pools,
   };
 }
-
-/** The pool and the damage type of each physical type and each combined type (COMBINED_ADDS), looked up once. */
-const PHYSICAL_AT = PHYSICAL_TYPES.map((type) => ({ pool: P[type], at: typeIndex(type) }));
-const COMBINED_AT = COMBINED_ADDS.map((type) => ({ pool: P[`element:${type}`], at: typeIndex(type) }));
-
-const noDamage = (): CaseDamage => ({ typed: new Float64Array(DAMAGE_TYPES.length), least: new Float64Array(DAMAGE_TYPES.length) });
 
 /** The damage of a slot order by type, before the damage bonus, at the pools' `sums`, into `amounts`: `types` says what each base element ends up as. */
 function amountsInto(amounts: Float64Array, frame: Frame, sums: Float64Array, types: Int8Array): void {

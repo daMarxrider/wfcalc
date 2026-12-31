@@ -14,7 +14,7 @@ import { critTierAverage } from './hit.ts';
 import type { PullCeiling, TickingStatus } from './run-bound.ts';
 import { WHOLE_WINDOWS } from './damage.ts';
 import { P, typeIndex, type Forced } from './leaf-ceiling-mirror.ts';
-import { BASE_ELEMENTS, type DamageType } from '../types.ts';
+import { BASE_ELEMENTS, DAMAGE_TYPES, type DamageType } from '../types.ts';
 
 /** Status procs that deal damage over time, with the damage type of their ticks (dot.ts). `timing`: statuses of one class tick over the same seconds (damage.ts DOT_TIMING). */
 export const DOTS: { type: DamageType; tick: DamageType; merged: boolean; blast: boolean; timing: number }[] = [
@@ -76,6 +76,7 @@ export interface Scalars {
 
 /** A slot order's damage per type before the damage bonus: at the most, and at the least (for the shares of the status rolls). */
 export interface CaseDamage { typed: Float64Array; least: Float64Array }
+export const noDamage = (): CaseDamage => ({ typed: new Float64Array(DAMAGE_TYPES.length), least: new Float64Array(DAMAGE_TYPES.length) });
 /** `ticking`: the list to add each status to by itself, for a question about one fight. */
 type Asked = CaseDamage & { ticking?: TickingStatus[] };
 
