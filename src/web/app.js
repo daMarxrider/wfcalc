@@ -6,7 +6,7 @@
  * build is shareable) and to localStorage (so it survives closing the tab).
  */
 
-import { gpuAdapter, adapterName, gpuSearch, gpuRivenSearch, rivenAt } from './gpu-search.js';
+import { gpuAdapter, adapterName, gpuSearch, gpuRivenSearch, rivenAt, setMargin } from './gpu-search.js';
 import { initDropsTab, openItemDrops, showDropsTab, showRecipe } from './drops.js';
 import { modDropsButton, openModDrops, syncDropsButton } from './mod-drops.js';
 import { showPrimesTab } from './primes.js';
@@ -2511,6 +2511,8 @@ async function gpuShortlist(body, signal, showProgress) {
   const started = performance.now();
   const found = await gpuSearch(model, { signal, onProgress: (done, total) => showProgress(done, total, undefined, { label: 'Scanning on the GPU', done, total, unit: 'combinations' }) });
   return {
+    model,
+    winners: found.winners,
     combinations: found.winners.map(({ combo }) => combo.map((index) => model.candidates[index])),
     gpu: { combinations: model.combinations, elapsedMs: performance.now() - started, adapter: found.adapter, drift: found.drift },
   };
@@ -2519,10 +2521,10 @@ async function gpuShortlist(body, signal, showProgress) {
 /** The GPU brute force: the server sends the model, the GPU pre-filters, the server scores the shortlist exactly. */
 async function gpuBruteForce(payload, signal, showProgress) {
   const body = withoutStream(payload);
-  const shortlist = await gpuShortlist(body, signal, showProgress);
-  if (shortlist.error) return shortlist.error;
-  $('find-phase').textContent = `Scoring the best ${fmt(shortlist.combinations.length, 0)} exactly…`;
-  return gpuFinish({ ...body, ...shortlist }, signal, showProgress, 'Scoring the shortlist exactly');
+  const { error, combinations, gpu } = await gpuShortlist(body, signal, showProgress);
+  if (error) return error;
+  $('find-phase').textContent = `Scoring the best ${fmt(combinations.length, 0)} exactly…`;
+  return gpuFinish({ ...body, combinations, gpu }, signal, showProgress, 'Scoring the shortlist exactly');
 }
 
 /**
@@ -2536,23 +2538,26 @@ async function gpuAllRounder(payload, signal, showProgress) {
   const keep = Math.floor(100_000 / body.enemies.length);
   const union = new Map();
   const entries = [];
+  const lists = [];
   const gpu = { combinations: 0, elapsedMs: 0, adapter: undefined, drift: 0 };
   // An entry may already carry its best (arcanes chosen per enemy first): then only its shortlist is needed.
   for (const [index, entry] of body.enemies.entries()) {
     const enemy = typeof entry === 'string' ? entry : entry.enemy;
     const single = { ...body, enemies: [], enemy, keep, limit: 1 };
     const progress = (done, total, phase, info) => showProgress(index * total + done, body.enemies.length * total, phase, info && { ...info, label: `${info.label}, enemy ${index + 1} of ${body.enemies.length}` });
-    const shortlist = await gpuShortlist(single, signal, progress);
-    if (shortlist.error) return shortlist.error;
-    const known = await enemyBest(entry, { ...single, ...shortlist }, signal, showProgress);
+    const { error, model, winners, combinations, gpu: run } = await gpuShortlist(single, signal, progress);
+    if (error) return error;
+    const known = await enemyBest(entry, { ...single, combinations, gpu: run }, signal, showProgress);
     if (known.error) return known;
     entries.push(known);
-    for (const combo of shortlist.combinations) union.set([...combo].sort().join('|'), combo);
-    gpu.combinations += shortlist.gpu.combinations;
-    gpu.adapter = shortlist.gpu.adapter;
-    gpu.drift = Math.max(gpu.drift, shortlist.gpu.drift ?? 0);
+    lists.push({ model, winners, weight: entry.weight ?? 1 });
+    for (const combo of combinations) union.set([...combo].sort().join('|'), combo);
+    gpu.combinations += run.combinations;
+    gpu.adapter = run.adapter;
+    gpu.drift = Math.max(gpu.drift, run.drift ?? 0);
   }
   $('find-phase').textContent = `Scoring ${fmt(union.size, 0)} builds on the whole set…`;
+  gpu.margin = setMargin(lists);
   gpu.elapsedMs = performance.now() - started;
   return gpuFinish({ ...body, enemies: entries, combinations: [...union.values()], gpu }, signal, showProgress, 'Scoring the shortlists on the whole set');
 }

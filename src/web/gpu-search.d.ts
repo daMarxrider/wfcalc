@@ -38,6 +38,8 @@ export class TopList {
   trim(): void;
   result(): { combo: number[]; score: number }[];
 }
+/** Above 1: no build outside an all-rounder's per-enemy shortlists can be the set's best by the reduced model. */
+export function setMargin(lists: { model: GpuModel; winners: { combo: number[]; score: number }[]; weight: number }[]): number;
 /** The float32 just below a positive score. */
 export function justBelow(score: number): number;
 /** The bar for the rerun after a dispatch overflowed the hit buffer; always above `threshold`. */

@@ -1120,6 +1120,34 @@ export function raisedThreshold(threshold, scores, keep) {
   return kth > threshold ? kth : Math.max(threshold * 1.0001, threshold + 1e-30);
 }
 
+/** Builds from the top of each shortlist that setMargin looks for the set's best ratio in. */
+const MARGIN_SAMPLE = 50;
+
+/**
+ * How far an all-rounder's per-enemy shortlists reach: above 1, no build outside all of them can be the set's best by
+ * the reduced model. Such a build scores at most the last kept score on every enemy, so its mean of best / score is at
+ * least the mean of best / last kept score. That limit is divided by the best mean found among the kept builds; any
+ * kept build's mean will do, so a sample is enough.
+ *
+ * `lists`: per enemy its model, its shortlist (best first) and its weight. Each model has its own candidate order, so
+ * builds go from one to the next by mod name. Capped at 1e9 (a shortlist that is not full holds every build).
+ */
+export function setMargin(lists) {
+  const mean = (values) => values.reduce((sum, value, i) => sum + value * lists[i].weight, 0) / lists.reduce((sum, { weight }) => sum + weight, 0);
+  if (lists.some(({ winners }) => !winners.length)) return 0;
+  const outside = mean(lists.map(({ model, winners }) => (winners.length < model.keep ? Infinity : winners[0].score / winners[winners.length - 1].score)));
+  const indices = lists.map(({ model }) => new Map(model.candidates.map((name, i) => [name, i])));
+  let inside = Infinity;
+  for (const { model, winners } of lists) {
+    for (const { combo } of winners.slice(0, MARGIN_SAMPLE)) {
+      const names = combo.map((i) => model.candidates[i]);
+      if (!indices.every((index) => names.every((name) => index.has(name)))) continue;
+      inside = Math.min(inside, mean(lists.map((list, e) => list.winners[0].score / proxyScore(list.model, names.map((name) => indices[e].get(name))))));
+    }
+  }
+  return Number.isFinite(inside) ? Math.min(outside / inside, 1e9) : 0;
+}
+
 /** Every combination of `k` of `n` indices, in colex order. */
 function* combinations(n, k) {
   const combo = Array.from({ length: k }, (_, i) => i);
