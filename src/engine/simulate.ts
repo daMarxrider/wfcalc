@@ -55,7 +55,7 @@
 import { DAMAGE_TYPES, type DamageType, type Snapshot } from '../types.ts';
 import type { ResolvedBuild } from './build.ts';
 import { armorDamageReduction, type ScaledEnemy } from './enemy.ts';
-import { atLeastTen, COMBINED_DURATION, COMBINED_PARTS, dotTicks, effectiveArmor, ENCUMBER_TYPES, GAS_CAP, impactHitRatio, MERGED_TICKS, pullsBy, shieldTakes, TICK_COEFFICIENT, TICK_DAMAGE_TYPE, overguardTaken, typeTaken, type DotContext } from './dot.ts';
+import { atLeastTen, COMBINED_DURATION, COMBINED_PARTS, dotTicks, effectiveArmor, ENCUMBER_TYPES, GAS_CAP, healthModifier, impactHitRatio, MERGED_TICKS, pullsBy, shieldTakes, TICK_COEFFICIENT, TICK_DAMAGE_TYPE, vulnerability, type DotContext } from './dot.ts';
 import type { PullCeiling } from './run-bound.ts';
 import { profileCrit, hitProfile, type HitProfile } from './hit.ts';
 import { lookup } from '../lookup.ts';
@@ -404,6 +404,7 @@ class KillSimulation {
   readonly maxSeconds: number;
   readonly dt: number;
   readonly durationScale: number;
+  readonly healthClass: string;
   readonly faction: number;
   readonly debuffs: DotContext;
   /** `debuffs` with this step's Corrosive stacks (armorNow). */
@@ -562,6 +563,7 @@ class KillSimulation {
     this.maxSeconds = maxSeconds;
     this.dt = dt;
     this.durationScale = 1 + Math.max(-0.9, initial.statusDurationBonus);
+    this.healthClass = scaled.enemy.healthClass;
     this.faction = options.factionMultiplier;
     this.debuffs = options.debuffs;
     this.armorDebuffs = { ...options.debuffs };
@@ -625,8 +627,8 @@ class KillSimulation {
     return Math.max(1, Math.round((seconds * this.durationScale) / this.dt));
   }
 
-  modOf(type: DamageType): number {
-    return typeTaken(this.snapshot, this.build, this.scaled.enemy, type);
+  modOf(type: DamageType, against = this.healthClass): number {
+    return (1 + healthModifier(this.snapshot, type, against)) * vulnerability(this.build, this.scaled.enemy, type);
   }
 
   elementBonus(type: string): number {
@@ -655,7 +657,7 @@ class KillSimulation {
     this.types = types;
     this.landed = types.map((type) => (perProjectile[type] ?? 0) * this.hit.location);
     this.healthMod = types.map((type) => this.modOf(type));
-    this.overguardMod = types.map((type) => overguardTaken(this.snapshot, this.build, this.scaled.enemy, type) * build.overguardDamageMultiplier);
+    this.overguardMod = types.map((type) => this.modOf(type, 'Overguard') * (build.overguardDamageMultiplier));
     this.bypass = types.map((type) => type === 'toxin' && this.toxinBypass);
     this.shieldShare = types.map((type) => shieldTakes(scaled.enemy, type));
     this.shares = types.map((type) => (perProjectile[type] ?? 0) / this.total);
