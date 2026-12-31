@@ -929,7 +929,7 @@ function emptyCollected(): Collected {
  * A radial attack aimed at the head lands as a body hit: the mode fired, or with none named the
  * weapon's own first attack when that is radial (Talons, Glory: the arsenal block is the explosion).
  * The Incarnon form keeps its zone: an Incarnon AoE mode fires the whole form, direct hit included.
- * A direct hit with an explosion (a launcher's default) is split by headShareOf instead.
+ * A direct hit with an explosion (a launcher's default, an Incarnon form) is split by headShareOf instead.
  */
 function radialAsBody(build: Build, attack: { weapon: WeaponData; mode: WeaponMode | null; incarnonFormActive: boolean }): { build: Build; warning: string | null } {
   const radial = attack.mode ?? lookup(attack.weapon.modes, 0);
@@ -937,8 +937,8 @@ function radialAsBody(build: Build, attack: { weapon: WeaponData; mode: WeaponMo
   return { build: { ...build, hit: 'body', headshot: false }, warning: `${radial.name} is radial damage: no headshot bonus (Update 32), counted as a body hit` };
 }
 
-/** Share of the damage a headshot multiplies: the direct hit's (radial damage lands as a body hit, Update 32); all of the Incarnon form. */
-const headShareOf = (r: Resolving): number => (r.incarnonFormActive ? 1 : r.directShare);
+/** Share of the damage a headshot multiplies: the direct hit's (radial damage lands as a body hit, Update 32). Burston's Incarnon forms wait for the in-game check of #486. */
+const headShareOf = (r: Resolving): number => (r.incarnonFormActive && r.weapon.name.startsWith('Burston') ? 1 : r.directShare);
 
 /** The attack, the profile and its setup warnings: everything before the effect sources. */
 function startResolving(snapshot: Snapshot, build: Build, weapon: WeaponData, explosion?: ExplosionAttack): { r: Resolving; innateProcs: DamageType[]; elementBonus: ReturnType<typeof weaponElementBonus> } {
@@ -979,6 +979,14 @@ function startResolving(snapshot: Snapshot, build: Build, weapon: WeaponData, ex
 }
 
 
+/** The Incarnon form's direct share: the data's at the blast centre, more where the falloff has taken part of its explosions (addIncarnonExtra). */
+function formDirectShare({ incarnonFormExtra: extras = [], incarnonFormDirectShare: centre = 1 }: WeaponData, aoeDistance = 0): number {
+  const total = (factor: (extra: (typeof extras)[number]) => number): number => extras.reduce((sum, extra) => sum + factor(extra) * Object.values(extra.damage).reduce((all, value) => all + value, 0), 0);
+  const whole = total(() => 1);
+  const left = whole > 0 ? total(({ falloff }) => (falloff ? falloffFactor(falloff, aoeDistance) : 1)) / whole : 0;
+  return centre > 0 ? centre / (centre + (1 - centre) * left) : 0;
+}
+
 /**
  * The radial hit: the arsenal block's own, or the summed radial modes. The Incarnon form carries
  * its own radial second hit with its own falloff; the base weapon's must not be applied on top.
@@ -988,7 +996,7 @@ function startResolving(snapshot: Snapshot, build: Build, weapon: WeaponData, ex
 function useRadial(r: Resolving, modeStats: WeaponStats): string | null {
   const { weapon, mode } = r;
   if (r.incarnonFormActive) {
-    r.directShare = weapon.incarnonFormExtra?.length ? weapon.incarnonFormDirectShare ?? 1 : 1;
+    r.directShare = formDirectShare(weapon, r.build.aoeDistance);
     return null;
   }
   const radial = radialOf(weapon, mode);
