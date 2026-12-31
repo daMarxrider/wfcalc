@@ -11,6 +11,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { augmentFits, loadSnapshot, modsForWeapon } from '../src/data.ts';
 import { isMovementEffect } from '../src/engine/frame-stats.ts';
+import { plainHeadshots } from '../src/engine/attacks.ts';
 import { resolveBuild, type Build } from '../src/engine/build.ts';
 import { arcaneEffectsAt } from '../src/engine/arcanes.ts';
 import { hitEnemy } from '../src/engine/damage.ts';
@@ -394,12 +395,12 @@ void test('glaive mods are offered for Glaive Prime (Power Throw), not for a swo
 
 // ------------------------------------------------------------------ 3. snapshot invariants
 
-/** The first weapon whose mod classes take the class, that fires from a magazine it reloads. */
+/** The first weapon whose mod classes take the class, that fires from a magazine it reloads and deals extra damage on the head (#475). */
 function weaponFor(snapshot: Snapshot, modClass: string): WeaponData | undefined {
   const wanted = modClass.toLowerCase();
   const takes = (weapon: WeaponData) => weapon.modClasses.some((own) => own.toLowerCase() === wanted) || augmentFits(weapon, modClass);
   return Object.values(snapshot.weapons).find((weapon) => takes(weapon)
-    && (weapon.stats.magazineSize ?? 0) > 1 && (weapon.stats.reloadTime ?? 0) > 0 && !weapon.exalted)
+    && (weapon.stats.magazineSize ?? 0) > 1 && (weapon.stats.reloadTime ?? 0) > 0 && !weapon.exalted && !plainHeadshots({ weapon, mode: null, incarnonFormActive: false }, false))
     ?? Object.values(snapshot.weapons).find(takes);
 }
 
