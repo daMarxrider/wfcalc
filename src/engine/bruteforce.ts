@@ -1443,8 +1443,10 @@ export function priceBlock({ ordersOf, scoreOf, exilus, bound, kept, keepAbove }
   const best = new Map<number, { build: ScoredCombination; order: number }>();
   const proven: BoundOrder[] = [];
   const unproven: BoundOrder[] = [];
-  const limit = Math.min(bound.secondsAllowed(floorNow().score), LONGEST_RUN);
+  const allowedAtStart = bound.secondsAllowed(floorNow().score);
+  const limit = Math.min(allowedAtStart, LONGEST_RUN);
   let orders = 0;
+  let unpriced = 0;
   for (const [set, chosen] of sets.entries()) {
     const slotOrders = ordersOf(chosen);
     const ceilings = bound.ceiling?.(slotOrders, exilus, limit);
@@ -1453,7 +1455,10 @@ export function priceBlock({ ordersOf, scoreOf, exilus, bound, kept, keepAbove }
       const cheap = ceilings?.[order] ?? 0;
       const seconds = cheap > 0 ? cheap : bound.fewestSeconds(slots, exilus, limit);
       // null: the order never scores.
-      if (seconds !== null) (seconds > 0 ? proven : unproven).push({ set, order, seconds });
+      if (seconds === null) continue;
+      // Too slow for the floor the block starts with, which never falls: never priced, so not worth a place in the lists.
+      if (seconds >= allowedAtStart) unpriced++;
+      else (seconds > 0 ? proven : unproven).push({ set, order, seconds });
     }
     // The bounds are the first half of the block's work, the pricing the second (a guess: it depends on the tree).
     if (set % 4096 === 4095) report(set / sets.length / 2);
@@ -1461,7 +1466,6 @@ export function priceBlock({ ordersOf, scoreOf, exilus, bound, kept, keepAbove }
   proven.sort(lowestFirst);
   const total = orders;
 
-  let unpriced = 0;
   let done = 0;
   const price = ({ set, order, seconds }: BoundOrder): void => {
     if (++done % 256 === 0) report(0.5 + done / total / 2);
@@ -1530,7 +1534,8 @@ export function runShard(snapshot: Snapshot, plan: BruteForcePlan, options: Shar
     if (current % shards !== shard) return;
     if (!twinsOk(chosen)) return;
     if (bestFirst) {
-      if (waiting.push(chosen) >= block) scoreBlock(bestFirst);
+      // A copy: the walk goes on changing its one list.
+      if (waiting.push([...chosen]) >= block) scoreBlock(bestFirst);
       return;
     }
     const { best, orders } = scoreSet(chosen, kept.floorNow(keepAbove));
@@ -1559,17 +1564,28 @@ export function runShard(snapshot: Snapshot, plan: BruteForcePlan, options: Shar
     tell(reported);
   };
 
+  const clashesWith = (i: number, chosen: number[]): boolean => {
+    for (const j of chosen) if (clashes[i][j]) return true;
+    return false;
+  };
+  /** Every node below `chosen`, the one list of the walk: it grows and shrinks, and is back as it was at the end. */
   const walk = (chosen: number[], start: number): void => {
     if (chosen.length === size) advance(1);
     if (chosen.length === plan.freeSlots) { visit(chosen); return; }
     let extended = false;
     for (let i = start; i < mods.length; i++) {
-      const pruned = (): void => { advance(binomial(mods.length - i - 1, size - chosen.length - 1)); };
-      if (chosen.some((j) => clashes[i].has(j) || clashes[j].has(i))) { pruned(); continue; }
-      const next = [...chosen, i];
-      if (!fits(next)) { pruned(); continue; }
-      extended = true;
-      walk(next, i + 1);
+      if (!clashesWith(i, chosen)) {
+        chosen.push(i);
+        const fitting = fits(chosen);
+        if (fitting) walk(chosen, i + 1);
+        chosen.pop();
+        if (fitting) {
+          extended = true;
+          continue;
+        }
+      }
+      // Pruned with its whole subtree.
+      advance(binomial(mods.length - i - 1, size - chosen.length - 1));
     }
     // Nothing more fits after this set: it is a leaf in its own right. A set that could have
     // grown is not, since a fuller set with the same mods is scored on its own branch.
@@ -1580,7 +1596,7 @@ export function runShard(snapshot: Snapshot, plan: BruteForcePlan, options: Shar
   const canGrow = (chosen: number[]): boolean => {
     for (let i = 0; i < mods.length; i++) {
       if (chosen.includes(i)) continue;
-      if (chosen.some((j) => clashes[i].has(j) || clashes[j].has(i))) continue;
+      if (clashesWith(i, chosen)) continue;
       if (fits([...chosen, i])) return true;
     }
     return false;
@@ -1624,7 +1640,9 @@ function leafScorer(snapshot: Snapshot, plan: BruteForcePlan) {
   const tauRoleOf = tauRoles(snapshot, weapon, plan.base);
   // Incompatibility as index pairs, so the inner loop does not compare strings.
   const index = new Map(plan.candidates.map((name, i) => [name, i]));
-  const clashes = mods.map((mod) => new Set(mod.incompatible.map((name) => index.get(name)).filter((i): i is number => i !== undefined)));
+  const excluded = mods.map((mod) => new Set(mod.incompatible.map((name) => index.get(name))));
+  /** clashes[i][j]: 1 when candidates i and j exclude each other, whichever of the two says so. */
+  const clashes = mods.map((_, i) => Uint8Array.from(mods, (__, j) => Number(excluded[i].has(j) || excluded[j].has(i))));
   // The riven fits like a fixed mod: its card drain in its slot.
   const rivenMod = plan.base.riven ? rivenAsMod(plan.base.riven) : null;
   const fixedEntries = [
@@ -2137,7 +2155,7 @@ export function scoreCombinations(snapshot: Snapshot, plan: BruteForcePlan, comb
   let evaluated = 0;
   for (const names of combinations) {
     const picked = names.map((name) => candidateIndex(index, name)).sort((a, b) => a - b);
-    if (picked.some((i) => picked.some((j) => clashes[i].has(j))) || !twinsOk(picked) || !fits(picked)) continue;
+    if (picked.some((i) => picked.some((j) => clashes[i][j] === 1)) || !twinsOk(picked) || !fits(picked)) continue;
     const { best, orders } = scoreSet(picked, kept.floorNow());
     evaluated += orders;
     if (best && Number.isFinite(best.score)) kept.add(best);
