@@ -99,11 +99,19 @@ export interface DotEntry {
 export const healthModifier = (snapshot: Snapshot, type: DamageType, healthType: string): number =>
   (lookup(snapshot.modifiers, type)?.[healthType] ?? 0) / 100;
 
-/** What a point of damage of a type does to the target: its health class, and what makes it vulnerable (not Eidolons; wiki: Magus Accelerant). */
-export function typeTaken(snapshot: Snapshot, { vulnerable }: Pick<ResolvedBuild, 'vulnerable'>, enemy: Pick<EnemyData, 'name' | 'healthClass'>, type: DamageType, healthClass: string = enemy.healthClass): number {
+/** How much more damage of a type the target takes for the debuffs on it; Eidolons take no notice (wiki: Magus Accelerant). */
+export function vulnerability({ vulnerable }: Pick<ResolvedBuild, 'vulnerable'>, enemy: Pick<EnemyData, 'name'>, type: DamageType): number {
   const more = lookup(vulnerable, type) ?? 0;
-  return (1 + healthModifier(snapshot, type, healthClass)) * (more > 0 && !EIDOLON_ATTENUATION.test(enemy.name) ? 1 + more : 1);
+  return more > 0 && !EIDOLON_ATTENUATION.test(enemy.name) ? 1 + more : 1;
 }
+
+/** What a point of damage of a type does to the target's health: its health class, and what makes it vulnerable. */
+export const typeTaken = (snapshot: Snapshot, build: Pick<ResolvedBuild, 'vulnerable'>, enemy: Pick<EnemyData, 'name' | 'healthClass'>, type: DamageType): number =>
+  (1 + healthModifier(snapshot, type, enemy.healthClass)) * vulnerability(build, enemy, type);
+
+/** The same for its Overguard. */
+export const overguardTaken = (snapshot: Snapshot, build: Pick<ResolvedBuild, 'vulnerable'>, enemy: Pick<EnemyData, 'name'>, type: DamageType): number =>
+  (1 + healthModifier(snapshot, type, 'Overguard')) * vulnerability(build, enemy, type);
 
 export interface DotContext {
   /** Viral stacks on the target: +100% damage to health at 1 stack, +25% each more. */

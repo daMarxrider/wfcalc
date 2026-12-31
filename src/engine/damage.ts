@@ -13,7 +13,7 @@ import { DAMAGE_TYPES, type DamageType, type Snapshot, type WeaponChain } from '
 import { radialOf, resolveBuild, resolveExplosion, statsForMode, type Build, type ResolvedBuild } from './build.ts';
 import { arcaneBuildUp, buildUpStacksAt, runKillSources, type BuildUpSource } from './arcanes.ts';
 import { armorDamageReduction, type ScaledEnemy } from './enemy.ts';
-import { arcaneProcRates, atLeastTen, computeDot, firingStretches, GAS_CAP, procRates, pullsBy, pullsIntegral, shieldTakes, sustainedPulls, effectiveArmor, TICK_DAMAGE_TYPE, typeTaken, viralMultiplier, type DotContext, type DotEntry } from './dot.ts';
+import { arcaneProcRates, atLeastTen, computeDot, firingStretches, GAS_CAP, procRates, pullsBy, pullsIntegral, shieldTakes, sustainedPulls, effectiveArmor, TICK_DAMAGE_TYPE, overguardTaken, typeTaken, viralMultiplier, type DotContext, type DotEntry } from './dot.ts';
 import { automaticAttenuation, resolveAttenuation, type AttenuationProfile, type ResolvedAttenuation } from './attenuation.ts';
 import { hitProfile, type HitProfile } from './hit.ts';
 import { StepRates } from './step-rates.ts';
@@ -1779,7 +1779,7 @@ function typeDamage(context: HitContext, type: DamageType, raw: number): { entry
   const toHealth = Math.max(landed * taken * (1 - context.dr) * context.viral, context.armorFloor);
   // Overguard is a health class of its own: Void +50%, neutral to everything else, no
   // armour, and not bypassed by Toxin; Magnetic stacks amplify it.
-  const overguard = landed * typeTaken(snapshot, build, scaled.enemy, type, 'Overguard') * build.overguardDamageMultiplier * magnetic;
+  const overguard = landed * overguardTaken(snapshot, build, scaled.enemy, type) * build.overguardDamageMultiplier * magnetic;
   const bypassesShield = type === 'toxin' && scaled.enemy.toxinBypassesShields;
   const toShield = context.shieldType && !bypassesShield ? landed * taken * shieldTakes(scaled.enemy, type) * magnetic : 0;
   return {

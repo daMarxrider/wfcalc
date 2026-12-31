@@ -439,7 +439,7 @@ function maxedStacks(condition: string, conditions: Conditions, hit: HitZone, ca
   const playedOff = PLAYED_CONDITIONS.some((played) => parts.includes(played) && !conditions[played]);
   const stacks = (WEAK_POINT_CONDITION.test(condition) && hit !== 'head') || playedOff ? 0 : cap;
   // Void Slings add up without a limit: there is no cap to go to.
-  if (parts.includes('voidSlings')) return Number(conditions.voidSlings ?? 1);
+  if (parts.includes('voidSlings')) return Number(lookup(conditions, 'voidSlings') ?? 1);
   const { surgeShot } = conditions;
   return parts.includes('surgeShot') && typeof surgeShot === 'number' ? Math.min(stacks, surgeShot) : stacks;
 }
@@ -1664,6 +1664,8 @@ function routeOverload(r: Resolving, effect: Effect, value: number): boolean {
 
 /** Targets whose flat values (no %) have a pool of their own: base damage, blast radius in metres (Volatile Quick Return, #264). */
 const FLAT_POOLS = new Set<string>(['baseDamage', 'blastRadius']);
+/** Targets with a pool for each damage type. */
+const POOLS_BY_TYPE = new Set<string>(['impactProc', 'vulnerability']);
 
 /**
  * An additive effect into its pool. A base element joins the elemental combination; "+60% Impact"
@@ -1682,10 +1684,8 @@ function routeAdd(collected: Collected, effect: Effect, value: number): void {
   } else if (effect.target === 'forcedProc' && element) {
     // Hunter Munitions wording: the proc only happens on critical hits.
     collected.forcedProcs.push({ type: element, chance: value, requiresCrit: /critical|crit/i.test(effect.raw) });
-  } else if (effect.target === 'impactProc' && element) {
-    addTo(collected.byTarget, `impactProc:${element}`, value);
-  } else if (effect.target === 'vulnerability' && element) {
-    addTo(collected.byTarget, `vulnerability:${element}`, value);
+  } else if (POOLS_BY_TYPE.has(effect.target) && element) {
+    addTo(collected.byTarget, `${effect.target}:${element}`, value);
   } else if (effect.target === 'factionDamage' && effect.faction) {
     addTo(collected.faction, effect.faction, value);
   } else {

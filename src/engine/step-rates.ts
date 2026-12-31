@@ -14,7 +14,7 @@ import {
   COLD_OVERGUARD_CAP, coldCritBonus, dotTimingOf, factionMultiplierOf, firedWithin, HEAT_RAMP_STEPS, pulledWithin, rampAt, seededBeam, steadyProcRate,
   type EnemyHit, type HitOptions,
 } from './damage.ts';
-import { armorAfterStatus, armorBeforeStatus, dotAttack, dotToHealth, fixedDots, shieldTakes, sustainedPulls, TICK_DAMAGE_TYPE, typeTaken, viralMultiplier, type FixedDot } from './dot.ts';
+import { armorAfterStatus, armorBeforeStatus, dotAttack, dotToHealth, fixedDots, shieldTakes, sustainedPulls, TICK_DAMAGE_TYPE, overguardTaken, typeTaken, viralMultiplier, type FixedDot } from './dot.ts';
 import { armorDamageReduction, type ScaledEnemy } from './enemy.ts';
 import { hitProfile, profileOf } from './hit.ts';
 import { lookup } from '../lookup.ts';
@@ -75,7 +75,7 @@ export class StepRates {
       return [{
         health: taken, bypasses,
         shield: this.hasShield && !bypasses ? taken * shieldTakes(enemy, type) : 0,
-        overguard: landed * typeTaken(snapshot, build, enemy, type, 'Overguard') * build.overguardDamageMultiplier,
+        overguard: landed * overguardTaken(snapshot, build, enemy, type) * build.overguardDamageMultiplier,
       }];
     });
     this.dots = fixedDots(snapshot, build, { scaled, context: debuffs, factionMultiplier: this.faction }).map((dot) => {

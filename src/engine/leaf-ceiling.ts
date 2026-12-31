@@ -14,7 +14,7 @@ import { attackTrigger } from './attacks.ts';
 import { baseEnds, type BaseEnds } from './leaf-ceiling-base.ts';
 import { shardEffects } from './shards.ts';
 import type { ScaledEnemy } from './enemy.ts';
-import { armorBeforeStatus, shieldTakes, typeTaken } from './dot.ts';
+import { armorBeforeStatus, shieldTakes, overguardTaken, typeTaken } from './dot.ts';
 import { hitProfile } from './hit.ts';
 import { bareBaseKills, killsAtLeast, type LeastOfOrder } from './leaf-ceiling-kills.ts';
 import { overloadMultiplies } from './overload.ts';
@@ -302,7 +302,7 @@ function targetOf(snapshot: Snapshot, resolved: ResolvedBuild, scaled: ScaledEne
     kills: killsIn(kills),
     onHealth: Float64Array.from(DAMAGE_TYPES, (type) => typeTaken(snapshot, resolved, scaled.enemy, type)),
     onShield: Float64Array.from(DAMAGE_TYPES, (type) => (shielded(type) ? typeTaken(snapshot, resolved, scaled.enemy, type) * shieldTakes(scaled.enemy, type) : 0)),
-    onOverguard: Float64Array.from(DAMAGE_TYPES, (type) => typeTaken(snapshot, resolved, scaled.enemy, type, 'Overguard')),
+    onOverguard: Float64Array.from(DAMAGE_TYPES, (type) => overguardTaken(snapshot, resolved, scaled.enemy, type)),
     tickOnShield: DOTS.map(({ type, tick }) => (shielded(type) ? shieldTakes(scaled.enemy, tick) : 0)),
     hasArmor: scaled.pools.some((pool) => pool.category === 'armor'),
     armor: armorBeforeStatus(scaled.armor, { ...resolved.debuffs, armorBase: scaled.pools.find((pool) => pool.category === 'armor')?.amount }),
