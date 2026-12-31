@@ -870,7 +870,8 @@ trigger pulls the run can take are compared with the pulls the trigger fires in 
 7. *Best first.* The same minimum also orders the walk. The time at which the fewest pulls needed and the pulls
    fired meet is a proven minimum for the run's seconds (`fewestRunSeconds`). The walk collects up to 65,536 sets
    of mods (`BEST_FIRST_BLOCK` in `bruteforce.ts`), gives every slot order of each set its minimum (one hit, the
-   one the ceiling costs), sorts the orders by it and prices them in that order (`priceBlock`). A run longer than
+   one the ceiling costs), sorts the orders by it and prices them in that order (`priceBlock`). Orders already past
+   what the floor allows when the block starts are counted and left out of the sort. A run longer than
    the floor allows scores below the floor (`secondsAllowed`), so once an order's minimum reaches what the floor
    allows, that order and every later one of the block are below the floor, and none of them is priced. An order
    also has to beat the best order of its own set; one whose minimum rules that out is not priced either. Orders
