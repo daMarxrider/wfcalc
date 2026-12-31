@@ -165,8 +165,10 @@ void test('reload-triggered buffs: never on a weapon that cannot reload, a share
   // Corvas: 25 charged shots of 0.5 s charge + 0.5 s shot delay (wiki Fire Rate, #196) = 25 s of
   // fire + 8 s reload = 33 s cycle, the +220% lasts 16.5 s of it.
   close(ratio('Corvas', 'max'), 1 + 2.2 * (16.5 / 33));
-  // A short cycle keeps the buff up the whole time.
-  close(ratio('Cortege', 'max'), 3.2);
+  // Cortege: 100 rounds at half a round per tick and 12 ticks/s (#464) = 16.7 s + 2.5 s reload.
+  close(ratio('Cortege', 'max'), 1 + 2.2 * (16.5 / (200 / 12 + 2.5)));
+  // A short cycle (Imperator: 12 s + 2 s) keeps the buff up the whole time.
+  close(ratio('Imperator', 'max'), 3.2);
 });
 
 // ------------------------------------------------------------- augments and their edges

@@ -37,7 +37,7 @@ import { abilityStrengthFromMods, buffById, buffEffects, ownAbilityWeapon, ownsA
 import { shardEffects, type ShardSpec } from './shards.ts';
 import { hasRivenSlot, rivenEffects, type RivenSpec } from './riven.ts';
 import { arcaneEffectsAt, arcaneScopeMiss, GATED_OFF, energyDepletedUptime, enervateCritChance, enervateHitsPerShot, isDualPistols, reloadBuffSeconds, reloadConditionUptime, reloadUptimeIn, RESIDUAL_ARCANE_ELEMENT, type ResidualElement } from './arcanes.ts';
-import { ammoCost, incarnonAmmoEffects, modAmmoEffects, weaponAmmoEffects, type AmmoBuff } from './ammo.ts';
+import { ammoCost, incarnonAmmoEffects, modAmmoEffects, roundsPerTick, weaponAmmoEffects, type AmmoBuff } from './ammo.ts';
 import { COMBO, isBatteryWeapon, NEXT_SHOT, necrophagicVigor, shellReload, spoolSeconds, weaponTraitEffects } from './traits.ts';
 import { arcaneProcRates, ENCUMBER_TYPES, procRates, sustainedPulls } from './dot.ts';
 import { critTierAverage, hitProfile } from './hit.ts';
@@ -322,7 +322,7 @@ export interface ResolvedBuild {
    * sources (Energized Munitions), the timed buffs, and the ammo per shot from the always-on part.
    * The Incarnon form ignores it all: cost 1, no buffs.
    */
-  ammo: { efficiency: number; multipliers: number[]; buffs: AmmoBuff[]; cost: number };
+  ammo: { efficiency: number; multipliers: number[]; buffs: AmmoBuff[]; cost: number; /** Rounds a shot costs before all of these: a beam's 0.5 a tick (among the multipliers), else 1. */ perShot: number };
   /** A timed trait buff counted as on (Athodai's Overdrive); `off` is the build without it, for hitEnemy's uptime. */
   timedBuff?: TimedBuff;
   /** The weapon's stats this build starts from (mode, Incarnon form, bonus element and AoE falloff applied). */
@@ -967,6 +967,7 @@ function startResolving(snapshot: Snapshot, build: Build, weapon: WeaponData, ex
   if (explosion) r.directShare = 0;
   const innateProcs = explosion ? snapshot.forcedProcs?.[weapon.name]?.[explosion.name] ?? [] : innateProcsOf(snapshot, weapon, mode, incarnonFormActive);
   for (const type of innateProcs) r.collected.forcedProcs.push({ type, chance: 1, requiresCrit: false });
+  if (perShotOf(r) < 1) r.collected.ammoMultipliers.push(1 - perShotOf(r));
   const noThrow = throwing && !build.mode && !throwMode ? `${weapon.name} has no throw attack; "throwing" ignored` : null;
   r.collected.warnings.push(...[aoeWarning, noThrow, bonusWarning, radial.warning, heavyWarning, explosion ? null : clusterNote(weapon, mode)].filter((warning) => warning !== null));
   return { r, innateProcs, elementBonus };
@@ -1426,8 +1427,11 @@ export const BATTERY_MIN_DELAY = 0.5;
 
 const RELOAD_CONDITION = /\bonReload(Empty)?\b/;
 
+/** Rounds one shot spends before Ammo Efficiency: a beam's 0.5 a tick (roundsPerTick); the Incarnon form has its own charges. */
+const perShotOf = (r: Pick<Resolving, 'weapon' | 'mode' | 'incarnonFormActive'>): number => (r.incarnonFormActive ? 1 : roundsPerTick(r.weapon, r.mode));
+
 /** reloadConditionUptime, 0 on a battery: it never reloads, so reload-triggered mods and arcanes never fire (wiki Pax Charge, Fulmin). */
-const reloadUptime = (r: Resolving, seconds: number): number => (hasBattery(r) ? 0 : reloadConditionUptime(r.stats, seconds));
+const reloadUptime = (r: Resolving, seconds: number): number => (hasBattery(r) ? 0 : reloadConditionUptime({ ...r.stats, magazineSize: r.stats.magazineSize / perShotOf(r) }, seconds));
 
 /** A built-in battery weapon (traits.ts), or Pax Charge on a kitgun. Read off the build, not the bonus pools: reload effects are gated before the arcanes are collected. */
 const hasBattery = (r: Resolving): boolean => isBatteryWeapon(r.weapon.name)
@@ -1846,7 +1850,7 @@ function batteryCycle(r: Resolving, reloadTime: number, magazineSize: number): n
  */
 function platedRoundOf(r: Resolving, bonus: Bonus, firing: Firing): number {
   const platedDuration = r.weapon.type === 'Bow' ? 0 : bonus('platedRound');
-  return platedDuration > 0 ? 0.15 * Math.sqrt(5 * firing.magazineSize) * Math.min(1, (platedDuration * firing.fireRate) / firing.magazineSize) : 0;
+  return platedDuration > 0 ? 0.15 * Math.sqrt(5 * firing.magazineSize) * Math.min(1, (platedDuration * firing.fireRate * perShotOf(r)) / firing.magazineSize) : 0;
 }
 
 type Damage = Partial<Record<DamageType, number>>;
@@ -2235,9 +2239,9 @@ function shownCritOf(hit: { hitZone: HitZone; headWeight: number; critChance: nu
  * so hitEnemy counts them; the sustained figure here has the always-on sources only.
  */
 function ammoOf(r: Resolving, bonus: Bonus): ResolvedBuild['ammo'] {
-  if (r.incarnonFormActive) return { efficiency: 0, multipliers: [], buffs: [], cost: 1 };
+  if (r.incarnonFormActive) return { efficiency: 0, multipliers: [], buffs: [], cost: 1, perShot: 1 };
   const { ammoMultipliers, ammoBuffs } = r.collected;
-  return { efficiency: bonus('ammoEfficiency'), multipliers: ammoMultipliers, buffs: ammoBuffs, cost: ammoCost(bonus('ammoEfficiency'), ammoMultipliers) };
+  return { efficiency: bonus('ammoEfficiency'), multipliers: ammoMultipliers, buffs: ammoBuffs, cost: ammoCost(bonus('ammoEfficiency'), ammoMultipliers), perShot: perShotOf(r) };
 }
 
 /** The shot: crit, status, multishot and the damage and DPS figures they give. */

@@ -10,13 +10,14 @@
  *     refreshes is up when a proc landed in the last `seconds`: 1 - (1 - chance)^(seconds / interval).
  *     One that does not refresh starts again only after it ran out, a mean interval / chance
  *     later: seconds / (seconds + interval / chance).
+ *   - Most beams spend 0.5 rounds a tick (wiki: Continuous Weapon), which multiplies like Energized Munitions.
  *   - The Incarnon form has its own ammo and ignores all of this (wiki: Vasto Incarnon Genesis).
  *
  * The card texts give none of it in a form the parser reads (several are outdated), so the
  * sources are written out here: mods, Incarnon evolutions and weapon traits. Arcanes are in
  * arcanes.ts, Energized Munitions and Void Fuel (Focus) in buffs.ts, rivens in riven.ts.
  */
-import type { AmmoBuffSpec, Effect, WeaponData } from '../types.ts';
+import type { AmmoBuffSpec, Effect, WeaponData, WeaponMode } from '../types.ts';
 import { lookup } from '../lookup.ts';
 import { isPositive } from '../numbers.ts';
 
@@ -93,6 +94,14 @@ export function weaponAmmoEffects(weapon: WeaponData, frame: string | undefined,
 export interface AmmoBuff extends AmmoBuffSpec {
   name: string;
   chance: number;
+}
+
+/**
+ * Rounds a beam's tick spends (WeaponMode.ammoCost below 1, #464); with no mode named, the first attack's. 1 for anything else:
+ * an attack of several rounds a shot has them in its magazine already (attacks.ts shotsPerMagazine).
+ */
+export function roundsPerTick(weapon: WeaponData, mode: WeaponMode | null): number {
+  return Math.min(1, (mode ?? weapon.modes.at(0))?.ammoCost ?? 1);
 }
 
 /** Ammo per shot from the always-on sources: additive ones capped, multiplicative ones on top. */

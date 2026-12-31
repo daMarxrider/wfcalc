@@ -31,7 +31,7 @@ function clearsOf({ build, scaled, options }: Pick<Run, 'build' | 'scaled' | 'op
 const AMPREX = mods('Serration', 'Stormbringer', 'Rifle Aptitude');
 interface Spreading extends RunCase { what: string; /** The answer for 1.2 times the run's seconds. */ least: number; /** The share of its seconds with which the run is given up after some kills. */ later: number }
 const SPREADING: Spreading[] = [
-  { what: 'Electricity', input: { weapon: 'Amprex', mods: [...AMPREX, ...mods('Vital Sense')] }, ...GROUP, least: 12.6674754873, later: 0.9 },
+  { what: 'Electricity', input: { weapon: 'Amprex', mods: [...AMPREX, ...mods('Vital Sense')] }, ...GROUP, least: 12.40628699, later: 0.9 },
   { what: 'Gas', input: { weapon: 'Torid', mods: mods('Serration', 'Hellfire', 'Infected Clip', 'Rifle Aptitude') }, ...GROUP, least: 53.816003712, later: 0.9 },
   { what: 'Blast', input: { weapon: 'Tonkor', mods: mods('Serration', 'Hellfire', 'Cryo Rounds', 'Rifle Aptitude') }, ...GROUP, least: 57.7513602812, later: 0.96 },
   { what: 'Electricity and on-kill stacks', input: { weapon: 'Soma Prime', mods: mods('Galvanized Aptitude', 'Galvanized Chamber', 'Stormbringer', 'Serration') }, ...GROUP, least: 10.7943904501, later: 0.7 },

@@ -3,8 +3,8 @@ import type { WeaponStats } from '../../src/types.ts';
 /**
  * Per-attack facts the WFCD attack list lacks, from the wiki's weapon modules (#188, #196), keyed by
  * weapon name, then attack name:
- * - `ammoCost`: rounds one shot spends, when above 1 (Stahlta's alt-fire 20, Tenet Tetra's grenade 80);
- *   a beam's 0.5 a tick is left out: it would double the magazine only when the mode is named.
+ * - `ammoCost`: rounds one shot spends, when not 1 (Stahlta's alt-fire 20, Tenet Tetra's grenade 80, most beams 0.5 a tick);
+ *   a cost of 0 (an active ability, a throw) is left out, and so are the UNCHECKED_BEAMS.
  * - `parent`: the attack an explosion hangs off (AttackParentIndex), fired by the same trigger pull.
  * - `chargeTime`: seconds a charged shot charges (ChargeTime). shortcut: left out where the wiki sets
  *   CalcIgnoresFireRate (Lanka: no shot delay, so WFCD's 1/s is already one full charge a second;
@@ -22,6 +22,16 @@ import type { WeaponStats } from '../../src/types.ts';
  *   the attacks that reach as far as its `MeleeRange` only (see `followThroughOf`).
  */
 export interface AttackFacts { ammoCost?: number; parent?: string; chargeTime?: number; burstCount?: number; burstDelay?: number; range?: number; followThrough?: number }
+/**
+ * Flamethrowers: the wiki's data gives them 0.5 rounds a tick, but Hotfix 22.13.3 says "Beam Weapons consume 0.5 ammo per
+ * trace - unless they are Flamethrowers". They stay at 1 until it is checked in game (#464, #486 point 29).
+ */
+const UNCHECKED_BEAMS = new Set(['Ignis', 'Ignis Wraith', 'Embolist']);
+/** Companion beams at 0.5 rounds a tick. Their module (Module:Weapons/data/companion, 2026-12-31) is not downloaded: these two are its only costs other than 1. */
+const COMPANION_BEAMS: Record<string, Entry> = {
+  Artax: { Attacks: [{ AttackName: 'Normal Attack', AmmoCost: 0.5 }] },
+  Tazicor: { Attacks: [{ AttackName: 'Normal Attack', AmmoCost: 0.5 }] },
+};
 interface Attack {
   AttackIndex?: number | string; AttackParentIndex?: number | string; AttackName?: string; AmmoCost?: number;
   ChargeTime?: number; FireRate?: number; BurstCount?: number; BurstDelay?: number; Trigger?: string; Range?: number; ShotType?: string; Falloff?: unknown;
@@ -80,7 +90,7 @@ function burstOf(attack: Attack, magazine: number): Pick<AttackFacts, 'burstCoun
 }
 
 /** One weapon's attacks with a fact, by attack name. */
-function weaponFacts(entry: Entry | undefined): Map<string, AttackFacts> {
+function weaponFacts(weapon: string, entry: Entry | undefined): Map<string, AttackFacts> {
   const attacks = attacksOf(entry);
   const nameAt = new Map(attacks.map((attack) => [String(attack.AttackIndex), attack.AttackName ?? '']));
   const facts = new Map<string, AttackFacts>();
@@ -89,7 +99,7 @@ function weaponFacts(entry: Entry | undefined): Map<string, AttackFacts> {
     const charge = Number(attack.ChargeTime);
     const parent = attack.AttackParentIndex === undefined ? undefined : nameAt.get(String(attack.AttackParentIndex));
     const fact: AttackFacts = {
-      ...(cost > 1 ? { ammoCost: cost } : {}),
+      ...(cost > 1 || (cost > 0 && cost < 1 && !UNCHECKED_BEAMS.has(weapon)) ? { ammoCost: cost } : {}),
       ...(parent ? { parent } : {}),
       ...(charge > 0 && entry?.CalcIgnoresFireRate !== true ? { chargeTime: charge } : {}),
       ...burstOf(attack, Number(entry?.Magazine) || 0),
@@ -110,10 +120,10 @@ export function wikiBuiltFacts(facts: AttackFacts = {}): AttackFacts {
 
 export function attackFactsFrom(modules: Record<string, unknown>[]): Map<string, Map<string, AttackFacts>> {
   const out = new Map<string, Map<string, AttackFacts>>();
-  for (const module of modules) {
+  for (const module of [COMPANION_BEAMS, ...modules]) {
     const root = (module.Weapons ?? module) as Record<string, Entry | undefined>;
     for (const [weapon, entry] of Object.entries(root)) {
-      const facts = weaponFacts(entry);
+      const facts = weaponFacts(weapon, entry);
       if (facts.size) out.set(weapon, facts);
     }
   }

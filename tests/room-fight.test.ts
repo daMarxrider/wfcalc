@@ -11,11 +11,12 @@ import { gasRadius, rangeOf, SPREADS } from '../src/engine/room-fight.ts';
 import { missionOptions } from '../src/engine/room.ts';
 import type { FightCurve, MissionResult } from '../src/engine/room.ts';
 import { simulateKill } from '../src/engine/simulate.ts';
-import { close, defined } from './builders.ts';
+import { close, defined, wholeRounds } from './builders.ts';
 
 // #262 (part A of #261): the room's fights from real builds. Mutations that must turn each test red are named in its comment.
 
-const snapshot = loadSnapshot();
+/** Amprex with whole rounds per tick: at half rounds (#464) it kills so fast that respawns limit many of these rooms, which then prove nothing. */
+const snapshot = wholeRounds(loadSnapshot(), 'Amprex');
 const exilus = { name: 'Vigilante Supplies', rank: 5 };
 const enemyAt = (name: string, level: number): ScaledEnemy => scaleEnemy(snapshot, defined(findEnemy(snapshot, name).item), level, {});
 /** The enemy with every pool `x` times as big: a target that needs `x` enemies' worth of damage. */

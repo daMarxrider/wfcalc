@@ -18,8 +18,8 @@ void test('ammo per shot: sources add up to the 75% cap, Energized Munitions mul
   close(ammoCost(1.2, []), 0.25);
   close(ammoCost(0.75, [0.75]), 0.0625);
   // A magazine of 10 at 50% lasts 20 shots: at 10/s with a 2 s reload, 20 / (2 + 2) = 5 pulls/s.
-  close(sustainedPulls({ magazineSize: 10, fireRate: 10, reloadTime: 2, ammo: { efficiency: 0.5, multipliers: [], buffs: [], cost: 0.5 } }), 5);
-  close(sustainedPulls({ magazineSize: 10, fireRate: 10, reloadTime: 2, ammo: { efficiency: 0, multipliers: [], buffs: [], cost: 0 } }), 10);
+  close(sustainedPulls({ magazineSize: 10, fireRate: 10, reloadTime: 2, ammo: { efficiency: 0.5, multipliers: [], buffs: [], cost: 0.5, perShot: 1 } }), 5);
+  close(sustainedPulls({ magazineSize: 10, fireRate: 10, reloadTime: 2, ammo: { efficiency: 0, multipliers: [], buffs: [], cost: 0, perShot: 1 } }), 10);
 });
 
 void test('timed ammo buffs: refreshing ones need a proc in the last window, the others wait it out', () => {
