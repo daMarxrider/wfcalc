@@ -439,9 +439,8 @@ function scalarsOf(frame: Frame, mirrors: Mirror[], { pools, lows }: Sums, allow
   };
 }
 
-/** The damage of a slot order by type, before the damage bonus, at the pools' `sums`, into `amounts`: `types` says what each base element ends up as. */
+/** The damage of a slot order by type, before the damage bonus, at the pools' `sums`, into `amounts` (all 0 before): `types` says what each base element ends up as. */
 function amountsInto(amounts: Float64Array, frame: Frame, sums: Float64Array, types: Int8Array): void {
-  amounts.fill(0);
   PHYSICAL_AT.forEach(({ pool, at }, index) => {
     // At exactly -100% the build's own sum, in its slot order, can be a rounding crumb above 0 where this one is not, and any amount counts as a type (1 a pellet against armour).
     const factor = 1 + sums[pool];
@@ -481,8 +480,8 @@ function addTau(frame: Frame, mirrors: Mirror[], { pools, lows }: Sums, { typed,
 /** The damage of a slot order by type, its Tau paired, at the most and at the least, written over what `damage` held. */
 function damageOf(frame: Frame, mirrors: Mirror[], { pools, lows }: Sums, damage: CaseDamage): CaseDamage {
   const types = typesOf(frame, mirrors);
-  amountsInto(damage.typed, frame, pools, types);
-  amountsInto(damage.least, frame, lows, types);
+  amountsInto(damage.typed.fill(0), frame, pools, types);
+  amountsInto(damage.least.fill(0), frame, lows, types);
   addTau(frame, mirrors, { pools, lows }, damage);
   return damage;
 }
