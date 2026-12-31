@@ -223,7 +223,7 @@ const arsenalAttacks = new WeakMap<WeaponData, WeaponMode | null>();
  * The rate check keeps Phantasma's beam (15 damage at 12/s) off the 15-damage plasma bomb. WFCD's
  * arsenal rate leaves the charge out; its bursts are already in (Burston 7.83, not 5).
  */
-function arsenalAttack(weapon: WeaponData): WeaponMode | null {
+export function arsenalAttack(weapon: WeaponData): WeaponMode | null {
   let shown = arsenalAttacks.get(weapon);
   if (shown === undefined) {
     const [total, rate] = [baseSum(weapon.stats), weapon.stats.fireRate];
@@ -261,9 +261,12 @@ export function statsForMode(weapon: WeaponData, modeName?: string): { stats: We
     const mode = weapon.modes.find((m) => normalizeName(m.name) === wanted) ?? weapon.modes.find((m) => normalizeName(m.name).includes(wanted));
     if (mode) return { stats: shotsPerMagazine(firedRate(weapon, withRadial(mode, radialOf(weapon, mode)), mode), mode), mode };
   }
-  // The arsenal's charged attack also brings its shots per magazine (Staticor's 48 rounds at 5 a shot).
+  // The arsenal's charged attack also brings its crit and status, where the block has the uncharged shot's (Nataruk 20%,
+  // charged 50%; #455), and its shots per magazine (Staticor's 48 rounds at 5 a shot).
   const shown = arsenalAttack(weapon);
   const stats = firedRate(weapon, weapon.stats, { chargeTime: shown?.chargeTime });
-  return { stats: shown ? shotsPerMagazine({ ...stats, magazineSize: shown.stats.magazineSize }, shown) : stats, mode: null };
+  if (!shown) return { stats, mode: null };
+  const { critChance, critMultiplier, statusChance, magazineSize } = shown.stats;
+  return { stats: shotsPerMagazine({ ...stats, critChance, critMultiplier, statusChance, magazineSize }, shown), mode: null };
 }
 
