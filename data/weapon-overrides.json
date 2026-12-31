@@ -42,6 +42,18 @@
     "note": "Never reloads: it draws from the ammo pool and waits out its 1.5 fire rate between shots; the displayed 0.6 s reload \"has no purpose\" (wiki Epitaph, Notes; the wiki module sets CalcIgnoresReload). Reload 0, so reload speed mods do nothing (#196).",
     "reloadTime": 0
   },
+  "Corvas Prime": {
+    "_note": "WFCD's attack list gives the charged shot the uncharged one's 20% status. The wiki module (Module:Weapons/data/archwing, both rows) and DE's export (procChance 0.3) say 30% (#455).",
+    "modes": {
+      "Charged Shot": {
+        "statusChance": 0.3
+      }
+    }
+  },
+  "Lanka": {
+    "note": "The export's block has the charged shot's 525 damage with the partially charged shot's 20% crit; the charged shot has 25% (wiki Module:Weapons/data and WFCD's attack list; #455).",
+    "critChance": 0.25
+  },
   "Phantasma Prime": {
     "_note": "The alt-fire's cluster bombs count as one projectile, verified in game by the user: secondary multishot = 1. The wiki module now says 5 (#463): check again in game.",
     "modes": {

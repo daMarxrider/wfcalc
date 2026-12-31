@@ -45,7 +45,7 @@ import { InputError } from '../errors.ts';
 import { overloadMultiplies } from './overload.ts';
 import { EXALTED, exaltedDefaultMode, exaltedSetup, hasAbilityCombo, hasFixedRate, type ChromaticElement } from './exalted.ts';
 import { lookup } from '../lookup.ts';
-import { attackModes, attackTrigger, baseSum, clusterNote, explosionProfile, incarnonFormRate, isFireMode, radialChildren, radialOf, statsForMode, type ExplosionAttack } from './attacks.ts';
+import { arsenalAttack, attackModes, attackTrigger, baseSum, clusterNote, explosionProfile, incarnonFormRate, isFireMode, radialChildren, radialOf, statsForMode, type ExplosionAttack } from './attacks.ts';
 
 export { attackModes, pairedRadial, radialOf, statsForMode } from './attacks.ts';
 import { isPositive } from '../numbers.ts';
@@ -581,8 +581,8 @@ function arcaneGroupName(weapon: WeaponData, slot: string): string {
 /**
  * The attacks a "best fire mode" search tries: the arsenal profile (undefined), then every attack
  * that is a way to fire the gun (isFireMode). The first attack is left out only when it resolves
- * to the arsenal's own stats (most guns); the arsenal is often a later charged attack (Opticor,
- * Staticor, Epitaph) or leaves out the first attack's explosion, so it is no stand-in for it.
+ * to the arsenal's own stats (most guns); the arsenal is often a later charged attack (Nataruk,
+ * Staticor) or leaves out the first attack's explosion, so it is no stand-in for it.
  * A mode the player picked stays, and so does the Incarnon form; melee (slams, throws) is not tried.
  */
 export function fireModeChoices(weapon: WeaponData | undefined, base: Pick<Build, 'mode' | 'incarnon'> = {}): (string | undefined)[] {
@@ -845,8 +845,10 @@ function useElementBonus(r: Resolving, elementBonus: { type: DamageType; value: 
 /** Guaranteed procs of the attack fired (wiki ForcedProcs): one per hit, on top of the rolls. */
 function innateProcsOf(snapshot: Snapshot, weapon: WeaponData, mode: WeaponMode | null, incarnonFormActive: boolean): DamageType[] {
   const procsByAttack = snapshot.forcedProcs?.[weapon.name] ?? {};
+  // With no mode named, a charged weapon fires its charged shot (Nataruk: only the quick shot forces an Impact proc, #455).
+  const fired = mode ?? arsenalAttack(weapon);
   // A direct mode's explosion brings its own procs (the default profile '' already has them).
-  if (!incarnonFormActive) return [mode, ...(mode ? radialChildren(weapon, mode) : [])].flatMap((part) => procsByAttack[part?.name ?? ''] ?? []);
+  if (!incarnonFormActive) return [fired, ...(fired ? radialChildren(weapon, fired) : [])].flatMap((part) => procsByAttack[part?.name ?? ''] ?? []);
   return Object.entries(procsByAttack).filter(([attack]) => /^Incarnon Form( AoE| Radial Attack)?$/.test(attack)).flatMap(([, procs]) => procs);
 }
 
