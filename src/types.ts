@@ -318,6 +318,8 @@ export interface KitgunChamber {
   Falloff?: { StartRange: number; EndRange: number; Reduction: number };
   ChargeTime?: Record<string, number>;
   ForcedProcs?: string[];
+  /** Rounds per shot: a beam's 0.5 a tick (Gaze, Vermisplicer; #464), 1 for the others. */
+  AmmoCost?: number;
 }
 export interface KitgunGrip { Name: string }
 export interface KitgunLoader { Name: string; CritChance: number; CritMultiplier: number; StatusChance: number; Magazine: string; Reload: number }

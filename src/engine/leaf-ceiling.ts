@@ -103,7 +103,7 @@ const BASE_RULES: [string, (resolved: ResolvedBuild) => unknown][] = [
   ['a spectral Incarnon form', (r) => r.incarnonFormActive && r.weapon.incarnonFormSpectral],
   ['a shell-by-shell reload', (r) => shellReload(r.weapon.name, r.baseStats.reloadTime, r.baseStats.magazineSize)],
   ['a per-status effect outside the mods', (r) => r.usesStatusTypes],
-  ['a timed, ammo or reload buff', (r) => r.timedBuff ?? (r.ammo.buffs.length || r.ammo.multipliers.length || r.reloadBuffSeconds.length)],
+  ['a timed, ammo or reload buff', (r) => r.timedBuff ?? (r.ammo.buffs.length || r.ammo.multipliers.length > (r.ammo.perShot < 1 ? 1 : 0) || r.reloadBuffSeconds.length)],
   ['procs from an arcane', (r) => r.debilitateChance || r.encumberChance || r.scourgeProcs || r.cryogenicStacks || r.archonContinuity || r.archonVitality],
   ['a damage rule that is not followed', (r) => r.procDamage || r.nonCritBonus || r.windUp || Object.keys(r.elementMultipliers).length || Object.keys(r.impactProcs).length],
   ['a sniper combo or set bonus outside the mods', (r) => r.sniperComboMultiplier !== 1 || r.critTierBonus],

@@ -357,7 +357,7 @@ function reloadSlots({ items, baseMods, zero, resolve, secondsOf }: {
     return [...a1.map((value, c) => value - a0[c]), ...b1.map((value, c) => value - a1[c] - (b0[c] - a0[c]))];
   };
   const slotOf = (item: number, seconds: number | undefined, vector: number[]): ReloadSlot | null => (seconds === undefined || vector.every((value) => value === 0) ? null
-    : { item, seconds: Number.isFinite(seconds) ? seconds : RELOAD_FOREVER, share: reloadConditionUptime(zero.baseStats, seconds), vector });
+    : { item, seconds: Number.isFinite(seconds) ? seconds : RELOAD_FOREVER, share: reloadConditionUptime({ ...zero.baseStats, magazineSize: zero.baseStats.magazineSize / zero.ammo.perShot }, seconds), vector });
   const fixed = zero.reloadBuffSeconds.length ? delta(baseMods) : new Array<number>(2 * NC).fill(0);
   const slots = [slotOf(-1, zero.reloadBuffSeconds.at(0), fixed)];
   items.forEach((item, i) => {

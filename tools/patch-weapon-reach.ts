@@ -1,13 +1,13 @@
 /**
- * Writes each fire mode's reach (`range`, metres; #265) and a swing's follow-through (`followThrough`; #396)
- * into data/snapshot.json from the wiki modules cached in data/raw, without a rebuild: a hit-scan beam's
+ * Writes each fire mode's reach (`range`, metres; #265), a beam's rounds per shot (`ammoCost` below 1; #464) and a swing's
+ * follow-through (`followThrough`; #396) into data/snapshot.json from the wiki modules cached in data/raw, without a rebuild: a hit-scan beam's
  * `Range` below the 300 m hit-scan limit (Ignis Wraith 27), a melee swing's `MeleeRange` and its
  * `FollowThrough`. The rules are tools/lib/attack-facts.ts `reachOf` and `followThroughOf`, the same code
  * `build-data.ts` runs, so a rebuild gives the same values and this is only the shortcut for a snapshot
  * built before the rule existed.
  *
- * The modes are matched by weapon and attack name, as build-data matches them. A mode whose facts have
- * no range loses a stale one, so a second run changes nothing. A module that is not cached
+ * The modes are matched by weapon and attack name, as build-data matches them. A mode whose facts lack
+ * a value loses a stale one, so a second run changes nothing. A module that is not cached
  * (module-weapons-archwing.lua is missing from some checkouts) is named and skipped: its weapons are
  * not in the facts and keep what the snapshot has.
  *
@@ -41,7 +41,9 @@ export function cachedFacts(raw: string): Facts {
   return attackFactsFrom(modules);
 }
 
-/** Sets each mode's range and follow-through from the facts. Returns one line per value that changed. */
+const LABEL = { range: '', followThrough: 'follow-through ', ammoCost: 'rounds per shot ' };
+
+/** Sets each mode's range, follow-through and rounds per shot from the facts. Returns one line per value that changed. */
 export function applyReach(snapshot: Snapshot, facts: Facts): string[] {
   const changed: string[] = [];
   for (const weapon of Object.values(snapshot.weapons)) {
@@ -49,12 +51,14 @@ export function applyReach(snapshot: Snapshot, facts: Facts): string[] {
     if (!known) continue;
     for (const mode of weapon.modes) {
       const facts = known.get(mode.name);
-      for (const key of ['range', 'followThrough'] as const) {
+      for (const key of ['range', 'followThrough', 'ammoCost'] as const) {
         const value = facts?.[key];
         if (mode[key] === value) continue;
+        // Only a beam's half rounds: the exalted weapons' costs are energy, not rounds.
+        if (key === 'ammoCost' && (value ?? mode.ammoCost ?? 1) >= 1) continue;
         if (value === undefined) Reflect.deleteProperty(mode, key);
         else mode[key] = value;
-        changed.push(`${weapon.name} / ${mode.name}: ${key === 'range' ? '' : 'follow-through '}${String(value)}`);
+        changed.push(`${weapon.name} / ${mode.name}: ${LABEL[key]}${String(value)}`);
       }
     }
   }

@@ -230,7 +230,7 @@ function explosionModes(chamberName: string, gripName: string, own: WeaponStats,
 /** The chamber's own shot, with its falloff when it has one. */
 function directMode(chamber: KitgunChamber, own: WeaponStats): WeaponMode {
   const falloff = chamber.Falloff ? { start: chamber.Falloff.StartRange, end: chamber.Falloff.EndRange, reduction: chamber.Falloff.Reduction } : undefined;
-  return { name: 'Normal Attack', stats: own, trigger: chamber.ShotType ?? null, ...(falloff ? { falloff } : {}) };
+  return { name: 'Normal Attack', stats: own, trigger: chamber.ShotType ?? null, ...(falloff ? { falloff } : {}), ...(chamber.AmmoCost && chamber.AmmoCost !== 1 ? { ammoCost: chamber.AmmoCost } : {}) };
 }
 
 export function assembleKitgun(source: ModularSource, slot: 'primary' | 'secondary', [chamberName, gripName, loaderName]: string[]): WeaponData {

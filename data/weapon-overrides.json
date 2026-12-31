@@ -12,6 +12,10 @@
     "note": "Export magazineSize is 8; Overframe reports 80, i.e. the export is a factor 10 short.",
     "magazineSize": 80
   },
+  "Convectrix": {
+    "note": "The export has no magazineSize (WFCD: 0), so the weapon reloaded after every tick; the wiki module (Module:Weapons/data, Magazine) says 70 (#464).",
+    "magazineSize": 70
+  },
   "Grimoire": {
     "note": "Export has no magazineSize and a 2s reloadTime; Overframe reports 10 rounds and a negligible reload. Its arsenal block (17.5 Impact + 7.5 Puncture, 8% crit) matches no attack: the Normal Attack is 100 Electricity plus a 50 Electricity radial, 20% crit x2, 26% status (wiki Module:Weapons/data, the same values as WFCD's own attack list; #196).",
     "magazineSize": 10,

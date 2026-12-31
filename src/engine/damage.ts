@@ -430,7 +430,8 @@ function ammoHit(snapshot: Snapshot, build: ResolvedBuild, scaled: ScaledEnemy, 
     hit = hitOnce(snapshot, { ...build, ammo: { ...ammo, cost } }, scaled, rounds);
   }
   if (rounds !== options) hit = hitOnce(snapshot, { ...build, ammo: { ...ammo, cost } }, scaled, options);
-  if (cost < 1) hit.warnings.push(ammoWarning(ammo, cost, uptimes));
+  // A beam's own half rounds are its magazine, no saving.
+  if (cost < ammo.perShot) hit.warnings.push(ammoWarning(ammo, cost / ammo.perShot, uptimes));
   return hit;
 }
 

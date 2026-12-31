@@ -664,6 +664,8 @@ accounts for the magazine and reload cycle.
 
 **Ammo** (`Ammo → Ammo Efficiency`, `src/engine/ammo.ts`): a magazine lasts magazine / cost shots,
 cost = 1 − Ammo Efficiency. Sources add up to the 75% cap; Energized Munitions multiplies on top;
+a beam's own rounds per tick multiply too (`ammoCost` 0.5, wiki `Continuous Weapon`: "Consumes 0.5 ammo per tick of damage",
+each weapon from the wiki's weapon data; Ignis, Ignis Wraith and Embolist stay at 1 until checked in game, #464);
 the Incarnon form ignores it all. Infinite Ammo (and timed efficiency) buffs count by uptime from
 their event spacing (a weak-point kill per kill time, a hit per pellet): refreshing ones
 1 − (1 − chance)^(duration / interval), others duration / (duration + interval / chance), iterated
