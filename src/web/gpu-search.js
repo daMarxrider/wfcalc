@@ -339,7 +339,7 @@ export function pairings(mask) {
  * Damage per projectile by type (pre-crit) for one order, with `db` as the base damage bonus. An
  * order is the elements in hierarchy order and the physical type a Tau mod pairs with (NO_TAU_PAIR: none).
  */
-function composition(params, S, db, order, { stats, innate }) {
+function composition(params, S, { db, order, stats, innate }) {
   const baseTotal = stats.reduce((sum, value) => sum + value, 0);
   const damage = new Array(NT).fill(0);
   // A physical malus never takes a type below 0 (build.ts physicalDamage).
@@ -671,7 +671,7 @@ function multishotOf(params, S) {
 function attackAt(params, multishot) {
   const stats = params.slice(P.stats, P.stats + NT);
   const innate = params.slice(P.innate, P.innate + 4);
-  if (!(params[P.single] > 0)) return { stats, innate, directScale: 1 };
+  if (params[P.single] === 0) return { stats, innate, directScale: 1 };
   const less = 1 - params[P.multishot] / multishot;
   const sum = (values) => values.reduce((all, value) => all + value, 0);
   const shared = stats.map((value, t) => value - params[P.radial + t] * less);
@@ -726,7 +726,8 @@ function lateStats(params, S, { critBase, critMods, status, multishot, fireRate,
  */
 function scoreState(params, A, B, order, plain, killSpacing, out = {}) {
   // Status types: the build's own (types it deals, forced ones) plus the extra ones, unless pinned.
-  const shape = composition(params, A.map((a, c) => a + B[c]), 1, order, attackAt(params, multishotOf(params, A.map((a, c) => a + B[c]))));
+  const oneType = A.map((a, c) => a + B[c]);
+  const shape = composition(params, oneType, { ...attackAt(params, multishotOf(params, oneType)), db: 1, order });
   const status0 = params[P.statusChance] * (1 + A[CH.statusChance] + B[CH.statusChance]) + A[CH.statusChanceFlat] + B[CH.statusChanceFlat];
   let own = 0;
   const scourge = scourgeUpShare(params, A);
@@ -757,7 +758,7 @@ function scoreState(params, A, B, order, plain, killSpacing, out = {}) {
   const overloadShare = S[CH.overloadAdd] / bucket;
   const finalFactor = (1 - overloadShare) * (1 + S[CH.damageMultiplier]) + overloadShare;
   const direct = (1 + S[CH.directDamage]) * finalFactor * params[P.sniperCombo];
-  const damage = composition(params, S, db, order, attack).map((value) => value * direct);
+  const damage = composition(params, S, { ...attack, db, order }).map((value) => value * direct);
   const baseTotal = stats.reduce((sum, value) => sum + value, 0);
   const flat = S[CH.baseDamageFlat] * db;
   let total = damage.reduce((sum, value) => sum + value, 0);

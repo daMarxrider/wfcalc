@@ -949,6 +949,9 @@ function radialAsBody(build: Build, attack: { weapon: WeaponData; mode: WeaponMo
 /** Share of the damage a headshot multiplies: the direct hit's (radial damage lands as a body hit, Update 32). Burston's Incarnon forms wait for the in-game check of #486. */
 const headShareOf = (r: Resolving): number => (r.incarnonFormActive && r.weapon.name.startsWith('Burston') ? 1 : r.directShare);
 
+/** The name of the explosion when the hit is nothing else: one resolved on its own, or an AoE mode. */
+const explosionAlone = (mode: WeaponMode | null, explosion?: ExplosionAttack): string | undefined => explosion?.name ?? (mode?.trigger === 'AoE' ? mode.name : undefined);
+
 /** The attack, the profile and its setup warnings: everything before the effect sources. */
 function startResolving(snapshot: Snapshot, build: Build, weapon: WeaponData, explosion?: ExplosionAttack): { r: Resolving; innateProcs: DamageType[]; elementBonus: ReturnType<typeof weaponElementBonus> } {
   const { throwing, throwMode, resolved } = attackOf(weapon, build);
@@ -980,7 +983,7 @@ function startResolving(snapshot: Snapshot, build: Build, weapon: WeaponData, ex
   const aoeWarning = explosion ? null : useRadial(r, resolved.stats);
   if (explosion) r.directShare = 0;
   // The explosion alone is one hit a shot, whatever multishot the build has.
-  if (ignoresMultishot(weapon.name, explosion?.name ?? (mode?.trigger === 'AoE' ? mode.name : undefined))) addTo(r.collected.byTarget, 'multishotLock', 1);
+  if (ignoresMultishot(weapon.name, explosionAlone(mode, explosion))) addTo(r.collected.byTarget, 'multishotLock', 1);
   const innateProcs = explosion ? snapshot.forcedProcs?.[weapon.name]?.[explosion.name] ?? [] : innateProcsOf(snapshot, weapon, mode, incarnonFormActive);
   for (const type of innateProcs) r.collected.forcedProcs.push({ type, chance: 1, requiresCrit: false });
   if (perShotOf(r) < 1) r.collected.ammoMultipliers.push(1 - perShotOf(r));
@@ -2150,7 +2153,7 @@ function moddedDamage(r: Resolving, bonus: Bonus, { compressionRank, shards, sni
 /** "Multishot cannot be modified" (Acuity mods): multishot stays the weapon's own, whatever mods, riven, arcanes and buffs add or take. */
 function multishotLocked(r: Resolving, bonus: Bonus): boolean {
   const locked = bonus('multishotLock') > 0;
-  const why = r.mode?.trigger === 'AoE' && ignoresMultishot(r.weapon.name, r.mode.name) ? 'for this explosion' : 'with an Acuity mod';
+  const why = ignoresMultishot(r.weapon.name, explosionAlone(r.mode)) ? 'for this explosion' : 'with an Acuity mod';
   if (locked && bonus('multishot') !== 0) r.collected.warnings.push(`multishot cannot be modified ${why}: every multishot bonus and penalty is ignored`);
   return locked;
 }

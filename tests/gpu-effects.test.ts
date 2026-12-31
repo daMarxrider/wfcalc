@@ -5,11 +5,12 @@ import { loadSnapshot } from '../src/data.ts';
 import { bruteForce, bruteForceFromCombinations, gpuPlan, scoreCombinations } from '../src/engine/bruteforce.ts';
 import { gpuModel } from '../src/engine/gpu-model.ts';
 import { cpuSearch, devicePipeline, gpuSearch, P, proxyScore } from '../src/web/gpu-search.js';
+import { byCodeUnit } from '../src/sort.ts';
 import { defined } from './builders.ts';
 import { EFFECTS } from './gpu-effects-cases.ts';
 
 const snapshot = loadSnapshot();
-const key = (names: readonly string[]): string => [...names].sort().join();
+const key = (names: readonly string[]): string => [...names].sort(byCodeUnit).join();
 
 for (const [name, request] of EFFECTS) {
   void test(`the reduced model scores every build like the exact ranking: ${name}`, () => {
@@ -24,8 +25,8 @@ for (const [name, request] of EFFECTS) {
       assert.ok(Math.abs(ratio - 1) < 0.01, `proxy/exact ${String(ratio)}: ${names.join(', ')}`);
     }
     // Both rank the same build first.
-    const best = [...exact].reduce((a, b) => (b[1] > a[1] ? b : a));
-    assert.ok(defined(exact.get(key(top[0].names))) >= best[1] * (1 - 1e-3), `${key(top[0].names)} instead of ${best[0]}`);
+    const best = Math.max(...exact.values());
+    assert.ok(defined(exact.get(key(top[0].names))) >= best * (1 - 1e-3), `${key(top[0].names)} is not the best build`);
   });
 }
 
@@ -64,7 +65,7 @@ for (const [label, fixed, base] of [
   ['seven and a riven', EIGHT.slice(1), { riven: { stats: ['damage', 'multishot'], roll: 1 } }],
 ] as const) {
   void test(`with every slot fixed the GPU search returns the one build: ${label}`, async () => {
-    const request = { weapon: 'Soma Prime', enemy: 'Bombard', level: 100, simulate: false, limit: 1, workers: 1, form: 'normal' as const, fixed: [...fixed], base: base as object };
+    const request = { weapon: 'Soma Prime', enemy: 'Bombard', level: 100, simulate: false, limit: 1, workers: 1, form: 'normal' as const, fixed: [...fixed], base };
     const model = gpuModel(snapshot, request, 100);
     assert.equal(model.slots, 0);
     const found = await withIdleGpu(() => gpuSearch(model));
