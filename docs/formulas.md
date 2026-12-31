@@ -26,6 +26,12 @@ Consequences worth remembering:
   An attack the wiki gives none keeps the weapon's. Cluster bombs (Kuva Bramma, Zarr, Kuva Zarr, Kulstar, Phantasma) are
   not added to the shot that scatters them; the result says so.
 - **Dark Split-Sword** is the heavy blade (wiki: its form without a stance); "Dark Split-Sword (Dual Swords)" is an entry of its own.
+- **Some explosions go off once a shot** whatever the multishot (#477; `traits.ts` `ignoresMultishot`), each by its own wiki
+  page: Opticor, Opticor Vandal, Trumna, Trumna Prime and Mausolon's primary fire. With their explosion in the profile (the
+  named attack) a pellet holds `explosion / multishot bonus` of it, so all pellets together deal it once: Opticor Vandal's
+  Charged Shot with Split Chamber is 400 x 1.9 + 200 = 960, not 1,140. The direct share of a pellet (Condition Overload, headshots)
+  grows by that. shortcut: its status rolls are shared out with the pellets, so they come out a little too many. The explosion on
+  its own (section on the mission room) keeps its one hit. The limits of the brute force do not cover these attacks; the GPU does.
 - **Archguns are calculated for the ground** (heavy weapon), not for Archwing: damage, reload, multishot, falloff and
   explosion radius come from the wiki's "(Atmosphere)" rows (`tools/lib/archgun-ground.ts`, #470). Imperator Vandal: 100
   damage and a 2 s reload, in space 50 and 4.15 s. Corvas still has its space stats: the patch notes and the wiki disagree.
@@ -1341,7 +1347,7 @@ The aimed target is the blast centre. Every other live enemy within an explosion
 
 **The model**, the same for the steady estimate and the simulation:
 
-- **Own profile** (`resolveExplosion`): the build is resolved again with the explosion's damage types, crit and status in place of the attack's, the same mods, fire rate, magazine and multishot; a body hit, no Condition Overload, and only the forced procs the explosion itself has. A weapon with several explosions has several hits, each with its radius.
+- **Own profile** (`resolveExplosion`): the build is resolved again with the explosion's damage types, crit and status in place of the attack's, the same mods, fire rate, magazine and multishot (not for the explosions that ignore it, #477); a body hit, no Condition Overload, and only the forced procs the explosion itself has. A weapon with several explosions has several hits, each with its radius.
 - **Damage**: a neighbour `d` metres from the **target** loses `pulls x hit x (flat + (1 - flat) x falloff(d))`. `pulls` are the trigger pulls of the fight, at least 1. `flat` is the share from an evolution's flat base damage. The hit counts in full even when the target needed less of it to die. The target's own range falloff does not scale the explosion; it makes the fight longer, so there are more explosions.
 - **Debuffs**: `hit` is priced (`blowOf`) for a neighbour in the state the explosion's own statuses (Viral, Corrosive, Magnetic, Heat strip, Cold, Puncture) have put it in halfway through the fight. It is computed at fight lengths 1.1x apart and interpolated (within 1.3% of a 1.02x grid on 60 rooms; the price jumps where Heat strips armour).
 - **Damage over time**: each neighbour has the explosion's own procs. Slash, Heat and Toxin burn it, Electricity arcs from it to all within 3 m, Gas makes a cloud around it, Blast pays its stack at once and its detonations to the others within 5 m. What has landed by the target's death is paid at once, the rest burns on. Statuses do not land while Overguard is up.

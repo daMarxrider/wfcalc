@@ -256,3 +256,19 @@ export const COMBO: Record<string, { hitsPerStep: number; max: number }> = {
   'Venka Prime': { hitsPerStep: 20, max: 13 },
   'Dex Nikana': { hitsPerStep: 11, max: 11 },
 };
+
+/**
+ * Explosions that go off once a shot however many pellets multishot adds, by the name of the explosion (#477). Each weapon's
+ * own wiki page says so: Opticor and Opticor Vandal "Explosion isn't affected by multishot", Trumna and Trumna Prime "Explosion
+ * is unaffected by multishot", Mausolon "Multishot mods do not apply to the explosion damage of the primary attack".
+ * Ambassador, Ferrox and Tenet Ferrox are listed on the Condition Overload page only and wait for a check, like the
+ * Incarnon forms of Burston, Braton and Zylok (#486).
+ */
+const SINGLE_EXPLOSIONS: Record<string, string[]> = {
+  Opticor: ['Charged Shot AoE', 'Quick Shot AoE'],
+  'Opticor Vandal': ['Charged Shot AoE', 'Quick Shot AoE'],
+  Trumna: ['Auto AoE'],
+  'Trumna Prime': ['Auto AoE'],
+  Mausolon: ['Auto Radial Attack'],
+};
+export const ignoresMultishot = (weaponName: string, explosion: string | undefined): boolean => explosion !== undefined && Boolean(lookup(SINGLE_EXPLOSIONS, weaponName)?.includes(explosion));

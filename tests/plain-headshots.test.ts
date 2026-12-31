@@ -26,7 +26,7 @@ const PLAIN: [string, Partial<Build>?][] = [
 /** Other attacks of the same weapons, and others of their kind. */
 const NORMAL: [string, Partial<Build>?][] = [
   ['Fulmin', { mode: 'Full Auto Mode' }], ['Nataruk', { mode: 'Quick Shot' }], ['Nunchasa'], ['Stropha'], ['Redeemer', { heavyAttack: true }],
-  ['Lex'], ['Lex Prime'], ['Paris'], ['Paris Prime', { mode: 'Charged Shot' }], ['Mk1-Paris'], ['Dread'], ['Latron', FORM],
+  ['Lex'], ['Lex Prime'], ['Paris'], ['Paris Prime', { mode: 'Charged Shot' }], ['Mk1-Paris'], ['Dread'], ['Boar Prime', FORM],
   ['Gaze / Gibber / Bashrack'], ['Boar Prime'],
 ];
 
