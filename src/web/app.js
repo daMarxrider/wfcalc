@@ -2831,7 +2831,7 @@ const TIPS = {
   'level-input': 'Enemy level. With Steel Path and "node level" on, 100 is added to this.',
   'sp-toggle': 'Steel Path: enemy health and shields x2.5. Armour is not multiplied.',
   'sp-offset': 'On: the level you set is the star-chart node level and the enemy is 100 higher. Off: the level you set is the enemy\'s actual level.',
-  'hit-head': 'On: every shot is a headshot (3x weak point, 1.5x for Murmur/Techrot, head crits double the crit multiplier, weak-point mods and arcanes work). Off: bodyshots.',
+  'hit-head': 'On: every shot is a headshot (3x weak point, 1.5x for Murmur/Techrot, 1x for shots without a headshot bonus such as Arca Plasmor; head crits double the crit multiplier, weak-point mods and arcanes work). Off: bodyshots.',
   'simulate': 'Simulate the fight shot by shot: Viral, Corrosive, Heat, Magnetic, Cold and the damage-over-time statuses build up from zero and expire. Off: statuses are counted at their long-run average.',
   'edit-conditions': 'Open the Conditions & stacks panel, which "custom" reads.',
   'catalyst': 'Orokin Catalyst: 60 mod capacity instead of 30.',

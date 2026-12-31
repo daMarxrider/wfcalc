@@ -119,7 +119,6 @@ const TRAITS: Record<string, (context: TraitContext) => Effect[]> = {
   'Kuva Chakkhurr': always([add('headshotMultiplier', 0.5, '+50% headshot damage on direct hits')]),
   ...variants(['Synapse', 'Coda Synapse'], always([add('headshotMultiplier', 0.2, '+20% headshot damage')])),
   'Daikyu Prime': always([add('weakPointCritChance', 2.5, '+250% Critical Chance on weak point hits')]),
-  Stropha: always([add('weakPointOverride', 1, 'No bonus damage on headshots (x1)')]),
   ...variants(['Sarpa', 'Vastilok'], always(physical(0.25, '+25% to each physical damage type'))),
   // ---- per status type on the target (the Condition Overload family; overload.ts decides Adding)
   ...variants(['Cedo', 'Cedo Prime'], always([add('baseDamage', 0.6, '+60% damage per status type on the target', { perStatusType: true })])),
@@ -230,6 +229,27 @@ export const GATED_MODES: Record<string, Record<string, string>> = {
   Grimoire: { 'Active Attack': 'wiki: "Alt-Fire requires a fully filled meter beneath the reticle in order to fire. The meter takes 45 seconds to completely recharge."' },
   Noctua: { 'Active Attack': 'wiki: "Requires a fully filled meter beneath the reticle in order to fire. The meter takes 60 seconds to completely recharge."' },
 };
+
+/**
+ * Attacks that deal no extra damage on headshots (#475; wiki, each weapon's page: "Has a headshot multiplier of 1x", or
+ * "no bonus damage on headshots"): the modes by name (none listed: all of them), whether the attack fired with no mode named
+ * is one, and the Incarnon form. A heavy attack fires a gunblade's shot (wiki: Gunblade).
+ */
+interface PlainHeads { modes?: string[]; unnamed?: boolean; form?: boolean; heavy?: boolean }
+const EVERY_SHOT: PlainHeads = { unnamed: true };
+const FORM_ONLY: PlainHeads = { modes: [], form: true };
+export const PLAIN_HEADS: Record<string, PlainHeads> = {
+  'Arca Plasmor': EVERY_SHOT, 'Tenet Arca Plasmor': EVERY_SHOT, Alternox: EVERY_SHOT, 'Alternox Prime': EVERY_SHOT,
+  // The arsenal shows the semi-auto shot.
+  Fulmin: { modes: ['Semi-Auto Mode'], unnamed: true }, 'Fulmin Prime': { modes: ['Semi-Auto Mode'], unnamed: true },
+  // And the charged one.
+  Nataruk: { modes: ['Charged Shot', 'Perfect Shot'], unnamed: true },
+  Nunchasa: { modes: ['Alt-Fire'] },
+  Stropha: { modes: ['Ranged Attack'], heavy: true },
+  Lex: FORM_ONLY, 'Lex Prime': FORM_ONLY, Paris: FORM_ONLY, 'Paris Prime': FORM_ONLY, 'Mk1-Paris': FORM_ONLY, Dread: FORM_ONLY,
+};
+/** Kitgun chambers of the same kind (wiki: Catchmoon, Sporelacer). */
+export const PLAIN_HEAD_CHAMBERS = new Set(['Catchmoon', 'Sporelacer']);
 
 /** Melee combo rules that differ (wiki): hits per step and the highest multiplier. */
 export const COMBO: Record<string, { hitsPerStep: number; max: number }> = {

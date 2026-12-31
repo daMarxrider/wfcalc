@@ -13,7 +13,7 @@ import { modElement } from './element-orders.ts';
 import { MAX_KILLS } from './damage.ts';
 import { effectiveArmor, shieldTakes } from './dot.ts';
 import { scaleEnemy, type ScaledEnemy } from './enemy.ts';
-import { hitProfile, weakPointBase } from './hit.ts';
+import { headBaseOf, hitProfile } from './hit.ts';
 import { rivenAsMod, type RivenSpec } from './riven.ts';
 import { beamStart } from './simulate.ts';
 import { shardEffects } from './shards.ts';
@@ -325,7 +325,7 @@ function targetParams({ enemy, zero, scaled, params }: ParamSource): void {
   params[P.toxinBypass] = enemy.toxinBypassesShields ? 1 : 0;
   params[P.head] = zero.hitZone === 'head' ? 1 : 0;
   params[P.headShare] = zero.headShare;
-  params[P.weakPointBase] = weakPointBase(enemy.faction);
+  params[P.weakPointBase] = headBaseOf(zero, enemy.faction);
   params[P.critHeadshot] = hitProfile({ ...zero, hitZone: 'head' }, enemy.faction).critHeadshot ? 1 : 0;
   params[P.weakPointOverride] = zero.weakPointOverride;
   params[P.headshotFactor] = zero.headshotFactor;

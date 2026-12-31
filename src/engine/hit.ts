@@ -8,6 +8,8 @@
  *         crit chance += base crit × Σ weak point critical chance
  *         head crits double the critical multiplier: 1 + tier × (2 × CD − 1), except on heads
  *         that cannot be crit-headshot (Corpus, most Murmur and Techrot)
+ *         A shot without a headshot bonus (attacks.ts plainHeadshots: Arca Plasmor, Lex's Incarnon form) has a base of 1.0x,
+ *         takes no weak point damage and never doubles its crits; headshot multipliers and weak point crit chance count.
  *   body  multiplier = 1 + Σ bodyshot damage (Meticulous Aim −45%)
  *   Radial damage gets no headshot bonus (Update 32): a head shot is a headshot on its direct share
  *   (ResolvedBuild.headShare) and a body hit on the rest, crits included.
@@ -33,6 +35,10 @@ const NO_CRIT_HEADSHOT = new Set(['corpus', 'murmur', 'techrot']);
 export function weakPointBase(faction: string | null | undefined): number {
   return SOFT_HEADS.has((faction ?? '').toLowerCase()) ? 1.5 : 3;
 }
+
+/** The multiplier of the head before any bonus: a replacement (Sonar), else 1x for a shot without a headshot bonus, else the faction's. */
+export const headBaseOf = (build: Pick<ResolvedBuild, 'weakPointOverride' | 'plainHeadshots'>, faction: string | null | undefined): number =>
+  build.weakPointOverride || (build.plainHeadshots ? 1 : weakPointBase(faction));
 
 export interface HitProfile {
   zone: 'head' | 'body';
@@ -71,14 +77,14 @@ export function profileOf(build: ResolvedBuild, faction: string | null | undefin
   // Radial damage gets no headshot bonus (Update 32): only the direct share of a head shot is a headshot.
   const share = head ? build.headShare : 0;
   const body = Math.max(0, 1 + build.bodyshotMultiplierBonus);
-  const headLocation = ((build.weakPointOverride || weakPointBase(faction)) + 1.5 * build.weakPointDamageBonus) * (1 + build.headshotMultiplierBonus) * build.headshotFactor;
+  const headLocation = (headBaseOf(build, faction) + 1.5 * build.weakPointDamageBonus) * (1 + build.headshotMultiplierBonus) * build.headshotFactor;
   const location = share * headLocation + (1 - share) * body;
   const headWeight = location > 0 ? (share * headLocation) / location : share;
   const critChanceHead = Math.max(0, critChanceAt + build.weakPointCritChance);
   const critChanceBody = Math.max(0, critChanceAt);
   // Not below zero (build.ts): under 1x a crit deals less than a plain hit, and at 0 or less nothing.
   const critDamage = Math.max(0, critMultiplierAt);
-  const critHeadshot = head && !NO_CRIT_HEADSHOT.has((faction ?? '').toLowerCase());
+  const critHeadshot = head && !build.plainHeadshots && !NO_CRIT_HEADSHOT.has((faction ?? '').toLowerCase());
   // profileCrit's numbers, worked out without its intermediate objects: this runs several times a
   // step of the steady estimate, and the garbage slows parallel search threads down (#374).
   let averageCrit = 0;
