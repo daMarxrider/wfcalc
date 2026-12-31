@@ -1770,11 +1770,13 @@ function runInWorkers(plan: BruteForcePlan, run: WorkerRun): Promise<ShardResult
   const { snapshotPath, workers, limit, onProgress, signal, prune, keepAbove } = run;
   const floor = SharedFloor.sharedBuffer(workers);
   const progress = new Array<number>(workers).fill(0);
-  return Promise.all(Array.from({ length: workers }, (_, shard) => new Promise<ShardResult>((resolve, reject) => {
+  const started: Worker[] = [];
+  const shards = Array.from({ length: workers }, (_, shard) => new Promise<ShardResult>((resolve, reject) => {
     const worker = new Worker(new URL('./bruteforce-worker.ts', import.meta.url), {
       workerData: { plan, snapshotPath, shard, shards: workers, limit, prune, floor, keepAbove },
       resourceLimits: workerLimits(workers),
     });
+    started.push(worker);
     const stop = (): void => {
       if (signal) reject(abortReason(signal));
       void worker.terminate();
@@ -1795,7 +1797,12 @@ function runInWorkers(plan: BruteForcePlan, run: WorkerRun): Promise<ShardResult
     });
     worker.on('error', reject);
     worker.on('exit', (code) => { if (code !== 0) reject(new Error(`brute-force worker ${String(shard)} exited with code ${String(code)}`)); });
-  })));
+  }));
+  return Promise.all(shards).catch(async (error: unknown) => {
+    // Without the failed shard there is no result: the others end too, and are gone before a next search starts.
+    await Promise.all(started.map((worker) => worker.terminate()));
+    throw error;
+  });
 }
 
 /** Plans, enumerates (in parallel when allowed) and reports the best builds. */
