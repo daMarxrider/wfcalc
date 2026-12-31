@@ -477,7 +477,7 @@ function aimingOnlyMods(snapshot: Snapshot, weapon: WeaponData, base: Partial<Bu
  * Primed one does the same job better. Exclude the Primed one (not owned) and the plain one comes back.
  */
 function searchCandidates(context: PlanContext, excluded: Set<string>, fixedNames: Set<string>): ModData[] {
-  const fittingMods = searchableMods(context.snapshot, context.weapon, excluded, { factionMods: context.request.factionMods })
+  const fittingMods = searchableMods(context.snapshot, context.weapon, excluded, { factionMods: context.request.factionMods, base: context.base })
     .filter((mod) => !fixedNames.has(mod.name))
     .filter((mod) => !mod.incompatible.some((other) => fixedNames.has(other)));
   const names = new Set(fittingMods.map((mod) => mod.name));
@@ -613,7 +613,7 @@ function pickExilus(context: PlanContext, seedSets: string[][], scoreOf: ModScor
     .map((set) => [...fixed, ...set.map((name) => ({ name }))]), candidate, above);
   let best = bestWith(null);
   let picked: BuildMod | null = null;
-  for (const mod of searchableMods(snapshot, weapon, excluded, { exilus: true, factionMods: context.request.factionMods })) {
+  for (const mod of searchableMods(snapshot, weapon, excluded, { exilus: true, factionMods: context.request.factionMods, base: context.base })) {
     const candidate: BuildMod = { name: mod.name, rank: mod.maxRank };
     const score = bestWith(candidate, best);
     if (score > best) [best, picked] = [score, candidate];

@@ -94,8 +94,8 @@ void test('GPU pre-filter reloads shell by shell like the exact ranking (Strun w
 });
 
 void test('GPU pre-filter holds a Pax Charge recharge delay at 0.5 s like the exact ranking (#26)', () => {
-  // Pool 40: Update 45's Kinbound and Caustic pistol mods pushed Galvanized Shot out of the top 30.
-  const request = { weapon: 'Tombfinger / Gibber / Zip', enemy: 'Bombard', level: 150, pool: 40, limit: 1, workers: 1, simulate: false, objective: 'kpm' as const, fixed: ['Quickdraw'], base: { arcanes: ['Pax Charge'] } };
+  // Pool 60, every candidate: which mods are in depends on how all the others rank.
+  const request = { weapon: 'Tombfinger / Gibber / Zip', enemy: 'Bombard', level: 150, pool: 60, limit: 1, workers: 1, simulate: false, objective: 'kpm' as const, fixed: ['Quickdraw'], base: { arcanes: ['Pax Charge'] } };
   const model = gpuModel(snapshot, request, 150);
   const combo = ['Galvanized Shot', 'Hornet Strike', 'Lethal Torrent', 'Barrel Diffusion'].map((name) => model.candidates.indexOf(name)).sort((a, b) => a - b);
   assert.ok(!combo.includes(-1), 'all mods are candidates');

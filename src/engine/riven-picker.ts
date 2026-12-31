@@ -552,7 +552,7 @@ function shardContext(snapshot: Snapshot, request: RivenPickerRequest): ShardCon
     snapshot, request, weapon, fixed, evaluated: 0, givenUp: 0, lastSlot: 0, known: new Map(),
     scaled: scaleTarget(snapshot, { steelPath: request.steelPath, eximus: request.eximus }, enemy, request.level ?? 150),
     objective: request.objective ?? 'ttk',
-    pool: searchableMods(snapshot, weapon).map((mod) => mod.name).filter((name) => ![...mods, ...fixed].some((mod) => mod.name === name)),
+    pool: searchableMods(snapshot, weapon, undefined, { base: request.base }).map((mod) => mod.name).filter((name) => ![...mods, ...fixed].some((mod) => mod.name === name)),
   };
 }
 

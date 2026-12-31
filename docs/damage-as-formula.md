@@ -503,7 +503,7 @@ bound, skipping simulated final fights (research still running), and the per-fig
 | `W`, `b` | the weapon, and everything the player fixed: buffs, arcanes, Incarnon, riven, debuffs, fire mode | `BruteForceRequest.base` |
 | `F`, `x` | the pinned mods in standard slots, and the Exilus mod | `fixedMods`, `pickExilus` |
 | `n` | free standard slots: `8 - |F| - (1 if b has a riven)` | `rivenSlot` |
-| `M` | the candidate mods: fit the weapon, can change damage, not Exilus, not Conclave, not excluded, not pinned, not clashing with a pinned mod, no plain mod whose Primed version is also there, no aiming-only mod when not aiming, faction mods only on request | `searchableMods`, `searchCandidates`, `aimingOnlyMods` |
+| `M` | the candidate mods: fit the weapon, can change damage, not Exilus, not Conclave, not excluded, not pinned, not clashing with a pinned mod, no plain mod whose Primed version is also there, no aiming-only mod when not aiming, no mod with weak point effects only without head hits (nor a mercy mod without an open mercy kill, nor a throw mod without the throw), faction mods only on request | `searchableMods`, `searchCandidates`, `aimingOnlyMods` |
 | `N` | `|M|` | |
 | `C` | the shortlist, a subset of `M`, in rank order; `c = |C|` | `shortlist`, `extended`, `addTwins` |
 | `beta` | the combination budget, 2,000,000 unless given | `maxEvaluations` |
@@ -645,7 +645,7 @@ rivens, a riven with a base element counting twice (first and last in the elemen
 | Step | Exact? | Why |
 |---|---|---|
 | Top `k` of `L(C)` by `V*` with the tie rule, given `C`, `x`, `b` | **exact** (proven in the docs: formulas.md section 14, pruning.ts) | every build dropped is proven below the floor or below another order of its own set |
-| Which mods are in `M` | rule | `searchableMods`; Primed versions only; aiming-only mods out |
+| Which mods are in `M` | rule | `searchableMods`; Primed versions only; aiming-only mods out, and weak point, mercy and throw mods where they cannot count (`canCount`). Effects the engine counts but no search tries: `LEFT_OUT_TARGETS` |
 | The Exilus mod `x` | **heuristic** | picked once on the greedy seeds (`pickExilus`), not per set |
 | The shortlist `C` when `C(N, n) > beta` | **heuristic** | 10.9 |
 | Rank and "full or cannot grow" (10.2) | restriction | not searched |
