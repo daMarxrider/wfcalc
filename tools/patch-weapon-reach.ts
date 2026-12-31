@@ -43,6 +43,9 @@ export function cachedFacts(raw: string): Facts {
 
 const LABEL = { range: '', followThrough: 'follow-through ', ammoCost: 'rounds per shot ' };
 
+/** Only a beam's rounds per tick are written here: the exalted weapons' costs are energy, not rounds. */
+const isHalfRounds = (cost = 1): boolean => cost < 1;
+
 /** Sets each mode's range, follow-through and rounds per shot from the facts. Returns one line per value that changed. */
 export function applyReach(snapshot: Snapshot, facts: Facts): string[] {
   const changed: string[] = [];
@@ -54,8 +57,7 @@ export function applyReach(snapshot: Snapshot, facts: Facts): string[] {
       for (const key of ['range', 'followThrough', 'ammoCost'] as const) {
         const value = facts?.[key];
         if (mode[key] === value) continue;
-        // Only a beam's half rounds: the exalted weapons' costs are energy, not rounds.
-        if (key === 'ammoCost' && (value ?? mode.ammoCost ?? 1) >= 1) continue;
+        if (key === 'ammoCost' && !isHalfRounds(value ?? mode.ammoCost)) continue;
         if (value === undefined) Reflect.deleteProperty(mode, key);
         else mode[key] = value;
         changed.push(`${weapon.name} / ${mode.name}: ${LABEL[key]}${String(value)}`);

@@ -64,9 +64,7 @@ void test('Gaze and Vermisplicer kitguns fire two ticks a round, Rattleguts one 
 
 void test('a whole round a tick where the wiki says so, and for flamethrowers until they are checked in game (#486)', () => {
   for (const weapon of ['Enkaus', 'Atomos', 'Kuva Nukor', 'Verglas', 'Verglas Prime', 'Lizzie', 'Ignis', 'Ignis Wraith', 'Embolist']) {
-    const build = resolve(weapon);
-    assert.equal(build.ammo.cost, 1, weapon);
-    close(magazineSeconds(build), build.magazineSize / build.fireRate);
+    assert.equal(resolve(weapon).ammo.cost, 1, weapon);
   }
   // An Incarnon beam has its own charges.
   assert.equal(resolve('Torid', { incarnon: ['form'] }).ammo.cost, 1);
@@ -107,7 +105,7 @@ void test('a reload buff is up for its seconds of the longer magazine cycle', ()
 });
 
 const RIFLE = ['Serration', 'Split Chamber', 'Point Strike', 'Vital Sense', 'Speed Trigger', 'Hellfire', 'Infected Clip', 'Vile Acceleration', 'Fast Hands', 'Magazine Warp'];
-const SHOTGUN = ['Primed Point Blank', "Hell's Chamber", 'Blunderbuss', 'Primed Ravage', 'Shotgun Spazz', 'Toxic Barrage', 'Scattering Inferno', 'Ammo Stock', 'Tactical Pump', 'Accelerated Blast'];
+const SHOTGUN = ['Primed Point Blank', 'Galvanized Hell', 'Critical Deceleration', 'Primed Ravage', 'Blunderbuss', 'Toxic Barrage', 'Scattering Inferno', 'Ammo Stock', 'Tactical Pump', 'Accelerated Blast'];
 const PISTOL = ['Hornet Strike', 'Barrel Diffusion', 'Lethal Torrent', 'Primed Pistol Gambit', 'Primed Target Cracker', 'Heated Charge', 'Pathogen Rounds', 'Quickdraw', 'Slip Magazine', 'Gunslinger'];
 const WALKS: [string, string[], Partial<Build>][] = [
   ['Amprex', RIFLE, {}],

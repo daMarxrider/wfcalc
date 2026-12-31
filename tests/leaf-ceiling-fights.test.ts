@@ -8,7 +8,7 @@ import { fightTooLong, type OrderFights } from '../src/engine/leaf-ceiling-fight
 import type { FightCeiling, TickingStatus } from '../src/engine/run-bound.ts';
 
 /** Without a magazine and a reload it never stops, as every melee weapon does. */
-const trigger = (fireRate: number, magazineSize = 1, reloadTime = 0): OrderFights['firing'] => ({ fireRate, magazineSize, reloadTime, ammo: { efficiency: 0, cost: 1, buffs: [], multipliers: [] }, spoolSeconds: 0, startPhase: 0 });
+const trigger = (fireRate: number, magazineSize = 1, reloadTime = 0): OrderFights['firing'] => ({ fireRate, magazineSize, reloadTime, ammo: { perShot: 1, efficiency: 0, cost: 1, buffs: [], multipliers: [] }, spoolSeconds: 0, startPhase: 0 });
 /** An enemy with health only, hit for `direct` a pull. */
 const against = (health: number, direct: number, ticking: TickingStatus[] = []): FightCeiling => {
   const heat = ticking.find(({ type }) => type === 'heat')?.health ?? 0;

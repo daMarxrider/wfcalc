@@ -31,7 +31,7 @@ void test('the pulls fired by any time only grow with the fire rate and the maga
     return state / 0x7fffffff;
   };
   for (let i = 0; i < 4000; i++) {
-    const firing = { fireRate: 0.05 + 20 * random() * random(), magazineSize: 1 + Math.floor(200 * random() * random()), reloadTime: 6 * random(), ammo: { efficiency: 0, multipliers: [], buffs: [], cost: random() < 0.2 ? 0.25 + 0.75 * random() : 1 }, spoolSeconds: 0, startPhase: 0 };
+    const firing = { fireRate: 0.05 + 20 * random() * random(), magazineSize: 1 + Math.floor(200 * random() * random()), reloadTime: 6 * random(), ammo: { perShot: 1, efficiency: 0, multipliers: [], buffs: [], cost: random() < 0.2 ? 0.25 + 0.75 * random() : 1 }, spoolSeconds: 0, startPhase: 0 };
     const better = { ...firing, fireRate: firing.fireRate * (1 + random()), magazineSize: firing.magazineSize + Math.floor(3 * random()), reloadTime: firing.reloadTime * random() };
     for (const seconds of [0.01, 0.3, 1, 2.5, 7, 19, 60, 333].map((each) => each * (0.5 + random()))) {
       assert.ok(pullsBy(better, seconds) >= pullsBy(firing, seconds) * (1 - 1e-12), `${JSON.stringify(better)} fires fewer pulls in ${String(seconds)} s than ${JSON.stringify(firing)}`);
