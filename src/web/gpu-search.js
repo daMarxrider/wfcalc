@@ -10,7 +10,7 @@
  * Every mod is a vector of additive channels, valued by the engine itself at 1 and 2 status types
  * (A + B x status types), so ranks, conditions, stacks and bow doubling are the engine's.
  * Left out of the model (the exact pass still has them): attenuation caps, proc damage,
- * conversions, the shot-by-shot simulation.
+ * conversions, the shot-by-shot simulation, bonuses for not critting (Cull the Weak).
  */
 
 export const DAMAGE_TYPES = ['impact', 'puncture', 'slash', 'heat', 'cold', 'electricity', 'toxin', 'blast',
@@ -101,6 +101,12 @@ export const P = (() => {
   field('reload', RELOAD_SLOTS * RELOAD_FIELDS); field('tauRivenSlot'); field('setThreshold');
   // Per damage type: the fixed build's multiplier on the final damage (build.ts elementMultipliers: Accelerant, Fornax Ante).
   field('typeMult', NT);
+  // The base elements the weapon brings itself, a primary's violet shard Electricity included (build.ts innateElements).
+  field('innate', 4);
+  field('sniperCombo'); field('compressionAdd'); field('compressionScale'); field('plated'); field('perShot'); field('fireRateMult'); field('headshotFactor');
+  // Changes to the crit, status and multishot after their sums (gpu-model.ts lateParams); all skipped unless lateStats is on.
+  field('lateStats'); field('doughty'); field('duplicate'); field('enervate'); field('enervatePellets');
+  field('nextChance'); field('nextOnCrit'); field('nextCrit'); field('nextStatus'); field('gatedBelow'); field('gatedMultiplier'); field('gatedBonus');
   layout.size = at;
   return layout;
 })();
@@ -349,14 +355,14 @@ function composition(params, S, db, order) {
       damage[T.bind + order.pair] += moved + tau;
     }
   }
-  const amount = [0, 1, 2, 3].map((e) => baseTotal * S[4 + 3 + e] * db + stats[3 + e] * db);
+  const amount = [0, 1, 2, 3].map((e) => baseTotal * S[4 + 3 + e] * db + params[P.innate + e] * db);
   const hierarchy = [...order.elements];
   // The fixed arcanes' elements after the mods' (build.ts combineElements), then the innate ones.
   for (let code = params[P.tailElements]; code > 0; code = Math.floor(code / 5)) {
     const e = (code % 5) - 1;
     if (!hierarchy.includes(e)) hierarchy.push(e);
   }
-  for (let e = 0; e < 4; e++) if (!hierarchy.includes(e) && stats[3 + e] > 0) hierarchy.push(e);
+  for (let e = 0; e < 4; e++) if (!hierarchy.includes(e) && params[P.innate + e] > 0) hierarchy.push(e);
   for (let i = 0; i < hierarchy.length; i += 2) {
     const first = hierarchy[i];
     if (i + 1 >= hierarchy.length) { damage[3 + first] += amount[first]; continue; }
@@ -488,7 +494,7 @@ function heavyRate(params, S, swingRate) {
  */
 function scourgeUpShare(params, A) {
   if (params[P.scourge] <= 0) return 0;
-  const swing = A[CH.fireRateLock] > 0 ? params[P.fireRate] : Math.max(0.05, params[P.fireRate] * (1 + A[CH.fireRate]));
+  const swing = A[CH.fireRateLock] > 0 ? params[P.fireRate] : Math.max(0.05, params[P.fireRate] * (1 + A[CH.fireRate]) * params[P.fireRateMult]);
   const duration = 1 + Math.max(-0.9, A[CH.statusDuration]);
   return 1 - Math.exp((-heavyRate(params, A, swing) * params[P.scourge] * 6 * duration) / ENCUMBER_COUNT);
 }
@@ -500,7 +506,7 @@ function offFireRate(params, out, reloads) {
   for (let j = 0; j < RELOAD_SLOTS; j++) {
     if (reloads & (1 << j)) share += params[P.reload + j * RELOAD_FIELDS + 3] * params[reloadVector(j) + CH.fireRate];
   }
-  return Math.max(0.05, out.fireRate - params[P.fireRate] * share);
+  return Math.max(0.05, out.fireRate - params[P.fireRate] * params[P.fireRateMult] * share);
 }
 
 /**
@@ -646,6 +652,48 @@ function ammoCostOf(params, plain, shells, fireRate, reload, multishot, killSpac
   return cost;
 }
 
+/** Primary Plated Round's share of the base damage bucket (build.ts platedRoundOf). */
+function platedRound(params, shells, fireRate) {
+  return params[P.plated] > 0 ? 0.15 * Math.sqrt(5 * shells) * Math.min(1, (params[P.plated] * fireRate * params[P.perShot]) / shells) : 0;
+}
+
+/** Shots after which an Enervate cycle is cut off; it ends long before (each adds up to 10% crit chance). */
+const ENERVATE_SHOTS = 400;
+/** Secondary Enervate resets after its rank + 1 big crits (arcanes.ts). */
+const ENERVATE_RESETS = 6;
+
+/** The average crit chance over a Secondary Enervate cycle (arcanes.ts enervateCritChance, enervateHitsPerShot). */
+function enervateCrit(params, critChance, pellets, fireRate) {
+  const resets = Math.round(params[P.enervate]);
+  const hits = Math.min(params[P.enervatePellets] > 0 ? Math.max(1, pellets) : 1, 30 / Math.max(0.01, fireRate));
+  const running = new Array(resets).fill(0);
+  running[0] = 1;
+  let shots = 0;
+  let sum = 0;
+  for (let k = 0; k < ENERVATE_SHOTS; k++) {
+    const alive = running.reduce((all, p) => all + p, 0);
+    if (alive <= 1e-7) break;
+    const chance = critChance + 0.1 * hits * k;
+    const big = 1 - Math.pow(1 - Math.min(1, Math.max(0, chance - 1)), Math.max(1, pellets));
+    shots += alive;
+    sum += alive * chance;
+    for (let b = resets - 1; b >= 0; b--) running[b] = running[b] * (1 - big) + (b > 0 ? running[b - 1] * big : 0);
+  }
+  return sum / shots;
+}
+
+/** Enervate, the "next shot" traits, Prelude of Might, Melee Doughty and Melee Duplicate, in the engine's order (build.ts chancesOf to shotOf). */
+function lateStats(params, S, { critBase, critMods, status, multishot, fireRate, puncture }) {
+  const rolled = params[P.enervate] > 0 ? enervateCrit(params, critBase, multishot, fireRate) : critBase;
+  const next = params[P.nextChance] * Math.min(1, params[P.nextOnCrit] > 0 ? rolled : status);
+  const crit = params[P.nextCrit] >= 0 ? (1 - next) * rolled + next * params[P.nextCrit] : rolled;
+  const chance = params[P.nextStatus] >= 0 ? (1 - next) * status + next * params[P.nextStatus] : status;
+  const gated = Math.max(0, crit) < params[P.gatedBelow] ? params[P.gatedMultiplier] * (1 + S[CH.critDamage] + params[P.gatedBonus]) + S[CH.critDamageFlat] : critMods;
+  const doughty = Math.min(50, Math.floor(puncture * chance * 100 * params[P.doughty] + 0.5) / 10);
+  const yellow = crit < 1 ? Math.max(0, crit) : Math.max(0, 2 - crit);
+  return { critBase: crit, critMods: gated + doughty, status: chance, multishot: multishot * (1 + params[P.duplicate] * yellow) };
+}
+
 /**
  * Kill speed with the timed buff on, or `plain` without its fire rate and Infinite Ammo;
  * `killSpacing` seconds between kills for kill-triggered ammo buffs (0: off).
@@ -666,11 +714,16 @@ function scoreState(params, A, B, order, plain, killSpacing, out = {}) {
   const S = A.map((a, c) => a + B[c] * (types - 1));
 
   // Floor as in build.ts: a damage bonus of -100% or worse deals no damage, so the build scores nothing.
-  const db = 1 + S[CH.baseDamage];
-  if (db <= 0) return 0;
-  const overloadShare = S[CH.overloadAdd] / db;
+  const swingRate = S[CH.fireRateLock] > 0 ? params[P.fireRate] : Math.max(0.05, params[P.fireRate] * (1 + S[CH.fireRate] - (plain ? params[P.timedFireRate] : 0)) * params[P.fireRateMult]);
+  const fireRate = heavyRate(params, S, swingRate);
+  // Shell-by-shell reloads load the real capacity, not the Ammo Efficiency stretched magazine.
+  const shells = Math.max(1, Math.round(params[P.shellMagazine] * (1 + S[CH.magazine])));
+  const bucket = 1 + S[CH.baseDamage] + params[P.compressionAdd] + platedRound(params, shells, fireRate);
+  if (bucket <= 0) return 0;
+  const db = bucket * params[P.compressionScale];
+  const overloadShare = S[CH.overloadAdd] / bucket;
   const finalFactor = (1 - overloadShare) * (1 + S[CH.damageMultiplier]) + overloadShare;
-  const direct = (1 + S[CH.directDamage]) * finalFactor;
+  const direct = (1 + S[CH.directDamage]) * finalFactor * params[P.sniperCombo];
   const damage = composition(params, S, db, order).map((value) => value * direct);
   const baseTotal = stats.reduce((sum, value) => sum + value, 0);
   const flat = S[CH.baseDamageFlat] * db;
@@ -688,15 +741,11 @@ function scoreState(params, A, B, order, plain, killSpacing, out = {}) {
   if (!(total > 0)) return 0;
 
   const pieces = (table, count) => params[table + Math.min(7, Math.max(0, Math.round(count)))];
-  const critBase = params[P.critChance] * (1 + S[CH.critChance] + pieces(P.gladiator, S[CH.gladiator]) * params[P.comboFactor]) + S[CH.critChanceFlat];
-  const critMods = params[P.critMultiplier] * (1 + S[CH.critDamage]) + S[CH.critDamageFlat];
+  let critBase = params[P.critChance] * (1 + S[CH.critChance] + pieces(P.gladiator, S[CH.gladiator]) * params[P.comboFactor]) + S[CH.critChanceFlat];
+  let critMods = params[P.critMultiplier] * (1 + S[CH.critDamage]) + S[CH.critDamageFlat];
   // Floors as in build.ts: multishot not below 1 (a held beam: 0), fire rate not below 0.05.
   const multishotFloor = params[P.beamStart] > 0 ? 0 : Math.min(1, params[P.multishot]);
-  const multishot = S[CH.multishotLock] > 0 ? params[P.multishot] : Math.max(multishotFloor, params[P.multishot] * (1 + S[CH.multishot]));
-  const swingRate = S[CH.fireRateLock] > 0 ? params[P.fireRate] : Math.max(0.05, params[P.fireRate] * (1 + S[CH.fireRate] - (plain ? params[P.timedFireRate] : 0)));
-  const fireRate = heavyRate(params, S, swingRate);
-  // Shell-by-shell reloads load the real capacity, not the Ammo Efficiency stretched magazine.
-  const shells = Math.max(1, Math.round(params[P.shellMagazine] * (1 + S[CH.magazine])));
+  let multishot = S[CH.multishotLock] > 0 ? params[P.multishot] : Math.max(multishotFloor, params[P.multishot] * (1 + S[CH.multishot]));
   const timedReload = (params[P.reloadTime] + params[P.reloadPerShell] * shells) / (1 + S[CH.reloadSpeed]);
   // Pax Charge battery (build.ts batteryCycle): delay at least 0.5 s, then the refill per round.
   const reload = params[P.reloadFixed] + (params[P.rechargePerRound] > 0 ? Math.max(0.5, timedReload) + params[P.rechargePerRound] * shells : timedReload);
@@ -704,14 +753,15 @@ function scoreState(params, A, B, order, plain, killSpacing, out = {}) {
   // Spool-up (traits.ts) restarts with every magazine: a pause of its own, like the reload.
   const pause = reload + params[P.spoolSum] / Math.max(0.01, fireRate);
   const magazine = shells / Math.max(1e-6, ammoCostOf(params, plain, shells, fireRate, pause, multishot, killSpacing));
-  const status = Math.max(0, params[P.statusChance] * (1 + S[CH.statusChance]) + S[CH.statusChanceFlat]);
+  let status = Math.max(0, params[P.statusChance] * (1 + S[CH.statusChance]) + S[CH.statusChanceFlat]);
+  if (params[P.lateStats] > 0) ({ critBase, critMods, status, multishot } = lateStats(params, S, { critBase, critMods, status, multishot, fireRate, puncture: damage[T.puncture] / total }));
   const tier = pieces(P.vigilante, S[CH.vigilante]);
   const head = params[P.head] > 0;
   // Radial damage gets no headshot bonus (hit.ts hitProfile): the head share is the direct hit's,
   // `headWeight` its share of the damage; the body share keeps plain crits.
   const share = head ? params[P.headShare] : 0;
   const bodyLocation = Math.max(0, 1 + S[CH.bodyshotMultiplier]);
-  const headLocation = ((params[P.weakPointOverride] || params[P.weakPointBase]) + 1.5 * S[CH.weakPointDamage]) * (1 + S[CH.headshotMultiplier]);
+  const headLocation = ((params[P.weakPointOverride] || params[P.weakPointBase]) + 1.5 * S[CH.weakPointDamage]) * (1 + S[CH.headshotMultiplier]) * params[P.headshotFactor];
   const location = share * headLocation + (1 - share) * bodyLocation;
   const headWeight = location > 0 ? (share * headLocation) / location : share;
   const headCrit0 = Math.max(0, critBase + params[P.critChance] * S[CH.weakPointCritChance]);
@@ -731,7 +781,7 @@ function scoreState(params, A, B, order, plain, killSpacing, out = {}) {
   out.perPull = upPerPull(params, damage, total, status, multishot, Math.min(1, crit0), forcedOf);
   // Without the status build-up (simulate off) only the player's own stacks count.
   const steady = params[P.steady] > 0;
-  const seed = (baseTotal + S[CH.baseDamageFlat]) * db * finalFactor;
+  const seed = (baseTotal + S[CH.baseDamageFlat]) * db * finalFactor * params[P.sniperCombo];
   // Pulls fired in the first `seconds`: a magazine at the fire rate, then the reload (damage.ts pullsBy).
   const firedBy = (seconds) => {
     if (!(seconds > 0)) return 0;
@@ -1256,16 +1306,16 @@ fn compose(db: f32, orderIn: array<u32, 4>, len: u32) {
     code = code / 5u;
   }
   for (var e = 0u; e < 4u; e++) {
-    if ((used & (1u << e)) == 0u && params[${P.stats}u + 3u + e] > 0.0) { hierarchy[n] = e; n++; }
+    if ((used & (1u << e)) == 0u && params[${P.innate}u + e] > 0.0) { hierarchy[n] = e; n++; }
   }
   var i = 0u;
   loop {
     if (i >= n) { break; }
     let first = hierarchy[i];
-    let a = baseTotal * S[7u + first] * db + params[${P.stats}u + 3u + first] * db;
+    let a = baseTotal * S[7u + first] * db + params[${P.innate}u + first] * db;
     if (i + 1u >= n) { dmg[3u + first] += a; break; }
     let second = hierarchy[i + 1u];
-    let b = baseTotal * S[7u + second] * db + params[${P.stats}u + 3u + second] * db;
+    let b = baseTotal * S[7u + second] * db + params[${P.innate}u + second] * db;
     dmg[u32(COMBINE[first * 4u + second])] += a + b;
     i += 2u;
   }
@@ -1358,7 +1408,7 @@ fn offFireRate() -> f32 {
     if (((kReloads >> j) & 1u) == 0u) { continue; }
     share += params[${P.reload}u + j * ${RELOAD_FIELDS}u + 3u] * params[${P.size + 2 * NC * (1 + UP_SLOTS)}u + 2u * NC * j + ${CH.fireRate}u];
   }
-  return max(0.05, kFireRate - params[${P.fireRate}u] * share);
+  return max(0.05, kFireRate - params[${P.fireRate}u] * params[${P.fireRateMult}u] * share);
 }
 
 // Share of the first fight seconds a reload buff is up (JS reloadShare, arcanes.ts reloadUptimeIn).
@@ -1469,11 +1519,55 @@ fn ammoCost(plain: bool, shells: f32, fireRate: f32, reload: f32, multishot: f32
   return cost;
 }
 
+// The average crit chance over a Secondary Enervate cycle (JS enervateCrit).
+fn enervateCrit(critChance: f32) -> f32 {
+  let resets = u32(round(params[${P.enervate}u]));
+  var hits = 1.0;
+  if (params[${P.enervatePellets}u] > 0.0) { hits = max(1.0, kMultishot); }
+  hits = min(hits, 30.0 / max(0.01, kFireRate));
+  var running: array<f32, ${ENERVATE_RESETS}>;
+  running[0] = 1.0;
+  var shots = 0.0;
+  var sum = 0.0;
+  for (var k = 0u; k < ${ENERVATE_SHOTS}u; k++) {
+    var alive = 0.0;
+    for (var b = 0u; b < resets; b++) { alive += running[b]; }
+    if (alive <= 1e-7) { break; }
+    let chance = critChance + 0.1 * hits * f32(k);
+    let big = 1.0 - pow(1.0 - clamp(chance - 1.0, 0.0, 1.0), max(1.0, kMultishot));
+    shots += alive;
+    sum += alive * chance;
+    for (var b = resets; b > 0u; b--) {
+      var moved = 0.0;
+      if (b > 1u) { moved = running[b - 2u] * big; }
+      running[b - 1u] = running[b - 1u] * (1.0 - big) + moved;
+    }
+  }
+  return sum / shots;
+}
+
+// JS lateStats: changes kStatus, kCritMods and kMultishot, returns the crit chance.
+fn lateStats(critBase: f32, puncture: f32) -> f32 {
+  var crit = critBase;
+  if (params[${P.enervate}u] > 0.0) { crit = enervateCrit(critBase); }
+  let trigger = select(kStatus, crit, params[${P.nextOnCrit}u] > 0.0);
+  let next = params[${P.nextChance}u] * min(1.0, trigger);
+  if (params[${P.nextCrit}u] >= 0.0) { crit = (1.0 - next) * crit + next * params[${P.nextCrit}u]; }
+  if (params[${P.nextStatus}u] >= 0.0) { kStatus = (1.0 - next) * kStatus + next * params[${P.nextStatus}u]; }
+  if (max(0.0, crit) < params[${P.gatedBelow}u]) { kCritMods = params[${P.gatedMultiplier}u] * (1.0 + S[${CH.critDamage}u] + params[${P.gatedBonus}u]) + S[${CH.critDamageFlat}u]; }
+  kCritMods += min(50.0, floor(puncture * kStatus * 100.0 * params[${P.doughty}u] + 0.5) / 10.0);
+  let yellow = select(max(0.0, 2.0 - crit), max(0.0, crit), crit < 1.0);
+  kMultishot *= 1.0 + params[${P.duplicate}u] * yellow;
+  return crit;
+}
+
 fn scoreState(order: array<u32, 4>, len: u32, plain: bool, killSpacing: f32) -> f32 {
   for (var c = 0u; c < NC; c++) { S[c] = A[c] + B[c]; }
   // Round 0: the damage shape at one status type, to count the build's types; round 1: the real
   // damage. One compose call site, since the compiler copies a function per call site.
   var db = 1.0;
+  var bucket = 1.0;
+  var shells = 1.0;
   for (var round2 = 0u; round2 < 2u; round2++) {
     compose(db, order, len);
     if (round2 == 1u) { break; }
@@ -1483,7 +1577,7 @@ fn scoreState(order: array<u32, 4>, len: u32, plain: bool, killSpacing: f32) -> 
     var scourge = 0.0;
     if (params[${P.scourge}u] > 0.0) {
       var swing = params[${P.fireRate}u];
-      if (A[${CH.fireRateLock}u] <= 0.0) { swing = max(0.05, swing * (1.0 + A[${CH.fireRate}u])); }
+      if (A[${CH.fireRateLock}u] <= 0.0) { swing = max(0.05, swing * (1.0 + A[${CH.fireRate}u]) * params[${P.fireRateMult}u]); }
       if (params[${P.windUp}u] > 0.0) { swing = 1.0 / (params[${P.windUp}u] / max(0.01, 1.0 + A[${CH.heavyAttackSpeed}u]) + 1.0 / swing); }
       let duration = 1.0 + max(-0.9, A[${CH.statusDuration}u]);
       scourge = 1.0 - exp(-swing * params[${P.scourge}u] * 6.0 * duration / ${ENCUMBER_COUNT}.0);
@@ -1496,13 +1590,24 @@ fn scoreState(order: array<u32, 4>, len: u32, plain: bool, killSpacing: f32) -> 
     var types = max(1.0, own + params[${P.extraStatusTypes}u]);
     if (params[${P.fixedStatusTypes}u] >= 0.0) { types = params[${P.fixedStatusTypes}u]; }
     for (var c = 0u; c < NC; c++) { S[c] = A[c] + B[c] * (types - 1.0); }
+    var timedFireRate = 0.0;
+    if (plain) { timedFireRate = params[${P.timedFireRate}u]; }
+    kFireRate = max(0.05, params[${P.fireRate}u] * (1.0 + S[${CH.fireRate}u] - timedFireRate) * params[${P.fireRateMult}u]);
+    if (S[${CH.fireRateLock}u] > 0.0) { kFireRate = params[${P.fireRate}u]; }
+    // A heavy attack winds up first (JS fireRate).
+    if (params[${P.windUp}u] > 0.0) { kFireRate = 1.0 / (params[${P.windUp}u] / max(0.01, 1.0 + S[${CH.heavyAttackSpeed}u]) + 1.0 / kFireRate); }
+    // Half a round goes up, as in the engine: round() goes to the even number.
+    shells = max(1.0, floor(params[${P.shellMagazine}u] * (1.0 + S[${CH.magazine}u]) + 0.5));
     // Floor as in build.ts: a damage bonus of -100% or worse deals no damage (the JS mirror).
-    db = 1.0 + S[${CH.baseDamage}u];
-    if (!(db > 0.0)) { return 0.0; }
+    bucket = 1.0 + S[${CH.baseDamage}u] + params[${P.compressionAdd}u];
+    // Primary Plated Round (JS platedRound).
+    if (params[${P.plated}u] > 0.0) { bucket += 0.15 * sqrt(5.0 * shells) * min(1.0, params[${P.plated}u] * kFireRate * params[${P.perShot}u] / shells); }
+    if (!(bucket > 0.0)) { return 0.0; }
+    db = bucket * params[${P.compressionScale}u];
   }
-  let overloadShare = S[${CH.overloadAdd}u] / db;
+  let overloadShare = S[${CH.overloadAdd}u] / bucket;
   let finalFactor = (1.0 - overloadShare) * (1.0 + S[${CH.damageMultiplier}u]) + overloadShare;
-  let direct = (1.0 + S[${CH.directDamage}u]) * finalFactor;
+  let direct = (1.0 + S[${CH.directDamage}u]) * finalFactor * params[${P.sniperCombo}u];
   var baseTotal = 0.0;
   var total = 0.0;
   for (var t = 0u; t < NT; t++) { baseTotal += params[${P.stats}u + t]; dmg[t] *= direct; total += dmg[t]; }
@@ -1519,19 +1624,12 @@ fn scoreState(order: array<u32, 4>, len: u32, plain: bool, killSpacing: f32) -> 
   for (var t = 0u; t < NT; t++) { if ((needed & (1u << t)) != 0u && !(dmg[t] > 0.0)) { return 0.0; } }
   if (!(total > 0.0)) { return 0.0; }
 
-  let critBase = params[${P.critChance}u] * (1.0 + S[${CH.critChance}u] + pieces(${P.gladiator}u, S[${CH.gladiator}u]) * params[${P.comboFactor}u]) + S[${CH.critChanceFlat}u];
+  var critBase = params[${P.critChance}u] * (1.0 + S[${CH.critChance}u] + pieces(${P.gladiator}u, S[${CH.gladiator}u]) * params[${P.comboFactor}u]) + S[${CH.critChanceFlat}u];
   kCritMods = params[${P.critMultiplier}u] * (1.0 + S[${CH.critDamage}u]) + S[${CH.critDamageFlat}u];
   var multishotFloor = min(1.0, params[${P.multishot}u]);
   if (params[${P.beamStart}u] > 0.0) { multishotFloor = 0.0; }
   kMultishot = max(multishotFloor, params[${P.multishot}u] * (1.0 + S[${CH.multishot}u]));
   if (S[${CH.multishotLock}u] > 0.0) { kMultishot = params[${P.multishot}u]; }
-  var timedFireRate = 0.0;
-  if (plain) { timedFireRate = params[${P.timedFireRate}u]; }
-  kFireRate = max(0.05, params[${P.fireRate}u] * (1.0 + S[${CH.fireRate}u] - timedFireRate));
-  if (S[${CH.fireRateLock}u] > 0.0) { kFireRate = params[${P.fireRate}u]; }
-  // A heavy attack winds up first (JS fireRate).
-  if (params[${P.windUp}u] > 0.0) { kFireRate = 1.0 / (params[${P.windUp}u] / max(0.01, 1.0 + S[${CH.heavyAttackSpeed}u]) + 1.0 / kFireRate); }
-  let shells = max(1.0, round(params[${P.shellMagazine}u] * (1.0 + S[${CH.magazine}u])));
   var reload = (params[${P.reloadTime}u] + params[${P.reloadPerShell}u] * shells) / (1.0 + S[${CH.reloadSpeed}u]);
   if (params[${P.rechargePerRound}u] > 0.0) { reload = max(0.5, reload) + params[${P.rechargePerRound}u] * shells; }
   reload += params[${P.reloadFixed}u];
@@ -1539,6 +1637,7 @@ fn scoreState(order: array<u32, 4>, len: u32, plain: bool, killSpacing: f32) -> 
   let pause = reload + params[${P.spoolSum}u] / max(0.01, kFireRate);
   let magazine = shells / max(1e-6, ammoCost(plain, shells, kFireRate, pause, kMultishot, killSpacing));
   kStatus = max(0.0, params[${P.statusChance}u] * (1.0 + S[${CH.statusChance}u]) + S[${CH.statusChanceFlat}u]);
+  if (params[${P.lateStats}u] > 0.0) { critBase = lateStats(critBase, dmg[${T.puncture}] / total); }
   kTier = pieces(${P.vigilante}u, S[${CH.vigilante}u]);
   kHead = params[${P.head}u] > 0.0;
   kZoneMul = max(0.0, 1.0 + S[${CH.bodyshotMultiplier}u]);
@@ -1556,7 +1655,7 @@ fn scoreState(order: array<u32, 4>, len: u32, plain: bool, killSpacing: f32) -> 
   if (kHead) {
     var wp = params[${P.weakPointOverride}u];
     if (wp == 0.0) { wp = params[${P.weakPointBase}u]; }
-    let headLocation = (wp + 1.5 * S[${CH.weakPointDamage}u]) * (1.0 + S[${CH.headshotMultiplier}u]);
+    let headLocation = (wp + 1.5 * S[${CH.weakPointDamage}u]) * (1.0 + S[${CH.headshotMultiplier}u]) * params[${P.headshotFactor}u];
     let share = params[${P.headShare}u];
     let blended = share * headLocation + (1.0 - share) * kZoneMul;
     kHeadWeight = share;
@@ -1571,7 +1670,7 @@ fn scoreState(order: array<u32, 4>, len: u32, plain: bool, killSpacing: f32) -> 
   kPulls = magazine / kCycle;
   kDuration = 1.0 + max(-0.9, S[${CH.statusDuration}u]);
   kSteady = params[${P.steady}u] > 0.0;
-  kSeed = (baseTotal + S[${CH.baseDamageFlat}u]) * db * finalFactor;
+  kSeed = (baseTotal + S[${CH.baseDamageFlat}u]) * db * finalFactor * params[${P.sniperCombo}u];
   kMagazine = magazine;
   kBeamStart = params[${P.beamStart}u];
   kRestart = max(kBeamStart, 1.0 - (1.0 - kBeamStart) * max(0.0, pause - ${BEAM_DECAY_DELAY.toFixed(2)}) / ${BEAM_DECAY_TIME.toFixed(2)});
@@ -2393,18 +2492,27 @@ export const adapterName = (adapter) => [adapter?.info?.vendor, adapter?.info?.a
  * Runs the pre-filter on the GPU. Resolves to the best `model.keep` combinations (candidate
  * indices) and a check of the shader against `proxyScore` on the winners.
  */
-// The device and the compiled shader are kept between searches with the same shader source:
-// compiling and waking the GPU otherwise cost a good part of a short search.
-let cached = null;
+// A device and its compiled shader are kept between searches with the same shader source: compiling
+// and waking the GPU otherwise cost a good part of a short search. One per source (the brute force's and the riven
+// picker's): each search keeps its own device, so one never ends the other (#457).
+const pipelines = new Map();
 
-async function devicePipeline(adapter, code) {
-  if (cached?.code === code) return cached;
-  cached?.device.destroy();
-  cached = null;
+export function devicePipeline(adapter, code) {
+  let made = pipelines.get(code);
+  if (!made) {
+    const forget = () => { if (pipelines.get(code) === made) pipelines.delete(code); };
+    made = compilePipeline(adapter, code, forget);
+    pipelines.set(code, made);
+    made.catch(forget);
+  }
+  return made;
+}
+
+async function compilePipeline(adapter, code, onLost) {
   const device = await adapter.requestDevice({
     requiredLimits: { maxStorageBufferBindingSize: adapter.limits.maxStorageBufferBindingSize },
   });
-  device.lost.then(() => { if (cached?.device === device) cached = null; });
+  device.lost.then(onLost);
   const module = device.createShaderModule({ code });
   const info = await module.getCompilationInfo();
   const errors = info.messages.filter((message) => message.type === 'error');
@@ -2413,13 +2521,14 @@ async function devicePipeline(adapter, code) {
     throw new Error(`WebGPU shader: ${errors.map((message) => `${message.lineNum}: ${message.message}`).join('; ')}`);
   }
   const pipeline = await device.createComputePipelineAsync({ layout: 'auto', compute: { module, entryPoint: 'main' } });
-  cached = { code, device, pipeline };
-  return cached;
+  return { device, pipeline };
 }
 
 export async function gpuSearch(model, { onProgress, signal, allowFallback = false } = {}) {
   const adapter = await gpuAdapter(allowFallback);
   if (!adapter) throw new Error('WebGPU: no hardware GPU adapter in this browser');
+  // Every slot is fixed: one build, nothing to dispatch. The exact pass scores it.
+  if (model.slots === 0) return { winners: [{ score: proxyScore(model, []), combo: [] }], drift: 0, adapter: adapterName(adapter), timing: { dispatches: 0, waitMs: 0, setupMs: 0 } };
   const setupStarted = performance.now();
   const { device, pipeline } = await devicePipeline(adapter, shaderSource(!isFallback(adapter)));
   const setupMs = performance.now() - setupStarted;

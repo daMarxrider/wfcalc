@@ -283,6 +283,10 @@ export interface ResolvedBuild {
    * hit's modded base damage, all types, before physical and elemental mods and quantization.
    */
   dotSeed: number;
+  /** Primary Compression's damage: added to the base damage bucket or multiplied with it (0 and 1 without it). */
+  compression: { add: number; multiplier: number };
+  /** Critical multiplier bonuses that need a crit chance below a limit (Prelude of Might), whether they hold or not. */
+  gatedCrit: { below: number; value: number; base: boolean }[];
   /** Kuva/Tenet/Coda bonus element in effect (the player's pick or the 60% default), null when none. */
   elementBonus: { type: DamageType; value: number } | null;
   /** Primary Debilitate's chance to add a base status on 10+ combined stacks, 0 when none. */
@@ -2075,6 +2079,7 @@ interface Modded extends Firing, DamageScale {
   flatShare: number;
   finalFactor: number;
   withoutOverload: number;
+  compression: { add: number; multiplier: number };
   sniperComboMultiplier: number;
   /** The modded blast radius over the weapon's (Firestorm, Volatile Quick Return; Primary Compression shrinks it to 20% while aiming). */
   blastRadiusMultiplier: number;
@@ -2115,7 +2120,7 @@ function moddedDamage(r: Resolving, bonus: Bonus, { compressionRank, shards, sni
   applyElementMultipliers(damage, r.collected.elementMultipliers);
   const projectileTotal = Object.values(damage).reduce((sum, value) => sum + value, 0);
   const blastRadiusMultiplier = (1 + bonus('blastRadius')) * compression.radius;
-  return { ...firing, baseTotal, damageBonus, damage, projectileTotal, flatBase, flatShare, finalFactor, withoutOverload: withoutOverloadOf(r, bonus, bucket, finalFactor), sniperComboMultiplier, blastRadiusMultiplier, tauLine };
+  return { ...firing, baseTotal, damageBonus, damage, projectileTotal, flatBase, flatShare, finalFactor, withoutOverload: withoutOverloadOf(r, bonus, bucket, finalFactor), compression, sniperComboMultiplier, blastRadiusMultiplier, tauLine };
 }
 
 /** "Multishot cannot be modified" (Acuity mods): multishot stays the weapon's own, whatever mods, riven, arcanes and buffs add or take. */
@@ -2475,6 +2480,8 @@ function resolveOnce(snapshot: Snapshot, build: Build, explosion?: ExplosionAtta
     statusDamageBonus: bonus('statusDamage'),
     statusDurationBonus: bonus('statusDuration'),
     sniperComboMultiplier: modded.sniperComboMultiplier,
+    compression: modded.compression,
+    gatedCrit: collected.baseAdds.flatMap(({ target, critChanceBelow: below, value, base }) => (below === undefined || target !== 'critDamage' ? [] : [{ below, value, base }])),
     statusTypes: statusTypesOf(r.conditions),
     usesStatusTypes,
     toxinStatusDamageBonus: shards.toxinStatusDamage,

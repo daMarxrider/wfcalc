@@ -1,0 +1,27 @@
+/** Searches with the effects the GPU's reduced model lacked (#457): one per effect, small enough to score every build. */
+import type { BruteForceRequest } from '../src/engine/bruteforce.ts';
+
+const FIGHT = { enemy: 'Bombard', level: 150, pool: 11, simulate: true, kills: 1, limit: 1, workers: 1 };
+const search = (weapon: string, base: BruteForceRequest['base'], rest: Partial<BruteForceRequest> = {}): BruteForceRequest => ({ ...FIGHT, weapon, base, ...rest });
+const MAX = { stackMode: 'max' as const };
+
+export const EFFECTS: [string, BruteForceRequest][] = [
+  ['Secondary Enervate', search('Lex Prime', { arcanes: ['Secondary Enervate'] }, { form: 'normal' })],
+  ['Secondary Enervate on pellets that each hit', search('Laetum', { arcanes: ['Secondary Enervate'] }, { form: 'normal' })],
+  ['Secondary Enervate at rank 0', search('Lex Prime', { arcanes: [{ name: 'Secondary Enervate', rank: 0 }] }, { form: 'normal' })],
+  ['violet shards on a primary', search('Soma Prime', { shards: [{ color: 'violet', bonus: 'primaryElectricity', tauforged: true }, { color: 'violet', bonus: 'primaryElectricity' }] }, { form: 'normal' })],
+  ['Primary Plated Round', search('Soma Prime', { ...MAX, arcanes: ['Primary Plated Round'] }, { form: 'normal' })],
+  ['Primary Compression, multiplied', search('Kuva Bramma', { arcanes: ['Primary Compression'], conditions: { aiming: 1 } })],
+  ['Primary Compression, added', search('Ambassador', { arcanes: ['Primary Compression'], conditions: { aiming: 1 } })],
+  ['Melee Doughty', search('Fragor Prime', { arcanes: ['Melee Doughty'] })],
+  ['Melee Duplicate', search('Nikana Prime', { arcanes: ['Melee Duplicate'], comboHits: 100 })],
+  ["Dual Toxocyst's Frenzy", search('Dual Toxocyst', { ...MAX, hit: 'head' }, { form: 'normal' })],
+  ["Pyrana Prime's second Pyrana", search('Pyrana Prime', { conditions: { pyranaTwin: 1 } })],
+  ["Cernos Prime's headshot factor", search('Cernos Prime', { hit: 'head' })],
+  ['sniper combo', search('Vectis Prime', { sniperCombo: 20 }, { form: 'normal' })],
+  ['next shot: status (Sagek Prime)', search('Sagek Prime', {})],
+  ['next shot: crit (Gotva Prime)', search('Gotva Prime', {})],
+  ['Prelude of Might', search('Braton Prime', { incarnon: ['Prelude of Might'] }, { form: 'normal' })],
+  ['an Incarnon form with a magazine mod', search('Braton Prime', { incarnon: ['form'] }, { form: 'incarnon', fixed: ['Magazine Warp'] })],
+  ['half a round (45 x 1.3 = 58.5)', search('Burston', {}, { form: 'normal', fixed: ['Magazine Warp'] })],
+];

@@ -12,6 +12,7 @@ import { loadSnapshot } from '../src/data.ts';
 import { bruteForce } from '../src/engine/bruteforce.ts';
 import { rivenPicker } from '../src/engine/riven-picker.ts';
 import { defined } from './builders.ts';
+import { EFFECTS } from './gpu-effects-cases.ts';
 import { browserName, launchBrowser, type Browser } from './browser.ts';
 
 // Hek runs the default run of 10 kills (the shader's run-of-kills finish); the rest one kill at a time, which
@@ -221,4 +222,21 @@ void test('GPU drift: the shader scores every build as its JS copy does, kills d
   // A Cold freeze that ends exactly on a grid step is a tie double precision settles by luck: a few builds in 10,000.
   const apart = gaps.filter((gap) => gap >= 1e-4).length;
   assert.ok(apart < gaps.length / 1000, `${String(apart)} of ${String(gaps.length)} builds over 1e-4`);
+});
+
+// Effects the model once lacked in both copies (#457), where the drift check could not see them. One page, so the shader compiles once.
+void test('GPU drift: the shader scores each effect of #457 as its JS copy does', { skip, timeout: TIMEOUT }, async () => {
+  const worst = await opened().evaluate(page, `(async () => {
+    const { gpuSearch, proxyScore } = await import('/gpu-search.js');
+    const out = [];
+    for (const [name, body] of ${JSON.stringify(EFFECTS)}) {
+      const model = await fetch('/api/bruteforce/gpu-model', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }).then((r) => r.json());
+      if (model.error) { out.push([name, 0, model.error]); continue; }
+      const { winners } = await gpuSearch({ ...model, keep: model.combinations }, { allowFallback: true });
+      out.push([name, winners.length, Math.max(...winners.map(({ score, combo }) => Math.abs(score / proxyScore(model, combo) - 1)))]);
+    }
+    return out;
+  })()`) as [string, number, number | string][];
+  assert.equal(worst.length, EFFECTS.length);
+  for (const [name, builds, gap] of worst) assert.ok(builds >= 8 && Number(gap) < 1e-3, `${name}: ${String(builds)} builds, worst gap ${String(gap)}`);
 });
