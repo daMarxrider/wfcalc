@@ -891,10 +891,10 @@ void test('Encumber, Cryogenic, Irradiate, Surge and Theorem Demulcent', () => {
   close(zone.damage.perProjectile.heat ?? 0, 180, 1e-6);
 });
 
-void test('Update 45 arcanes (#186): Thermodynamic, Darkshot, Chipflip, Dauntless, Scourge, Rapport', () => {
+void test('Update 45 arcanes (#186): Thermodynamic, Darkshot, Dauntless, Scourge, Rapport', () => {
   const arcane = (name: string, slot: string): ArcaneData => ({ id: name, name, category: '', rarity: 'Rare', maxRank: 5, description: '', effects: [], slot });
   const arcanes = [arcane('Arcane Thermodynamic', 'warframe'), arcane('Arcane Rapport', 'warframe'), arcane('Primary Darkshot', 'primary'),
-    arcane('Shotgun Chipflip', 'shotgun'), arcane('Secondary Dauntless', 'secondary'), arcane('Melee Scourge', 'melee')];
+    arcane('Secondary Dauntless', 'secondary'), arcane('Melee Scourge', 'melee')];
   const of = (data: Partial<WeaponData>, overrides: Partial<WeaponStats> = {}) => snapshot([weapon({ impact: 100, critChance: 0.2, magazineSize: 1000, reloadTime: 0, ...overrides }, data)], [], [dummy], { arcanes });
 
   // Thermodynamic: +24% Cold per Energy pickup stack and +24% Heat per Health pickup stack, 10x each; together Blast.
@@ -909,29 +909,19 @@ void test('Update 45 arcanes (#186): Thermodynamic, Darkshot, Chipflip, Dauntles
   close(build(rifle, [], { arcanes: ['Primary Darkshot'], stackMode: 'max' }).critChance, 0.2, 1e-9);
   close(build(rifle, [], { arcanes: ['Primary Darkshot'], conditions: { invisibleOverguard: true } }).critChance, 0.8, 1e-9);
 
-  // Chipflip: +200% Weak Point Damage with the split switch, only when the shot has the pellets the rank needs (8 - rank).
-  const shotgun = (pellets: number) => of({ type: 'Shotgun', modClasses: ['Shotgun'] }, { multishot: pellets });
-  const chip = (pellets: number, rank = 5) => build(shotgun(pellets), [], { hit: 'head', arcanes: [{ name: 'Shotgun Chipflip', rank }], conditions: { weakPointSplit: true } }).weakPointDamageBonus;
-  close(chip(3), 2, 1e-9);
-  assert.equal(chip(2), 0);
-  close(chip(8, 0), 2, 1e-9);
-  assert.equal(chip(7, 0), 0);
-  assert.ok(build(shotgun(2), [], { arcanes: ['Shotgun Chipflip'] }).warnings.some((line) => line.startsWith('Shotgun Chipflip is off')));
-  assert.equal(build(shotgun(7), [], { hit: 'head', arcanes: ['Shotgun Chipflip'], stackMode: 'max' }).weakPointDamageBonus, 0);
-
   // Dauntless: 18 Overguard consumed per hit, 200% of it as +36 base damage, with the player's Overguard only.
   const pistol = of({ category: 'secondary', type: 'Pistol', modClasses: ['Pistol'] });
   close(build(pistol, [], { arcanes: ['Secondary Dauntless'], stackMode: 'max' }).damage.projectileTotal, 100, 1e-6);
   close(build(pistol, [], { arcanes: ['Secondary Dauntless'], conditions: { playerOverguard: true } }).damage.projectileTotal, 136, 1e-6);
 
-  // Scourge: 15% x 7 random statuses per hit over 13 types, below 5x combo only, whatever the status chance.
+  // Scourge: 15% x 7 random statuses per hit over 13 types, up to 5x combo only, whatever the status chance.
   const sword = of({ category: 'melee', type: 'Sword', modClasses: ['Melee'] }, { statusChance: 0, fireRate: 1 });
   const slash = (extra: Partial<Build>) => hitEnemy(sword, build(sword, [], { arcanes: ['Melee Scourge'], ...extra }), scaleEnemy(sword, dummy, 1)).dot.find((entry) => entry.type === 'slash')?.procsPerSecond ?? 0;
   close(slash({}), 1.05 / 13, 1e-9);
-  // 79 hits is 4x, 80 is 5x (2x at 20, +1x every 20).
-  close(slash({ comboHits: 79 }), 1.05 / 13, 1e-9);
-  assert.equal(slash({ comboHits: 80 }), 0);
-  assert.ok(build(sword, [], { arcanes: ['Melee Scourge'], comboHits: 80 }).warnings.some((line) => line.startsWith('Melee Scourge is off at 5x combo')));
+  // 99 hits is 5x, 100 is 6x (2x at 20, +1x every 20).
+  close(slash({ comboHits: 99 }), 1.05 / 13, 1e-9);
+  assert.equal(slash({ comboHits: 100 }), 0);
+  assert.ok(build(sword, [], { arcanes: ['Melee Scourge'], comboHits: 100 }).warnings.some((line) => line.startsWith('Melee Scourge is off at 6x combo')));
   // Each of its 13 types counts toward per-status-type mods by the share of time it is up, not as a whole type.
   const overload = mod('Condition Overload', 5, ['+80% Melee Damage per Status Type affecting the target'], { classes: ['Melee'] });
   const withOverload = snapshot([...Object.values(sword.weapons)], [overload], [dummy], { arcanes });

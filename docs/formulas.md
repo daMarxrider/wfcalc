@@ -379,6 +379,19 @@ Notes:
   counts unless the stack picker or `--stacks voidSlings=3` says more, in stack mode "max" too, as there is no cap to go to.
   Assumed: it works on shields and Overguard as well; the wiki does not say. Warframe abilities (`wfcalc ability`) leave it out.
 - An arcane the app knows no effect of gives a warning (`noEffectWarning`).
+- **Shotgun Chipflip** (since 45.0.4, #467): +150% Critical Chance for 5 s after a weak point hit with `8 - rank` pellets, +150%
+  Critical Damage for 5 s after a hit off the weak point, at every rank, in the sums of Blunderbuss and Ravage. The pellets
+  count after multishot mods. Head hits have the first, body hits the second; one stack in the picker (`--source-stacks`)
+  puts up both, for a player who mixes them. Shortcut: the average pellets of a shot have to reach the number.
+- **Longbow Sharpshot**: `(1 + Serration) × (1 + 300%)`, up on every head hit; an adding Galvanized Aptitude stays outside.
+- **Primary and Secondary Dexterity** stack from melee kills (`onMeleeKill`), so the gun's own kills in a run add nothing.
+- **Melee Scourge** works up to and including 5x combo. **Akimbo Slip Shot** also fits the Dual Decurions.
+- **Stack caps by rank** come from the rank's own card text: Arcane Ice Storm 10 to 20 stacks of 2%, Melee Exposure 240% at
+  every rank (24 stacks of 10%, 4 of 60%).
+- **Ability Strength from arcanes** (at the stacks in the conditions or the stack picker; none by itself, except Bellicose):
+  Bellicose 6% per 250 Max Health up to 72%, in whole percents, from the frame's health with its mods unless the condition
+  `maxHealth` gives it; Impetus 6% per status type from abilities (`onAbilityStatus`); Power Ramp 9% × 4 (`onAbilityCast`);
+  Camisado 6% × 10 (`onMinionAttack`); Molt Vigor 45% (`onOperatorAbility`); Pax Bolt on a kitgun 30% (`onWeakPointKill`).
 - **Pax Charge** (kitgun slot; DE: "Battery Recharge Delay is reduced by 12.5/25/37.5/50%",
   wiki `Pax_Charge`): every kitgun becomes a battery weapon.
   ```
@@ -1105,7 +1118,12 @@ and Warframe sources keep their counted stacks, and a single kill fights with `o
 While aiming the radius drops to 20%: `bonus = (0.5 + 0.1 × rank) × 0.8 × radius × effectiveness`,
 radius after radius mods. Per-attack radius, effectiveness and whether the bonus multiplies or
 adds to Serration come from the wiki's table (`npm run compression`). Kuva Bramma: +664%, or
-+956.16% with Primed Firestorm, as the table lists.
++956.16% with Primed Firestorm, as the table lists. A weapon with two explosions has a row for each (Morgha's shots
+3 m, its mortar 20 m; Javlok's shot and throw): the one nearest to the radius of the attack fired counts.
+
+The rows marked "Bugged" (Shedu, Bubonico, Coda Bubonico, Trumna, Trumna Prime; #467) lost the damage bonus and keep the
+Ammo Efficiency ("always granted based on radius lost"). Their radius is the one the table gave before. Assumed: with no
+bonus the radius in the room does not shrink either; the page does not say.
 
 ## 18. Archon Shards (`Archon_Shard`)
 

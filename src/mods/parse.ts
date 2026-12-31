@@ -204,7 +204,9 @@ export function readConditionHeader(line: string): ConditionInfo | null {
   const matchers: [RegExp, string][] = [
     [/^on weak point kill$|^on headshot kill$/, 'onWeakPointKill'],
     [/^on weak point hit$|^on headshot$|^on headshot hit$/, 'onWeakPointHit'],
-    [/^on kill$|^on melee kill$|^on ability kill$/, 'onKill'],
+    // Only Primary and Secondary Dexterity say it: a gun's own kills do not count.
+    [/^on melee kill$/, 'onMeleeKill'],
+    [/^on kill$|^on ability kill$/, 'onKill'],
     [/^on hit$/, 'onHit'],
     [/^when aiming$|^while aiming$/, 'aiming'],
     [/^when sliding$|^while sliding$/, 'sliding'],
