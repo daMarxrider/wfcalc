@@ -26,6 +26,7 @@
  */
 import { type DamageType, type EnemyData, type Snapshot } from '../types.ts';
 import type { ResolvedBuild } from './build.ts';
+import { EIDOLON_ATTENUATION } from './attenuation.ts';
 import { armorDamageReduction, type ScaledEnemy } from './enemy.ts';
 import { hitProfile } from './hit.ts';
 import { lookup } from '../lookup.ts';
@@ -97,6 +98,12 @@ export interface DotEntry {
 
 export const healthModifier = (snapshot: Snapshot, type: DamageType, healthType: string): number =>
   (lookup(snapshot.modifiers, type)?.[healthType] ?? 0) / 100;
+
+/** How much more damage of a type the target takes for the debuffs on it; Eidolons take no notice (wiki: Magus Accelerant). */
+export function vulnerability({ vulnerable }: Pick<ResolvedBuild, 'vulnerable'>, enemy: Pick<EnemyData, 'name'>, type: DamageType): number {
+  const more = lookup(vulnerable, type) ?? 0;
+  return more > 0 && !EIDOLON_ATTENUATION.test(enemy.name) ? 1 + more : 1;
+}
 
 export interface DotContext {
   /** Viral stacks on the target: +100% damage to health at 1 stack, +25% each more. */
@@ -481,7 +488,7 @@ function fixedDot(shared: DotShared, type: DamageType): FixedDot | null {
   const scale = tickScale(shared, type);
   const merged = MERGED_TICKS.has(type);
   const dotType = TICK_DAMAGE_TYPE[type];
-  const healthMod = dotType === 'true' ? 0 : healthModifier(shared.snapshot, dotType, shared.scaled.enemy.healthClass);
+  const taken = dotType === 'true' ? 1 : (1 + healthModifier(shared.snapshot, dotType, shared.scaled.enemy.healthClass)) * vulnerability(build, shared.scaled.enemy, dotType);
   // Stacks on the target at once: procs per second x seconds each lasts.
   const active = procsPerSecond * 6 * shared.durationScale;
   return {
@@ -494,7 +501,7 @@ function fixedDot(shared: DotShared, type: DamageType): FixedDot | null {
     kept: type === 'gas' && active > GAS_CAP ? GAS_CAP / active : 1,
     // Merged stacks add one +1 per tick (no crit) while any stack is up: P(at least one) on random procs.
     plusOne: merged ? (1 - Math.exp(-active)) * scale : 0,
-    toShield: shared.hit.location * (1 + healthMod),
+    toShield: shared.hit.location * taken,
     armored: dotType !== 'true',
   };
 }
