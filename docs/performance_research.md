@@ -2692,7 +2692,7 @@ with two Puncture mods and Sensate Shell against a Corrupted Heavy Gunner 200: t
 So `addTau` never lets p go below 1e-9 of what it was. When B pairs, x is within a few units in the last place of `base_p m_p > 0`, so `typed_p` is above 0 and the type is counted.
 
 The same can happen without Tau, to any physical type whose three or more bonuses sum to exactly -100%. This hole was older than Tau: Convectrix with two Slash mods and a malus of -430%
-Slash had a limit above its true run. `amountsOf` now counts a type of the weapon while its factor `1 + bonus` is above -1e-9, with at least 1e-9 of its base. In the least amounts those
+Slash had a limit above its true run. `amountsInto` now counts a type of the weapon while its factor `1 + bonus` is above -1e-9, with at least 1e-9 of its base. In the least amounts those
 1e-9 change nothing: the shares take half a rounding step off each type, and the kill test asks for more than one.
 
 The magazine is a yes or no too: at exactly half a round, the order of three magazine bonuses decides whether the engine rounds up (Braton Prime with Magnetic Capacity,

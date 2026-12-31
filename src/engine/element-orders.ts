@@ -54,9 +54,11 @@ export function tauRoles(snapshot: Snapshot, weapon: WeaponData, base: Partial<B
  * leader stays first. Without Tau or with one physical type, the orders are unchanged.
  */
 function tauPairings(orders: BuildMod[][], roleOf: (name: string) => TauRole): BuildMod[][] {
+  // Nearly every set: no list made for it.
+  if (!orders[0].some((mod) => roleOf(mod.name) === 'tau')) return orders;
   const roles = orders[0].map((mod) => roleOf(mod.name));
   const physical = [...new Set(roles.filter((role): role is PhysicalType => role !== null && role !== 'tau'))];
-  if (!roles.includes('tau') || physical.length < 2) return orders;
+  if (physical.length < 2) return orders;
   return orders.flatMap((order) => {
     const lead = order.map((mod) => roleOf(mod.name)).find((role) => role !== null && role !== 'tau');
     return [order, ...physical.filter((type) => type !== lead).map((type) => [
@@ -129,12 +131,16 @@ export function elementalOrders(mods: BuildMod[], elementOf: (name: string) => B
 
 function elementPairings(mods: BuildMod[], elementOf: (name: string) => BaseElement | null, innate: BaseElement[]): BuildMod[][] {
   const distinct: BaseElement[] = [];
-  for (const mod of mods) {
-    const element = elementOf(mod.name);
+  const elements = mods.map((mod) => elementOf(mod.name));
+  for (const element of elements) {
     if (element && !distinct.includes(element)) distinct.push(element);
   }
   if (distinct.length < 2) return [mods];
 
-  const plain = mods.filter((mod) => !elementOf(mod.name));
-  return pairingsOf(distinct, innate).map((order) => [...order.flatMap((element) => mods.filter((mod) => elementOf(mod.name) === element)), ...plain]);
+  return pairingsOf(distinct, innate).map((order) => {
+    const slots: BuildMod[] = [];
+    for (const element of order) for (let at = 0; at < mods.length; at++) if (elements[at] === element) slots.push(mods[at]);
+    for (let at = 0; at < mods.length; at++) if (!elements[at]) slots.push(mods[at]);
+    return slots;
+  });
 }

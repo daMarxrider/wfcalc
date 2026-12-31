@@ -44,6 +44,9 @@ const HEAD_ONLY = new Set(['weakPointDamage', 'weakPointCritChance', 'headshotMu
 export const COMBINED_ADDS = ['blast', 'corrosive', 'gas', 'magnetic', 'radiation', 'viral', 'true', 'void'] as const;
 const TYPE_INDEX = new Map<DamageType, number>(DAMAGE_TYPES.map((type, index) => [type, index]));
 export const typeIndex = (type: DamageType): number => TYPE_INDEX.get(type) ?? 0;
+/** The pool and the damage type of each physical type and each combined type (COMBINED_ADDS), looked up once. */
+export const PHYSICAL_AT = PHYSICAL_TYPES.map((type) => ({ pool: P[type], at: typeIndex(type) }));
+export const COMBINED_AT = COMBINED_ADDS.map((type) => ({ pool: P[`element:${type}`], at: typeIndex(type) }));
 
 /** One mod as the pools see it: the most each pool can get from it, whatever else is in the build. */
 export interface Mirror {
