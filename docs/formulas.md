@@ -372,6 +372,13 @@ Notes:
 - Weapon arcanes are parsed from the same text format as mods and obey their stack
   conditions (`--stacks onKill=5`). Arcane slots are enforced (a Melee arcane on a rifle
   gives a warning, not a silent wrong answer).
+- **Magus Accelerant / Destruct** (Operator arcanes, #466): each Void Sling at the target makes it take +12/25/37/50/60/65% more
+  Heat or Puncture damage by rank, from every source, for good and without a limit; the slings add up (x2.95 after three). It is
+  a property of the target (wiki: Damage Vulnerability), so hits and ticks take it once, on every layer (`typeTaken` in dot.ts).
+  Eidolons ignore it. On an amp they are arcanes, for every other weapon buffs (`magus-accelerant`, `magus-destruct`). One sling
+  counts unless the stack picker or `--stacks voidSlings=3` says more, in stack mode "max" too, as there is no cap to go to.
+  Assumed: it works on shields and Overguard as well; the wiki does not say. Warframe abilities (`wfcalc ability`) leave it out.
+- An arcane the app knows no effect of gives a warning (`noEffectWarning`).
 - **Pax Charge** (kitgun slot; DE: "Battery Recharge Delay is reduced by 12.5/25/37.5/50%",
   wiki `Pax_Charge`): every kitgun becomes a battery weapon.
   ```

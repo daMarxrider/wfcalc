@@ -36,7 +36,7 @@ import { frameStatsOf, isMovementEffect, type FrameStats } from './frame-stats.t
 import { abilityStrengthFromMods, buffById, buffEffects, ownAbilityWeapon, ownsAbility, type BuffContext, type BuffDefinition } from './buffs.ts';
 import { shardEffects, type ShardSpec } from './shards.ts';
 import { hasRivenSlot, rivenEffects, type RivenSpec } from './riven.ts';
-import { arcaneEffectsAt, arcaneScopeMiss, GATED_OFF, energyDepletedUptime, enervateCritChance, enervateHitsPerShot, isDualPistols, reloadBuffSeconds, reloadConditionUptime, reloadUptimeIn, RESIDUAL_ARCANE_ELEMENT, type ResidualElement } from './arcanes.ts';
+import { arcaneEffectsAt, arcaneScopeMiss, energyDepletedUptime, enervateCritChance, enervateHitsPerShot, isDualPistols, noEffectWarning, reloadBuffSeconds, reloadConditionUptime, reloadUptimeIn, RESIDUAL_ARCANE_ELEMENT, type ResidualElement } from './arcanes.ts';
 import { ammoCost, incarnonAmmoEffects, modAmmoEffects, roundsPerTick, weaponAmmoEffects, type AmmoBuff } from './ammo.ts';
 import { COMBO, HIDDEN_STATUS, ignoresMultishot, isBatteryWeapon, necrophagicVigor, NEXT_SHOT, shellReload, spoolSeconds, weaponTraitEffects } from './traits.ts';
 import { arcaneProcRates, ENCUMBER_TYPES, procRates, sustainedPulls } from './dot.ts';
@@ -244,6 +244,8 @@ export interface ResolvedBuild {
   headShare: number;
   /** What a per-status bonus (Condition Overload) counts for on the whole shot: the direct hit's share, times the attack's own (overload.ts). */
   overloadScale: number;
+  /** How much more damage of a type the target takes, whatever deals it (Magus Accelerant); not an Eidolon (dot.ts typeTaken). */
+  vulnerable: Partial<Record<DamageType, number>>;
   /** Seconds a magazine loses to spool-up (traits.ts), 0 for weapons without one. */
   spoolSeconds: number;
   /** Durations of the on-reload buffs counted in this build (Infinity: until the next reload); empty when none (#127). */
@@ -436,6 +438,8 @@ function maxedStacks(condition: string, conditions: Conditions, hit: HitZone, ca
   const parts = condition.split('+');
   const playedOff = PLAYED_CONDITIONS.some((played) => parts.includes(played) && !conditions[played]);
   const stacks = (WEAK_POINT_CONDITION.test(condition) && hit !== 'head') || playedOff ? 0 : cap;
+  // Void Slings add up without a limit: there is no cap to go to.
+  if (parts.includes('voidSlings')) return Number(conditions.voidSlings ?? 1);
   const { surgeShot } = conditions;
   return parts.includes('surgeShot') && typeof surgeShot === 'number' ? Math.min(stacks, surgeShot) : stacks;
 }
@@ -450,7 +454,7 @@ function countedStacks(condition: string, conditions: Conditions, hit: HitZone, 
   for (const part of condition.split('+')) {
     // A ramping buff the player picked counts as fully built (all its stacks) unless they say otherwise.
     const assumed = part === 'buffRamp' || (hit === 'head' && isHeadHitTrigger(part)) ? cap : undefined;
-    const raw = lookup(conditions, part) ?? assumed;
+    const raw = lookup(conditions, part) ?? (part === 'voidSlings' ? 1 : assumed);
     if (!raw) return 0; // undefined, false or 0 -> effect inactive
     if (typeof raw === 'number' && raw > stacks) stacks = raw;
     // Secondary Surge counts Energy: a plain "on" means a fully charged shot.
@@ -1173,8 +1177,8 @@ function addWeaponArcanes(r: Resolving): number | null {
     if (arcane.name === 'Primary Compression') compressionRank = Math.min(rank ?? arcane.maxRank, arcane.maxRank);
     // Values come at the equipped rank already (arcanes.ts), so no further rank scaling.
     const effects = arcaneEffectsAt(arcane, rank, { heavyAttack: Boolean(build.heavyAttack), dualPistols: isDualPistols(weapon), comboMultiplier: r.comboMultiplier, pellets: r.stats.multishot });
-    const gatedOff = effects.length ? undefined : lookup(GATED_OFF, arcane.name);
-    if (gatedOff) collected.warnings.push(`${arcane.name} is ${gatedOff}`);
+    const without = effects.length ? null : noEffectWarning(arcane.name);
+    if (without) collected.warnings.push(without);
     r.sources.push(plainSource(arcane.name, effects, 'weaponArcane'));
   }
   return compressionRank;
@@ -1318,7 +1322,10 @@ function addWarframeArcanes(r: Resolving): void {
     if (miss?.inactive) collected.inactive.push(miss.inactive);
     if (miss || !arcane) continue;
     // Ability Strength is already handled by the strength calculation, so that line is left out.
-    const effects = arcaneEffectsAt(arcane, named.rank, options).filter((effect) => effect.target !== 'abilityStrength');
+    const all = arcaneEffectsAt(arcane, named.rank, options);
+    const without = all.length ? null : noEffectWarning(arcane.name);
+    if (without) collected.warnings.push(without);
+    const effects = all.filter((effect) => effect.target !== 'abilityStrength');
     r.sources.push(plainSource(arcane.name, effects, 'warframeArcane'));
   }
 }
@@ -1566,6 +1573,12 @@ function motovoreFactor(r: Resolving, source: Source, effect: Effect): number {
     && (PHYSICAL_TYPES as readonly string[]).includes(effect.element ?? '') ? 6 : 1;
 }
 
+/** ResolvedBuild.vulnerable. */
+function vulnerableTo(r: Resolving): ResolvedBuild['vulnerable'] {
+  const more = DAMAGE_TYPES.map((type) => [type, r.collected.byTarget.get(`vulnerability:${type}`) ?? 0] as const);
+  return Object.fromEntries(more.filter(([, value]) => value > 0));
+}
+
 /** ResolvedBuild.overloadScale. */
 const overloadScaleOf = (r: Resolving): number => r.directShare * (r.incarnonFormActive ? 1 : overloadShare(r.weapon.name, r.mode?.name ?? null, r.attackCombo));
 
@@ -1671,6 +1684,8 @@ function routeAdd(collected: Collected, effect: Effect, value: number): void {
     collected.forcedProcs.push({ type: element, chance: value, requiresCrit: /critical|crit/i.test(effect.raw) });
   } else if (effect.target === 'impactProc' && element) {
     addTo(collected.byTarget, `impactProc:${element}`, value);
+  } else if (effect.target === 'vulnerability' && element) {
+    addTo(collected.byTarget, `vulnerability:${element}`, value);
   } else if (effect.target === 'factionDamage' && effect.faction) {
     addTo(collected.faction, effect.faction, value);
   } else {
@@ -2536,6 +2551,7 @@ function resolveAsGiven(snapshot: Snapshot, build: Build, explosion?: ExplosionA
     headshotFactor: collected.byTarget.get('headshotMultiplierMult') ?? 1,
     headShare: headShareOf(r),
     overloadScale: overloadScaleOf(r),
+    vulnerable: vulnerableTo(r),
     bodyshotMultiplierBonus: bonus('bodyshotMultiplier'),
     weakPointCritChance: shot.weakPointCritChance,
     weakPointOverride: shot.weakPointOverride,
