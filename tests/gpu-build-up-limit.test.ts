@@ -27,6 +27,9 @@ const fullStacks = (model: GpuModel): GpuModel => {
 
 /** Builds that score higher with the stacks they have than with all of them. */
 const FEWER_IS_MORE: [string, GpuModel, string[]][] = [
+  // Lost for good: the faster gun reloads before its kill, so its limit, the start of the step it kills in, is too late as well.
+  ['fire rate over a reload, Arcane Velocity', search({ weapon: 'Lex Prime', kills: 1, base: { ...MAX, hit: 'head', warframeArcanes: ['Arcane Velocity'] } }),
+    ['Pathogen Rounds', 'Crack Shot', 'Scorch', 'Galvanized Shot']],
   ['fire rate, Arcane Acceleration', search({ weapon: 'Grinlok', fixed: ['Magazine Warp'], base: { ...MAX, warframeArcanes: ['Arcane Acceleration'] } }),
     ['Wildfire', 'Point Strike', 'Serration', 'Split Chamber', 'Vigilante Armaments', 'Malignant Force', 'Rime Rounds']],
   ['status chance, Primary Crux', search({ weapon: 'Grinlok', base: { ...MAX, hit: 'head', arcanes: ['Primary Crux'] } }),
@@ -37,7 +40,7 @@ for (const [name, model, mods] of FEWER_IS_MORE) {
     const combo = comboOf(model, mods);
     const [score, full] = [proxyScore(model, combo), proxyScore(fullStacks(model), combo)];
     assert.ok(score > full * 1.005, `${String(score)} against ${String(full)} with full stacks: no longer an example`);
-    assert.equal(proxyScore(model, combo, { bar: (score + full) / 2, fights: 0 }), score);
+    assert.equal(proxyScore(model, combo, { bar: score * (1 - 1e-12), fights: 0 }), score);
   });
 }
 

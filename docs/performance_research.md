@@ -4403,6 +4403,8 @@ The shader also prices an order with full stacks first, then with the stacks the
 
 With fire rate or reload speed the kill can land before a reload in the slower fight and after it in the faster one. Status chance moves how many procs land, and so does multishot, so the steps above do not hold for either, though no build was found for multishot.
 
+How often a build was really lost depends on the limit. The shader used the first fight's own score until the change above, and lost 2 of 1,037 builds of a Grinlok search at a set bar. Since then it uses `finish(t*)`, which forgives a kill inside the same grid step. With that, 1 of 20,494 builds priced at their own bar is lost (Lex Prime, Arcane Velocity: Pathogen Rounds, Crack Shot, Scorch, Galvanized Shot), and none of 8,400 with Primary Crux or Primary Blight. So for status chance and multishot the limit is given up because it is not proven, not because a build was seen lost.
+
 What is left is base damage and crit damage. For base damage steps 1 to 4 apply as they are. Crit damage reaches the score only through the average crit, which rises with it, so step 2 applies and the others follow. `stacksOnlyAddDamage` in `gpu-limits.ts` allows these two and nothing else.
 
 ### Rule T: the timed trait buff
