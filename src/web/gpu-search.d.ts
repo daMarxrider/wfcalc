@@ -21,6 +21,8 @@ export function critTierAverage(crit: number, tier: number, perTier: number): nu
 export function pairings(mask: number): number[][];
 /** WGSL of the combination search; `unroll` off for software adapters. */
 export function shaderSource(unroll?: boolean, single?: boolean): string;
+/** WGSL of the riven picker, with the same options. */
+export function rivenShaderSource(unroll?: boolean, single?: boolean): string;
 /** Chance a Poisson count with this mean is 10 or more (dot.ts atLeastTen). */
 export function atLeastTen(mean: number): number;
 export function proxyScore(model: GpuModel, combo: number[]): number;

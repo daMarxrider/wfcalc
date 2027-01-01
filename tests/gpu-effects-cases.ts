@@ -37,3 +37,9 @@ export const EFFECTS: [string, Case][] = [
   ['Microwave counts as a status type (Kuva Nukor)', search('Kuva Nukor', MAX, { fixed: ['Galvanized Shot'] })],
   ['a share of its own (Innodem)', search('Innodem', { mode: 'Dagger Projectile' }, { fixed: ['Condition Overload'] })],
 ];
+
+/** Only for the shader against its JS copy: the copy itself is over 2% off the exact ranking on some of these builds. */
+export const COPIES_ONLY: [string, Case][] = [
+  // A timed trait buff: the fights with and without it, blended.
+  ["Athodai's Overdrive", search('Athodai', { ...MAX, hit: 'head' })],
+];

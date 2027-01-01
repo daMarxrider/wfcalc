@@ -1385,11 +1385,18 @@ fn compose(db: f32, orderIn: array<u32, 4>, len: u32) {
 }
 
 // A timed trait buff (Athodai's Overdrive): on and plain kill speeds blended by uptime (JS scoreOrder).
+// Turn 0 prices the fight with the buff, turn 1 without it. One call site in a loop: the compiler copies the whole
+// fight per call site, and with two every search was slower, buff or not (docs/performance.md).
 fn scoreOrder(order: array<u32, 4>, len: u32) -> f32 {
-  let on = scoreAmmo(order, len, false);
   let seconds = params[${P.timedSeconds}u];
-  if (!(seconds > 0.0) || !(on > 0.0)) { return on; }
-  let plain = scoreAmmo(order, len, true);
+  var on = 0.0;
+  var plain = 0.0;
+  for (var turn = 0u; turn < 2u; turn++) {
+    let score = scoreAmmo(order, len, turn == 1u);
+    if (turn == 1u) { plain = score; break; }
+    if (!(seconds > 0.0) || !(score > 0.0)) { return score; }
+    on = score;
+  }
   var uptime = 0.0;
   if (plain > 0.0) { uptime = seconds / (seconds + 1.0 / plain); }
   return uptime * on + (1.0 - uptime) * plain;
