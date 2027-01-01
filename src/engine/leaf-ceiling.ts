@@ -14,7 +14,7 @@ import { attackTrigger } from './attacks.ts';
 import { baseEnds, type BaseEnds } from './leaf-ceiling-base.ts';
 import { shardEffects } from './shards.ts';
 import type { ScaledEnemy } from './enemy.ts';
-import { armorBeforeStatus, healthModifier, shieldTakes } from './dot.ts';
+import { armorBeforeStatus, healthModifier, shieldTakes, vulnerability } from './dot.ts';
 import { hitProfile } from './hit.ts';
 import { bareBaseKills, killsAtLeast, type LeastOfOrder } from './leaf-ceiling-kills.ts';
 import { overloadMultiplies } from './overload.ts';
@@ -32,7 +32,7 @@ import { lookup } from '../lookup.ts';
 
 /** Base pools a covered search may carry as constants (from the weapon's own traits). */
 const BASE_CONSTANTS = new Set(['critChanceFlat', 'critDamageFlat', 'statusChanceFlat', 'fireRateMult', 'overguardDamage', 'overguardDamageMult', 'weakPointCritChance', 'weakPointDamage',
-  'weakPointOverride', 'headshotMultiplier', 'headshotMultiplierMult', 'bodyshotMultiplier', 'ammoEfficiency', 'baseDamageFlat', 'damageMultiplier']);
+  'weakPointOverride', 'headshotMultiplier', 'headshotMultiplierMult', 'bodyshotMultiplier', 'ammoEfficiency', 'baseDamageFlat', 'damageMultiplier', 'vulnerability:heat', 'vulnerability:puncture']);
 /** What `Build` fields a covered search's base may set. The riven is followed as a mod of every build (frameOf), the last line by baseEnds. */
 const BASE_FIELDS = new Set(['riven', 'rivenSlot', 'weapon', 'mods', 'comboHits', 'conditions', 'stackMode', 'hit', 'headshot', 'quantize', 'extraStatusTypes', 'sourceStacks', 'debuffs', 'elementBonus', 'mode', 'aoeDistance', 'frame', 'abilityStrength',
   'arcanes', 'buffs', 'shards', 'incarnon', 'frameMods', 'warframeArcanes']);
@@ -291,9 +291,10 @@ function basePools(resolved: ResolvedBuild, faction: string): Float64Array {
 /** The weapon without mods against the target: what the pull ceiling of every order reads (leaf-ceiling-case.ts). */
 function targetOf(snapshot: Snapshot, resolved: ResolvedBuild, scaled: ScaledEnemy, kills: number): CaseTarget {
   const profile = hitProfile(resolved, scaled.enemy.faction);
-  const healthClass = scaled.enemy.healthClass;
   const hasShield = scaled.pools.some((pool) => pool.category === 'shield');
   const bypass = scaled.enemy.toxinBypassesShields;
+  const healthClass = scaled.enemy.healthClass;
+  const taken = (type: DamageType, against: string): number => (1 + healthModifier(snapshot, type, against)) * vulnerability(resolved, scaled.enemy, type);
   // Bypassing Toxin and its ticks never touch the shields.
   const shielded = (type: DamageType): boolean => hasShield && !(type === 'toxin' && bypass);
   return {
@@ -301,9 +302,9 @@ function targetOf(snapshot: Snapshot, resolved: ResolvedBuild, scaled: ScaledEne
     baseTotal: DAMAGE_TYPES.reduce((sum, type) => sum + (lookup(resolved.baseStats, type) ?? 0), 0),
     flatBase: lookup(resolved.bonusTotals, 'baseDamageFlat') ?? 0,
     kills: killsIn(kills),
-    onHealth: Float64Array.from(DAMAGE_TYPES, (type) => 1 + healthModifier(snapshot, type, healthClass)),
-    onShield: Float64Array.from(DAMAGE_TYPES, (type) => (shielded(type) ? (1 + healthModifier(snapshot, type, healthClass)) * shieldTakes(scaled.enemy, type) : 0)),
-    onOverguard: Float64Array.from(DAMAGE_TYPES, (type) => 1 + healthModifier(snapshot, type, 'Overguard')),
+    onHealth: Float64Array.from(DAMAGE_TYPES, (type) => taken(type, healthClass)),
+    onShield: Float64Array.from(DAMAGE_TYPES, (type) => (shielded(type) ? taken(type, healthClass) * shieldTakes(scaled.enemy, type) : 0)),
+    onOverguard: Float64Array.from(DAMAGE_TYPES, (type) => taken(type, 'Overguard')),
     tickOnShield: DOTS.map(({ type, tick }) => (shielded(type) ? shieldTakes(scaled.enemy, tick) : 0)),
     hasArmor: scaled.pools.some((pool) => pool.category === 'armor'),
     armor: armorBeforeStatus(scaled.armor, { ...resolved.debuffs, armorBase: scaled.pools.find((pool) => pool.category === 'armor')?.amount }),
