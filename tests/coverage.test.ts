@@ -36,7 +36,7 @@ void test('weapon mods the wiki module lacks come from WFCD (issue #31)', () => 
   assert.ok(blunderbuss.incompatible.includes('Blunderbuss') && snapshot.mods.Blunderbuss.incompatible.includes('Primed Blunderbuss'));
   assert.ok(snapshot.mods['Critical Deceleration'].incompatible.includes('Primed Blunderbuss'));
   const chamber = snapshot.mods['Primed Charged Chamber'];
-  assert.deepEqual(chamber.effects.map((e) => [e.target, e.value, e.condition]), [['baseDamage', 1.1, 'firstShot']]);
+  assert.deepEqual(chamber.effects.map((e) => [e.target, e.value, e.condition]), [['firstShotDamage', 1.1, 'firstShot']]);
   assert.ok(snapshot.mods['Charged Chamber'].incompatible.includes('Primed Charged Chamber'));
   // Syndicate stats ('Purity', 'Truth', 'Blight', ...) are out of scope, not unknown.
   const soaring = snapshot.mods['Soaring Truth'];

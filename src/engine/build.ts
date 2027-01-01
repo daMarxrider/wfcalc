@@ -78,9 +78,10 @@ const isHeadHitTrigger = (part: string): boolean => WEAK_POINT_CONDITION.test(pa
  * mercyOpen (Update 45's Exploitation, Death Sender, Final Mercy): the target is open to a Mercy
  * Kill, which only low-health enemies of mercy-capable factions are.
  * Also the Update 45 arcanes that need a rare setup: invisible vs an Overguard target (Primary
- * Darkshot), the player's own Overguard (Secondary Dauntless).
+ * Darkshot), the player's own Overguard (Secondary Dauntless). enemyLifted: Enduring Affliction's target; wallLatched:
+ * a 2 s Wall Latch in the last 20 s (Proton Snap).
  */
-const PLAYED_CONDITIONS = ['aiming', 'surgeShot', 'sliding', 'airborne', 'sprinting', 'throwing', 'mercyOpen', 'invisibleOverguard', 'playerOverguard'];
+const PLAYED_CONDITIONS = ['aiming', 'surgeShot', 'sliding', 'airborne', 'sprinting', 'throwing', 'mercyOpen', 'invisibleOverguard', 'playerOverguard', 'enemyLifted', 'wallLatched'];
 
 /** The throw a glaive fires with the "throwing" switch on: the charged one on a heavy attack. */
 export function throwModeOf(weapon: WeaponData, heavyAttack: boolean): string | undefined {
@@ -244,6 +245,8 @@ export interface ResolvedBuild {
   headShare: number;
   /** What a per-status bonus (Condition Overload) counts for on the whole shot: the direct hit's share, times the attack's own (overload.ts). */
   overloadScale: number;
+  /** The direct hit's share of the base damage; the rest is the explosion's. */
+  directShare: number;
   /** How much more damage of a type the target takes, whatever deals it (Magus Accelerant); not an Eidolon (dot.ts vulnerability). */
   vulnerable: Partial<Record<DamageType, number>>;
   /** Seconds a magazine loses to spool-up (traits.ts), 0 for weapons without one. */
@@ -431,6 +434,9 @@ export function conditionStacks(effect: Effect, conditions: Conditions, context:
   return Number.isFinite(stacks) ? stacks : 1;
 }
 
+/** Whether a condition waits for a switch (PLAYED_CONDITIONS) the player left off. */
+export const switchedOff = (condition: string | undefined, conditions: Conditions): boolean => (condition ?? '').split('+').some((part) => PLAYED_CONDITIONS.includes(part) && !conditions[part]);
+
 /**
  * Stack mode "max": the cap. Aiming is how the player plays, not a stack to max out: like head
  * hits, it needs the switch. So are Secondary Surge's single empowered shot after a cast, sliding
@@ -438,9 +444,8 @@ export function conditionStacks(effect: Effect, conditions: Conditions, context:
  */
 function maxedStacks(condition: string, conditions: Conditions, hit: HitZone, cap: number): number {
   const parts = condition.split('+');
-  const playedOff = PLAYED_CONDITIONS.some((played) => parts.includes(played) && !conditions[played]);
   const missed = (WEAK_POINT_CONDITION.test(condition) && hit !== 'head') || (condition === 'onBodyHit' && hit === 'head');
-  const stacks = missed || playedOff ? 0 : cap;
+  const stacks = missed || switchedOff(condition, conditions) ? 0 : cap;
   // Void Slings add up without a limit: there is no cap to go to.
   if (parts.includes('voidSlings')) return Number(lookup(conditions, 'voidSlings') ?? 1);
   const { surgeShot } = conditions;
@@ -1473,8 +1478,11 @@ function amplifyFor(r: Resolving, set: string | null | undefined, modName: strin
   return lookup(targets, modName) ?? lookup(targets, `target:${target}`) ?? lookup(targets, '*') ?? 0;
 }
 
+/** More slam damage for each piece; one is a whip mod, the others sit on the Warframe. */
+export const NIRA_SET = 'Nira Set';
+
 /** The set bonuses that pieces on the Warframe raise, and the weapons each works on (wiki: Gladiator Set "melee", Vigilante Set "Primary Weapons"). */
-const FRAME_SETS: Record<string, string> = { 'Gladiator Set': 'melee', 'Vigilante Set': 'primary' };
+const FRAME_SETS: Record<string, string> = { 'Gladiator Set': 'melee', 'Vigilante Set': 'primary', [NIRA_SET]: 'melee' };
 
 /** A set's pieces on the Warframe that count for this weapon (Vigilante Vigor, Gladiator Resolve). */
 export function framePiecesOf(snapshot: Snapshot, build: Pick<Build, 'frameMods'>, weapon: Pick<WeaponData, 'category'>, set: string): number {
@@ -1540,6 +1548,12 @@ function reloadGate(r: Resolving, source: Source, effect: Effect, counted: numbe
 const pelletsOf = (r: Resolving): number => Number(lookup(r.conditions, 'pelletsPerShot')
   ?? r.stats.multishot * (1 + (r.collected.byTarget.get('multishotLock') ? 0 : r.collected.byTarget.get('multishot') ?? 0)));
 
+/**
+ * Primed Chamber: only the first shot of each magazine gets it, so a shot averages 1/magazine of the bonus.
+ * shortcut: unmodded magazine, magazine mods over-credit it slightly; read the modded one if a sniper build ever cares.
+ */
+export const firstShotShare = (stats: Pick<WeaponStats, 'magazineSize'>): number => 1 / Math.max(1, stats.magazineSize);
+
 /** Stacks of an effect counted now, times the share of the fight its condition is up. */
 function effectStacks(r: Resolving, source: Source, effect: Effect): number {
   const { build, stats } = r;
@@ -1549,9 +1563,7 @@ function effectStacks(r: Resolving, source: Source, effect: Effect): number {
   // Ammo Efficiency stretches that cycle; collectEffects gathers it before this effect.
   return counted * (effect.condition === 'on_energy_depleted' ? energyDepletedUptime(stats, ammoCost(r.collected.byTarget.get('ammoEfficiency') ?? 0, r.collected.ammoMultipliers)) : 1)
     * reloadGate(r, source, effect, counted)
-    // Primed Chamber: only the first shot of each magazine gets it, so a shot averages 1/magazine of the bonus.
-    // shortcut: unmodded magazine, magazine mods over-credit it slightly; read the modded one if a sniper build ever cares.
-    * (effect.condition === 'firstShot' ? 1 / Math.max(1, stats.magazineSize) : 1);
+    * (effect.condition === 'firstShot' ? firstShotShare(stats) : 1);
 }
 
 /** Records a conditional effect's source for the stack picker: its cap, conditions and stacks counted now. */
@@ -1615,7 +1627,9 @@ function scaledEffectValue(r: Resolving, source: Source, effect: Effect, stacks:
   const bowFactor = effect.doublesForBows && /bow/i.test(r.weapon.type) ? 2 : 1;
   const setFactor = 1 + amplifyFor(r, source.set, source.name, effect.target);
   const directOnly = effect.perStatusType || effect.overloadBucket ? overloadScaleOf(r) : 1;
-  return effect.value * rankFraction * stacks * comboFactor * bowFactor * setFactor * directOnly * motovoreFactor(r, source, effect) * heavyFactor(r, source, effect);
+  // A hit that holds both counts it for the explosion's share of the damage, like the direct hit's bonuses for theirs.
+  const explosionOnly = effect.explosionOnly ? 1 - r.directShare : 1;
+  return effect.value * rankFraction * stacks * comboFactor * bowFactor * setFactor * directOnly * explosionOnly * motovoreFactor(r, source, effect) * heavyFactor(r, source, effect);
 }
 
 /**
@@ -1633,22 +1647,33 @@ const addTo = (map: Map<string, number>, key: string, value: number): void => {
   map.set(key, (map.get(key) ?? 0) + value);
 };
 
-/** Damage bonuses for one attack: they join the base damage bucket on that attack only. */
+/** A melee slam, heavy or not, as an attack of its own. */
+export const isSlam = (mode: Pick<WeaponMode, 'name'> | null | undefined): boolean => mode?.name.includes('Slam Attack') ?? false;
+
+/**
+ * Damage bonuses for one attack only: where each goes on it, and what the user is told on another. Most join the base damage
+ * bucket; those of a magazine's first shot and of slams add to each other and multiply everything else, in a pool of their own.
+ */
+const ATTACK_ONLY: Record<string, { pool: 'baseDamage' | 'attackDamage'; counts: (r: Resolving) => boolean; otherwise: string }> = {
+  // "Throw Damage" (Power Throw) counts on the thrown glaive only, like any other damage bonus there.
+  // shortcut: the bounce and recall explosions are left out; the wiki only names the thrown hit.
+  throwDamage: { pool: 'baseDamage', counts: (r) => r.mode?.trigger === 'Thrown', otherwise: 'throws only: tick "throwing"' },
+  // Killing Blow: "Damage bonus is additive to mods such as Pressure Point" (wiki), on heavy attacks;
+  // on a glaive only the explosion, it "will not affect the damage of the thrown weapon itself".
+  heavyAttackDamage: { pool: 'baseDamage', counts: (r) => Boolean(r.build.heavyAttack) && r.mode?.trigger !== 'Thrown', otherwise: "heavy attacks only, not a glaive's thrown hit" },
+  // Primed Chamber: "applied multiplicatively after all other modifiers from mods and abilities" (wiki).
+  // Patch 43.5: "Fixed the Vectis Incarnon Form benefitting from Primed Chamber on every shot".
+  firstShotDamage: { pool: 'attackDamage', counts: (r) => !r.incarnonFormActive, otherwise: 'not in the Incarnon form' },
+  // Seismic Wave: "multiplicative to base damage" (wiki).
+  slamAttackDamage: { pool: 'attackDamage', counts: (r) => isSlam(r.mode), otherwise: 'slam attacks only: pick one as the attack' },
+};
+
+/** One effect of ATTACK_ONLY into its pool, or onto the inactive list; false for any other effect. */
 function routeAttackDamage(r: Resolving, source: Source, effect: Effect, value: number): boolean {
-  const { collected } = r;
-  if (effect.target === 'throwDamage') {
-    // "Throw Damage" (Power Throw) counts on the thrown glaive only, like any other damage bonus there.
-    // shortcut: the bounce and recall explosions are left out; the wiki only names the thrown hit.
-    if (r.mode?.trigger === 'Thrown') addTo(collected.byTarget, 'baseDamage', value);
-    else collected.inactive.push(`${source.name}: ${effect.raw} (throws only: tick "throwing")`);
-  } else if (effect.target === 'heavyAttackDamage') {
-    // Killing Blow: "Damage bonus is additive to mods such as Pressure Point" (wiki), on heavy attacks;
-    // on a glaive only the explosion, it "will not affect the damage of the thrown weapon itself".
-    if (r.build.heavyAttack && r.mode?.trigger !== 'Thrown') addTo(collected.byTarget, 'baseDamage', value);
-    else collected.inactive.push(`${source.name}: ${effect.raw} (heavy attacks only, not a glaive's thrown hit)`);
-  } else {
-    return false;
-  }
+  const rule = lookup(ATTACK_ONLY, effect.target);
+  if (!rule) return false;
+  if (rule.counts(r)) addTo(r.collected.byTarget, rule.pool, value);
+  else r.collected.inactive.push(`${source.name}: ${effect.raw} (${rule.otherwise})`);
   return true;
 }
 
@@ -1686,8 +1711,8 @@ function routeOverload(r: Resolving, effect: Effect, value: number): boolean {
   return true;
 }
 
-/** Targets whose flat values (no %) have a pool of their own: base damage, blast radius in metres (Volatile Quick Return, #264). */
-const FLAT_POOLS = new Set<string>(['baseDamage', 'blastRadius']);
+/** Targets whose flat values (no %) have a pool of their own: base damage, blast radius in metres (Volatile Quick Return, #264), rounds (Stinging Truth). */
+const FLAT_POOLS = new Set<string>(['baseDamage', 'blastRadius', 'magazine']);
 /** Targets with a pool for each damage type. */
 const POOLS_BY_TYPE = new Set<string>(['impactProc', 'vulnerability']);
 
@@ -1776,6 +1801,9 @@ function collectEffects(r: Resolving): { conditional: Map<string, ConditionalSou
   }
   for (const { source, effect } of late) if (collectEffect(r, conditional, source, effect)) usesStatusTypes = true;
   flatBlastRadius(r);
+  // Wiki (Seismic Wave): the set's slam damage adds to the mod's.
+  const slamSet = isSlam(r.mode) ? setValue(r, NIRA_SET) : 0;
+  if (slamSet > 0) addTo(r.collected.byTarget, 'attackDamage', slamSet);
   return { conditional, usesStatusTypes };
 }
 
@@ -1932,7 +1960,7 @@ function firingOf(r: Resolving, bonus: Bonus): Firing {
   // not (wiki, Boar and Phenmor: "Incarnon Form's magazine is not affected by mods", #141).
   const magazineSize = r.incarnonFormActive
     ? Math.max(1, stats.magazineSize)
-    : Math.max(1, Math.round((stats.magazineSize) * (1 + bonus('magazine'))));
+    : Math.max(1, Math.round((stats.magazineSize) * (1 + bonus('magazine')) + bonus('magazineFlat')));
   // The Incarnon forms fire from their own charges, not the shell tube.
   const shells = r.incarnonFormActive ? null : shellReload(r.weapon.name, stats.reloadTime, stats.magazineSize);
   return { fireRate, magazineSize, shells, reloadTime: batteryCycle(r, reloadTimeOf(stats, shells, magazineSize, bonus), magazineSize) };
@@ -2205,7 +2233,9 @@ function moddedDamage(r: Resolving, bonus: Bonus, { compressionRank, shards, sni
   // Condition Overload and its like leave it out where they add to the other damage bonuses (wiki: Condition Overload
   // (Mechanic), Math, "Base Damage increases from Incarnon Genesis Evolutions"), and multiply it where they multiply (Kunai).
   const flatBase = r.collected.byTarget.get('baseDamageFlat') ?? 0;
-  const flatDamage = flatBase * Math.max(0, bucket - bonus('overloadAdd')) * compression.multiplier;
+  // A first shot's or a slam's own bonus multiplies all of it, its status ticks too (ATTACK_ONLY).
+  const attackFactor = 1 + bonus('attackDamage');
+  const flatDamage = flatBase * Math.max(0, bucket - bonus('overloadAdd')) * compression.multiplier * attackFactor;
   const scale = { baseTotal, damageBonus };
   const damage = physicalDamage(r, bonus, scale);
   addInnateCombined(damage, r, bonus, scale);
@@ -2216,7 +2246,7 @@ function moddedDamage(r: Resolving, bonus: Bonus, { compressionRank, shards, sni
   if (sniperComboMultiplier !== 1) scaleDamage(damage, sniperComboMultiplier);
   const finalFactor = finalFactorOf(r, bonus, bucket);
   const directDamage = 1 + (r.collected.byTarget.get('directDamage') ?? 0);
-  const directDamageBonus = directDamage * finalFactor;
+  const directDamageBonus = directDamage * finalFactor * attackFactor;
   if (directDamageBonus !== 1) scaleDamage(damage, directDamageBonus);
   let flatShare = 0;
   if (flatDamage > 0) {
@@ -2226,7 +2256,7 @@ function moddedDamage(r: Resolving, bonus: Bonus, { compressionRank, shards, sni
   applyElementMultipliers(damage, r.collected.elementMultipliers);
   const projectileTotal = Object.values(damage).reduce((sum, value) => sum + value, 0);
   const blastRadiusMultiplier = (1 + bonus('blastRadius')) * compression.radius;
-  const dotSeed = (baseTotal * damageBonus * finalFactor + flatDamage * (r.collected.byTarget.get('damageMultiplier') ?? 1)) * sniperComboMultiplier;
+  const dotSeed = (baseTotal * damageBonus * finalFactor * attackFactor + flatDamage * (r.collected.byTarget.get('damageMultiplier') ?? 1)) * sniperComboMultiplier;
   return { ...firing, baseTotal, damageBonus, damage, projectileTotal, flatShare, dotSeed, withoutOverload: withoutOverloadOf(r, bonus, { bucket, finalFactor, flatShare }), compression, sniperComboMultiplier, blastRadiusMultiplier, tauLine };
 }
 
@@ -2459,8 +2489,7 @@ function followThroughOf(r: Resolving): number | null {
 /** Wiki (Melee Influence): "only triggers from direct melee strikes" and "does not work with Glaive (Weapon Type) weapons": no throw, no explosion. Slams count (its list "Weapons With Forced Electric Procs"). */
 function influenceOf(r: Resolving, bonus: Bonus): ResolvedBuild['influence'] {
   const radius = bonus('influence');
-  const slam = r.mode?.name.includes('Slam Attack') ?? false;
-  const struck = (slam || r.mode?.trigger !== 'AoE') && r.mode?.trigger !== 'Thrown' && !r.weapon.tags?.includes('GLAIVES_STANCE');
+  const struck = (isSlam(r.mode) || r.mode?.trigger !== 'AoE') && r.mode?.trigger !== 'Thrown' && !r.weapon.tags?.includes('GLAIVES_STANCE');
   return radius > 0 && struck ? { radius, seconds: bonus('influenceSeconds') } : null;
 }
 
@@ -2592,6 +2621,7 @@ function resolveAsGiven(snapshot: Snapshot, build: Build, explosion?: ExplosionA
     headshotFactor: collected.byTarget.get('headshotMultiplierMult') ?? 1,
     headShare: headShareOf(r),
     overloadScale: overloadScaleOf(r),
+    directShare: r.directShare,
     vulnerable: vulnerableTo(r),
     bodyshotMultiplierBonus: bonus('bodyshotMultiplier'),
     weakPointCritChance: shot.weakPointCritChance,
