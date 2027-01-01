@@ -21,6 +21,7 @@ import { NEXT_SHOT, spoolSeconds } from './traits.ts';
 import { BASE_ELEMENTS, DAMAGE_TYPES, type BaseElement, type EnemyData, type Snapshot, type WeaponData } from '../types.ts';
 import { AMMO_FIELDS, AMMO_SLOTS, CH, CHANNELS, P, RELOAD_FIELDS, RELOAD_FOREVER, RELOAD_SLOTS, SET_VECTOR, STRIDE, UP, UP_FIELDS, UP_SLOTS, binomial } from '../web/gpu-search.js';
 import { lookup } from '../lookup.ts';
+import { reloadRules } from './gpu-limits.ts';
 
 export interface GpuModel {
   candidates: string[];
@@ -394,7 +395,7 @@ function upFields(up: BuildUpSource): number[] {
 }
 
 /** One reload slot (gpu-search.js RELOAD_SLOTS): its item (-1: the fixed part), seconds, long-fight share and on-minus-off channels. */
-interface ReloadSlot { item: number; seconds: number; share: number; vector: number[] }
+export interface ReloadSlot { item: number; seconds: number; share: number; vector: number[] }
 
 /**
  * On-reload buffs (#127): the fixed part's and each item's A and B channels with the buffs fully on
@@ -542,16 +543,19 @@ export function vectorModel(snapshot: Snapshot, plan: ModelPlan, items: ModelIte
   for (const fill of [damageParams, weaponParams, lateParams, ammoParams, extraParams, targetParams, statusParams, capacityParams]) fill(source);
   ups.forEach((up, i) => { source.params.splice(P.buildUp + i * UP_FIELDS, UP_FIELDS, ...upFields(up)); });
   source.params[P.setThreshold] = amplifySet?.threshold ?? 0;
-  reloads.forEach((slot, j) => { source.params.splice(P.reload + j * RELOAD_FIELDS, RELOAD_FIELDS, 1, slot.item, slot.seconds, slot.share); });
   // Pruning the second pass needs a slot that only adds; a kill buff's spacing or a timed trait's blend can raise it, and
   // more crit chance or multishot can lose damage to Enervate, Duplicate or Prelude of Might (lateParams).
   source.params[P.upPrune] = ups.length && upVectors.flat().every((value) => value >= 0) && !(source.params[P.killBuffs] > 0) && !(source.params[P.timedSeconds] > 0) && source.params[P.lateStats] === 0 && !zero.singleExplosion ? 1 : 0;
+
+  const setVector = amplifySet ? amplifyVector(amplifySet, baseMods, channels) : new Array<number>(2 * NC).fill(0);
+  const rules = reloadRules(reloads, { params: source.params, base: [...baseA, ...baseB], setVector, items, vectors });
+  reloads.forEach((slot, j) => { source.params.splice(P.reload + j * RELOAD_FIELDS, RELOAD_FIELDS, rules[j], slot.item, slot.seconds, slot.share); });
 
   const slots = Math.min(plan.freeSlots, items.length);
   const params = [...source.params, ...baseA.map((value, c) => upVectors.reduce((sum, up) => sum + up[c], value)),
     ...baseB.map((value, c) => upVectors.reduce((sum, up) => sum + up[NC + c], value)), ...upVectors.flat(),
     ...Array.from({ length: RELOAD_SLOTS }, (_, j) => reloads.at(j)?.vector ?? new Array<number>(2 * NC).fill(0)).flat(),
-    ...(amplifySet ? amplifyVector(amplifySet, baseMods, channels) : new Array<number>(2 * NC).fill(0))];
+    ...setVector];
   if (params.length !== SET_VECTOR + 2 * NC) throw new Error('gpu model: params layout mismatch');
   return {
     candidates: names,

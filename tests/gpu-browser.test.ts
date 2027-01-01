@@ -12,7 +12,7 @@ import { loadSnapshot } from '../src/data.ts';
 import { bruteForce } from '../src/engine/bruteforce.ts';
 import { rivenPicker } from '../src/engine/riven-picker.ts';
 import { defined } from './builders.ts';
-import { EFFECTS } from './gpu-effects-cases.ts';
+import { COPIES_ONLY, EFFECTS } from './gpu-effects-cases.ts';
 import { browserName, launchBrowser, type Browser } from './browser.ts';
 
 // Hek runs the default run of 10 kills (the shader's run-of-kills finish); the rest one kill at a time, which
@@ -112,6 +112,9 @@ const STOPS = [
   { weapon: 'Hek', enemy: 'Corpus Tech', base: { stackMode: 'max', arcanes: ['Primary Blight'] } },
   { weapon: 'Braton Prime', enemy: 'Heavy Gunner', form: 'normal', reloadTiming: true, fixed: ['Spring-Loaded Chamber'], base: { stackMode: 'max', conditions: { aiming: 1 } } },
   { weapon: 'Athodai', enemy: 'Bombard', base: { stackMode: 'max', hit: 'head' } },
+  // Reload buffs whose first pass limits the later ones (src/engine/gpu-limits.ts); with Plated Round it often is the last.
+  { weapon: 'Latron Prime', enemy: 'Bombard', form: 'normal', kills: 1, base: { stackMode: 'max', arcanes: ['Primary Plated Round'] } },
+  { weapon: 'Lex Prime', enemy: 'Bombard', form: 'normal', kills: 1, reloadTiming: true, base: { stackMode: 'max', conditions: { aiming: 1 }, warframeArcanes: ['Arcane Awakening'] } },
 ];
 
 // One server and one browser for every test of the file. Each case is its own test, so CI can split
@@ -227,10 +230,11 @@ void test('GPU drift: the shader scores every build as its JS copy does, kills d
 // Effects the model once lacked in both copies (#457), where the drift check could not see them. Builds of four mods
 // keep it short and the fights long; one page, so the shader compiles once.
 void test('GPU drift: the shader scores each effect of #457 as its JS copy does', { skip, timeout: TIMEOUT }, async () => {
+  const cases = [...EFFECTS, ...COPIES_ONLY];
   const found = await opened().evaluate(page, `(async () => {
     const { gpuSearch, proxyScore } = await import('/gpu-search.js');
     const out = [];
-    for (const [name, body] of ${JSON.stringify(EFFECTS)}) {
+    for (const [name, body] of ${JSON.stringify(cases)}) {
       const model = await fetch('/api/bruteforce/gpu-model', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }).then((r) => r.json());
       if (model.error) { out.push({ name, error: model.error, gaps: [] }); continue; }
       const { winners } = await gpuSearch({ ...model, slots: 4, keep: 20000 }, { allowFallback: true });
@@ -238,7 +242,7 @@ void test('GPU drift: the shader scores each effect of #457 as its JS copy does'
     }
     return out;
   })()`) as { name: string; error?: string; gaps: number[] }[];
-  assert.equal(found.length, EFFECTS.length);
+  assert.equal(found.length, cases.length);
   const wrong = found.flatMap(({ name, error, gaps }) => {
     // As above: a few builds sit on a tie that single precision settles the other way.
     const apart = gaps.filter((gap) => gap >= 1e-4).length;

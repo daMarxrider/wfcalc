@@ -13,6 +13,7 @@ export const UP_FIELDS: number;
 export const RELOAD_SLOTS: number;
 export const RELOAD_FIELDS: number;
 export const RELOAD_FOREVER: number;
+export const RELOAD_RULE: { timed: number; limit: number; plated: number };
 export const SET_VECTOR: number;
 export const UP: { status: number; anyStatus: number; crit: number; hit: number; kill: number };
 export function binomial(n: number, k: number): number;
@@ -21,9 +22,12 @@ export function critTierAverage(crit: number, tier: number, perTier: number): nu
 export function pairings(mask: number): number[][];
 /** WGSL of the combination search; `unroll` off for software adapters. */
 export function shaderSource(unroll?: boolean, single?: boolean): string;
+/** WGSL of the riven picker, with the same options. */
+export function rivenShaderSource(unroll?: boolean, single?: boolean): string;
 /** Chance a Poisson count with this mean is 10 or more (dot.ts atLeastTen). */
 export function atLeastTen(mean: number): number;
-export function proxyScore(model: GpuModel, combo: number[]): number;
+/** With `limit`, a build that cannot beat `bar` may score anything up to it, and `fights` counts the fights priced. */
+export function proxyScore(model: GpuModel, combo: number[], limit?: { bar: number; fights: number } | null): number;
 /** The riven at a position of a riven model (rivenIndex), as the server takes it. */
 export function rivenAt(model: { rivenIndex: number[]; candidates: string[] }, riven: number): { stats: string[]; malus?: string };
 /** How far the riven shader's scores are from proxyScore on a sample of the rivens. */
