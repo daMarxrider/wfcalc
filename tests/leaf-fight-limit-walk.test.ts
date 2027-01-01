@@ -61,5 +61,26 @@ void test('it is asked for melee, time to kill and kills a minute, and for nothi
   assert.equal(asks('Nikana Prime', { objective: 'dps' }), false);
   assert.equal(asks('Nikana Prime', { objective: 'group' }), false);
   assert.equal(asks('Nikana Prime', { set: { targets: [{ scaled: scaledFor(planOf('Nikana Prime', [])), weight: 1, best: 1 }], aggregate: 'mean', noKillBelow: 0 } }), false);
-  assert.equal(asks('Soma Prime', { objective: 'ttk' }), false);
+  assert.equal(asks('Soma Prime', { objective: 'ttk' }), true);
+});
+
+void test('a gun is asked for the same objectives as a melee weapon', () => {
+  const plan = planOf('Soma Prime', [], { kills: 10 });
+  const asks = (change: Partial<ScorerTarget>): boolean => Boolean(defined(makeRunBound(game, plan.weapon, plan.base, { ...targetOf(plan), ...change })).fights);
+  const set: ScorerTarget['set'] = { targets: [{ scaled: scaledFor(plan), weight: 1, best: 1 }], aggregate: 'mean', noKillBelow: 0 };
+  assert.deepEqual([{ objective: 'ttk' }, { objective: 'kpm' }, { objective: 'dps' }, { objective: 'group' }, { set }].map((change) => asks(change as Partial<ScorerTarget>)), [true, true, false, false, false]);
+});
+
+const SHOTGUN = ['Primed Point Blank', "Hell's Chamber", 'Primed Ravage', 'Blunderbuss', 'Toxic Barrage', 'Contagious Spread', 'Frigid Blast', 'Blaze', 'Galvanized Savvy', 'Seeking Fury'];
+
+void test('a walk of a gun keeps the same builds with the limit, and fewer builds are priced: Hek', () => {
+  const plan = planOf('Hek', SHOTGUN, { level: 150, objective: 'ttk', kills: 10 });
+  const bound = defined(makeRunBound(game, 'Hek', plan.base, targetOf(plan)));
+  const asked = block(plan, bound);
+  const without = block(plan, { ...bound, fights: null });
+  assert.deepEqual(asked.top, without.top);
+  assert.deepEqual(asked.top, runShard(game, plan, { limit: 5, prune: false }).top);
+  assert.equal(asked.orders, without.orders);
+  assert.ok(asked.scored < 0.8 * without.scored, `${String(asked.scored)} of ${String(without.scored)}`);
+  assert.equal(asked.scored + asked.unpriced, asked.orders);
 });
