@@ -1280,7 +1280,7 @@ function frameStrengthOf(r: Resolving): number | null {
   const { build } = r;
   if (!build.frameMods?.length && !build.warframeArcanes?.length) return null;
   const conditions = { maxHealth: maxHealth(r.snapshot, build), ...r.conditions };
-  const derived = abilityStrengthFromMods(r.snapshot, build.frameMods ?? [], build.warframeArcanes ?? [], conditions, build.sourceStacks);
+  const derived = abilityStrengthFromMods(r.snapshot, build.frameMods ?? [], build.warframeArcanes ?? [], { conditions, pinned: build.sourceStacks });
   for (const warning of derived.warnings) r.collected.warnings.push(`frame: ${warning}`);
   r.strengthSources = derived.sources;
   return derived.hasStrengthSource ? derived.strength + 100 * paxBoltStrength(r) : null;
@@ -1564,7 +1564,6 @@ function noteConditional(r: Resolving, conditional: Map<string, ConditionalSourc
 /** Why an effect counts for nothing now (no stacks, or the other Incarnon form), if it does not count. */
 function inactiveReason(r: Resolving, source: Source, effect: Effect, stacks: number): string | null {
   if (stacks === 0) {
-    if (effect.minPellets && pelletsOf(r) < effect.minPellets) return `${source.name}: ${effect.raw} (the shot has ${String(Math.round(pelletsOf(r) * 100) / 100)})`;
     const neverReloads = RELOAD_CONDITION.test(effect.condition ?? '') && reloadUptime(r, Infinity) === 0;
     const note = source.kind === 'warframeArcane' && hasBattery(r) ? ' (this weapon cannot trigger it itself; reload another weapon)' : ' (this weapon never reloads in a fight)';
     return `${source.name}: ${effect.raw}${neverReloads ? note : ''}`;
@@ -1845,7 +1844,7 @@ function compressionEntry(r: Resolving): NonNullable<Snapshot['compression']>[st
   if (entries.length < 2) return entries[0];
   // Two explosions, two rows (Morgha's shots and its mortar): the row nearest to the radius of the attack fired.
   const end = r.incarnonFormActive ? undefined : lookup(explosionsOf(r), 0)?.falloff.end;
-  if (end !== undefined) return entries.reduce((best, entry) => (Math.abs(entry.radius - end) < Math.abs(best.radius - end) ? entry : best));
+  if (end !== undefined) return entries.reduce((best, entry) => (Math.abs(entry.radius - end) < Math.abs(best.radius - end) ? entry : best), entries[0]);
   const wanted = normalizeName(r.mode?.name ?? '');
   return (wanted ? entries.find((candidate) => normalizeName(candidate.attack).includes(wanted)) : undefined) ?? entries[0];
 }

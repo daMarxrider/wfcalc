@@ -319,8 +319,7 @@ export function abilityStrengthFromMods(
   snapshot: Snapshot,
   mods: (string | { name: string; rank?: number })[],
   arcanes: (string | { name: string; rank?: number })[] = [],
-  conditions: Conditions = {},
-  pinned: Record<string, number> = {},
+  { conditions = {}, pinned = {} }: Partial<StrengthStacks> = {},
 ): { strength: number; bonus: number; mods: string[]; warnings: string[]; hasStrengthSource: boolean; sources: StrengthTotal['sources'] } {
   const total: StrengthTotal = { bonus: 0, used: [], warnings: [], hasStrengthSource: false, sources: [] };
   addArcaneStrength(snapshot, arcanes, { conditions, pinned }, total);

@@ -387,7 +387,7 @@ Notes:
 - **Primary and Secondary Dexterity** stack from melee kills (`onMeleeKill`), so the gun's own kills in a run add nothing.
 - **Melee Scourge** works up to and including 5x combo. **Akimbo Slip Shot** also fits the Dual Decurions.
 - **Stack caps by rank** come from the rank's own card text: Arcane Ice Storm 10 to 20 stacks of 2%, Melee Exposure 240% at
-  every rank (24 stacks of 10%, 4 of 60%).
+  every rank (24 stacks of 10%, 4.8 of 50%, 4 of 60%).
 - **Ability Strength from arcanes** (at the stacks in the conditions or the stack picker; none by itself, except Bellicose):
   Bellicose 6% per 250 Max Health up to 72%, in whole percents, from the frame's health with its mods unless the condition
   `maxHealth` gives it; Impetus 6% per status type from abilities (`onAbilityStatus`); Power Ramp 9% × 4 (`onAbilityCast`);

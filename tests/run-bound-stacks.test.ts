@@ -102,7 +102,7 @@ function earnedEffects(): { source: string; effect: Effect }[] {
 void test('every on-kill effect a run can earn adds to a pool the bound covers', () => {
   const all = earnedEffects();
   const names = all.map(({ source }) => source);
-  for (const name of ['Galvanized Chamber', 'Galvanized Aptitude', 'Galvanized Elementalist', 'Galvanized Steel', 'Gorgon Frenzy', 'Primary Merciless at rank 0', 'Secondary Dexterity at rank 5']) {
+  for (const name of ['Galvanized Chamber', 'Galvanized Aptitude', 'Galvanized Elementalist', 'Galvanized Steel', 'Gorgon Frenzy', 'Primary Merciless at rank 0', 'Secondary Merciless at rank 5']) {
     assert.ok(names.includes(name), `${name} is not among the ${String(names.length)} effects read`);
   }
   for (const { source, effect } of all) {
@@ -139,7 +139,7 @@ const rifle = (...names: string[]): Build => ({ weapon: 'Soma Prime', mods: mods
 /** Builds whose run earns stacks, and the pool those raise. */
 const EARNING: [Build, string][] = [
   [rifle('Galvanized Chamber'), 'multishot'], [rifle('Galvanized Aptitude'), 'directDamage'], [rifle('Galvanized Chamber', 'Galvanized Aptitude'), 'multishot'],
-  [{ ...rifle('Galvanized Chamber'), arcanes: ['Primary Merciless'] }, 'baseDamage'], [{ ...rifle('Galvanized Aptitude'), arcanes: ['Primary Dexterity'] }, 'baseDamage'],
+  [{ ...rifle('Galvanized Chamber'), arcanes: ['Primary Merciless'] }, 'baseDamage'], [{ ...rifle('Galvanized Aptitude'), arcanes: ['Primary Merciless'] }, 'baseDamage'],
   [{ weapon: 'Hek', mods: mods('Galvanized Hell', 'Galvanized Savvy', 'Primed Point Blank', 'Toxic Barrage') }, 'multishot'],
   [{ weapon: 'Lex Prime', mods: mods('Galvanized Diffusion', 'Galvanized Shot', 'Hornet Strike', 'Pistol Pestilence'), arcanes: ['Secondary Merciless'] }, 'directDamage'],
   [{ weapon: 'Nikana Prime', mods: mods('Galvanized Steel', 'Primed Pressure Point', 'Weeping Wounds', 'Virulent Scourge') }, 'critDamage'],

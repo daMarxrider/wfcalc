@@ -25,44 +25,50 @@ const check = process.argv.includes('--check');
 const cells = (row: string): string[] =>
   row.split(/\n\||\|\|/).map((cell) => cell.replace(/data-sort="[^"]*"\s*\|/g, '').trim()).filter(Boolean);
 
+const namesIn = (weaponCell: string): string[] => [...weaponCell.matchAll(/\{\{Weapon\|([^|}]+)/g)].map((match) => match[1].trim());
+
+/** The radius of one of a row's weapons. */
+function radiusOf(weaponCell: string, name: string, index: number, radii: number[]): number {
+  // "A/B" with "20.0m/12.0m": one each.
+  if (weaponCell.includes('}}/{{')) return lookup(radii, index) ?? radii[0];
+  // A name inside the parentheses takes the parenthesised radius when there is one.
+  const variantStart = weaponCell.indexOf('(');
+  const inParens = variantStart >= 0 && weaponCell.indexOf(`{{Weapon|${name}`) > variantStart;
+  return inParens && radii.length > 1 ? radii[1] : radii[0];
+}
+
+/** "Alt Fire" in some rows, "Alt-Fire" in others. */
 const sameAttack = (a: string, b: string): boolean => a.replace(/\W/g, '').toLowerCase() === b.replace(/\W/g, '').toLowerCase();
+
+/** A row marked "Bugged": no damage bonus, and the radius known before. */
+const buggedRow = (weaponCell: string, attack: string, before: Record<string, CompressionEntry[]>): [string, CompressionEntry][] => namesIn(weaponCell).flatMap((name) => {
+  const known = lookup(before, name)?.find((entry) => sameAttack(entry.attack, attack));
+  if (!known) console.warn(`${name}, ${attack}: bugged, and no radius known`);
+  return known ? [[name, { ...known, effectiveness: 0 }]] : [];
+});
 
 export function parseCompressionTable(wikitext: string, before: Record<string, CompressionEntry[]> = {}): Record<string, CompressionEntry[]> {
   const start = wikitext.indexOf('Primary Compression Effectiveness');
   if (start < 0) throw new Error('Primary Compression table not found');
   const table = wikitext.slice(start, wikitext.indexOf('\n|}', start));
   const out: Record<string, CompressionEntry[]> = {};
+  const add = (name: string, entry: CompressionEntry): void => { (out[name] ??= []).push(entry); };
   for (const row of table.split('\n|-').slice(1)) {
     const [weaponCell, attack, effectivenessCell, stackingCell, , radiusCell] = cells(row);
     if (!weaponCell || !radiusCell) continue;
-    if (/bugged/i.test(stackingCell ?? '')) {
-      for (const [, name] of weaponCell.matchAll(/\{\{Weapon\|([^|}]+)/g)) {
-        // "Alt Fire" here, "Alt-Fire" elsewhere.
-        const known = (lookup(before, name) ?? []).find((entry) => sameAttack(entry.attack, attack));
-        if (known) (out[name] ??= []).push({ ...known, effectiveness: 0 });
-        else console.warn(`${name}, ${attack}: bugged, and no radius known`);
-      }
+    if (/bugged/i.test(stackingCell)) {
+      for (const [name, entry] of buggedRow(weaponCell, attack, before)) add(name, entry);
       continue;
     }
     const effectiveness = /(\d+(?:\.\d+)?)%/.exec(effectivenessCell ?? '');
     const stacking = /multipl|both/i.test(stackingCell ?? '') ? 'multiplies' : /adds|additive/i.test(stackingCell ?? '') ? 'adds' : null;
     if (!effectiveness || !stacking || Number(effectiveness[1]) <= 0) continue;
     // "{{Weapon|Lenz}} ({{Weapon|Prisma Lenz|Prisma}})" with "7.2 m" or "3.0 m (5.5 m)".
-    const names = [...weaponCell.matchAll(/\{\{Weapon\|([^|}]+)/g)].map((match) => match[1].trim());
+    const names = namesIn(weaponCell);
     const radii = [...radiusCell.matchAll(/(\d+(?:\.\d+)?)\s*m/g)].map((match) => Number(match[1]));
     if (!names.length || !radii.length) continue;
-    const variantStart = weaponCell.indexOf('(');
     names.forEach((name, index) => {
-      // A name inside the parentheses takes the parenthesised radius when there is one.
-      const inParens = variantStart >= 0 && weaponCell.indexOf(`{{Weapon|${name}`) > variantStart;
-      // "A/B" with "20.0m/12.0m": one each.
-      const radius = weaponCell.includes('}}/{{') ? radii[index] ?? radii[0] : inParens && radii.length > 1 ? radii[1] : radii[0];
-      (out[name] ??= []).push({
-        attack: attack ?? '',
-        effectiveness: Number(effectiveness[1]) / 100,
-        stacking,
-        radius,
-      });
+      add(name, { attack: attack ?? '', effectiveness: Number(effectiveness[1]) / 100, stacking, radius: radiusOf(weaponCell, name, index, radii) });
     });
   }
   return out;

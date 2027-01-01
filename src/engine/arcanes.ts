@@ -159,6 +159,11 @@ export function noEffectWarning(name: string): string | null {
   return HANDLED_APART.has(name) ? null : `${name}: the app knows no effect of this arcane on the damage, so it changes nothing`;
 }
 
+const dexterity = (rank: number): Effect[] => [
+  effect('baseDamage', 0.1 * (rank + 1), `On Melee Kill: +${pct(0.1 * (rank + 1))} Damage for 20s, up to 6x`, { condition: 'onMeleeKill', maxStacks: 6 }),
+  ...(rank === 5 ? [effect('comboCount', 7.5, '+7.5s Combo Duration', { flat: true })] : []),
+];
+
 /** Damage vulnerability per Void Sling, by rank (wiki: Magus Accelerant, Magus Destruct). */
 const SLING_VULNERABILITY = [0.12, 0.25, 0.37, 0.5, 0.6, 0.65];
 /**
@@ -294,6 +299,9 @@ const CURATED: Record<string, (r: number, context: ArcaneContext) => Effect[]> =
   // (1 + Longbow Sharpshot)] + Galvanized Aptitude".
   // shortcut: up for every shot at the head; the first one of a fight does not have it.
   'Longbow Sharpshot': (r) => [effect('damageMultiplier', 0.5 * (r + 1), `On Weak Point Hit: +${pct(0.5 * (r + 1))} damage on the next shot`, { op: 'mult', condition: 'onWeakPointHit' })],
+  // "On Melee Kill" on a gun's arcane: its own kills do not count (wiki). A melee mod's card says the same and means its own weapon.
+  'Primary Dexterity': dexterity,
+  'Secondary Dexterity': dexterity,
   // Ability Strength (buffs.ts addArcaneStrength counts it, at the stacks the player gives).
   // Bellicose: 1% steps, rounded (wiki: 2,980 health are enough for 72%); build.ts frameStrengthOf fills in the health.
   'Arcane Bellicose': (r) => [effect('abilityStrength', (r + 1) / 25000, `+${String(r + 1)}% Ability Strength per 250 Max Health, up to ${String(12 * (r + 1))}%`, { condition: 'maxHealth', maxStacks: 3000 })],
@@ -371,12 +379,12 @@ export function arcaneEffectsAt(arcane: ArcaneData, rank: number | undefined, co
 
 /**
  * The stack cap in the rank's own text, where the arcane has one: Arcane Ice Storm goes from 10 stacks at rank 0 to 20 at rank 5,
- * and Melee Exposure stops at 240% at every rank, which is 24 stacks of 10% or 4 of 60%. Nothing where the text gives none.
+ * and Melee Exposure stops at 240% at every rank, which is 24 stacks of 10%, 4.8 of 50% or 4 of 60%. Nothing where the text gives none.
  */
 function stackCapAt(arcane: ArcaneData, line: Effect, rank: number): { maxStacks?: number } {
-  const cap = line.maxStacks === undefined ? null : /stacks up to (\d+(?:\.\d+)?)\s*(x|%)/i.exec(clean(arcane.levels?.[rank] ?? ''));
+  const cap = line.maxStacks === undefined ? null : /stacks up to (\d+(?:\.\d+)?)\s*([x%])/i.exec(clean(arcane.levels?.[rank] ?? ''));
   if (!cap) return {};
-  return { maxStacks: cap[2] === '%' ? Math.round(Number(cap[1]) / 100 / line.value) : Number(cap[1]) };
+  return { maxStacks: cap[2] === '%' ? Math.round(Number(cap[1]) * 1e4 / line.value) / 1e6 : Number(cap[1]) };
 }
 
 /**
