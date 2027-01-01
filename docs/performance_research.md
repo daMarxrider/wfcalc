@@ -4388,6 +4388,25 @@ and the base of the status ticks is `c·(base·((b - o)·(1 + m) + o) + f·(1 + 
 
 If `s·D·r·q / M ≥ 1`, then `b(s) = b(1)`, and by step 1 the pass is pass 0: same rates, same kill. If that holds for `s = ρ(F0)`, pass 1 finds the same seconds as pass 0, so pass 2 gets the same share, and so on: the score is pass 0's. The code asks for 1.000001 instead of 1, against rounding.
 
+### Build-up arcanes: the same limit, for two channels only
+
+The shader also prices an order with full stacks first, then with the stacks the fight has, and drops it if the first score is under the bar (`upPrune`). Up to 2026-12-31 it did so for every arcane that only adds. **That was false** (#561). In the JS copy, builds of four mods, 1 and 10 kills, levels 30 and 150:
+
+| Arcane adds | Builds that score higher with fewer stacks |
+|---|---|
+| fire rate (Arcane Velocity, Lex Prime) | 32 of 5,148, by up to 9.4% |
+| fire rate (Arcane Acceleration, Grinlok) | 10 of 7,490, by up to 1.4% |
+| reload speed (Arcane Momentum, Vectis Prime) | 11 of 7,490, by up to 0.3% |
+| status chance (Primary Crux, Grinlok) | 4 of 7,490, by up to 3.6% |
+| multishot and crit damage (Primary Blight, Primary Frostbite; Grinlok, Hek, Latron Prime, Vectis Prime) | 0 of 66,694 |
+| base damage (Primary Deadhead, Arcane Fury, Cascadia Flare) | 0 of 21,700 |
+
+With fire rate or reload speed the kill can land before a reload in the slower fight and after it in the faster one. Status chance moves how many procs land, and so does multishot, so the steps above do not hold for either, though no build was found for multishot.
+
+How often a build was really lost depends on the limit. The shader used the first fight's own score until the change above, and lost 2 of 1,037 builds of a Grinlok search at a set bar. Since then it uses `finish(t*)`, which forgives a kill inside the same grid step. With that, 1 of 20,494 builds priced at their own bar is lost (Lex Prime, Arcane Velocity: Pathogen Rounds, Crack Shot, Scorch, Galvanized Shot), and none of 8,400 with Primary Crux or Primary Blight. So for status chance and multishot the limit is given up because it is not proven, not because a build was seen lost.
+
+What is left is base damage and crit damage. For base damage steps 1 to 4 apply as they are. Crit damage reaches the score only through the average crit, which rises with it, so step 2 applies and the others follow. `stacksOnlyAddDamage` in `gpu-limits.ts` allows these two and nothing else.
+
 ### Rule T: the timed trait buff
 
 With `on` and `plain` the scores with and without the buff and `s` its seconds, the uptime is `u = s·plain / (s·plain + 1)` and

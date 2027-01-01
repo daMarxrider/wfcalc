@@ -71,3 +71,15 @@ export function reloadRules(reloads: ReloadSlot[], sums: ModelSums): number[] {
   const provable = reloads.length > 0 && damageCannotTurn(sums);
   return reloads.map((slot) => (provable ? reloadRule(slot, sums.params, sums.base) : RELOAD_RULE.timed));
 }
+
+/** Channels that only raise the damage of each hit: they move neither when the gun fires nor how often a status lands. */
+const DAMAGE_ONLY = [CH.baseDamage, CH.critDamage];
+
+/**
+ * Whether fewer stacks of these build-up arcanes never score higher. Not with fire rate, magazine or reload speed: a gun that
+ * fires slower can kill with its last rounds where the faster one reloads first. Nor is it proven with
+ * multishot or status chance, which move the procs: it fails for Primary Crux on some Cold builds (#561).
+ */
+export function stacksOnlyAddDamage(upVectors: number[][]): boolean {
+  return upVectors.every((vector) => vector.every((value, c) => Math.abs(value) <= ROUNDING || (value > 0 && DAMAGE_ONLY.includes(c))));
+}
