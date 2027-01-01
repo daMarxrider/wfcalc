@@ -31,11 +31,11 @@ import { BASE_ELEMENTS, DAMAGE_TYPES, ELEMENT_COMBINATIONS, PHYSICAL_TYPES, TAU_
 import { lookup } from '../lookup.ts';
 
 /** Base pools a covered search may carry as constants (from the weapon's own traits). */
-const BASE_CONSTANTS = new Set(['critChanceFlat', 'critDamageFlat', 'statusChanceFlat', 'fireRateMult', 'overguardDamage', 'overguardDamageMult', 'weakPointCritChance', 'weakPointDamage',
+const BASE_CONSTANTS = new Set(['critChanceFlat', 'critDamageFlat', 'statusChanceFlat', 'fireRateMult', 'overguardDamage', 'overguardDamageMult', 'weakPointCritChance', 'weakPointCritChanceFlat', 'weakPointDamage',
   'weakPointOverride', 'headshotMultiplier', 'headshotMultiplierMult', 'bodyshotMultiplier', 'ammoEfficiency', 'baseDamageFlat', 'damageMultiplier', 'vulnerability:heat', 'vulnerability:puncture']);
 /** What `Build` fields a covered search's base may set. The riven is followed as a mod of every build (frameOf), the last line by baseEnds. */
 const BASE_FIELDS = new Set(['riven', 'rivenSlot', 'weapon', 'mods', 'comboHits', 'conditions', 'stackMode', 'hit', 'headshot', 'quantize', 'extraStatusTypes', 'sourceStacks', 'debuffs', 'elementBonus', 'mode', 'aoeDistance', 'frame', 'abilityStrength',
-  'arcanes', 'buffs', 'shards', 'incarnon', 'frameMods', 'warframeArcanes']);
+  'arcanes', 'buffs', 'shards', 'incarnon', 'frameMods', 'warframeArcanes', 'resupplyElement']);
 
 /** What a search gives: everything of its builds but the mods. */
 export interface CeilingPlan {
@@ -106,6 +106,7 @@ const BASE_RULES: [string, (resolved: ResolvedBuild) => unknown][] = [
   ['a timed, ammo or reload buff', (r) => r.timedBuff ?? (r.ammo.buffs.length || r.ammo.multipliers.length > (r.ammo.perShot < 1 ? 1 : 0) || r.reloadBuffSeconds.length)],
   ['procs from an arcane', (r) => r.debilitateChance || r.encumberChance || r.scourgeProcs || r.cryogenicStacks || r.archonContinuity || r.archonVitality],
   ['a damage rule that is not followed', (r) => r.procDamage || r.nonCritBonus || r.windUp || Object.keys(r.elementMultipliers).length || Object.keys(r.impactProcs).length],
+  ['an extra hit', (r) => r.extraHit],
   ['an explosion that ignores multishot', (r) => r.singleExplosion],
   ['a sniper combo', (r) => r.sniperComboMultiplier !== 1],
   ['a thrown attack', (r) => r.mode?.trigger === 'Thrown'],

@@ -33,7 +33,7 @@ import {
 } from '../types.ts';
 import { byExactName, findWarframe, modFitter, normalizeName } from '../data.ts';
 import { frameStatsOf, isMovementEffect, type FrameStats } from './frame-stats.ts';
-import { abilityStrengthFromMods, buffById, buffEffects, ownAbilityWeapon, ownsAbility, type BuffContext, type BuffDefinition } from './buffs.ts';
+import { abilityStrengthFromMods, buffById, buffEffects, ownAbilityWeapon, ownsAbility, type BuffContext, type BuffDefinition, type ResupplyElement } from './buffs.ts';
 import { shardEffects, type ShardSpec } from './shards.ts';
 import { hasRivenSlot, rivenEffects, type RivenSpec } from './riven.ts';
 import { arcaneEffectsAt, arcaneScopeMiss, energyDepletedUptime, enervateCritChance, enervateHitsPerShot, takesSlipShot, noEffectWarning, reloadBuffSeconds, reloadConditionUptime, reloadUptimeIn, RESIDUAL_ARCANE_ELEMENT, type ResidualElement } from './arcanes.ts';
@@ -150,6 +150,8 @@ export interface Build {
   heavyAttack?: boolean;
   /** Element of the Residual zone the Theorem arcanes draw on (default Toxin). */
   residualElement?: ResidualElement;
+  /** Element of Resupply's extra hit (default Heat). */
+  resupplyElement?: ResupplyElement;
   /** The frame's augment mods (Chromatic Blade, Rubble Heap...); they change its exalted weapon. */
   augments?: BuildMod[];
   /** Element Chromatic Blade turns Exalted Blade's physical damage into (Excalibur's emissive colour; default Heat). */
@@ -203,6 +205,9 @@ export interface ResolvedDamage {
   /** Total damage per projectile (sum of the above). */
   projectileTotal: number;
 }
+
+/** A guaranteed status; `extraHit`: the one of Resupply's extra hit, whose ticks that hit seeds (dot.ts). */
+export interface ForcedProc { type: DamageType; chance: number; requiresCrit: boolean; extraHit?: boolean }
 
 export interface ResolvedBuild {
   /** The build as it was resolved, status types and stacks settled: what its explosions are resolved from (resolveExplosion). */
@@ -368,7 +373,9 @@ export interface ResolvedBuild {
    */
   elementBonuses: Partial<Record<BaseElement, number>>;
   /** Status effects forced by mods (Hunter Munitions and friends). */
-  forcedProcs: { type: DamageType; chance: number; requiresCrit: boolean }[];
+  forcedProcs: ForcedProc[];
+  /** Resupply's extra hit on every hit: its element and its share of the hit's damage; null when none. Its guaranteed status is in forcedProcs. */
+  extraHit: { type: DamageType; share: number } | null;
   /** Ability Strength used for buffs (from frame mods when one carries Ability Strength). */
   abilityStrength: number;
   /** True when abilityStrength came from the frame mods and arcanes, not the typed-in figure. */
@@ -526,7 +533,8 @@ interface Collected {
   physicalLeads: PhysicalLead[];
   faction: Map<string, number>;
   elementMultipliers: Map<DamageType, number>;
-  forcedProcs: { type: DamageType; chance: number; requiresCrit: boolean }[];
+  forcedProcs: ForcedProc[];
+  extraHit: ResolvedBuild['extraHit'];
   ammoBuffs: AmmoBuff[];
   ammoMultipliers: number[];
   timed: TimedBuff | null;
@@ -954,7 +962,7 @@ function useHeavyAttack(r: Resolving, throwing: boolean): string | null {
 
 function emptyCollected(): Collected {
   return {
-    byTarget: new Map(), elementBonuses: [], physicalLeads: [], faction: new Map(), elementMultipliers: new Map(), forcedProcs: [], ammoBuffs: [],
+    byTarget: new Map(), elementBonuses: [], physicalLeads: [], faction: new Map(), elementMultipliers: new Map(), forcedProcs: [], extraHit: null, ammoBuffs: [],
     ammoMultipliers: [], timed: null, conversions: [], baseAdds: [], inactive: [], unsupported: [], modsThatDoNotFit: [], warnings: [],
   };
 }
@@ -1393,6 +1401,13 @@ function buffCategoryMiss({ categories, notCategories }: BuffDefinition, categor
   return notCategories?.includes(category) ? `does not work on ${category}s` : null;
 }
 
+/** Resupply lasts until the weapon reloads, and its extra hit is not for Incarnon forms (wiki: Resupply, Extra Hit). */
+function extraHitMiss(r: Resolving, definition: BuffDefinition): string | null {
+  if (definition.kind !== 'extraHit') return null;
+  if (hasBattery(r)) return 'does not work on battery weapons';
+  return r.incarnonFormActive ? 'does not work on Incarnon forms' : null;
+}
+
 /** What the buffs read of the build: the weapon class, the hit and the Warframe. */
 function buffContextOf(r: Resolving): BuffContext & { amp: boolean } {
   const { build, weapon } = r;
@@ -1408,6 +1423,9 @@ function buffContextOf(r: Resolving): BuffContext & { amp: boolean } {
     melee: weapon.category.includes('melee'),
     frame,
     exaltedFrame: weapon.exalted ? [frame, ownFrame].find(Boolean) : undefined,
+    sniper: weapon.type === 'Sniper',
+    directShare: r.directShare,
+    resupplyElement: build.resupplyElement,
   };
 }
 
@@ -1423,7 +1441,7 @@ function addBuffSources(r: Resolving, abilityStrength: number): string[] {
       continue;
     }
     warnNotSubsumable(r, definition);
-    const wrongWeapon = buffCategoryMiss(definition, r.weapon.category);
+    const wrongWeapon = buffCategoryMiss(definition, r.weapon.category) ?? extraHitMiss(r, definition);
     if (wrongWeapon) {
       collected.warnings.push(`${definition.ability}: ${wrongWeapon}, buff ignored`);
       continue;
@@ -1679,13 +1697,16 @@ function routeAttackDamage(r: Resolving, source: Source, effect: Effect, value: 
 
 /**
  * Effects kept apart from the bonus pools: throw damage, timed ammo buffs (their value is the
- * chance per event, ammo.ts), ammo multipliers, base-stat adds. False for any other effect.
+ * chance per event, ammo.ts), ammo multipliers, Resupply's extra hit, base-stat adds. False for any other effect.
  */
 function routeSpecial(r: Resolving, source: Source, effect: Effect, value: number): boolean {
   const { collected } = r;
   if (routeAttackDamage(r, source, effect, value)) return true;
   if (effect.target === 'ammoBuff' && effect.ammoBuff) {
     if (value > 0) collected.ammoBuffs.push({ ...effect.ammoBuff, name: source.name, chance: value });
+  } else if (effect.target === 'extraHit' && effect.element) {
+    collected.extraHit = { type: effect.element, share: value };
+    collected.forcedProcs.push({ type: effect.element, chance: 1, requiresCrit: false, extraHit: true });
   } else if (effect.target === 'ammoEfficiencyMult') {
     collected.ammoMultipliers.push(value);
   } else if (effect.base || effect.critChanceBelow !== undefined) {
@@ -2359,7 +2380,7 @@ function averageCritOf(critChance: number, crit: number, vigilante: number, nonC
 function weakPointsOf(r: Resolving, bonus: Bonus): { hitZone: HitZone; weakPointOverride: number; weakPointCritChance: number; headshotMultiplier: number; headWeight: number } {
   const hitZone = hitZoneOf(r.build);
   const weakPointOverride = r.collected.byTarget.get('weakPointOverride') ?? 0;
-  const weakPointCritChance = (r.stats.critChance) * bonus('weakPointCritChance');
+  const weakPointCritChance = r.stats.critChance * bonus('weakPointCritChance') + bonus('weakPointCritChanceFlat');
   const body = Math.max(0, 1 + bonus('bodyshotMultiplier'));
   if (hitZone !== 'head') return { hitZone, weakPointOverride, weakPointCritChance, headshotMultiplier: body, headWeight: 0 };
   // The radial share of the shot lands as a body hit (headShareOf).
@@ -2667,6 +2688,7 @@ function resolveAsGiven(snapshot: Snapshot, build: Build, explosion?: ExplosionA
     procDamage: bonus('procDamage'),
     elementBonuses: elementBonusTotals(collected),
     forcedProcs: collected.forcedProcs,
+    extraHit: collected.extraHit,
     abilityStrength,
     strengthFromFrame,
     frameStats,

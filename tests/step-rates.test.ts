@@ -43,6 +43,8 @@ const CASES: Record<string, Case> = {
   'shields that take less, and nothing of some types': { build: { weapon: 'Soma Prime', mods: mods('Infected Clip') }, enemy: 'Treasurer', change: { statusChance: 1 } },
   'more damage to Overguard': { build: { weapon: 'Soma Prime', mods: mods('Serration') }, enemy: 'Bombard', overguard: 0.5, change: { overguardDamageMultiplier: 1.5 } },
   'procs an arcane adds': { build: { weapon: 'Lex Prime', mods: mods('Hornet Strike') }, enemy: 'Bombard', change: { encumberChance: 0.3, cryogenicStacks: 2 } },
+  "Resupply's extra hit, of a type the weapon lacks": { build: { weapon: 'Soma Prime', mods: mods('Serration', 'Primed Bane of Grineer'), buffs: ['resupply'], resupplyElement: 'toxin' }, enemy: 'Bombard' },
+  "Resupply's extra hit, of a type the weapon has": { build: { weapon: 'Soma Prime', mods: mods('Serration', 'Hellfire'), buffs: ['resupply'] }, enemy: 'Corpus Tech' },
   'base armour stripped': { build: { weapon: 'Soma Prime', mods: mods('Serration') }, enemy: 'Bombard', change: { debuffs: { armorStripBaseFlat: 60 } } },
   'a faction bonus and Status Damage': { build: { weapon: 'Soma Prime', mods: mods('Primed Bane of Grineer', 'Thermite Rounds') }, enemy: 'Bombard', change: { statusDamageBonus: 0.9 } },
 };

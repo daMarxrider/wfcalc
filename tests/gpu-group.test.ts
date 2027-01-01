@@ -63,6 +63,9 @@ const SPREADS: [string, Search, string[], number?][] = [
   ['ammo that a kill gives', { weapon: 'Lex Prime', base: { ...MAX, hit: 'head', warframeArcanes: ['Arcane Pistoleer'] } }, ['Hornet Strike', 'Barrel Diffusion', 'Primed Convulsion', 'Jolt'], 0.02],
   ['without the simulated fight, Electricity', { weapon: 'Soma Prime', simulate: false }, ['High Voltage', 'Stormbringer', 'Split Chamber', 'Serration']],
   ['without the simulated fight, Blast', { weapon: 'Soma Prime', simulate: false, level: 5 }, ['Hellfire', 'Primed Cryo Rounds', 'Serration', 'Split Chamber', 'Vile Acceleration', 'Malignant Force']],
+  // Resupply's extra hit seeds its own guaranteed status (#450).
+  ["Resupply's Electricity", { weapon: 'Lex Prime', level: 30, base: { buffs: ['resupply'], resupplyElement: 'electricity' } }, ['Hornet Strike', 'Barrel Diffusion', 'Lethal Torrent']],
+  ["Resupply's Blast", { weapon: 'Lex Prime', level: 30, base: { buffs: ['resupply'], resupplyElement: 'blast' } }, ['Hornet Strike', 'Barrel Diffusion', 'Lethal Torrent']],
   // The exact ranking blends no group time for Overdrive: it takes the buffed fight.
   ["Athodai's Overdrive", { weapon: 'Athodai', base: { ...MAX, hit: 'head' } }, ['Primed Convulsion', 'Jolt', 'Galvanized Shot', 'Hornet Strike']],
 ];

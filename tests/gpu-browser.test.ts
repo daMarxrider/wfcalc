@@ -261,6 +261,7 @@ void test('GPU drift: the shader scores a group search as its JS copy does', { s
   const fight = { enemy: 'Bombard', level: 150, pool: 11, simulate: true, kills: 1, limit: 1, objective: 'group' };
   const cases = [
     { ...fight, weapon: 'Latron Prime', form: 'normal' }, { ...fight, weapon: 'Hek', kills: 10 }, { ...fight, weapon: 'Kuva Nukor', level: 30 },
+    { ...fight, weapon: 'Lex Prime', form: 'normal', level: 30, base: { buffs: ['resupply'], resupplyElement: 'blast' } },
     { ...fight, weapon: 'Latron Prime', form: 'normal', enemy: 'Corpus Tech' }, { ...fight, weapon: 'Soma Prime', form: 'normal', simulate: false, level: 5 },
   ];
   const found = await opened().evaluate(page, `(async () => {

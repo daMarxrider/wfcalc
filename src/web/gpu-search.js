@@ -113,6 +113,8 @@ export const P = (() => {
   field('ammoEfficiency'); field('ammoScale'); field('plainAmmoScale'); field('killBuffs');
   field('ammoBuffs', AMMO_SLOTS * AMMO_FIELDS); field('beamStart'); field('encumber'); field('scourge'); field('debilitate'); field('boss'); field('continuity'); field('vitality');
   field('quantize'); field('spoolSum'); field('shieldTakes', NT); field('kills'); field('buildUp', UP_SLOTS * UP_FIELDS); field('upPrune');
+  // Resupply's extra hit: its share of every hit's damage, and its type (dot.ts extraHitDamage).
+  field('extraHit'); field('extraHitType');
   field('reload', RELOAD_SLOTS * RELOAD_FIELDS); field('tauRivenSlot'); field('setThreshold');
   // Per damage type: the fixed build's multiplier on the final damage (build.ts elementMultipliers: Accelerant, Fornax Ante).
   field('typeMult', NT);
@@ -886,6 +888,7 @@ function scoreState(params, A, B, order, plain, killSpacing, out = {}) {
   const bodyCrit0 = Math.max(0, critBase);
   const crit0 = headWeight * headCrit0 + (1 - headWeight) * bodyCrit0;
   const faction = 1 + S[CH.faction];
+  const extraHit = params[P.extraHit] * total * faction;
 
   const fireTime = magazine / Math.max(0.01, fireRate);
   const cycle = fireTime + pause;
@@ -1023,8 +1026,9 @@ function scoreState(params, A, B, order, plain, killSpacing, out = {}) {
     let overguard = 0;
     let bypass = 0;
     for (let t = 0; t < NT; t++) {
-      if (!(damage[t] > 0)) continue;
-      const landed = damage[t] * location;
+      const raw = damage[t] + (t === params[P.extraHitType] ? extraHit : 0);
+      if (!(raw > 0)) continue;
+      const landed = raw * location;
       const toHealth = Math.max(landed * (1 + params[P.healthMod + t]) * (1 - dr) * viral, armored ? 1 : 0);
       health += toHealth;
       const bypasses = t === T.toxin && params[P.toxinBypass] > 0;
@@ -1073,7 +1077,9 @@ function scoreState(params, A, B, order, plain, killSpacing, out = {}) {
       const active = procs * 6 * duration;
       const kept = t === T.gas && active > GAS_CAP ? GAS_CAP / active : 1;
       const plusOne = merged ? (1 - Math.exp(-active)) * scale : 0;
-      const sustained = (weighted * raw * ticks * kept + plusOne) * toShield;
+      // The extra hit's guaranteed proc is seeded by that hit (dot.ts extraHitWorth).
+      const more = t === params[P.extraHitType] ? multishot * pulls * averageCrit * (extraHit - seed) * faction * scale : 0;
+      const sustained = ((weighted * raw + more) * ticks * kept + plusOne) * toShield;
       const attacker = sustained * landed;
       dotDps += attacker * toHealth * dotBeam;
       if (t === T.electricity || t === T.gas) spread.chain += attacker * toHealth * dotBeam;
@@ -1904,6 +1910,7 @@ ${single ? `    shareExplosion();
   }
   kFaction = 1.0 + S[${CH.faction}u];
   kTotal = total;
+  kExtraHit = params[${P.extraHit}u] * total * kFaction;
   kFireTime = magazine / max(0.01, kFireRate);
   kCycle = kFireTime + pause;
   kPulls = magazine / kCycle;
@@ -2139,6 +2146,7 @@ ${group ? `  kEnd = seconds;
 
 // What scoreOrder's kill rate needs that does not change during the fight.
 var<private> kTotal: f32;
+var<private> kExtraHit: f32;
 var<private> kCrit0: f32;
 var<private> kCritHead0: f32;
 var<private> kCritBody0: f32;
@@ -2465,8 +2473,10 @@ fn layerDps(at: f32, firing: f32, inf: bool, beam: f32) -> vec4<f32> {
   var shield = 0.0;
   var overguard = 0.0;
   var bypass = 0.0;
-  ${repeat('t', Array.from({ length: NT }, (_, t) => t), `if (dmg[t] > 0.0) {
-    let landed = dmg[t] * kZoneMul;
+  ${repeat('t', Array.from({ length: NT }, (_, t) => t), `if (dmg[t] > 0.0 || f32(t) == params[${P.extraHitType}u]) {
+    var landed = dmg[t];
+    if (f32(t) == params[${P.extraHitType}u]) { landed += kExtraHit; }
+    landed *= kZoneMul;
     var minimum = 0.0;
     if (armored) { minimum = 1.0; }
     let toHealth = max(landed * (1.0 + params[${P.healthMod}u + t]) * (1.0 - dr) * viral, minimum);
@@ -2543,12 +2553,15 @@ ${group ? `  kSpread = vec3<f32>(0.0);
     if (t == ${T.gas}u && stacked > ${GAS_CAP.toFixed(1)}) { kept = ${GAS_CAP.toFixed(1)} / stacked; }
     var mergedOne = 0.0;
     if (merged) { mergedOne = (1.0 - exp(-stacked)) * scale; }
-    let landed = (weighted * rawTick * ticks * kept + mergedOne) * kZoneMul * (1.0 + hm) * landedShare;
+    // The extra hit's guaranteed proc is seeded by that hit (JS layerDps).
+    var seeded = weighted * rawTick;
+    if (f32(t) == params[${P.extraHitType}u]) { seeded += kMultishot * kPulls * averageCrit * (kExtraHit - kSeed) * kFaction * scale; }
+    let landed = (seeded * ticks * kept + mergedOne) * kZoneMul * (1.0 + hm) * landedShare;
     dotDps += landed * (1.0 - tdr) * viral * dotBeam;
 ${group ? `    if (t == ${T.electricity}u || t == ${T.gas}u) { kSpread.x += landed * (1.0 - tdr) * viral * dotBeam; }
     // A burst deals 300% where the proc deals 30%, with the beam ramp of the hit (JS layerDps).
     if (t == ${T.blast}u) {
-      kSpread.y = 10.0 * weighted * rawTick * kZoneMul * (1.0 + hm) * (1.0 - tdr) * viral * beam / kPulls;
+      kSpread.y = 10.0 * seeded * kZoneMul * (1.0 + hm) * (1.0 - tdr) * viral * beam / kPulls;
       kSpread.z = procs / kPulls;
     }
 ` : ''}    var tickType = t;

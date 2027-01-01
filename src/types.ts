@@ -370,6 +370,8 @@ export interface ModularSource {
  */
 export type EffectTarget =
   | 'baseDamage'
+  /** Resupply's extra hit: a share of each hit as a second one of `element`. */
+  | 'extraHit'
   /** Only the first shot of a magazine, or a slam: build.ts ATTACK_ONLY. */
   | 'firstShotDamage'
   | 'slamAttackDamage'
