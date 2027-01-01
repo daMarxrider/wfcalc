@@ -21,7 +21,7 @@ import { NEXT_SHOT, spoolSeconds } from './traits.ts';
 import { BASE_ELEMENTS, DAMAGE_TYPES, type BaseElement, type EnemyData, type Snapshot, type WeaponData } from '../types.ts';
 import { AMMO_FIELDS, AMMO_SLOTS, CH, CHANNELS, P, RELOAD_FIELDS, RELOAD_FOREVER, RELOAD_SLOTS, SET_VECTOR, STRIDE, UP, UP_FIELDS, UP_SLOTS, binomial } from '../web/gpu-search.js';
 import { lookup } from '../lookup.ts';
-import { reloadRules } from './gpu-limits.ts';
+import { reloadRules, stacksOnlyAddDamage } from './gpu-limits.ts';
 
 export interface GpuModel {
   candidates: string[];
@@ -541,7 +541,7 @@ export function vectorModel(snapshot: Snapshot, plan: ModelPlan, items: ModelIte
   source.params[P.setThreshold] = amplifySet?.threshold ?? 0;
   // Pruning the second pass needs a slot that only adds; a kill buff's spacing or a timed trait's blend can raise it, and
   // more crit chance or multishot can lose damage to Enervate, Duplicate or Prelude of Might (lateParams).
-  source.params[P.upPrune] = ups.length && upVectors.flat().every((value) => value >= 0) && !(source.params[P.killBuffs] > 0) && !(source.params[P.timedSeconds] > 0) && source.params[P.lateStats] === 0 && !zero.singleExplosion ? 1 : 0;
+  source.params[P.upPrune] = ups.length && stacksOnlyAddDamage(upVectors) && !(source.params[P.killBuffs] > 0) && !(source.params[P.timedSeconds] > 0) && source.params[P.lateStats] === 0 && !zero.singleExplosion ? 1 : 0;
 
   const setVector = amplifySet ? amplifyVector(amplifySet, baseMods, channels) : new Array<number>(2 * NC).fill(0);
   const rules = reloadRules(reloads, { params: source.params, base: [...baseA, ...baseB], setVector, items, vectors });

@@ -86,8 +86,10 @@ export const RELOAD_FOREVER = 1e30;
  * docs/performance_research.md, appendix J.
  */
 export const RELOAD_RULE = { timed: 1, limit: 2, plated: 3 };
-/** Passes scoreAmmo runs with an active reload buff: damage.ts builtUpHit's rounds, cut at three. */
-const RELOAD_PASSES = 4;
+/** Most passes scoreAmmo runs with an active reload buff: the first one and damage.ts settleReloads' rounds (RELOAD_ROUNDS). */
+const RELOAD_PASSES = 7;
+/** The passes end once the run's seconds move by less than this share (damage.ts settleReloads). */
+const SETTLED = 0.005;
 /** Additive Ammo Efficiency cap (ammo.ts AMMO_EFFICIENCY_CAP). */
 const AMMO_CAP = 0.75;
 
@@ -475,17 +477,17 @@ export function reloadMask(params, items) {
 }
 
 /** How many passes scoreAmmo prices, the RELOAD_RULE of its reload slots, and whether no later pass can score higher than the first. */
-function passesOf(params, ups, plain, reloads) {
+function passesOf(params, ups, plain, { reloads, limit }) {
   const timed = reloads && params[P.steady] > 0 && !plain;
   if (timed) {
-    const rule = reloadRule(params, reloads);
+    const rule = limit ? reloadRule(params, reloads) : RELOAD_RULE.timed;
     return { passes: RELOAD_PASSES, rule, limits: rule >= RELOAD_RULE.limit };
   }
   return { passes: params[P.killBuffs] > 0 || ups > 0 ? 2 : 1, rule: RELOAD_RULE.timed, limits: params[P.upPrune] > 0 && !reloads };
 }
 
 /** Whether every shot of the magazine still has Plated Round at these shares: then the later passes are the first one (rule S). */
-const platedStays = (reloads, shares, plated) => shares.every((share, j) => !(reloads & (1 << j)) || plated * share >= COVERED);
+const platedStays = (rule, reloads, shares, plated) => rule === RELOAD_RULE.plated && shares.every((share, j) => !(reloads & (1 << j)) || plated * share >= COVERED);
 
 /** What the first pass says about the later ones with these reload slots active: the least of their RELOAD_RULEs. */
 function reloadRule(params, reloads) {
@@ -594,7 +596,7 @@ function plainBar(on, bar, seconds) {
 function scoreAmmo(params, A, B, order, plain, run) {
   const { reloads, limit, stop } = run;
   const ups = upCount(params);
-  const { passes, rule, limits } = passesOf(params, ups, plain, reloads);
+  const { passes, rule, limits } = passesOf(params, ups, plain, run);
   const kills = Math.max(1, Math.floor(params[P.kills]) || 1);
   let fractions = new Array(ups).fill(1);
   let shares = null;
@@ -622,9 +624,11 @@ function scoreAmmo(params, A, B, order, plain, run) {
       firstReload = out.magazine / offFireRate(params, out, reloads) + out.pause;
     }
     if (!reloads || !(out.kill > 0)) continue;
-    seconds = k <= 1 ? kills * out.kill : (seconds + kills * out.kill) / 2;
+    const taken = kills * out.kill;
+    if (k > 0 && Math.abs(taken / seconds - 1) < SETTLED) break;
+    seconds = k <= 1 ? taken : (seconds + taken) / 2;
     shares = Array.from({ length: RELOAD_SLOTS }, (_, j) => reloadShare(seconds, firstReload, cycle, params[P.reload + j * RELOAD_FIELDS + 2]));
-    if (limit && k === 0 && rule === RELOAD_RULE.plated && platedStays(reloads, shares, out.plated)) break;
+    if (k === 0 && platedStays(rule, reloads, shares, out.plated)) break;
   }
   return score;
 }
@@ -1539,7 +1543,9 @@ fn scoreAmmo(order: array<u32, 4>, len: u32, plain: bool) -> f32 {
       firstReload = kMagazine / offFireRate() + (kCycle - kFireTime);
     }
     if (kReloads == 0u || !(kKill > 0.0)) { continue; }
-    if (k <= 1u) { seconds = kills * kKill; } else { seconds = (seconds + kills * kKill) / 2.0; }
+    let taken = kills * kKill;
+    if (k > 0u && abs(taken / seconds - 1.0) < ${SETTLED}) { break; }
+    if (k <= 1u) { seconds = taken; } else { seconds = (seconds + taken) / 2.0; }
     for (var j = 0u; j < ${RELOAD_SLOTS}u; j++) {
       kShare[j] = reloadShare(seconds, firstReload, cycle, params[${P.reload}u + j * ${RELOAD_FIELDS}u + 2u]);
     }
