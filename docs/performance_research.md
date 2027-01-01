@@ -2702,17 +2702,17 @@ Tainted Mag and Wildfire: 169 or 170). `scalarsOf` adds 1e-9 before it rounds, s
 limit above the real run and no number below the build's own. The closest limit was 0.999 of its run. Tests: `tests/leaf-ceiling-tau.test.ts`, `tests/leaf-ceiling-rounding.test.ts`,
 `tests/leaf-ceiling-tau-walk.test.ts`. Not covered by them: the riven picker, the step simulation, missions.
 
-#### 22. One fight of the run, asked with the leaf's numbers (melee)
+#### 22. One fight of the run, asked with the leaf's numbers
 
 `leaf-ceiling-fights.ts`, `leaf-ceiling.ts` `orderFights` and `makeFightLimit`, `bruteforce.ts` `RunBounds.fights`. The engine gives a run up when the fight with the fewest pulls, or the
-shortest one, cannot kill (appendix B, claims 1 and 2; `damage.ts` `oneFightTooLong`). It asks that after the build is resolved and its own ceiling hit is priced. The
-question about the shortest fight only needs numbers that are at least the build's, and the leaf has them without resolving anything. The walk asks it for each slot order it is about to price.
+shortest one, cannot kill (appendix B, claims 1 and 2; `damage.ts` `oneFightTooLong`). It asks that after the build is resolved and its own ceiling hit is priced. Both
+questions only need numbers that are at least the build's, and the leaf has them without resolving anything. The walk asks them for each slot order it is about to price.
 
 **Setting.** As section 14: a covered plan, one slot order whose mods are all followed, K >= 2 kills. Notation: `F` is the order's ceiling trigger with fire rate `f`, `P(t)` its `pullsBy` from a full magazine,
 `I(t)` its `pullsIntegral`, `tol(x) = killSlack(x) = 4e-6 x max(0.5, x / 8)`, `idle` the longest silence between two magazines (`idleMostOf`). `c(A, m)` is `caseCeiling` for fights of
 at most `A` seconds and at most `m` pulls: each status window holds `min(m, P(min(life, A)))` pulls (`Scalars.mostPulls`).
 
-**The question.** `T = S / K + tol(S / K)`, asked when `T + idle < 173`. `n = P(T) + f tol(T)` and `c' = c(T, n + f tol(T))`. True when (a) `fewestPulls(c', 1, T) > n`, or (b) `cannotKill`
+**The shortest fight** (`fightTooLong`). `T = S / K + tol(S / K)`, asked when `T + idle < 173`. `n = P(T) + f tol(T)` and `c' = c(T, n + f tol(T))`. True when (a) `fewestPulls(c', 1, T) > n`, or (b) `cannotKill`
 says so for `n` pulls, with `min(n x (Heat ? T : ticks_e), tickSecondsBy(e, T, I)) + n x tol(T)` tick-seconds for each status e.
 
 **Claim.** If it is true, the run of K kills of every build of the order (the steady estimate; a run that never kills takes forever) takes more than S seconds.
@@ -2741,19 +2741,32 @@ Now some fight j has `T_j <= S / K`. It is on the grid, fires at most `P(S / K)`
   duration, and `tickSecondsBy` at least covers L4's tick-seconds of fight j, since `I` is at least B's integral, and for Heat the upper end of the integral moves at least as fast with T as the lower one. L5's tolerance is in the seconds, the pulls and the tick-seconds; for Blast, which counts four times,
   `tol` is four times what L5 needs. So `cannotKill` compares both sides of claim 2's inequality, for weights that may be any. QED
 
-**The other question of appendix B is not asked here.** The fight with the fewest pulls says nothing more than the shortest one when the trigger never stops, and no melee weapon stops. Whoever asks it for guns: that fight need not be a short one, so its
-Heat has to count for the whole run. With Heat for `S / K` seconds only the question is wrong. By hand: two kills of 1,083.3 health; 2.4 pulls a second, a magazine of 20, a reload of 11.67 s; a pull deals 379.2 once more than ten pulls of its fight are in
-the status window and nothing before, and its Heat ticks for 10 a second until the kill. The first fight kills with 12 pulls in 5 s, the second with the 8 left in 15 s, by Heat over the reload. The run takes 20 s, and the sharper form says it cannot.
+**The fight with the fewest pulls** (`fewestPullsTooLong`). Asked when `S + idle < 173` and the trigger stops at least once in S seconds, `P(S) < f S (1 - 1e-12)`. `n = (P(S) + K f tol(S)) / K` (`creditedPulls` over K) and
+`c' = c(S + tol(S), n + f tol(S))`. True when `fewestPulls(c', 1, S + tol(S)) > n`.
 
-**Where it is asked.** Time to kill and kills a minute, melee only (`makeRunBound`). The claim is about the seconds of the kills:
+**Claim.** The same: if it is true, the run of every build of the order takes more than S seconds.
+
+*Proof.* Let B, `S_B <= S`, `T_k` and `N_k` be as above. All pulls of the run are fired within S seconds, so by fact 1 the `N_k` add up to at most `P(S)`. By fact 2 kill k is credited with at most `C_k = N_k + f_B tol(T_k)` pulls. `tol` rises with its argument, so the
+`C_k` add up to at most `P(S) + K f tol(S) = K n`, and some fight j has `C_j <= n`. It lasts at most S seconds, so it is on the grid (fact 4). Its steps end by `S + tol(S)` with at most `n + f tol(S)` pulls fired (fact 3), so `c'` is at least the hit of each of them (fact 1).
+By fact 2 `cost - undone <= n (M + U + V max(heatSeconds, S + tol(S)))`, so the fewest pulls are at most n. QED
+
+*Its Heat counts for the whole run.* Fight j has few pulls, but it need not be a short one. With Heat for `S / K` seconds the question is wrong. By hand: two kills of 1,058 health; 2.4 pulls a second, a magazine of 20, a reload of 11.67 s; a pull deals 379.2 once more than ten pulls of its fight are in
+the status window and nothing before, and its Heat ticks for 10 a second until the kill. The first fight kills with 12 pulls in 5 s, the second with the 8 left in 15 s, by Heat over the reload. The run takes 20 s, and the sharper form says it cannot. No build of the game is known to show it, and random
+builds do not find it, so the test is this model.
+
+*A trigger that never stops* fires the same pulls in every fight of one length, and the shortest fight says at least as much. Leaving a question out is never wrong. So nothing changes for melee weapons.
+
+*A beam's half round a tick* is in `F`'s ammo cost, which `P` reads. A weapon that never waits has its equal fights walked once and counted K times: the run is still K fights of `S_B` seconds together.
+
+**Where they are asked.** Time to kill and kills a minute (`makeRunBound`). The claims are about the seconds of the kills:
 
 - **dps** turns a floor into seconds in a way that only holds for runs that kill (section 18), and `makeFightLimit` has no kill test. Without one it is wrong: Sonicor with a -98.9% Impact riven and Pathogen Rounds against a level 1 Treasurer reports 276.9 dps and never kills,
   and a dps half as high would be ruled out.
 - **Groups** count longer than their kills, and all-rounder sets add up budgets. Neither is wired. The riven picker, the step simulation and missions do not use it.
-- **Guns** gain nothing (performance.md).
 
 **Checked** on 773,150 questions about 55,225 random slot orders (three runs of melee weapons, one of all weapons; one of the melee runs against shielded enemies only, one with Eclipse in most plans and one of Sensate Strike, Heat, Cold, Condition Overload and on-kill mods forced into most sets), at 0.3 to 3 times the real run. 185,435 were answered "too slow", none of them for a
 run that fits. The closest limit was 0.999 of its run. That was with the other question asked as well. On the code as it is now, 224,406 more questions about melee weapons: 57,227 answered "too slow", none wrong.
+With both questions asked for guns too (2026-12-31): random plans of all weapons through `makeRunBound`, for time to kill and kills a minute, one of three runs on guns only. 584,770 questions at times the real run fits, none answered "too slow"; 118,101 refusals at times it does not fit.
 Tests: `tests/leaf-ceiling-fights.test.ts` (the question by hand), `tests/leaf-fight-limit.test.ts` (real runs, and one tick of each status against the build's own), `tests/leaf-fight-limit-walk.test.ts`.
 
 #### 23. A group run is asked about its kills' share of the seconds

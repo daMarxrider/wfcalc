@@ -1,11 +1,11 @@
 /**
  * One fight of a slot order's run, asked about before the build is resolved: with the numbers of the leaf ceiling (leaf-ceiling.ts),
- * a run is too slow when its shortest fight cannot kill. damage.ts oneFightTooLong asks the same of a resolved build.
+ * a run is too slow when its shortest fight cannot kill, or the one with the fewest pulls. damage.ts oneFightTooLong asks the same of a resolved build.
  * Proof: docs/performance_research.md, appendix C, section 22.
  */
 import { pullsBy, pullsIntegral } from './dot.ts';
 import type { Scalars } from './leaf-ceiling-case.ts';
-import { cannotKill, fewestPulls, GRID_SECONDS, killSlack, tickSecondsBy, type FightCeiling } from './run-bound.ts';
+import { cannotKill, creditedPulls, fewestPulls, GRID_SECONDS, killSlack, tickSecondsBy, type FightCeiling } from './run-bound.ts';
 
 /** What is asked of a slot order. */
 export interface OrderFights {
@@ -15,6 +15,20 @@ export interface OrderFights {
   idleMost: number;
   /** The most a pull deals in a fight of at most `seconds` and at most `pulls` pulls. */
   ceilingAt: (seconds: number, pulls: number) => FightCeiling;
+}
+
+/**
+ * Whether a run of `kills` kills is proven to take more than `seconds`: the fight with the fewest pulls has at most the mean of the run's
+ * pulls. It need not be a short one, so its Heat counts for the whole run and never for `seconds / kills`. Not asked of a trigger that
+ * never stops: it fires the same pulls in every fight of one length, and `fightTooLong` says at least as much.
+ */
+export function fewestPullsTooLong({ firing, idleMost, ceilingAt }: OrderFights, kills: number, seconds: number): boolean {
+  const { fireRate } = firing;
+  const fired = pullsBy(firing, seconds);
+  if (seconds + idleMost >= GRID_SECONDS || fired >= fireRate * seconds * (1 - 1e-12)) return false;
+  const slack = killSlack(seconds);
+  const pulls = creditedPulls(fired, { fireRate, kills, seconds }) / kills;
+  return fewestPulls(ceilingAt(seconds + slack, pulls + fireRate * slack).most, 1, seconds + slack) > pulls;
 }
 
 /** Whether a run of `kills` kills is proven to take more than `seconds`: its shortest fight lasts at most the mean, and starts from a full magazine at best. */
