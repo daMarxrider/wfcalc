@@ -43,6 +43,8 @@ export const CHANNELS = [
   'punctureStacks',
   // Pieces of the model's amplify set (Kinbound, Sacrificial): at P.setThreshold the set vector joins the sums.
   'setAmplify',
+  // Of a magazine's first shot or of slams: multiplies all of the damage (build.ts ATTACK_ONLY).
+  'attackDamage',
 ];
 export const CH = Object.fromEntries(CHANNELS.map((name, index) => [name, index]));
 // Two melee channels carry a gun's Primary Compression (its damage bonus, which Firestorm raises) and Primary Plated Round
@@ -830,11 +832,12 @@ function scoreState(params, A, B, order, plain, killSpacing, out = {}) {
   const overloadShare = S[CH.overloadAdd] / bucket;
   const finalFactor = (1 - overloadShare) * (1 + S[CH.damageMultiplier]) + overloadShare;
   const directDamage = 1 + S[CH.directDamage];
-  const direct = directDamage * finalFactor * params[P.sniperCombo];
+  const attackFactor = 1 + S[CH.attackDamage];
+  const direct = directDamage * finalFactor * attackFactor * params[P.sniperCombo];
   const damage = composition(params, S, { ...attack, db, order }).map((value) => value * direct);
   const baseTotal = stats.reduce((sum, value) => sum + value, 0);
   // An evolution's damage takes a multiplying per-status bonus and not an adding one (build.ts moddedDamage).
-  const flatDamage = S[CH.baseDamageFlat] * Math.max(0, bucket - S[CH.overloadAdd]) * compressed;
+  const flatDamage = S[CH.baseDamageFlat] * Math.max(0, bucket - S[CH.overloadAdd]) * compressed * attackFactor;
   const flat = flatDamage * directDamage;
   let total = damage.reduce((sum, value) => sum + value, 0);
   if (flat > 0 && total > 0) {
@@ -888,7 +891,7 @@ function scoreState(params, A, B, order, plain, killSpacing, out = {}) {
   out.perPull = upPerPull(params, damage, total, status, multishot, Math.min(1, crit0), forcedOf);
   // Without the status build-up (simulate off) only the player's own stacks count.
   const steady = params[P.steady] > 0;
-  const seed = (baseTotal * db * finalFactor + flatDamage * (1 + S[CH.damageMultiplier])) * params[P.sniperCombo];
+  const seed = (baseTotal * db * finalFactor * attackFactor + flatDamage * (1 + S[CH.damageMultiplier])) * params[P.sniperCombo];
   // Pulls fired in the first `seconds`: a magazine at the fire rate, then the reload (damage.ts pullsBy).
   const firedBy = (seconds) => {
     if (!(seconds > 0)) return 0;
@@ -1802,12 +1805,13 @@ ${single ? `    shareExplosion();
   let overloadShare = S[${CH.overloadAdd}u] / bucket;
   let finalFactor = (1.0 - overloadShare) * (1.0 + S[${CH.damageMultiplier}u]) + overloadShare;
   let directDamage = 1.0 + S[${CH.directDamage}u];
-  let direct = directDamage * finalFactor * params[${P.sniperCombo}u];
+  let attackFactor = 1.0 + S[${CH.attackDamage}u];
+  let direct = directDamage * finalFactor * attackFactor * params[${P.sniperCombo}u];
   var baseTotal = 0.0;
   var total = 0.0;
   for (var t = 0u; t < NT; t++) { baseTotal += ${base('t')}; dmg[t] *= direct; total += dmg[t]; }
   // An evolution's damage takes a multiplying per-status bonus and not an adding one (JS flatDamage).
-  let flatDamage = S[${CH.baseDamageFlat}u] * max(0.0, bucket - S[${CH.overloadAdd}u]) * (1.0 + S[${CH.compression}u] * params[${P.compressionScale}u]);
+  let flatDamage = S[${CH.baseDamageFlat}u] * max(0.0, bucket - S[${CH.overloadAdd}u]) * (1.0 + S[${CH.compression}u] * params[${P.compressionScale}u]) * attackFactor;
   let flatAdd = flatDamage * directDamage;
   if (flatAdd > 0.0 && total > 0.0) {
     let grow = 1.0 + flatAdd / total;
@@ -1865,7 +1869,7 @@ ${single ? `    shareExplosion();
   kPulls = magazine / kCycle;
   kDuration = 1.0 + max(-0.9, S[${CH.statusDuration}u]);
   kSteady = params[${P.steady}u] > 0.0;
-  kSeed = (baseTotal * db * finalFactor + flatDamage * (1.0 + S[${CH.damageMultiplier}u])) * params[${P.sniperCombo}u];
+  kSeed = (baseTotal * db * finalFactor * attackFactor + flatDamage * (1.0 + S[${CH.damageMultiplier}u])) * params[${P.sniperCombo}u];
   kMagazine = magazine;
   kBeamStart = params[${P.beamStart}u];
   kRestart = max(kBeamStart, 1.0 - (1.0 - kBeamStart) * max(0.0, pause - ${BEAM_DECAY_DELAY.toFixed(2)}) / ${BEAM_DECAY_TIME.toFixed(2)});

@@ -66,14 +66,16 @@ void test('elemental augments add their element: Toxic Blight +100% Toxin on Mir
 void test('every weapon-specific mod with a damage effect fits its weapon and changes the build', () => {
   const numbers = (build: ResolvedBuild) => JSON.stringify(Object.entries(build).filter(([, value]) => typeof value === 'number').concat([['damage', build.damage.perProjectile]] as [string, unknown][]));
   // Head hits: a weak point mod (Pain Points) does nothing on the body.
-  const onHead = (weapon: string, mods: string[]) => resolveBuild(snapshot, { weapon, mods, stackMode: 'max', conditions: { aiming: true }, hit: 'head' });
+  const onHead = (weapon: string, mods: string[], mode?: string) => resolveBuild(snapshot, { weapon, mods, mode, stackMode: 'max', conditions: { aiming: true }, hit: 'head' });
   let checked = 0;
   for (const mod of Object.values(snapshot.mods)) {
     if (mod.conclave || mod.classes.length !== 1 || !mod.effects.some((effect) => DAMAGE_TARGETS.has(effect.target))) continue;
     const weapon = lookup(snapshot.weapons, mod.classes[0]);
     if (!weapon) continue;
     assert.ok(modsForWeapon(snapshot, weapon).includes(mod), `${mod.name} is not offered on ${weapon.name}`);
-    assert.notEqual(numbers(onHead(weapon.name, [mod.name])), numbers(onHead(weapon.name, [])), `${mod.name} does nothing on ${weapon.name}`);
+    // Volatile Variant raises the status chance of the explosion only, which a build without a named attack leaves out (#481).
+    const mode = mod.name === 'Volatile Variant' ? 'Normal Attack' : undefined;
+    assert.notEqual(numbers(onHead(weapon.name, [mod.name], mode)), numbers(onHead(weapon.name, [], mode)), `${mod.name} does nothing on ${weapon.name}`);
     checked++;
   }
   assert.ok(checked >= 25, `only ${String(checked)} weapon-specific mods checked`);

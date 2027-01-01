@@ -67,7 +67,7 @@ export interface ModelItem {
 const SUMMED_CHANNELS = ['baseDamage', 'overloadAdd', 'directDamage', 'critChance', 'critChanceFlat', 'critDamage', 'critDamageFlat',
   'statusChance', 'statusChanceFlat', 'multishot', 'multishotLock', 'fireRate', 'fireRateLock', 'reloadSpeed', 'magazine', 'statusDamage',
   'statusDuration', 'weakPointDamage', 'headshotMultiplier', 'bodyshotMultiplier', 'weakPointCritChance', 'baseDamageFlat', 'heavyAttackSpeed',
-  'physicalMod:impact', 'physicalMod:puncture', 'physicalMod:slash', 'punctureStacks'];
+  'physicalMod:impact', 'physicalMod:puncture', 'physicalMod:slash', 'punctureStacks', 'attackDamage'];
 
 type Resolved = ReturnType<typeof resolveBuild>;
 
@@ -94,6 +94,8 @@ function channelsOf(snapshot: Snapshot, resolved: Resolved, mods: BuildMod[], { 
   const totals = resolved.bonusTotals;
   const out = new Array<number>(NC).fill(0);
   for (const name of SUMMED_CHANNELS) out[CH[name]] = totals[name] ?? 0;
+  // Flat rounds (Stinging Truth) as the share of the weapon's own magazine they are.
+  out[CH.magazine] += (lookup(totals, 'magazineFlat') ?? 0) / Math.max(1, resolved.baseStats.magazineSize);
   // The Incarnon form's charges are no magazine: mods do not change them (build.ts firingOf, #141).
   if (resolved.incarnonFormActive) out[CH.magazine] = 0;
   // A product of (1 + x) factors, not a sum: kept as its excess over 1.
@@ -355,7 +357,8 @@ function statusParams({ snapshot, plan, zero, params }: ParamSource): void {
   params[P.requireMask] = plan.requireStatus.reduce((mask, type) => mask | (1 << DAMAGE_TYPES.indexOf(type)), 0);
   params[P.fixedElementMask] = plan.fixed.reduce((mask, mod) => {
     const element = modElement(snapshot.mods[mod.name]);
-    return element ? mask | (1 << BASE_ELEMENTS.indexOf(element)) : mask;
+    // One that waits for a switch (Proton Snap) may add nothing.
+    return element && (zero.elementBonuses[element] ?? 0) > 0 ? mask | (1 << BASE_ELEMENTS.indexOf(element)) : mask;
   }, 0);
   // Base elements of the fixed part's arcanes and buffs (Arcane Thermodynamic: Cold, then Heat), paired after
   // every mod's in source order (build.ts combineElements): base-5 digits of element index + 1, first lowest.

@@ -12,7 +12,7 @@
  */
 import { isMovementEffect } from './frame-stats.ts';
 import type { Build, ResolvedBuild } from './build.ts';
-import { arcaneGroupOf, arcaneSlotsOf, COMPRESSION_NOT_AIMING, conditionStacks, fireModeChoices, hitZoneOf, needsAiming, resolveBuild, statsForMode } from './build.ts';
+import { arcaneGroupOf, arcaneSlotsOf, COMPRESSION_NOT_AIMING, conditionStacks, fireModeChoices, hitZoneOf, isSlam, needsAiming, resolveBuild, statsForMode, switchedOff } from './build.ts';
 import { arcaneEffectsAt, RESIDUAL_ARCANE_ELEMENT, runKillSources } from './arcanes.ts';
 import { DEFAULT_KILLS, GROUP_SIZE, hitEnemy, type EnemyHit, type HitOptions } from './damage.ts';
 import { scaleEnemy, type ScaledEnemy } from './enemy.ts';
@@ -34,7 +34,7 @@ export const DAMAGE_TARGETS = new Set([
   'baseDamage', 'multishot', 'critChance', 'critDamage', 'statusChance', 'statusDuration',
   'statusDamage', 'fireRate', 'reloadSpeed', 'magazine', 'element', 'forcedProc',
   'directDamage', 'factionDamage', 'headshotMultiplier', 'heavyAttackDamage', 'heavyAttackSpeed', 'comboDuration',
-  'convert', 'ammoMax', 'blastRadius', 'impactProc', 'weakPointDamage', 'weakPointCritChance', 'throwDamage',
+  'convert', 'ammoMax', 'blastRadius', 'impactProc', 'weakPointDamage', 'weakPointCritChance', 'throwDamage', 'firstShotDamage', 'slamAttackDamage',
 ]);
 
 /**
@@ -45,13 +45,14 @@ export const LEFT_OUT_TARGETS: Record<string, string> = {
   initialCombo: 'only the ability combo weapons (Whipclaw) read it, a melee search assumes a full combo anyway, and the GPU search cannot add it per mod',
 };
 
-/** Whether an effect can count in the fights asked for: head hits, throws and open mercy kills are the request's to say. */
+/** Whether an effect can count in the fights asked for: the attack, head hits and what the player has to switch on are the request's to say. */
 function canCount(mod: ModData, effect: ModData['effects'][number], weapon: WeaponData, base: Partial<Build>): boolean {
   if (!DAMAGE_TARGETS.has(String(effect.target))) return false;
   const headOnly = effect.target === 'weakPointDamage' || effect.target === 'weakPointCritChance';
   if (effect.target === 'throwDamage') return Boolean(base.mode ? statsForMode(weapon, base.mode).mode?.trigger === 'Thrown' : base.conditions?.throwing);
-  if (!headOnly) return true;
+  if (effect.target === 'slamAttackDamage') return isSlam(statsForMode(weapon, base.mode).mode);
   // At "max" stacks everything counts but what the player has to switch on.
+  if (!headOnly) return base.sourceStacks?.[mod.name] !== undefined || !switchedOff(effect.condition, base.conditions ?? {});
   return hitZoneOf(base) === 'head'
     && conditionStacks(effect, base.conditions ?? {}, { mode: base.stackMode === 'none' ? 'none' : 'max', override: base.sourceStacks?.[mod.name], hit: 'head' }) > 0;
 }

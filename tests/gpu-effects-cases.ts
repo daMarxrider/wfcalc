@@ -34,6 +34,10 @@ export const EFFECTS: [string, Case][] = [
   // #476: the bonus is not on the evolution's damage where it adds, and on all of it where it multiplies.
   ['evolution damage and Galvanized Shot, added (Dual Toxocyst)', search('Dual Toxocyst', { ...MAX, incarnon: ['Carnage Reign', 'form'], buffs: ['eclipse'] }, { form: 'incarnon', fixed: ['Galvanized Shot'] })],
   ['evolution damage and Galvanized Shot, multiplied (Kunai)', search('Kunai', { ...MAX, incarnon: ["Sage's Resolve", 'form'] }, { form: 'incarnon', fixed: ['Galvanized Shot'] })],
+  // #481: on top of everything else, Condition Overload's kind of bonus included.
+  ["a magazine's first shot, with Eclipse (Vectis)", search('Vectis', { ...MAX, buffs: ['eclipse'] }, { form: 'normal', fixed: ['Primed Chamber', 'Galvanized Aptitude'] })],
+  ["a slam with Seismic Wave and Nira's Set (Nikana Prime)", search('Nikana Prime', { mode: 'Slam Attack', frameMods: ["Nira's Hatred"] }, { fixed: ['Seismic Wave'] })],
+  ['flat rounds (Viper)', search('Viper', {}, { fixed: ['Stinging Truth'] })],
   ['Microwave counts as a status type (Kuva Nukor)', search('Kuva Nukor', MAX, { fixed: ['Galvanized Shot'] })],
   // #450: a second hit of 25% (50%) of each hit, of a type the builds may or may not have, whose proc that hit seeds.
   ["Resupply's extra hit, Heat", search('Soma Prime', { buffs: ['resupply', 'roar'] }, { form: 'normal' })],

@@ -372,6 +372,9 @@ export type EffectTarget =
   | 'baseDamage'
   /** Resupply's extra hit: a share of each hit as a second one of `element`. */
   | 'extraHit'
+  /** Only the first shot of a magazine, or a slam: build.ts ATTACK_ONLY. */
+  | 'firstShotDamage'
+  | 'slamAttackDamage'
   | 'multishot'
   | 'critChance'
   | 'critDamage'
@@ -417,6 +420,8 @@ export interface Effect {
   doublesForBows?: boolean;
   /** True when the value is a flat amount (e.g. ``+1.2 Punch Through``), not a fraction. */
   flat?: boolean;
+  /** True when only the explosion gets it, not the direct hit (Volatile Variant). */
+  explosionOnly?: boolean;
   /** The shot has to have this many pellets, multishot mods included (Shotgun Chipflip). */
   minPellets?: number;
   /** Maximum stacks of a stacking effect. */

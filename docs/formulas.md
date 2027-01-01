@@ -185,6 +185,15 @@ Not modelled: charged shots and launcher clusters (#454); Stropha's heavy shot (
 attacks the data does not have; Zenistar's disc, where the table (1040%) and the weapon's own page ("does not affect the disc's
 damage") disagree. Lifted, Knockdown and Glue count as status types in the game and not here: add them to `extraStatusTypes`.
 
+### The first shot of a magazine, slam attacks (`Primed Chamber`, `Seismic Wave`, `Nira's Set`)
+
+Primed Chamber and Charged Chamber add to each other and multiply everything else, status ticks too (wiki: "applied
+multiplicatively after all other modifiers from mods and abilities"): Vectis with Serration and Primed Chamber deals
+`225 × 2.65 × 2 = 1192.5`. A shot averages `1 / magazine` of the bonus. The Incarnon form gets nothing (patch 43.5).
+
+Seismic Wave (+200%) and Nira's Set (+150% a piece) add to each other in the same place, on a slam only: Nikana Prime's slam
+`396 × 3 = 1188`. Slams inside a stance combo and Jat Kusar's heavy attack explosion, which the game raises too, are not modelled.
+
 ### Faction damage
 
 `Bane of Grineer` and friends are a separate multiplier bucket
