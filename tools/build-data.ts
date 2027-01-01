@@ -281,6 +281,8 @@ export function buildMods(unmatchedReport: string[]): Record<string, ModData> {
   let partialCount = 0;
   const exilusNames = exilusModNames();
   for (const [name, entry] of Object.entries<Loose>(module.Mods ?? {})) {
+    // In the game's files, but not released (Primed Electrified Barrel); the wiki gives the update once it is.
+    if (entry.Introduced === 'TBA') continue;
     const internal = typeof entry.InternalName === 'string' ? entry.InternalName : '';
     const byName = internal ? undefined : exportNames.get(name.toLowerCase());
     if (byName === null) console.log(`mods: ${name} has no InternalName and its name fits several cards: no per-rank stats`);

@@ -108,7 +108,8 @@ const TARGET_RULES: [RegExp, Mapped][] = [
   [/^(?:ammo maximum|ammo capacity)$/, { target: 'ammoMax', op: 'add' }],
   [/^punch through$/, { target: 'punchThrough', op: 'add' }],
   [/^accuracy$/, { target: 'accuracy', op: 'add' }],
-  [/^(?:combo duration|combo count chance)$/, { target: 'comboCount', op: 'add' }],
+  [/^combo count chance$/, { target: 'comboCount', op: 'add' }],
+  [/^combo duration$/, { target: 'comboDuration', op: 'add' }],
   [/^initial combo$/, { target: 'initialCombo', op: 'add' }],
   [/^heavy attack efficiency$/, { target: 'heavyAttackEfficiency', op: 'add' }],
   [/^melee damage on heavy attack$/, { target: 'heavyAttackDamage', op: 'add' }],
@@ -296,9 +297,7 @@ const NOISE_RULES: RegExp[] = [
   /^.*companion.*$/i,
   /^.*ore gaze.*$/i,
   /^.*k-drive.*$/i,
-  /^.*conservation.*$/i,
-  /^.*fishing.*$/i,
-  /^.*mining.*$/i,
+  /^.*(?:conservation|fishing|mining).*$/i,
   /^.*pickpocket.*$/i,
   /^-?\d+%? (?:chance to )?(?:proc|apply) /i,
   /^instant (?:reload|weapon swap)/i,
@@ -323,7 +322,6 @@ const NOISE_RULES: RegExp[] = [
   /^blocking taunts/i,
   /^reset melee combo timer/i,
   /^fast strikes/i,
-  /^converts? \d+% of energy used/i,
   /^killing enemies grants allies/i,
   /^\d+%? additional combo count chance on lifted/i,
   /^melee attacks knock down enemies/i,
@@ -348,7 +346,7 @@ const NOISE_RULES: RegExp[] = [
  * Keeping them separate from genuinely unknown lines is what makes the coverage report honest.
  */
 const OUT_OF_SCOPE_KEYWORDS: RegExp[] = [
-  /movement speed|sprint|dodge|revive speed|mobility/i,
+  /movement speed|sprint|dodge|evasion|revive speed|mobility/i,
   /health orb|heal rate|life steal|restores? \d+ health/i,
   /bounce|attraction range|parry angle/i,
   /stagger|knockdown|resist/i,
@@ -374,16 +372,22 @@ const OUT_OF_SCOPE_KEYWORDS: RegExp[] = [
   /reduces? enemy armor|armor by \d+/i,
 ];
 
+/**
+ * Damage effects this model does not have, which the two lists above would take: they mark the mod as a lower bound (#481).
+ * True Punishment, Energy Channel, Lohk Canticle, Hunter Synergy and Mecha Overdrive.
+ */
+const LOST_EFFECTS = /additional combo count chance$|^converts \d+% of energy used|^killing enemies grants allies .*fire rate|primary weapon .* added to companion$/i;
+
 /** Returns true when a stat line is a real effect that this model cannot use. */
 export function isOutOfScope(line: string): boolean {
   const text = line.toLowerCase().trim();
-  return OUT_OF_SCOPE_KEYWORDS.some((re) => re.test(text));
+  return !LOST_EFFECTS.test(text) && OUT_OF_SCOPE_KEYWORDS.some((re) => re.test(text));
 }
 
 /** Returns true when a stat line is known to be irrelevant to damage maths. */
 export function isNoise(line: string): boolean {
   const text = line.toLowerCase().trim();
-  return NOISE_RULES.some((re) => re.test(text));
+  return !LOST_EFFECTS.test(text) && NOISE_RULES.some((re) => re.test(text));
 }
 
 /**
@@ -393,6 +397,8 @@ export function isNoise(line: string): boolean {
 export function splitStatLines(stats: string[]): string[] {
   return stats
     .flatMap((s) => cleanStatText(s).split('\n'))
+    // The posture mods: how the companion behaves, then the effect on the same line.
+    .flatMap((s) => s.split(/(?<=^the companion [^.]*\.) (?=\+|attacks inflict)/i))
     // Proton Snap: what it gives lasts 20 s from the latch, so it is a condition like "On Kill:".
     .map((s) => s.replace(/^hold wall latch for \d+s to gain /i, 'After Wall Latch: '))
     // Volatile Variant: the status chance is the explosion's alone (wiki).
