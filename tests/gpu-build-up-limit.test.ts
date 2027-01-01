@@ -27,8 +27,8 @@ const fullStacks = (model: GpuModel): GpuModel => {
 
 /** Builds that score higher with the stacks they have than with all of them. */
 const FEWER_IS_MORE: [string, GpuModel, string[]][] = [
-  ['fire rate, Arcane Acceleration', search({ weapon: 'Grinlok', base: { ...MAX, warframeArcanes: ['Arcane Acceleration'] } }),
-    ['Wildfire', 'Point Strike', 'Serration', 'Split Chamber', 'Vigilante Armaments', 'Malignant Force', 'Rime Rounds', 'Magazine Warp']],
+  ['fire rate, Arcane Acceleration', search({ weapon: 'Grinlok', fixed: ['Magazine Warp'], base: { ...MAX, warframeArcanes: ['Arcane Acceleration'] } }),
+    ['Wildfire', 'Point Strike', 'Serration', 'Split Chamber', 'Vigilante Armaments', 'Malignant Force', 'Rime Rounds']],
   ['status chance, Primary Crux', search({ weapon: 'Grinlok', base: { ...MAX, hit: 'head', arcanes: ['Primary Crux'] } }),
     ['Primed Cryo Rounds', 'Rime Rounds', 'Primary Acuity', 'Hunter Track']],
 ];
@@ -62,7 +62,7 @@ void test('each channel on its own: damage and crit damage, upwards, whatever th
 });
 
 void test('with an arcane that only adds damage no build scores higher with fewer stacks', () => {
-  const model = fourMods({ weapon: 'Acceltra', base: { ...MAX, hit: 'head', arcanes: ['Primary Deadhead'] } });
+  const model = fourMods({ weapon: 'Lex Prime', base: { ...MAX, hit: 'head', arcanes: ['Cascadia Flare'] } });
   const full = fullStacks(model);
   const priced = scoredBuilds(model).map(({ combo, score }) => ({ name: names(model, combo), score, limit: proxyScore(full, combo) }));
   assert.deepEqual(priced.filter(({ score, limit }) => score > limit).map(({ name }) => name), []);
@@ -71,8 +71,8 @@ void test('with an arcane that only adds damage no build scores higher with fewe
 
 // Its kill lands next to the first reload: three rounds stopped at a length the fight does not have, 9% too fast.
 void test('the length of a fight with a reload buff settles as in the exact ranking', () => {
-  const request = { ...FIGHT, weapon: 'Latron Prime', kills: 1, pool: 60, base: { ...MAX, arcanes: ['Primary Plated Round'] } };
-  const mods = ['Magazine Warp', 'Sensate Rounds', 'Infected Clip', 'High Voltage', 'Thermite Rounds', 'Split Chamber', 'Rime Rounds', 'Magnetic Capacity'];
+  const request = { ...FIGHT, weapon: 'Latron Prime', kills: 1, pool: 60, fixed: ['Magazine Warp'], base: { ...MAX, arcanes: ['Primary Plated Round'] } };
+  const mods = ['Sensate Rounds', 'Infected Clip', 'High Voltage', 'Thermite Rounds', 'Split Chamber', 'Rime Rounds', 'Magnetic Capacity'];
   const model = gpuModel(snapshot, request, 20);
   assert.ok(model.params[P.reload] > 0);
   const exact = scoreCombinations(snapshot, gpuPlan(snapshot, request), [mods], 1, { prune: false }).top[0].score;
