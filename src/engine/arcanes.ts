@@ -161,7 +161,7 @@ export function noEffectWarning(name: string): string | null {
 
 const dexterity = (rank: number): Effect[] => [
   effect('baseDamage', 0.1 * (rank + 1), `On Melee Kill: +${pct(0.1 * (rank + 1))} Damage for 20s, up to 6x`, { condition: 'onMeleeKill', maxStacks: 6 }),
-  ...(rank === 5 ? [effect('comboCount', 7.5, '+7.5s Combo Duration', { flat: true })] : []),
+  ...(rank === 5 ? [effect('comboDuration', 7.5, '+7.5s Combo Duration', { flat: true })] : []),
 ];
 
 /** Damage vulnerability per Void Sling, by rank (wiki: Magus Accelerant, Magus Destruct). */

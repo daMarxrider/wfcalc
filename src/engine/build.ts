@@ -1364,6 +1364,9 @@ function whyNoBuff(definition: BuffDefinition, weapon: BuffContext & { amp: bool
 /** Aura mods name a weapon class when their bonus is for that class only (Rifle Amp, Steel Charge). */
 const CLASS_SCOPED_AURA = /\b(?:rifle|pistol|shotgun|sniper|melee|companion)\b/i;
 
+/** A class-scoped aura that gives damage, whether its effect is in the data or not (Dead Eye's is not). */
+const CLASS_DAMAGE_AURA = /\b(?:rifle|pistol|shotgun|sniper)\b[\w ]* damage\b/i;
+
 /**
  * Aura mods among the frame mods buff the weapon like a mod of the same stat (Elemental Focus:
  * +12% Status Chance, Worthy Comradery). Melee auras (Steel Charge, Swift Momentum) count on melee
@@ -1374,7 +1377,7 @@ function addAuraSources(r: Resolving): void {
   for (const entry of r.build.frameMods ?? []) {
     const named = typeof entry === 'string' ? { name: entry } : entry;
     const mod = byExactName(r.snapshot.mods, named.name);
-    if (!mod?.classes.includes('Aura') || !mod.effects.length) continue;
+    if (!mod?.classes.includes('Aura') || (!mod.effects.length && !CLASS_DAMAGE_AURA.test(mod.description))) continue;
     const scope = CLASS_SCOPED_AURA.exec(mod.description)?.[0].toLowerCase();
     if (scope === 'melee' && r.weapon.category !== 'melee') {
       r.collected.inactive.push(`${mod.name}: only buffs melee weapons`);
