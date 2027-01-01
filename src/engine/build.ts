@@ -36,7 +36,7 @@ import { frameStatsOf, isMovementEffect, type FrameStats } from './frame-stats.t
 import { abilityStrengthFromMods, buffById, buffEffects, ownAbilityWeapon, ownsAbility, type BuffContext, type BuffDefinition } from './buffs.ts';
 import { shardEffects, type ShardSpec } from './shards.ts';
 import { hasRivenSlot, rivenEffects, type RivenSpec } from './riven.ts';
-import { arcaneEffectsAt, arcaneScopeMiss, energyDepletedUptime, enervateCritChance, enervateHitsPerShot, isDualPistols, noEffectWarning, reloadBuffSeconds, reloadConditionUptime, reloadUptimeIn, RESIDUAL_ARCANE_ELEMENT, type ResidualElement } from './arcanes.ts';
+import { arcaneEffectsAt, arcaneScopeMiss, energyDepletedUptime, enervateCritChance, enervateHitsPerShot, takesSlipShot, noEffectWarning, reloadBuffSeconds, reloadConditionUptime, reloadUptimeIn, RESIDUAL_ARCANE_ELEMENT, type ResidualElement } from './arcanes.ts';
 import { ammoCost, incarnonAmmoEffects, modAmmoEffects, roundsPerTick, weaponAmmoEffects, type AmmoBuff } from './ammo.ts';
 import { COMBO, HIDDEN_STATUS, ignoresMultishot, isBatteryWeapon, necrophagicVigor, NEXT_SHOT, shellReload, spoolSeconds, weaponTraitEffects } from './traits.ts';
 import { arcaneProcRates, ENCUMBER_TYPES, procRates, sustainedPulls } from './dot.ts';
@@ -45,7 +45,7 @@ import { InputError } from '../errors.ts';
 import { overloadMultiplies, overloadShare } from './overload.ts';
 import { EXALTED, exaltedDefaultMode, exaltedSetup, hasAbilityCombo, hasFixedRate, type ChromaticElement } from './exalted.ts';
 import { lookup } from '../lookup.ts';
-import { arsenalAttack, attackModes, attackTrigger, baseSum, clusterNote, explosionProfile, incarnonFormRate, isFireMode, plainHeadshots, radialChildren, radialOf, statsForMode, type ExplosionAttack } from './attacks.ts';
+import { explosionsOf, arsenalAttack, attackModes, attackTrigger, baseSum, clusterNote, explosionProfile, incarnonFormRate, isFireMode, plainHeadshots, radialChildren, radialOf, statsForMode, type ExplosionAttack } from './attacks.ts';
 
 export { attackModes, pairedRadial, radialOf, statsForMode } from './attacks.ts';
 import { isPositive } from '../numbers.ts';
@@ -70,7 +70,7 @@ const WEAK_POINT_CONDITION = /weakpoint|weak_point|headshot/i;
 /**
  * Weak-point conditions that head hits trigger by themselves: every shot at the head is one
  * (Dual Toxocyst's Frenzy, Arcane Rage, Primary Crux, Headcracker, Sequential Skullbuster).
- * Not the kill ones (a head hit is not a kill) nor Shotgun Chipflip's weak-point/body split.
+ * Not the kill ones (a head hit is not a kill).
  */
 const isHeadHitTrigger = (part: string): boolean => WEAK_POINT_CONDITION.test(part) && !/kill|split/i.test(part);
 /**
@@ -78,9 +78,9 @@ const isHeadHitTrigger = (part: string): boolean => WEAK_POINT_CONDITION.test(pa
  * mercyOpen (Update 45's Exploitation, Death Sender, Final Mercy): the target is open to a Mercy
  * Kill, which only low-health enemies of mercy-capable factions are.
  * Also the Update 45 arcanes that need a rare setup: invisible vs an Overguard target (Primary
- * Darkshot), a blast split between weak point and body (Shotgun Chipflip), the player's own Overguard (Secondary Dauntless).
+ * Darkshot), the player's own Overguard (Secondary Dauntless).
  */
-const PLAYED_CONDITIONS = ['aiming', 'surgeShot', 'sliding', 'airborne', 'sprinting', 'throwing', 'mercyOpen', 'invisibleOverguard', 'weakPointSplit', 'playerOverguard'];
+const PLAYED_CONDITIONS = ['aiming', 'surgeShot', 'sliding', 'airborne', 'sprinting', 'throwing', 'mercyOpen', 'invisibleOverguard', 'playerOverguard'];
 
 /** The throw a glaive fires with the "throwing" switch on: the charged one on a heavy attack. */
 export function throwModeOf(weapon: WeaponData, heavyAttack: boolean): string | undefined {
@@ -390,6 +390,8 @@ export interface ResolvedBuild {
    * 1 when it does not stack) and the stacks counted now: what a stack picker needs.
    */
   conditionalSources: { name: string; kind: string; cap: number; stacks: number; conditions: string[] }[];
+  /** The Warframe arcanes whose Ability Strength has stacks, for the stack picker; they are not part of the fight. */
+  strengthSources: { name: string; kind: string; cap: number; stacks: number; conditions: string[] }[];
   /** Non-fatal problems (mod does not fit, incompatible pair, rank out of range). */
   warnings: string[];
 }
@@ -437,7 +439,8 @@ export function conditionStacks(effect: Effect, conditions: Conditions, context:
 function maxedStacks(condition: string, conditions: Conditions, hit: HitZone, cap: number): number {
   const parts = condition.split('+');
   const playedOff = PLAYED_CONDITIONS.some((played) => parts.includes(played) && !conditions[played]);
-  const stacks = (WEAK_POINT_CONDITION.test(condition) && hit !== 'head') || playedOff ? 0 : cap;
+  const missed = (WEAK_POINT_CONDITION.test(condition) && hit !== 'head') || (condition === 'onBodyHit' && hit === 'head');
+  const stacks = missed || playedOff ? 0 : cap;
   // Void Slings add up without a limit: there is no cap to go to.
   if (parts.includes('voidSlings')) return Number(lookup(conditions, 'voidSlings') ?? 1);
   const { surgeShot } = conditions;
@@ -453,7 +456,7 @@ function countedStacks(condition: string, conditions: Conditions, hit: HitZone, 
   let stacks = 1;
   for (const part of condition.split('+')) {
     // A ramping buff the player picked counts as fully built (all its stacks) unless they say otherwise.
-    const assumed = part === 'buffRamp' || (hit === 'head' && isHeadHitTrigger(part)) ? cap : undefined;
+    const assumed = part === 'buffRamp' || (hit === 'head' && isHeadHitTrigger(part)) || (hit === 'body' && part === 'onBodyHit') ? cap : undefined;
     const raw = lookup(conditions, part) ?? (part === 'voidSlings' ? 1 : assumed);
     if (!raw) return 0; // undefined, false or 0 -> effect inactive
     if (typeof raw === 'number' && raw > stacks) stacks = raw;
@@ -797,6 +800,8 @@ interface Resolving {
   directShare: number;
   /** The combo multiplier in the attack's damage (useHeavyAttack), 1 when it has none. */
   attackCombo: number;
+  /** ResolvedBuild.strengthSources. */
+  strengthSources: ResolvedBuild['strengthSources'];
   /** ResolvedBuild.singleExplosion. */
   singleExplosion: WeaponStats | null;
   /** Equipped pieces per set. */
@@ -988,6 +993,7 @@ function startResolving(snapshot: Snapshot, build: Build, weapon: WeaponData, ex
     windUp: 0,
     directShare: 1,
     attackCombo: 1,
+    strengthSources: [],
     singleExplosion: null,
     setPieces: new Map(),
     reloadBuffs: new Set(),
@@ -1176,7 +1182,7 @@ function addWeaponArcanes(r: Resolving): number | null {
     usedGroups.set(group, [...taken, arcane.name]);
     if (arcane.name === 'Primary Compression') compressionRank = Math.min(rank ?? arcane.maxRank, arcane.maxRank);
     // Values come at the equipped rank already (arcanes.ts), so no further rank scaling.
-    const effects = arcaneEffectsAt(arcane, rank, { heavyAttack: Boolean(build.heavyAttack), dualPistols: isDualPistols(weapon), comboMultiplier: r.comboMultiplier, pellets: r.stats.multishot });
+    const effects = arcaneEffectsAt(arcane, rank, { heavyAttack: Boolean(build.heavyAttack), dualPistols: takesSlipShot(weapon), comboMultiplier: r.comboMultiplier });
     const without = effects.length ? null : noEffectWarning(arcane.name);
     if (without) collected.warnings.push(without);
     r.sources.push(plainSource(arcane.name, effects, 'weaponArcane'));
@@ -1254,28 +1260,41 @@ function useExalted(r: Resolving, exalted: ExaltedSetup): void {
   }
 }
 
+/** Pax Bolt on the kitgun: Ability Strength for an ability cast within 4 s of a headshot kill (wiki: additive with Intensify). */
+function paxBoltStrength(r: Resolving): number {
+  const equipped = r.weapon.type === 'Kitgun' || r.weapon.modular ? (r.build.arcanes ?? []).map((entry) => (typeof entry === 'string' ? { name: entry } : entry)) : [];
+  const bolt = equipped.find((entry) => entry.name === 'Pax Bolt');
+  const arcane = bolt && lookup(r.snapshot.arcanes, bolt.name);
+  const up = r.build.sourceStacks?.['Pax Bolt'] ?? Number(lookup(r.conditions, 'onWeakPointKill') ?? 0);
+  return arcane && up > 0 ? arcaneEffectsAt(arcane, bolt.rank)[0].value : 0;
+}
+
 /**
- * Archon Shards and Ability Strength: shard weapon bonuses join the mod pools; Crimson strength
- * only adds to a strength derived from frame mods (a typed-in strength is the frame's final figure).
- * Frame mods decide the strength only when one of them (or a frame arcane) carries Ability
- * Strength: an aura or Vitality alone keeps the typed-in figure.
+ * Ability Strength from the frame's mods and arcanes, when one of them carries it; null otherwise: an aura or Vitality alone
+ * keeps the typed-in figure.
  */
-/** Ability Strength from the frame's mods and arcanes, when one of them carries it; null otherwise. */
 function frameStrengthOf(r: Resolving): number | null {
   const { build } = r;
   if (!build.frameMods?.length && !build.warframeArcanes?.length) return null;
-  const derived = abilityStrengthFromMods(r.snapshot, build.frameMods ?? [], build.warframeArcanes ?? [], r.conditions);
+  const conditions = { maxHealth: maxHealth(r.snapshot, build), ...r.conditions };
+  const derived = abilityStrengthFromMods(r.snapshot, build.frameMods ?? [], build.warframeArcanes ?? [], { conditions, pinned: build.sourceStacks });
   for (const warning of derived.warnings) r.collected.warnings.push(`frame: ${warning}`);
+  r.strengthSources = derived.sources;
   return derived.hasStrengthSource ? derived.strength : null;
 }
 
+/**
+ * Archon Shards and Ability Strength: shard weapon bonuses join the mod pools; Crimson strength
+ * only adds to a strength derived from frame mods (a typed-in strength is the frame's final figure).
+ * Pax Bolt adds to either: it is a buff in the mission, in no arsenal's figure.
+ */
 function addStrengthSources(r: Resolving): { abilityStrength: number; strengthFromFrame: boolean; shards: ReturnType<typeof shardEffects>; exalted: ReturnType<typeof exaltedSetup> } {
   const { build, collected, weapon } = r;
   const frameStrength = frameStrengthOf(r);
   const shards = shardEffects(build.shards, weapon.category);
   for (const warning of shards.warnings) collected.warnings.push(warning);
   const strengthFromFrame = frameStrength !== null;
-  const abilityStrength = frameStrength !== null ? frameStrength + shards.abilityStrength : build.abilityStrength ?? 100;
+  const abilityStrength = (frameStrength !== null ? frameStrength + shards.abilityStrength : build.abilityStrength ?? 100) + 100 * paxBoltStrength(r);
   const exalted = exaltedSetup(weapon, {
     strength: abilityStrength, frameMods: [...(build.frameMods ?? []), ...(build.augments ?? [])], frame: build.frame,
     modeName: r.mode?.name ?? weapon.modes[0]?.name, chromaticElement: build.chromaticElement, stackMode: build.stackMode,
@@ -1517,9 +1536,14 @@ function reloadGate(r: Resolving, source: Source, effect: Effect, counted: numbe
   return plated ? 1 : steady;
 }
 
+/** Pellets of a shot with the multishot gathered so far; the player (or a search that cannot know them yet) can give the number. */
+const pelletsOf = (r: Resolving): number => Number(lookup(r.conditions, 'pelletsPerShot')
+  ?? r.stats.multishot * (1 + (r.collected.byTarget.get('multishotLock') ? 0 : r.collected.byTarget.get('multishot') ?? 0)));
+
 /** Stacks of an effect counted now, times the share of the fight its condition is up. */
 function effectStacks(r: Resolving, source: Source, effect: Effect): number {
   const { build, stats } = r;
+  if (effect.minPellets && pelletsOf(r) < effect.minPellets - 1e-9) return 0;
   const counted = conditionStacks(effect, r.conditions, { mode: build.stackMode ?? 'custom', override: build.sourceStacks?.[source.name], hit: hitZoneOf(build) });
   // Eternal Onslaught: switched on, it is up for the share of the amp's energy cycle spent depleted.
   // Ammo Efficiency stretches that cycle; collectEffects gathers it before this effect.
@@ -1742,11 +1766,11 @@ function collectEffects(r: Resolving): { conditional: Map<string, ConditionalSou
   const conditional = new Map<string, ConditionalSource>();
   let usesStatusTypes = false;
   for (const source of r.sources) if (source.partial) r.collected.unsupported.push(source.name);
-  // Energy-depleted effects last: their uptime reads the Ammo Efficiency gathered from the rest.
+  // Last: energy-depleted effects, whose uptime reads the Ammo Efficiency gathered from the rest, and those that count the modded pellets.
   const late: { source: Source; effect: Effect }[] = [];
   for (const source of r.sources) {
     for (const effect of source.effects) {
-      if (effect.condition === 'on_energy_depleted') late.push({ source, effect });
+      if (effect.condition === 'on_energy_depleted' || effect.minPellets) late.push({ source, effect });
       else if (collectEffect(r, conditional, source, effect)) usesStatusTypes = true;
     }
   }
@@ -1818,7 +1842,15 @@ function applyBaseAdds(r: Resolving): void {
 /** The explosion radius Primary Compression reads for the attack fired. */
 function compressionEntry(r: Resolving): NonNullable<Snapshot['compression']>[string][number] | undefined {
   // The Incarnon form's attacks have rows of their own (Braton's "Incarnon Form + AoE"); Torid's form has none (wiki: 0%, Doesn't Work).
-  const entries = (r.snapshot.compression?.[r.weapon.name] ?? []).filter((entry) => /incarnon/i.test(entry.attack) === r.incarnonFormActive);
+  const table = r.snapshot.compression;
+  const inSpace = lookup(table ?? {}, r.weapon.name);
+  // Archguns are calculated for the ground (#470), where some explosions are smaller: the table's "(Atmosphere)" row.
+  const rows = inSpace && (lookup(table ?? {}, `${r.weapon.name} (Atmosphere)`) ?? inSpace);
+  const entries = (rows ?? []).filter((entry) => /incarnon/i.test(entry.attack) === r.incarnonFormActive);
+  if (entries.length < 2) return entries[0];
+  // Two explosions, two rows (Morgha's shots and its mortar): the row nearest to the radius of the attack fired.
+  const end = r.incarnonFormActive ? undefined : lookup(explosionsOf(r), 0)?.falloff.end;
+  if (end !== undefined) return entries.reduce((best, entry) => (Math.abs(entry.radius - end) < Math.abs(best.radius - end) ? entry : best), entries[0]);
   const wanted = normalizeName(r.mode?.name ?? '');
   return (wanted ? entries.find((candidate) => normalizeName(candidate.attack).includes(wanted)) : undefined) ?? entries[0];
 }
@@ -1853,6 +1885,10 @@ function compressionOf(r: Resolving, rank: number | null, bonus: Bonus): { multi
   // +3% Ammo Efficiency per metre lost, +0.5% per rank, whatever the damage bonus does (wiki).
   const ammo = (0.03 + 0.005 * rank) * 0.8 * radius;
   r.collected.byTarget.set('ammoEfficiency', bonus('ammoEfficiency') + ammo);
+  if (entry.effectiveness === 0) {
+    r.collected.warnings.push(`Primary Compression: no damage bonus on ${r.weapon.name} (bugged in the game), only Ammo Efficiency`);
+    return { ...none, ammo };
+  }
   return entry.stacking === 'adds' ? { multiplier: 1, add: value, ammo, radius: 0.2 } : { multiplier: 1 + value, add: 0, ammo, radius: 0.2 };
 }
 
@@ -2604,6 +2640,7 @@ function resolveAsGiven(snapshot: Snapshot, build: Build, explosion?: ExplosionA
     unsupportedMods: collected.unsupported,
     modsThatDoNotFit: collected.modsThatDoNotFit,
     inactiveConditions: collected.inactive,
+    strengthSources: r.strengthSources,
     conditionalSources: [...conditional.values()].map((entry) => ({ ...entry, conditions: [...entry.conditions] })),
     warnings: collected.warnings,
   };
