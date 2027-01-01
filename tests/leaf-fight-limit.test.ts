@@ -6,6 +6,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { resolveBuild, type Build, type BuildMod } from '../src/engine/build.ts';
 import type { BruteForcePlan } from '../src/engine/bruteforce.ts';
+import { makeRunBound } from '../src/engine/bruteforce.ts';
+import { fightTooLong } from '../src/engine/leaf-ceiling-fights.ts';
 import { cappedBuild, hitEnemy, pullCeiling } from '../src/engine/damage.ts';
 import { makeFightLimit, orderFights } from '../src/engine/leaf-ceiling.ts';
 import { drawn, game, planOf, scaledFor, seeded, type Shape } from './leaf-ceiling-check.ts';
@@ -135,3 +137,41 @@ void test('there is no answer where the ceiling has none, or without a limit', (
   for (const seconds of [Infinity, 0, -1, NaN]) assert.equal(limit(mods, null, seconds), false);
   assert.equal(makeFightLimit(game, { ...plan, kills: 1 }, scaledFor(plan)), null);
 });
+
+void test('Hek: an order the cheap limit lets through is given up before its build is resolved', () => {
+  const plan = planOf('Hek', [], { enemy: 'Bombard', level: 150, kills: 10 });
+  const order = ['Toxic Barrage', 'Contagious Spread', 'Frigid Blast', 'Blaze', 'Galvanized Savvy', 'Caustic Ruinate', 'Primed Ammo Stock', 'Amalgam Shotgun Barrage'].map((name) => ({ name }));
+  const exilus = { name: 'Vigilante Supplies' };
+  const { ceiling, fights } = defined(makeRunBound(game, plan.weapon, plan.base, { scaled: scaledFor(plan), objective: 'ttk', attenuation: plan.attenuation, mode: 'steady', kills: plan.kills }));
+  const run = runSeconds(plan, [...order, exilus]);
+  assert.ok(run > 36 && run < 37, String(run));
+  // The best 800 builds of a real search take up to 16.2 s.
+  assert.ok(defined(defined(ceiling)([order], exilus, 16.3))[0] < 10);
+  assert.equal(defined(fights)(order, exilus, 16.3), true);
+  assert.equal(defined(fights)(order, exilus, 1.0001 * run), false);
+  // Four shells and a reload: only the fight with the fewest pulls tells.
+  assert.equal(fightTooLong(defined(defined(orderFights(game, plan, scaledFor(plan)))(order, exilus, 16.3)), 10, 16.3), false);
+});
+
+/** Guns, whose triggers stop: a small magazine, a large one, a beam that spends half a round a tick, and the charges of an Incarnon form. */
+for (const [at, [weapon, base]] of ([['Hek', {}], ['Soma Prime', {}], ['Amprex', {}], ['Torid', { incarnon: ['form'] }]] as [string, Partial<Build>][]).entries()) {
+  void test(`no order of a gun is given up whose run fits: ${weapon}`, () => {
+    // At this level the runs are short enough for the fight with the fewest pulls to be asked about: under 173 s.
+    const plan = planOf(weapon, [], { enemy: 'Bombard', level: 20, kills: 10, base });
+    const limit = defined(makeFightLimit(game, plan, scaledFor(plan)));
+    let orders = 0;
+    let refused = 0;
+    for (const seed of [501, 601, 701]) {
+      for (const { mods } of drawn({ weapon, always: [] }, plan, seeded(seed + at))) {
+        for (const order of [mods, mods.toReversed()]) {
+          const run = runSeconds(plan, order);
+          assert.ok(Number.isFinite(run));
+          for (const share of [1.000001, 1.5]) assert.equal(limit(order, null, share * run), false, `${JSON.stringify(order)} takes ${String(run)} s, given up at ${String(share)} times that`);
+          orders++;
+          if (limit(order, null, 0.5 * run)) refused++;
+        }
+      }
+    }
+    assert.ok(orders === 240 && refused >= orders / 3, `${String(refused)} of ${String(orders)} orders given up at half their run`);
+  });
+}
