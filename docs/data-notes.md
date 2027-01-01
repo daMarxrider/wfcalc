@@ -142,7 +142,9 @@ Cloudflare. Do not use it.
 
 30. **"Fire Rate cannot be modified"** (Cannonade mods) is a rule with no stat line. It is
     injected from the wiki description as a `fireRateLock` effect, and the engine then
-    ignores every fire rate bonus including penalties.
+    ignores every fire rate bonus including penalties. The same mods fit only a weapon whose every fire mode is
+    semi-auto (wiki). `alsoFires` names the ones with another mode, from the wiki modules: with an attack of their own
+    (Argonak, Phenmor), or in the form of an Incarnon Genesis (Torid), which counts once the build has an evolution (#481).
     "Multishot cannot be modified" (Primary and Pistol Acuity) works the same way as `multishotLock`: multishot
     stays the weapon's own, also against a riven's penalty (wiki, Primary Acuity; #326).
 

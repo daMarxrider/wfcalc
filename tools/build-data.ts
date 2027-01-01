@@ -584,6 +584,22 @@ function formCharges(form: Loose): number {
   return Number.isFinite(charges) ? charges / (Number(form.AmmoCost) || 1) : 0;
 }
 
+/** WeaponData.alsoFires: the semi-auto guns with another trigger, on the weapon or on one of its attacks (wiki modules, by lower-case name). */
+function readAlsoFires(): Map<string, NonNullable<WeaponData['alsoFires']>> {
+  const out = new Map<string, NonNullable<WeaponData['alsoFires']>>();
+  for (const file of ['module-weapons-primary.lua', 'module-weapons-secondary.lua']) {
+    for (const [name, entry] of Object.entries(readLua(file) as Record<string, Loose>)) {
+      const attacks = Object.values((entry.Attacks ?? {}) as Record<string, Loose>);
+      const others = (from: Loose[]): boolean => from.some(({ Trigger: trigger }) => typeof trigger === 'string' && !/^Semi(-Auto)?$/.test(trigger));
+      const isForm = (attack: Loose): boolean => /incarnon form/i.test(String(attack.AttackName));
+      // A form the weapon has without a Genesis is in the weapon's own trigger too ("Auto / Semi").
+      if (others([entry, ...attacks.filter((attack) => !isForm(attack))])) out.set(name.toLowerCase(), 'attack');
+      else if (others(attacks.filter(isForm))) out.set(name.toLowerCase(), 'genesis');
+    }
+  }
+  return out;
+}
+
 function readIncarnonForms(): Record<string, RawIncarnonForm> {
   const out: Record<string, RawIncarnonForm> = {};
   const files = ['module-weapons-primary.lua', 'module-weapons-secondary.lua', 'module-weapons-melee.lua'];
@@ -735,6 +751,7 @@ function buildWeapons(): Record<string, WeaponData> {
   const incarnonForms = readIncarnonForms();
   const shotgunSidearms = readShotgunSidearms();
   const weaponTags = readWeaponTags();
+  const alsoFires = readAlsoFires();
   // Heavy attack totals, wind-ups and notes (#175), overrides applied.
   const melee = withSplitSword(readLua('module-weapons-melee.lua') as Record<string, Loose>);
   const heavyAttacks = heavyAttacksFrom(melee, overrides);
@@ -777,6 +794,7 @@ function buildWeapons(): Record<string, WeaponData> {
           if (field in mode.stats) (mode.stats as any)[field] = value;
         }
       }
+      const trigger = String(weapon.trigger ?? '');
       out[name] = {
         id: name,
         name,
@@ -789,7 +807,7 @@ function buildWeapons(): Record<string, WeaponData> {
         polarities: Array.isArray(weapon.polarities) ? weapon.polarities.map((p: unknown) => String(p).toLowerCase()) : [],
         exilusPolarity: typeof weapon.exilusPolarity === 'string' ? weapon.exilusPolarity.toLowerCase() : null,
         modClasses: hound ? ['Melee'] : modClassesFor(category, type),
-        trigger: String(weapon.trigger ?? ''),
+        trigger,
         image: typeof weapon.imageName === 'string' ? weapon.imageName : null,
         stancePolarity: typeof weapon.stancePolarity === 'string' ? weapon.stancePolarity : null,
         description: String(weapon.description ?? '').replace(/\r\n?/g, ' ').replace(/\s+/g, ' ').trim(),
@@ -798,6 +816,7 @@ function buildWeapons(): Record<string, WeaponData> {
         // Robotic/companion weapons take Companion Weapon rivens (wiki Riven Mods); Stena-Zix is curated without.
         hasRivenSlot: true,
         ...(shotgunSidearms.has(name) ? { shotgunSidearm: true } : {}),
+        ...(trigger.startsWith('Semi') && alsoFires.has(name.toLowerCase()) ? { alsoFires: alsoFires.get(name.toLowerCase()) } : {}),
         ...(weaponTags.has(name.toLowerCase()) ? { tags: weaponTags.get(name.toLowerCase()) } : {}),
         ...(hound ? { tags: ['HOUND_WEAPON'] } : {}),
         ...(lookup(BEAM_CHAIN, name) ? { chain: BEAM_CHAIN[name] } : {}),
@@ -814,7 +833,7 @@ function buildWeapons(): Record<string, WeaponData> {
               ...(incarnonForms[name].extra.length ? { incarnonFormDirectShare: incarnonForms[name].directShare } : {}),
               ...(incarnonForms[name].spectral ? { incarnonFormSpectral: true } : {}),
               ...(lookup(INCARNON_CHAIN, name) ? { incarnonFormChain: INCARNON_CHAIN[name] } : {}),
-              ...(formTrigger(incarnonForms[name], String(weapon.trigger ?? '')) ? { incarnonFormTrigger: formTrigger(incarnonForms[name], String(weapon.trigger ?? '')) } : {}),
+              ...(formTrigger(incarnonForms[name], trigger) ? { incarnonFormTrigger: formTrigger(incarnonForms[name], trigger) } : {}),
             }
           : {}),
       };
