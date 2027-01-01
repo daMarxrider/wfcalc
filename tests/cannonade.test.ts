@@ -5,7 +5,8 @@ import { modsForWeapon } from '../src/data.ts';
 import { planBruteForce } from '../src/engine/bruteforce.ts';
 import { resolveBuild, type Build, type ResolvedBuild } from '../src/engine/build.ts';
 import { searchableMods } from '../src/engine/search.ts';
-import { game } from './leaf-ceiling-check.ts';
+import { makeLeafCeiling } from '../src/engine/leaf-ceiling.ts';
+import { game, planOf, scaledFor } from './leaf-ceiling-check.ts';
 
 const CANNONADES = ['Semi-Rifle Cannonade', 'Semi-Pistol Cannonade', 'Semi-Shotgun Cannonade'];
 /** Whether the picker offers the weapon one. */
@@ -43,4 +44,15 @@ void test('searches offer it, and accept it as a fixed mod, where it fits only',
   assert.deepEqual(plan('Torid'), ['Semi-Rifle Cannonade']);
   assert.throws(() => plan('Torid', ['form']), /does not fit/);
   assert.throws(() => plan('Argonak'), /does not fit/);
+});
+
+void test('the limits of a search do not count one that the build ignores', () => {
+  const followed = (incarnon?: string[]): boolean => {
+    const plan = planOf('Torid', [], { base: { incarnon } });
+    const ceiling = makeLeafCeiling(game, plan, scaledFor(plan));
+    assert.ok(ceiling);
+    assert.ok(ceiling([[{ name: 'Serration' }]], null, 100));
+    return Boolean(ceiling([[{ name: 'Semi-Rifle Cannonade' }]], null, 100));
+  };
+  assert.deepEqual([followed(), followed(["Survivor's Edge"])], [true, false]);
 });
