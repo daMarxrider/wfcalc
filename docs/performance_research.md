@@ -27,6 +27,7 @@ Appendices, in full:
 - [G. Riven picker: working notes](#appendix-g-riven-picker-working-notes)
 - [H. Mission searches: working notes](#appendix-h-mission-searches-working-notes)
 - [I. Scripts behind appendices A and B](#appendix-i-scripts-behind-appendices-a-and-b)
+- [J. The GPU model's fights priced in several passes](#appendix-j-the-gpu-models-fights-priced-in-several-passes)
 
 ## 1. Rules
 
@@ -90,6 +91,9 @@ Appendices, in full:
 | Group bound: no build below a node of the walk can be fast enough | **Proven** with the limits in its section 10 | C |
 | The same with a riven in the build, and over whole groups of rivens | **Proven** with the limits in its section 13.10; no gain in the picker | C |
 | Room bound for mission searches | **Proven**, given A1 to A7 of appendix D (A2 has one assumed case, rounding is not analysed). The Blast step was false (up to 13.3x) and is repaired; the Gas cloud is proven since 2026-12-27; every deliberate break is caught by a test or by the random attack | D, H |
+| Rule R: in the GPU model a buff that only raises the damage, up all the time, limits every state with less of it | **Proven** in exact arithmetic under H1 to H5; the margin for single precision is measured, not proven | J |
+| Rule S: with Plated Round over the whole magazine the later passes are the first one | **Proven** | J |
+| Rule T: a blend of two fights reaches a score only if one of them does, and the plain one a score that can be worked out | **Proven** (two lines of algebra) | J |
 | "More of a stat never hurts" | **False or unproven for every stat**, so bounds on subtrees from the literature do not carry over as they are | formulas.md section 14 |
 
 ## 5. Open leads
@@ -4320,3 +4324,73 @@ function t48(heat, duration) { const breaks = [...(heat ? [0.5 * duration, durat
 let lo = Infinity, at; for (let d = 0.1; d <= 6; d += 0.001) { const v = t48(true, d); if (v < lo) { lo = v; at = d; } }
 console.log('t48 no heat', t48(false, 1), 'heat d=1', t48(true, 1), 'min over d in [0.1,6]', lo, 'at', at);
 ```
+
+---
+
+## Appendix J. The GPU model's fights priced in several passes
+
+Written 2027-01-01, from a research round of 2026-12-31. The code is `scoreOrder`, `scoreAmmo` and `scoreState` in `src/web/gpu-search.js` (the shader and its JS copy) and `src/engine/gpu-limits.ts`. All statements are about the reduced model, not about the game or the exact ranking.
+
+### The passes
+
+A reload buff is off until the first reload ends, so its share of the fight depends on how long the fight takes, which depends on the buff. The model prices the fight several times: pass 0 with the buff at its long-fight share `σ`, every later pass with its share `ρ(F)` of the seconds `F` the passes before it found. `ρ(F)` is between 0 and 1. The last pass gives the score.
+
+For Primary Plated Round `σ = 1` (it lasts until the next reload), and it moves one channel, its seconds `D`. With `r` the fire rate, `q` the rounds a shot and `M` the magazine, the base damage bucket of a pass with share `s` is
+
+    b(s) = 1 + base damage + compression + 0.15·sqrt(5·M)·min(1, s·D·r·q / M)
+
+Arcane Awakening moves the base damage itself, also with `σ = 1`.
+
+### Rule R: the first pass is a limit
+
+**Conditions.** Every active reload slot has `σ = 1`, and moves only the base damage or Plated Round's seconds, upwards, by an amount that does not depend on the number of status types. No build-up arcane, no ammo buff on kill, no timed trait. And:
+
+- H1. In every build of the pool: the sums `m` (damage multiplier), direct damage, status damage, faction damage and headshot multiplier are at least -100%. Compression, flat base damage `f`, the per-status part `o` of the base damage, weak point damage, every damage type but the physical ones, forced procs and Impact-proc chances are not negative.
+- H2. The number of status types is at least 1, and no channel of H1 falls with it.
+- H3. No build has a physical malus from a mod or riven, or the base damage without its per-status part is at least -100%, so `b ≥ o` in pass 0. (A Tau mod moves the modded part of a physical type into Bind, Marrow or Rend; a malus makes that type negative.)
+- H4. The target's modifiers are at least -100%, and its shield, type and Overguard factors not negative.
+- H5. No pause between two magazines is longer than 19 seconds.
+
+`gpu-limits.ts` checks all but H5 for the whole pool: it adds up everything in the pool that lowers a channel, though no build holds all of it. H5 matters only for a fight that is still going after the grid's 48 steps, at least 173 seconds in.
+
+**Claim.** Let `t*` be the start of the grid step in which pass 0 kills. Then no later pass scores more than `finish(t*)`, the score of a kill at `t*`, or than pass 0 itself where pass 0 ends without a root search.
+
+**1. Damage.** A slot reaches `scoreState` only through `b`: the fire rate, magazine, reload, multishot, crit, status chance, durations and the time grid are the same in every pass. Let `c > 0` be the compression factor. The damage of a type is its share of the shape times
+
+    g(b) = c·(A·((b - o)·(1 + m) + o) + F·max(0, b - o)),   A, F ≥ 0
+
+and the base of the status ticks is `c·(base·((b - o)·(1 + m) + o) + f·(1 + m)·max(0, b - o))` times the sniper combo. The shares do not depend on `b`: every type scales with it, the rounding to 1/32 of the base included. By H1 both expressions rise with `b`. A later pass has a smaller or equal `b`. A state with no damage in total scores 0. Without a physical malus every type of the shape is at least 0, so that is where `g ≤ 0`. With one, H3 says `g ≥ 0` in pass 0, so a later pass has the same sign or scores 0. Either way a later pass that scores has every type at the same share and at most the same size. ∎
+
+**2. Rates.** `layerDps` returns the damage a second on Overguard, shield and health and the part of Toxin that passes the shield. Procs, stacks, the armour left, Viral, Magnetic, Cold and the crit averages depend on the shares and not on the size. What is left is a sum of hits `max(k·damage, 0 or 1)` and ticks `(w·(k·base + 0 or 1) + p)·k'`, where all factors are not negative by H1, H2 and H4. So at every step of the grid all four rates of a later pass are at most those of pass 0, and so is health minus the Toxin part. ∎
+
+**3. Pools.** At every grid time that pass 0 reaches alive, a later pass is alive too, with at least as much Overguard, shield and health. Overguard and shield: smaller rates on pools at least as large, so each layer lasts at least as long. Health: write `W` for the Toxin rate and `R ≥ W` for the health rate, `a` for the time spent on the shield or on health and `h ≤ a` for the time on health alone. What health has lost is the integral of `W` over `a` and of `R - W` over `h`. In the later pass both rates are at most as large, and both times at most as long because the layers before last longer. ∎
+
+**4. Score.** So a later pass does not kill before `t*`, and `finish` falls with time: it counts the pulls fired by then, or the seconds, and both are the same function in every pass. The ends without a root search: under 0.1% of the pools left at the end of a step (the later pass has not killed inside that step, as pass 0 had not); the settled rates after 48 steps (the later pass is there too and needs at least as long); never kills (then neither does the later one). In the last two the time is counted in pulls, so a kill can be put at the start of the pause the grid stands in. That is before `t*` only if the pause is longer than the last step, which H5 rules out: the 48th step is at least 19.2 s long (all status durations from 0.1 to 20 times, tried in steps of 0.001). ∎
+
+**Why `t*` and not the kill itself.** Inside the killing step each pass looks for the length at which the step's rates kill exactly at its end. That a weaker pass finds a later end is not proven for every mix of stacks and reloads. When pass 0 kills in the very first step, `t* = 0` says nothing and the order is priced in full.
+
+**Use.** Pass 0 stops as soon as a kill at the current grid time is under the bar, like a last pass. If it ends and neither its score nor `finish(t*)` reaches the bar, the order is dropped.
+
+### Rule S: the same fight again
+
+If `s·D·r·q / M ≥ 1`, then `b(s) = b(1)`, and by step 1 the pass is pass 0: same rates, same kill. If that holds for `s = ρ(F0)`, pass 1 finds the same seconds as pass 0, so pass 2 gets the same share, and so on: the score is pass 0's. The code asks for 1.000001 instead of 1, against rounding.
+
+### Rule T: the timed trait buff
+
+With `on` and `plain` the scores with and without the buff and `s` its seconds, the uptime is `u = s·plain / (s·plain + 1)` and
+
+    score = u·on + (1 - u)·plain = plain·(s·on + 1) / (s·plain + 1)
+
+It is a weighted mean, so it is at most the larger of the two. For a fixed `on` it rises with `plain`, and it reaches a bar `B` exactly when `plain ≥ B / (s·(on - B) + 1)`; if that denominator is not above 0, never. So the buffed fight may stop at `B`. If it did, the plain one may too, and if both did, the blend is under `B`. If the buffed one did not stop, the plain one may stop at the value above. If only the buffed one stopped, it is priced again in full. Nothing is assumed about the fights. `B` is the bar with its margin already taken off, so the blend is short of the bar by the whole margin, however short the kills are. (With the margin on the plain score instead, `s·plain` would eat it up.)
+
+### Single precision
+
+The shader computes in 32-bit floats, so "no higher" becomes "higher by rounding". That is measured, not proven. In a changed shader every build was its own bar: first priced in full, then again with the rules against a bar just under its own score, by a chosen margin. 11.4 million builds of 14 searches (Plated Round on Latron Prime, Soma Prime and Hek, Arcane Awakening on Lex Prime; Bombard, Corpus Tech and an Eximus Heavy Gunner; levels 30 and 150; 1 to 10 kills, time to kill and kills per minute, rivens, elements, random pools):
+
+| Margin | Builds lost |
+|---|---|
+| 1e-4 (the code's) | 0 |
+| 1e-6 | 4, all with Arcane Awakening |
+| none | 62 in the first ten searches (5.3 million builds), so the test does see rounding |
+
+One case is not covered by a margin: a damage type whose size lies exactly halfway between two steps of 1/32. Rounding can send it up in one pass and down in another, and the score moves by more than 1e-4. The full calculation settles such a tie by the same luck. No build of the audit was lost to it. Whoever wants it gone rounds the types before they are multiplied by the bucket.
