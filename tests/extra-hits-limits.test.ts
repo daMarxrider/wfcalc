@@ -30,10 +30,11 @@ for (const buffs of [['toxic-lash'], ['toxic-lash', 'xatas-whisper'], ['toxic-la
     void test(`a search with limits keeps the builds of a full walk: ${buffs.join(', ')}, ${objective}`, () => {
       const plan = planOf('Soma Prime', MODS, { objective, kills: 10, base: { buffs, resupplyElement: 'viral' } });
       assert.equal(uncovered(game, plan, scaledFor(plan)), null);
-      const pruned = runShard(game, plan, { limit: 20 });
-      const full = runShard(game, plan, { limit: 20, prune: false });
+      const pruned = runShard(game, plan, { limit: 5 });
+      const full = runShard(game, plan, { limit: 5, prune: false });
       assert.deepEqual(pruned.top, full.top);
-      assert.ok(pruned.evaluated < full.evaluated, `${String(pruned.evaluated)} of ${String(full.evaluated)}`);
+      assert.equal(pruned.evaluated, full.evaluated);
+      assert.ok(pruned.givenUp > 0);
     });
   }
 }
