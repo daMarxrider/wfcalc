@@ -346,8 +346,8 @@ describes in prose and therefore lives in a curated registry (`src/engine/buffs.
 | `damage` | Shares the damage-mod bucket with Serration | Vex Armor +275% |
 | `multiplier` | Its own final multiplier; status ticks inherit it (wiki: Eclipse, Damage over Time) | Eclipse +200% |
 | `faction` | Faction damage bonus, multiplicative with everything, applied against the target's faction | Roar +50% |
-| `element` | Adds a damage type worth N% of base damage; participates in elemental combination | Toxic Lash +30% Toxin, Nourish +75% Viral, Xata's Whisper +26% Void, the elemental augments +100% |
-| `extraHit` | A second hit on every hit, worth N% of it, with a guaranteed status of its element | Resupply 25%, sniper rifles 50% |
+| `element` | Adds a damage type worth N% of base damage, which combines with nothing | Nourish +75% Viral, the elemental augments +100% |
+| `extraHit` | A second hit on every hit, worth N% of it, with a status of its element | Toxic Lash 30% Toxin (melee 60%), Xata's Whisper 26% Void, Resupply 25% (sniper rifles 50%) |
 | `speed` | Fire rate / attack speed | Warcry +50% (melee only), Haste Mote +30% fire rate and +20% melee attack speed |
 | `weakPoint` | Replaces the weak-point multiplier (default ×2) | Sonar ×5 |
 | `maduraiPhysical` | Physical damage worth 30% of the whole base damage (elements included), added after physical mods and split over the physical types by their modded weight (wiki `Focus/Madurai`) | Phoenix Talons (`--buff phoenix-talons`) |
@@ -382,12 +382,19 @@ Notes:
   ```
   It always applies its status, changes neither the weapon's elements nor its status shares, and does not work on archguns,
   battery weapons and Incarnon forms. Shortcuts: it is always up, although a reload ends it, and a hit that kills has one too.
-  Builds with it have no limits in the brute force (`leaf-ceiling.ts` BASE_RULES); the GPU model follows it.
+- **Toxic Lash** and **Xata's Whisper** (#449; wiki: Extra Hit and their own pages) are extra hits with the same formula, on every weapon.
+  100 damage, +90% Cold and Toxic Lash are 100 + 90 Cold and a hit of 57 Toxin, not Viral. Toxic Lash always applies its Toxin status.
+  Xata's Whisper rolls its Void status with the weapon's status chance, and it is "the only extra hit that does not have a forced 1x weakpoint
+  multiplier": a headshot counts in the hit and once more in the extra hit. Shortcut: that second time without weak point mods, as the wiki
+  does not say (#486). Not built: the Void hit on Blast detonations. Several extra hits can be up at once, and none triggers another.
+- **Shock Trooper, Freeze Force, Fireball Frenzy, Smite Infusion, Venom Dose** "do not combine with other elements" and are additive with elemental
+  mods, so they raise the ticks of their element too. They do not work on exalted weapons, and Shock Trooper not on archguns. **Arcane
+  Thermodynamic**'s Cold and Heat combine with nothing either, also not with each other, but do work on exalted weapons.
 - **Void Strike** "does not work on Archguns" (https://wiki.warframe.com/w/Focus/Madurai).
 - Accelerant is gone: Immolation replaced it in Update 26 (https://wiki.warframe.com/w/Accelerant).
 - Sonar's ×5 is a replacement, not a multiplier on the base ×2 (which would be ×10).
 - Elemental infusions add to base damage *after* damage mods, exactly like an elemental
-  mod, so `Serration + Toxic Lash` scales the Toxin too.
+  mod, so `Serration + Shock Trooper` scales the Electricity too.
 - Weapon arcanes are parsed from the same text format as mods and obey their stack
   conditions (`--stacks onKill=5`). Arcane slots are enforced (a Melee arcane on a rifle
   gives a warning, not a silent wrong answer).

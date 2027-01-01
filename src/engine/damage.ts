@@ -699,7 +699,7 @@ function sameShares(a: ResolvedBuild, b: ResolvedBuild): boolean {
 
 /** Whether two builds have the same guaranteed procs, element, Impact and faction bonuses and debuffs. */
 const sameProcs = (a: ResolvedBuild, b: ResolvedBuild): boolean =>
-  (['forcedProcs', 'extraHit', 'elementBonuses', 'impactProcs', 'factionBonus', 'debuffs'] as const).every((key) => JSON.stringify(a[key]) === JSON.stringify(b[key]));
+  (['forcedProcs', 'extraHits', 'elementBonuses', 'impactProcs', 'factionBonus', 'debuffs'] as const).every((key) => JSON.stringify(a[key]) === JSON.stringify(b[key]));
 
 /**
  * The build a run's ceiling is read from (pullCeiling): its on-kill stacks at their caps. Null where more
@@ -1798,9 +1798,9 @@ function projectileDamage(context: HitContext): { breakdown: TypeBreakdown[]; sh
   let health = 0;
   let overguard = 0;
   for (const type of DAMAGE_TYPES) {
-    // The extra hit is a second hit, and rolls no status of the weapon's.
+    // An extra hit is a hit of its own, and rolls no status of the weapon's.
     const own = build.damage.perProjectile[type] ?? 0;
-    const raw = own + extraHitDamage(build, type, factionMultiplier);
+    const raw = own + extraHitDamage(build, type, factionMultiplier, context.hit);
     if (raw <= 0) continue;
     const typed = typeDamage(context, type, raw);
     typed.entry.procShare = own / totalRaw;

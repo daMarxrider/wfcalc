@@ -284,21 +284,23 @@ void test('elemental infusions add their damage type proportionally to base dama
   const snap = snapshot([weapon({ impact: 100 })], [], [], {
     abilities: [ability("Xata's Whisper", 'Xaku', 26), ability('Shock Trooper', 'Volt', 100, 'damage')],
   });
+  // Xata's Whisper is an extra hit (wiki: Extra Hit), no part of the weapon's own damage.
   const voidResolved = resolveBuild(snap, { weapon: 'Test Weapon', mods: [], buffs: ['xatas-whisper'] });
-  close(voidResolved.damage.perProjectile.void ?? 0, 26);
+  assert.deepEqual(voidResolved.extraHits, [{ type: 'void', share: 0.26 }]);
+  close(voidResolved.damage.perProjectile.void ?? 0, 0);
 
   const electricResolved = resolveBuild(snap, { weapon: 'Test Weapon', mods: [], buffs: ['shock-trooper'] });
   close(electricResolved.damage.perProjectile.electricity ?? 0, 100);
 });
 
-void test('Toxic Lash adds Toxin that participates in elemental combination', () => {
+void test('Toxic Lash does not combine with the weapon\'s elements (wiki: Extra Hit)', () => {
   const snap = snapshot([weapon({ impact: 100 })], [cryoRounds], [], {
     abilities: [ability('Toxic Lash', 'Saryn', 30, 'added gun damage')],
   });
   const resolved = resolveBuild(snap, { weapon: 'Test Weapon', mods: ['Cryo Rounds'], buffs: ['toxic-lash'] });
-  // Cold 90 + Toxin 30 combine into Viral 120.
-  close(resolved.damage.perProjectile.viral ?? 0, 120);
-  close(resolved.damage.perProjectile.toxin ?? 0, 0);
+  close(resolved.damage.perProjectile.cold ?? 0, 90);
+  close(resolved.damage.perProjectile.viral ?? 0, 0);
+  assert.deepEqual(resolved.extraHits, [{ type: 'toxin', share: 0.3 }]);
 });
 
 void test('Sonar raises the weak-point multiplier', () => {
@@ -897,12 +899,13 @@ void test('Update 45 arcanes (#186): Thermodynamic, Darkshot, Dauntless, Scourge
     arcane('Secondary Dauntless', 'secondary'), arcane('Melee Scourge', 'melee')];
   const of = (data: Partial<WeaponData>, overrides: Partial<WeaponStats> = {}) => snapshot([weapon({ impact: 100, critChance: 0.2, magazineSize: 1000, reloadTime: 0, ...overrides }, data)], [], [dummy], { arcanes });
 
-  // Thermodynamic: +24% Cold per Energy pickup stack and +24% Heat per Health pickup stack, 10x each; together Blast.
+  // Thermodynamic: +24% Cold per Energy pickup stack and +24% Heat per Health pickup stack, 10x each; they do not combine (wiki).
   const rifle = of({});
   const cold = build(rifle, [], { warframeArcanes: ['Arcane Thermodynamic'], conditions: { onEnergyPickup: 10 } }).damage.perProjectile;
   close(cold.cold ?? 0, 240, 1e-6);
   const both = build(rifle, [], { warframeArcanes: ['Arcane Thermodynamic'], conditions: { onEnergyPickup: 10, onHealthPickup: 5 } }).damage.perProjectile;
-  close(both.blast ?? 0, 360, 1e-6);
+  close(both.cold ?? 0, 240, 1e-6);
+  close(both.heat ?? 0, 120, 1e-6);
   close(build(rifle, [], { warframeArcanes: [{ name: 'Arcane Thermodynamic', rank: 0 }], conditions: { onEnergyPickup: 10 } }).damage.perProjectile.cold ?? 0, 40, 1e-6);
 
   // Darkshot: +300% crit chance only with the switch; "max" never assumes invisibility vs Overguard.

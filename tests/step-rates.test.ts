@@ -45,6 +45,7 @@ const CASES: Record<string, Case> = {
   'procs an arcane adds': { build: { weapon: 'Lex Prime', mods: mods('Hornet Strike') }, enemy: 'Bombard', change: { encumberChance: 0.3, cryogenicStacks: 2 } },
   "Resupply's extra hit, of a type the weapon lacks": { build: { weapon: 'Soma Prime', mods: mods('Serration', 'Primed Bane of Grineer'), buffs: ['resupply'], resupplyElement: 'toxin' }, enemy: 'Bombard' },
   "Resupply's extra hit, of a type the weapon has": { build: { weapon: 'Soma Prime', mods: mods('Serration', 'Hellfire'), buffs: ['resupply'] }, enemy: 'Corpus Tech' },
+  "three extra hits, two of one type": { build: { weapon: 'Soma Prime', mods: mods('Serration', 'Primed Bane of Grineer'), buffs: ['toxic-lash', 'xatas-whisper', 'resupply'], resupplyElement: 'toxin', hit: 'head' }, enemy: 'Bombard' },
   'base armour stripped': { build: { weapon: 'Soma Prime', mods: mods('Serration') }, enemy: 'Bombard', change: { debuffs: { armorStripBaseFlat: 60 } } },
   'a faction bonus and Status Damage': { build: { weapon: 'Soma Prime', mods: mods('Primed Bane of Grineer', 'Thermite Rounds') }, enemy: 'Bombard', change: { statusDamageBonus: 0.9 } },
 };

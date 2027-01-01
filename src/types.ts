@@ -370,7 +370,7 @@ export interface ModularSource {
  */
 export type EffectTarget =
   | 'baseDamage'
-  /** Resupply's extra hit: a share of each hit as a second one of `element`. */
+  /** An extra hit (Resupply, Toxic Lash, Xata's Whisper): a share of each hit as a second one of `element`. */
   | 'extraHit'
   /** Only the first shot of a magazine, or a slam: build.ts ATTACK_ONLY. */
   | 'firstShotDamage'
@@ -418,6 +418,8 @@ export interface Effect {
   scalesWithCombo?: boolean;
   /** True when the mod's text says "(x2 for Bows)": the value doubles on bows. */
   doublesForBows?: boolean;
+  /** A base element that never combines with others (Shock Trooper, Arcane Thermodynamic); it counts for its status like any element bonus. */
+  separate?: boolean;
   /** True when the value is a flat amount (e.g. ``+1.2 Punch Through``), not a fraction. */
   flat?: boolean;
   /** True when only the explosion gets it, not the direct hit (Volatile Variant). */

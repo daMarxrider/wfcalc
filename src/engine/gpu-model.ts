@@ -78,7 +78,8 @@ function typeChannels(out: number[], resolved: Resolved): void {
   for (const type of DAMAGE_TYPES) {
     if (totals[`element:${type}`]) out[CH[`type:${type}`]] += totals[`element:${type}`];
   }
-  for (const element of BASE_ELEMENTS) out[CH[`type:${element}`]] += resolved.elementBonuses[element] ?? 0;
+  // Those that combine with nothing are in P.separate: only the fixed part has them.
+  for (const element of BASE_ELEMENTS) out[CH[`type:${element}`]] += (resolved.elementBonuses[element] ?? 0) - (resolved.separateElements[element] ?? 0);
 }
 
 /** Set pieces among the mods. */
@@ -319,9 +320,10 @@ function extraParams({ enemy, zero, params }: ParamSource): void {
   params[P.beamStart] = beamStart(zero) ?? 0;
   params[P.madurai] = lookup(zero.bonusTotals, 'maduraiPhysical') ?? 0;
   params[P.comboFactor] = Math.max(0, zero.comboMultiplier - 1);
-  // Resupply's extra hit; its guaranteed status is in the forced channels.
-  params[P.extraHit] = zero.extraHit?.share ?? 0;
-  params[P.extraHitType] = zero.extraHit ? DAMAGE_TYPES.indexOf(zero.extraHit.type) : -1;
+  // The extra hits; their statuses are in the forced channels.
+  for (const { type, share } of zero.extraHits) params[P.extraHit + DAMAGE_TYPES.indexOf(type)] += share;
+  for (const proc of zero.forcedProcs) if (proc.extraHit !== undefined) params[P.extraProcs + DAMAGE_TYPES.indexOf(proc.type)] += 1;
+  BASE_ELEMENTS.forEach((element, e) => { params[P.separate + e] = zero.separateElements[element] ?? 0; });
 }
 
 /** The target: armour after the player's strips, pools, zones and status floors. */
@@ -355,16 +357,17 @@ function statusParams({ snapshot, plan, zero, params }: ParamSource): void {
   // Where the riven sits decides when it leads the Tau pairing (gpu-search.js tauPairs); -1: after the mods.
   params[P.tauRivenSlot] = plan.base.rivenSlot ?? -1;
   params[P.requireMask] = plan.requireStatus.reduce((mask, type) => mask | (1 << DAMAGE_TYPES.indexOf(type)), 0);
+  const combining = (element: BaseElement): number => (zero.elementBonuses[element] ?? 0) - (zero.separateElements[element] ?? 0);
   params[P.fixedElementMask] = plan.fixed.reduce((mask, mod) => {
     const element = modElement(snapshot.mods[mod.name]);
     // One that waits for a switch (Proton Snap) may add nothing.
-    return element && (zero.elementBonuses[element] ?? 0) > 0 ? mask | (1 << BASE_ELEMENTS.indexOf(element)) : mask;
+    return element && combining(element) > 0 ? mask | (1 << BASE_ELEMENTS.indexOf(element)) : mask;
   }, 0);
-  // Base elements of the fixed part's arcanes and buffs (Arcane Thermodynamic: Cold, then Heat), paired after
+  // Base elements of the fixed part's arcanes and buffs (Theorem Demulcent, Blazing Glory), paired after
   // every mod's in source order (build.ts combineElements): base-5 digits of element index + 1, first lowest.
   // elementBonuses keeps first-appearance order (build.ts elementBonusTotals), the fixed mods' first.
-  params[P.tailElements] = (Object.entries(zero.elementBonuses) as [BaseElement, number][])
-    .map(([element, amount]) => (amount > 0 ? BASE_ELEMENTS.indexOf(element) : -1))
+  params[P.tailElements] = (Object.keys(zero.elementBonuses) as BaseElement[])
+    .map((element) => (combining(element) > 0 ? BASE_ELEMENTS.indexOf(element) : -1))
     .filter((e) => e >= 0 && !(params[P.fixedElementMask] & (1 << e)))
     .reduceRight((code, e) => code * 5 + e + 1, 0);
   for (const [key, set] of Object.entries(SETS)) {

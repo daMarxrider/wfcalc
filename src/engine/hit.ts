@@ -57,6 +57,8 @@ export interface HitProfile {
   /** Crit chance of the head share (weak point crit chance included) and of the body share. */
   critChanceHead: number;
   critChanceBody: number;
+  /** The body part's own multiplier without any bonus (the head's base, 1 for the body), averaged over the damage: what Xata's Whisper takes a second time (dot.ts extraHitDamage). */
+  bodyPart: number;
 }
 
 /** hitProfile's last two answers: a step asks for the same build's profile several times. Builds and profiles are never changed after they are made. */
@@ -103,7 +105,7 @@ export function profileOf(build: ResolvedBuild, faction: string | null | undefin
     critOnCrit = headWeight * headOnCrit + (1 - headWeight) * pair.critOnCrit;
     critChance = headWeight * critChanceHead + (1 - headWeight) * critChanceBody;
   }
-  return { zone: head ? 'head' : 'body', location, critChance, averageCrit, critOnCrit, headWeight, critChanceHead, critChanceBody, critHeadshot };
+  return { zone: head ? 'head' : 'body', location, critChance, averageCrit, critOnCrit, headWeight, critChanceHead, critChanceBody, critHeadshot, bodyPart: headWeight > 0 ? headWeight * headBaseOf(build, faction) + 1 - headWeight : 1 };
 }
 
 /** critAverages into `pair`, so the hot path allocates nothing. */

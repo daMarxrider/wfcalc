@@ -45,7 +45,7 @@ void test('a Prime frame owns its ability, however the name is typed', () => {
 
 void test("Xata's Whisper, Shock Trooper and Smite Infusion keep their value through the Helminth (wiki: Helminth)", () => {
   const total = (id: string, frame: string) => shot({ buffs: [id], frame }).damage.projectileTotal;
-  close(total('xatas-whisper', 'Volt'), 126);
+  close(shot({ buffs: ['xatas-whisper'], frame: 'Volt' }).extraHits[0].share, 0.26);
   close(total('shock-trooper', 'Rhino'), 200);
   close(total('smite-infusion', 'Rhino'), 200);
 });

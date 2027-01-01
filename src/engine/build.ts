@@ -206,8 +206,10 @@ export interface ResolvedDamage {
   projectileTotal: number;
 }
 
-/** A guaranteed status; `extraHit`: the one of Resupply's extra hit, whose ticks that hit seeds (dot.ts). */
-export interface ForcedProc { type: DamageType; chance: number; requiresCrit: boolean; extraHit?: boolean }
+/** A guaranteed status; `extraHit`: the share of the extra hit that brings it, whose ticks that hit seeds (dot.ts). */
+export interface ForcedProc { type: DamageType; chance: number; requiresCrit: boolean; extraHit?: number }
+/** An extra hit on every hit (Resupply, Toxic Lash, Xata's Whisper; wiki: Extra Hit): its element and its share of the hit's damage. Its status is in forcedProcs. */
+export interface ExtraHit { type: DamageType; share: number }
 
 export interface ResolvedBuild {
   /** The build as it was resolved, status types and stacks settled: what its explosions are resolved from (resolveExplosion). */
@@ -372,10 +374,11 @@ export interface ResolvedBuild {
    * examples do: (seed + 1) × C × (1 + element bonus).
    */
   elementBonuses: Partial<Record<BaseElement, number>>;
+  /** What of elementBonuses combines with nothing (Effect.separate). */
+  separateElements: Partial<Record<BaseElement, number>>;
   /** Status effects forced by mods (Hunter Munitions and friends). */
   forcedProcs: ForcedProc[];
-  /** Resupply's extra hit on every hit: its element and its share of the hit's damage; null when none. Its guaranteed status is in forcedProcs. */
-  extraHit: { type: DamageType; share: number } | null;
+  extraHits: ExtraHit[];
   /** Ability Strength used for buffs (from frame mods when one carries Ability Strength). */
   abilityStrength: number;
   /** True when abilityStrength came from the frame mods and arcanes, not the typed-in figure. */
@@ -525,7 +528,7 @@ export type TimedBuff = NonNullable<Effect['timed']> & { name: string; off?: Res
 
 interface Collected {
   byTarget: Map<string, number>;
-  elementBonuses: { element: BaseElement; amount: number }[];
+  elementBonuses: { element: BaseElement; amount: number; separate: boolean }[];
   /**
    * Each mod and the riven that adds physical damage, in slot order, with the first type it adds
    * that the attack has as base damage: the first one is what a Tau mod pairs with (pairTau).
@@ -534,7 +537,7 @@ interface Collected {
   faction: Map<string, number>;
   elementMultipliers: Map<DamageType, number>;
   forcedProcs: ForcedProc[];
-  extraHit: ResolvedBuild['extraHit'];
+  extraHits: ExtraHit[];
   ammoBuffs: AmmoBuff[];
   ammoMultipliers: number[];
   timed: TimedBuff | null;
@@ -962,7 +965,7 @@ function useHeavyAttack(r: Resolving, throwing: boolean): string | null {
 
 function emptyCollected(): Collected {
   return {
-    byTarget: new Map(), elementBonuses: [], physicalLeads: [], faction: new Map(), elementMultipliers: new Map(), forcedProcs: [], extraHit: null, ammoBuffs: [],
+    byTarget: new Map(), elementBonuses: [], physicalLeads: [], faction: new Map(), elementMultipliers: new Map(), forcedProcs: [], extraHits: [], ammoBuffs: [],
     ammoMultipliers: [], timed: null, conversions: [], baseAdds: [], inactive: [], unsupported: [], modsThatDoNotFit: [], warnings: [],
   };
 }
@@ -1401,9 +1404,10 @@ function buffCategoryMiss({ categories, notCategories }: BuffDefinition, categor
   return notCategories?.includes(category) ? `does not work on ${category}s` : null;
 }
 
-/** Resupply lasts until the weapon reloads, and its extra hit is not for Incarnon forms (wiki: Resupply, Extra Hit). */
-function extraHitMiss(r: Resolving, definition: BuffDefinition): string | null {
-  if (definition.kind !== 'extraHit') return null;
+/** Why a buff does not work on what the build fires (BuffDefinition.notExalted, untilReload), or null when it does. */
+function buffWeaponMiss(r: Resolving, definition: BuffDefinition): string | null {
+  if (definition.notExalted && r.weapon.exalted) return 'does not work on exalted weapons';
+  if (!definition.untilReload) return null;
   if (hasBattery(r)) return 'does not work on battery weapons';
   return r.incarnonFormActive ? 'does not work on Incarnon forms' : null;
 }
@@ -1441,7 +1445,7 @@ function addBuffSources(r: Resolving, abilityStrength: number): string[] {
       continue;
     }
     warnNotSubsumable(r, definition);
-    const wrongWeapon = buffCategoryMiss(definition, r.weapon.category) ?? extraHitMiss(r, definition);
+    const wrongWeapon = buffCategoryMiss(definition, r.weapon.category) ?? buffWeaponMiss(r, definition);
     if (wrongWeapon) {
       collected.warnings.push(`${definition.ability}: ${wrongWeapon}, buff ignored`);
       continue;
@@ -1697,7 +1701,7 @@ function routeAttackDamage(r: Resolving, source: Source, effect: Effect, value: 
 
 /**
  * Effects kept apart from the bonus pools: throw damage, timed ammo buffs (their value is the
- * chance per event, ammo.ts), ammo multipliers, Resupply's extra hit, base-stat adds. False for any other effect.
+ * chance per event, ammo.ts), ammo multipliers, extra hits, base-stat adds. False for any other effect.
  */
 function routeSpecial(r: Resolving, source: Source, effect: Effect, value: number): boolean {
   const { collected } = r;
@@ -1705,8 +1709,9 @@ function routeSpecial(r: Resolving, source: Source, effect: Effect, value: numbe
   if (effect.target === 'ammoBuff' && effect.ammoBuff) {
     if (value > 0) collected.ammoBuffs.push({ ...effect.ammoBuff, name: source.name, chance: value });
   } else if (effect.target === 'extraHit' && effect.element) {
-    collected.extraHit = { type: effect.element, share: value };
-    collected.forcedProcs.push({ type: effect.element, chance: 1, requiresCrit: false, extraHit: true });
+    collected.extraHits.push({ type: effect.element, share: value });
+    // Xata's Void rolls the weapon's status chance instead (shotOf).
+    if (effect.element !== 'void') collected.forcedProcs.push({ type: effect.element, chance: 1, requiresCrit: false, extraHit: value });
   } else if (effect.target === 'ammoEfficiencyMult') {
     collected.ammoMultipliers.push(value);
   } else if (effect.base || effect.critChanceBelow !== undefined) {
@@ -1740,13 +1745,13 @@ const POOLS_BY_TYPE = new Set<string>(['impactProc', 'vulnerability']);
 /**
  * An additive effect into its pool. A base element joins the elemental combination; "+60% Impact"
  * boosts that physical type alone, not the whole base; any other element (e.g. "+90% Radiation",
- * Xata's Whisper's Void, Nourish's Viral) adds on top of the total. Incarnon-style flat base
+ * Nourish's Viral) adds on top of the total. Incarnon-style flat base
  * damage ("+51 Base Damage"), procs and faction bonuses have pools of their own.
  */
 function routeAdd(collected: Collected, effect: Effect, value: number): void {
   const { element } = effect;
   if (effect.target === 'element' && element) {
-    if ((BASE_ELEMENTS as readonly string[]).includes(element)) collected.elementBonuses.push({ element: element as BaseElement, amount: value });
+    if ((BASE_ELEMENTS as readonly string[]).includes(element)) collected.elementBonuses.push({ element: element as BaseElement, amount: value, separate: effect.separate ?? false });
     else if ((PHYSICAL_TYPES as readonly string[]).includes(element)) addTo(collected.byTarget, element, value);
     else addTo(collected.byTarget, `element:${element}`, value);
   } else if (effect.flat && FLAT_POOLS.has(effect.target)) {
@@ -2153,7 +2158,11 @@ function combineElements(damage: Damage, r: Resolving, scale: DamageScale, shard
       damage[conversion.to] = (damage[conversion.to] ?? 0) + amount;
     }
   }
-  for (const entry of r.collected.elementBonuses) fromMods.push({ element: entry.element, amount: baseTotal * entry.amount * damageBonus });
+  for (const { element, amount, separate } of r.collected.elementBonuses) {
+    const added = baseTotal * amount * damageBonus;
+    if (separate) damage[element] = (damage[element] ?? 0) + added;
+    else fromMods.push({ element, amount: added });
+  }
   pairElements(damage, [...fromMods, ...innate]);
 }
 
@@ -2437,6 +2446,8 @@ function shotOf(r: Resolving, bonus: Bonus, modded: Modded): Shot {
   const { critChance, statusChance } = finalChances(weapon, critChanceRaw, statusChanceRaw);
   // Venato Prime (wiki): every hit that applies a status also applies Tau.
   if (weapon.name === 'Venato Prime' && statusChance > 0) r.collected.forcedProcs.push({ type: 'tau', chance: Math.min(1, statusChance), requiresCrit: false });
+  // Xata's Whisper (wiki): its hit rolls the Void status at the weapon's modded status chance.
+  if (statusChance > 0 && r.collected.extraHits.some((hit) => hit.type === 'void')) r.collected.forcedProcs.push({ type: 'void', chance: statusChance, requiresCrit: false });
   const critMultiplier = critMultiplierOf(r, bonus, critChance, doughtyOf(modded, statusChance, bonus));
   // Melee Duplicate (wiki): a base (yellow, tier 1) crit strikes again, rerolling crit and status,
   // which is one more pellet on that share of hits.
@@ -2524,8 +2535,8 @@ function impactProcsOf(r: Resolving, bonus: Bonus, fireRate: number, critChance:
     .map(({ type, pool }) => [type, Math.min(1, bonus(pool) * (fireRate < 2.5 ? 2 : 1)) * uncovered(type)]));
 }
 
-function elementBonusTotals(collected: Collected): Partial<Record<BaseElement, number>> {
-  return collected.elementBonuses.reduce<Partial<Record<BaseElement, number>>>((acc, entry) => {
+function elementBonusTotals(bonuses: Collected['elementBonuses']): Partial<Record<BaseElement, number>> {
+  return bonuses.reduce<Partial<Record<BaseElement, number>>>((acc, entry) => {
     acc[entry.element] = (acc[entry.element] ?? 0) + entry.amount;
     return acc;
   }, {});
@@ -2686,9 +2697,10 @@ function resolveAsGiven(snapshot: Snapshot, build: Build, explosion?: ExplosionA
     overguardDamageMultiplier: (bonus('overguardDamage') || 1) * (collected.byTarget.get('overguardDamageMult') ?? 1),
     elementMultipliers: Object.fromEntries(collected.elementMultipliers),
     procDamage: bonus('procDamage'),
-    elementBonuses: elementBonusTotals(collected),
+    elementBonuses: elementBonusTotals(collected.elementBonuses),
+    separateElements: elementBonusTotals(collected.elementBonuses.filter((entry) => entry.separate)),
     forcedProcs: collected.forcedProcs,
-    extraHit: collected.extraHit,
+    extraHits: collected.extraHits,
     abilityStrength,
     strengthFromFrame,
     frameStats,

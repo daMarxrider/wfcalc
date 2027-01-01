@@ -106,7 +106,6 @@ const BASE_RULES: [string, (resolved: ResolvedBuild) => unknown][] = [
   ['a timed, ammo or reload buff', (r) => r.timedBuff ?? (r.ammo.buffs.length || r.ammo.multipliers.length > (r.ammo.perShot < 1 ? 1 : 0) || r.reloadBuffSeconds.length)],
   ['procs from an arcane', (r) => r.debilitateChance || r.encumberChance || r.scourgeProcs || r.cryogenicStacks || r.archonContinuity || r.archonVitality],
   ['a damage rule that is not followed', (r) => r.procDamage || r.nonCritBonus || r.windUp || Object.keys(r.elementMultipliers).length || Object.keys(r.impactProcs).length],
-  ['an extra hit', (r) => r.extraHit],
   ['an explosion that ignores multishot', (r) => r.singleExplosion],
   ['a sniper combo', (r) => r.sniperComboMultiplier !== 1],
   ['a thrown attack', (r) => r.mode?.trigger === 'Thrown'],
@@ -248,11 +247,12 @@ function frameOf(snapshot: Snapshot, plan: CeilingPlan, scaled: ScaledEnemy, { m
   const elemental = BASE_ELEMENTS.map((element) => (lookup(stats, element) ?? 0) + (element === 'electricity' ? violet : 0));
   const given = plan.base.conditions?.statusTypes;
   const flatOf = (key: string, none: number): number => lookup(resolved.bonusTotals, key) ?? none;
-  const baseForced = resolved.forcedProcs.map((proc) => ({ type: typeIndex(proc.type), chance: proc.chance, crit: proc.requiresCrit }));
+  // The ticks of an extra hit's status are its own (leaf-ceiling-case.ts moreOfExtras).
+  const baseForced = resolved.forcedProcs.map((proc) => ({ type: typeIndex(proc.type), chance: proc.chance, crit: proc.requiresCrit, extraHit: proc.extraHit }));
   const combined = COMBINED_ADDS.map((type) => lookup(stats, type) ?? 0);
   let marks = 0;
   combined.forEach((amount, index) => { if (amount > 0 || base[P[`element:${COMBINED_ADDS[index]}`]] > 0) marks |= 1 << index; });
-  for (const proc of baseForced) marks |= 1 << (COMBINED_ADDS.length + proc.type);
+  for (const { type } of [...baseForced, ...resolved.extraHits.map((extra) => ({ type: typeIndex(extra.type) }))]) marks |= 1 << (COMBINED_ADDS.length + type);
   // build.ts addRivenSource gives the riven the mods' place among the sources: it is one more mod of every build.
   const riven = plan.base.riven && hasRivenSlot(resolved.weapon) ? rivenMod(rivenEffects(snapshot, resolved.weapon, plan.base.riven).effects) : null;
   return {
@@ -311,6 +311,7 @@ function targetOf(snapshot: Snapshot, resolved: ResolvedBuild, scaled: ScaledEne
     armor: armorBeforeStatus(scaled.armor, { ...resolved.debuffs, armorBase: scaled.pools.find((pool) => pool.category === 'armor')?.amount }),
     location: profile.location,
     headWeight: profile.headWeight,
+    extraHits: resolved.extraHits.map(({ type, share }) => ({ type: typeIndex(type), share: share * (type === 'void' ? profile.bodyPart : 1) })),
     critHeadshot: profile.critHeadshot,
     weakPointCrit: resolved.weakPointCritChance,
   };

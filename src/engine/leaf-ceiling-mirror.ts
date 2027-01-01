@@ -78,7 +78,7 @@ export interface Mirror {
 /** Mirror.marks: Tau, or what it pairs into. Above the bits of the combined types and the guaranteed procs. */
 const TAU_MARK = 1 << 30;
 
-export interface Forced { type: number; chance: number; crit: boolean }
+export interface Forced { type: number; chance: number; crit: boolean; /** ForcedProc.extraHit. */ extraHit?: number }
 
 /** The set bonus tables build.ts reads by name (setValue), and their largest value at up to `pieces` pieces. */
 export function tableValue(snapshot: Snapshot, set: string, pieces: number): number {

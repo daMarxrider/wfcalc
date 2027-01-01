@@ -279,10 +279,11 @@ const CURATED: Record<string, (r: number, context: ArcaneContext) => Effect[]> =
     ],
   ])),
   // Update 45 arcanes, rank tables from DE's ExportRelicArcane (patch notes 45.0 give max rank).
-  // One stack per pickup for 20 s, up to 10x: the stacks are the pickup rate the player sets.
+  // One stack per pickup for 20 s, up to 10x: the stacks are the pickup rate the player sets. The two "do not combine with any
+  // damage types already present on the weapon, nor do they combine with each other" (wiki).
   'Arcane Thermodynamic': (r) => [
-    effect('element', 0.04 * (r + 1), `On Energy Pickup: +${pct(0.04 * (r + 1))} Weapon Cold Damage, up to 10x`, { condition: 'onEnergyPickup', maxStacks: 10, element: 'cold' }),
-    effect('element', 0.04 * (r + 1), `On Health Pickup: +${pct(0.04 * (r + 1))} Weapon Heat Damage, up to 10x`, { condition: 'onHealthPickup', maxStacks: 10, element: 'heat' }),
+    effect('element', 0.04 * (r + 1), `On Energy Pickup: +${pct(0.04 * (r + 1))} Weapon Cold Damage, up to 10x`, { condition: 'onEnergyPickup', maxStacks: 10, element: 'cold', separate: true }),
+    effect('element', 0.04 * (r + 1), `On Health Pickup: +${pct(0.04 * (r + 1))} Weapon Heat Damage, up to 10x`, { condition: 'onHealthPickup', maxStacks: 10, element: 'heat', separate: true }),
   ],
   // Needs invisibility and an Overguard target: a played condition, "max" never assumes it.
   // shortcut: once triggered the buff counts for the whole fight; at low ranks it lasts 4-20 s.

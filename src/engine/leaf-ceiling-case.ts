@@ -48,6 +48,8 @@ export interface CaseTarget {
   headWeight: number;
   critHeadshot: boolean;
   weakPointCrit: number;
+  /** The extra hits (dot.ts extraHitDamage): their type and their share of each hit, Void's with the body part's second time. No mod changes them. */
+  extraHits: { type: number; share: number }[];
 }
 
 /** The numbers of a set of mods that do not depend on the slot order: each the largest the build can have. */
@@ -188,6 +190,14 @@ function critOf(target: CaseTarget, s: Scalars, raised: Raised): Crit {
   return { average, onCrit: Math.max(average, target.headWeight * head.onCrit + (1 - target.headWeight) * body.onCrit) };
 }
 
+/** The most damage of a hit before crits, the location and the faction (build.ts projectileTotal): what an extra hit is a share of. */
+function wholeHit(target: CaseTarget, s: Scalars, typed: Float64Array): number {
+  const half = target.baseTotal / 64;
+  let sum = 0;
+  for (const amount of typed) if (amount > 0) sum += amount + half;
+  return (sum * s.seedBonus + target.flatBase * s.flatSeedBonus) * s.directBonus;
+}
+
 /** damage.ts typeDamage and shotDamage: the most one pull's hits deal on each layer. */
 function directCeiling(target: CaseTarget, s: Scalars, { typed, least: lowest }: CaseDamage, raised: Raised & Crit): PullCeiling['direct'] {
   // Each type rounds to the nearest 1/32 of the base (build.ts quantizeDamage): half a step more at most.
@@ -218,11 +228,22 @@ function directCeiling(target: CaseTarget, s: Scalars, { typed, least: lowest }:
   const perPull = target.location * pellets;
   // With armour each type deals at least 1 a pellet (damage.ts typeDamage).
   const least = target.hasArmor ? pellets : 0;
-  const toxin = typed[T.toxin] > 0 ? withFlat((typed[T.toxin] + half) * target.onHealth[T.toxin], target.onHealth[T.toxin]) : 0;
+  // An extra hit adds to the hit's damage of its type, with the faction bonus once more.
+  const extra = { health: 0, shield: 0, overguard: 0, toxin: 0 };
+  for (const { type, share } of target.extraHits) {
+    const raw = share * wholeHit(target, s, typed) * s.faction;
+    // Two of one type count two of the least damage: one too many, never too few.
+    if (typed[type] <= 0) types++;
+    extra.health += raw * target.onHealth[type];
+    extra.shield += raw * target.onShield[type];
+    extra.overguard += raw * target.onOverguard[type];
+    if (type === T.toxin) extra.toxin += raw * target.onHealth[type];
+  }
+  const toxin = (typed[T.toxin] > 0 ? withFlat((typed[T.toxin] + half) * target.onHealth[T.toxin], target.onHealth[T.toxin]) : 0) + extra.toxin;
   return {
-    health: withFlat(health, best.health) * perPull * raised.taken * raised.viral + types * least,
-    shield: target.hasShield ? withFlat(shield, best.shield) * perPull * raised.magnetic : 0,
-    overguard: withFlat(overguard, best.overguard) * perPull * target.resolved.overguardDamageMultiplier * raised.magnetic,
+    health: (withFlat(health, best.health) + extra.health) * perPull * raised.taken * raised.viral + types * least,
+    shield: target.hasShield ? (withFlat(shield, best.shield) + extra.shield) * perPull * raised.magnetic : 0,
+    overguard: (withFlat(overguard, best.overguard) + extra.overguard) * perPull * target.resolved.overguardDamageMultiplier * raised.magnetic,
     bypass: target.bypass && toxin > 0 ? toxin * perPull * raised.taken * raised.viral + least : 0,
   };
 }
@@ -237,6 +258,13 @@ function forcedOf(s: Scalars, type: number, crits: number): { always: number; on
     else always += s.multishot * proc.chance;
   }
   return { always, onCrits };
+}
+
+/** dot.ts procWorth: how much more than a tick of the weapon's own the guaranteed procs of the extra hits deal per pull, before the crit and the tick's own factors. */
+function moreOfExtras(target: CaseTarget, s: Scalars, type: number, { typed, seed }: { typed: Float64Array; seed: number }): number {
+  let more = 0;
+  for (const proc of s.forced) if (proc.type === type && proc.extraHit !== undefined) more += s.multishot * proc.chance * (proc.extraHit * wholeHit(target, s, typed) * s.faction * s.faction - seed);
+  return more;
 }
 
 interface OnLayers { health: number; shield: number }
@@ -294,7 +322,8 @@ function dotCeiling(target: CaseTarget, s: Scalars, { typed, procs, ticking }: A
     const onShield = toShield * target.tickOnShield[index] * raised.magnetic;
     // One tick of a proc: its own, and the merged tick's +1 (at most twice a tick's worth).
     const oneTick = (crit: number): number => crit * raw + (merged ? 2 * scale : 0);
-    const each = (natural + always) * oneTick(raised.average) + onCrits * oneTick(raised.onCrit);
+    const more = raised.average * scale * moreOfExtras(target, s, at, { typed, seed });
+    const each = (natural + always) * oneTick(raised.average) + onCrits * oneTick(raised.onCrit) + more;
     const count = blast ? 1 : ticks;
     ticking?.push({ type, ticks: count, health: each * toHealth, shield: each * onShield });
     if (type === 'heat') {
@@ -305,9 +334,9 @@ function dotCeiling(target: CaseTarget, s: Scalars, { typed, procs, ticking }: A
     }
     // A merged tick adds one +1 a tick while a stack is up: at most 6 x duration a proc (dot.ts dotEntry `plusOne`).
     const extra = merged ? 6 * duration * scale : 0;
-    const add = (into: TickSum, ofProc: (crit: number) => number): void => {
+    const add = (into: TickSum, ofProc: (crit: number) => number, perProc: number): void => {
       const each = ofProc(raised.average);
-      const sure = always * each + onCrits * ofProc(raised.onCrit);
+      const sure = always * each + onCrits * ofProc(raised.onCrit) + more * perProc;
       into.sure.health += sure * toHealth;
       into.sure.shield += sure * onShield;
       into.rolled.health += natural * each * toHealth;
@@ -315,12 +344,12 @@ function dotCeiling(target: CaseTarget, s: Scalars, { typed, procs, ticking }: A
       into.best.health = Math.max(into.best.health, whole * each * toHealth);
       into.best.shield = Math.max(into.best.shield, whole * each * onShield);
     };
-    add(classes[timing], (crit) => crit * raw * count + extra);
-    if (timing === 0) add(second, oneTick);
+    add(classes[timing], (crit) => crit * raw * count + extra, count);
+    if (timing === 0) add(second, oneTick, 1);
     if (blast) blastProcs = natural + always + onCrits;
   });
   // One layer for the ticks (no shields, or Toxin passes them): the classes cannot split.
-  const split = target.hasShield && !(target.bypass && typed[T.toxin] > 0);
+  const split = target.hasShield && !(target.bypass && (typed[T.toxin] > 0 || target.extraHits.some((extra) => extra.type === T.toxin)));
   const parts = split ? classes.map((one) => partOf([one])) : [partOf(classes)];
   const dot = parts.reduce((sum, part) => ({ health: sum.health + part.health, shield: sum.shield + part.shield }), { health: 0, shield: 0 });
   // The Blast class counts a proc at its 30%.

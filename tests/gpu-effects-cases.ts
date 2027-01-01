@@ -42,6 +42,10 @@ export const EFFECTS: [string, Case][] = [
   // #450: a second hit of 25% (50%) of each hit, of a type the builds may or may not have, whose proc that hit seeds.
   ["Resupply's extra hit, Heat", search('Soma Prime', { buffs: ['resupply', 'roar'] }, { form: 'normal' })],
   ["Resupply's extra hit, Viral from a sniper rifle", search('Vectis Prime', { buffs: ['resupply'], resupplyElement: 'viral' }, { form: 'normal' })],
+  // #449: two extra hits of one element, and elements that combine with nothing next to mods that do.
+  ["Toxic Lash and Resupply's Toxin", search('Soma Prime', { buffs: ['toxic-lash', 'resupply', 'roar'], resupplyElement: 'toxin' }, { form: 'normal' })],
+  ["Xata's Whisper on the head", search('Lex Prime', { buffs: ['xatas-whisper'], hit: 'head' }, { form: 'normal' })],
+  ['Shock Trooper next to elements that combine', search('Soma Prime', { buffs: ['shock-trooper'] }, { form: 'normal', fixed: ['Infected Clip'] })],
   ['Covenant on a shot that hits the head and explodes', search('Kuva Bramma', { hit: 'head', buffs: ['covenant'], conditions: { covenantDamage: 1000 } })],
   ['a share of its own (Innodem)', search('Innodem', { mode: 'Dagger Projectile' }, { fixed: ['Condition Overload'] })],
 ];

@@ -68,7 +68,7 @@ for (const [why, weapon, base] of [
   ["the weapon's own enervateResets", 'Lex Prime', { arcanes: ['Secondary Enervate'] }],
   ['an arcane that converts damage', 'Mote Amp', { arcanes: ['Virtuos Forge'] }],
   ['a damage rule that is not followed', 'Lex Prime', { arcanes: ['Cascadia Empowered'] }],
-  ['an element bonus outside the mods', 'Soma Prime', { buffs: ['toxic-lash'] }],
+  ['an element bonus outside the mods', 'Soma Prime', { buffs: ['shock-trooper'] }],
   ['an Incarnon perk that reads the crit chance', 'Braton', { incarnon: ['Prelude of Might'] }],
   ['a per-status effect outside the mods', 'Soma', { incarnon: ['Fatal Affliction'] }],
   ['stacks of Dual Viciss', 'Dual Viciss', { stackMode: 'max' }],

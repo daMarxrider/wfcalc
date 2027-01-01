@@ -113,8 +113,10 @@ export const P = (() => {
   field('ammoEfficiency'); field('ammoScale'); field('plainAmmoScale'); field('killBuffs');
   field('ammoBuffs', AMMO_SLOTS * AMMO_FIELDS); field('beamStart'); field('encumber'); field('scourge'); field('debilitate'); field('boss'); field('continuity'); field('vitality');
   field('quantize'); field('spoolSum'); field('shieldTakes', NT); field('kills'); field('buildUp', UP_SLOTS * UP_FIELDS); field('upPrune');
-  // Resupply's extra hit: its share of every hit's damage, and its type (dot.ts extraHitDamage).
-  field('extraHit'); field('extraHitType');
+  // The extra hits by type: their share of every hit's damage (dot.ts extraHitDamage), and how many of them bring a guaranteed status.
+  field('extraHit', NT); field('extraProcs', NT);
+  // The fixed part's base elements that combine with nothing (build.ts separateElements).
+  field('separate', 4);
   field('reload', RELOAD_SLOTS * RELOAD_FIELDS); field('tauRivenSlot'); field('setThreshold');
   // Per damage type: the fixed build's multiplier on the final damage (build.ts elementMultipliers: Accelerant, Fornax Ante).
   field('typeMult', NT);
@@ -389,6 +391,7 @@ function composition(params, S, { db, order, stats, innate }) {
     if (i + 1 >= hierarchy.length) { damage[3 + first] += amount[first]; continue; }
     damage[COMBINE[first][hierarchy[i + 1]]] += amount[first] + amount[hierarchy[i + 1]];
   }
+  for (let e = 0; e < 4; e++) damage[3 + e] += baseTotal * params[P.separate + e] * db;
   // Quantization (build.ts): each type rounds to 1/32 of the modded base damage. It moves small
   // types' status shares, which against heavy armour (Slash ticks) is worth ~2% of the kill time.
   const quantum = (baseTotal * db) / 32;
@@ -877,7 +880,9 @@ function scoreState(params, A, B, order, plain, killSpacing, out = {}) {
   const bodyCrit0 = Math.max(0, critBase);
   const crit0 = headWeight * headCrit0 + (1 - headWeight) * bodyCrit0;
   const faction = 1 + S[CH.faction];
-  const extraHit = params[P.extraHit] * total * faction;
+  const extraHit = total * faction;
+  // Xata's Void takes the body part's own multiplier a second time (hit.ts bodyPart).
+  const bodyPart = headWeight * (params[P.weakPointOverride] || params[P.weakPointBase]) + 1 - headWeight;
 
   const fireTime = magazine / Math.max(0.01, fireRate);
   const cycle = fireTime + pause;
@@ -1012,7 +1017,7 @@ function scoreState(params, A, B, order, plain, killSpacing, out = {}) {
     let overguard = 0;
     let bypass = 0;
     for (let t = 0; t < NT; t++) {
-      const raw = damage[t] + (t === params[P.extraHitType] ? extraHit : 0);
+      const raw = damage[t] + params[P.extraHit + t] * extraHit * (t === T.void ? bodyPart : 1);
       if (!(raw > 0)) continue;
       const landed = raw * location;
       const toHealth = Math.max(landed * (1 + params[P.healthMod + t]) * (1 - dr) * viral, armored ? 1 : 0);
@@ -1038,7 +1043,7 @@ function scoreState(params, A, B, order, plain, killSpacing, out = {}) {
       if (!(share > 0) && forcedCrit + forcedPlain + extra[t] <= 0) continue;
       const natural = chance * share * multishot * pulls + extra[t];
       const weighted = (natural + forcedPlain) * averageCrit + forcedCrit * critOnCrit;
-      const elemental = t >= T.heat && t <= T.toxin ? S[4 + t] : 0;
+      const elemental = t >= T.heat && t <= T.toxin ? S[4 + t] + params[P.separate + t - T.heat] : 0;
       const typeBonus = t === T.toxin ? 1 + params[P.toxinStatusBonus] : 1;
       const scale = coefficient * (1 + elemental) * (1 + S[CH.statusDamage]) * typeBonus * faction;
       // Heat and Gas stacks tick together: one +1 per tick while any is up (dot.ts MERGED_TICKS).
@@ -1062,8 +1067,8 @@ function scoreState(params, A, B, order, plain, killSpacing, out = {}) {
       const active = procs * 6 * duration;
       const kept = t === T.gas && active > GAS_CAP ? GAS_CAP / active : 1;
       const plusOne = merged ? (1 - Math.exp(-active)) * scale : 0;
-      // The extra hit's guaranteed proc is seeded by that hit (dot.ts extraHitWorth).
-      const more = t === params[P.extraHitType] ? multishot * pulls * averageCrit * (extraHit - seed) * faction * scale : 0;
+      // An extra hit's guaranteed proc is seeded by that hit (dot.ts procWorth).
+      const more = multishot * pulls * averageCrit * (params[P.extraHit + t] * extraHit - params[P.extraProcs + t] * seed) * faction * scale;
       const attacker = ((weighted * raw + more) * ticks * kept + plusOne) * toShield * landed;
       dotDps += attacker * toHealth * dotBeam;
       // Slash ticks are True damage (dot.ts TICK_DAMAGE_TYPE).
@@ -1460,6 +1465,7 @@ fn compose(db: f32, orderIn: array<u32, 4>, len: u32) {
     dmg[u32(COMBINE[first * 4u + second])] += a + b;
     i += 2u;
   }
+  for (var e = 0u; e < 4u; e++) { dmg[3u + e] += baseTotal * params[${P.separate}u + e] * db; }
   // Quantization (JS composition).
   let quantum = baseTotal * db / 32.0;
   if (params[${P.quantize}u] > 0.0 && quantum > 0.0) {
@@ -1863,7 +1869,10 @@ ${single ? `    shareExplosion();
   }
   kFaction = 1.0 + S[${CH.faction}u];
   kTotal = total;
-  kExtraHit = params[${P.extraHit}u] * total * kFaction;
+  kExtraHit = total * kFaction;
+  var bodyPart = params[${P.weakPointOverride}u];
+  if (bodyPart == 0.0) { bodyPart = params[${P.weakPointBase}u]; }
+  kBodyPart = kHeadWeight * bodyPart + 1.0 - kHeadWeight;
   kFireTime = magazine / max(0.01, kFireRate);
   kCycle = kFireTime + pause;
   kPulls = magazine / kCycle;
@@ -2063,6 +2072,7 @@ fn finish(seconds: f32) -> f32 {
 // What scoreOrder's kill rate needs that does not change during the fight.
 var<private> kTotal: f32;
 var<private> kExtraHit: f32;
+var<private> kBodyPart: f32;
 var<private> kCrit0: f32;
 var<private> kCritHead0: f32;
 var<private> kCritBody0: f32;
@@ -2389,10 +2399,10 @@ fn layerDps(at: f32, firing: f32, inf: bool, beam: f32) -> vec4<f32> {
   var shield = 0.0;
   var overguard = 0.0;
   var bypass = 0.0;
-  ${repeat('t', Array.from({ length: NT }, (_, t) => t), `if (dmg[t] > 0.0 || f32(t) == params[${P.extraHitType}u]) {
-    var landed = dmg[t];
-    if (f32(t) == params[${P.extraHitType}u]) { landed += kExtraHit; }
-    landed *= kZoneMul;
+  ${repeat('t', Array.from({ length: NT }, (_, t) => t), `if (dmg[t] > 0.0 || params[${P.extraHit}u + t] > 0.0) {
+    var landed = params[${P.extraHit}u + t] * kExtraHit;
+    if (t == ${T.void}u) { landed *= kBodyPart; }
+    landed = (dmg[t] + landed) * kZoneMul;
     var minimum = 0.0;
     if (armored) { minimum = 1.0; }
     let toHealth = max(landed * (1.0 + params[${P.healthMod}u + t]) * (1.0 - dr) * viral, minimum);
@@ -2438,7 +2448,7 @@ fn layerDps(at: f32, firing: f32, inf: bool, beam: f32) -> vec4<f32> {
     let natural = chance * share * kMultishot * kPulls + extraProc[t];
     let weighted = (natural + forcedPlain) * averageCrit + forcedCrit * critOnCrit;
     var elemental = 0.0;
-    if (t >= ${T.heat}u && t <= ${T.toxin}u) { elemental = S[4u + t]; }
+    if (t >= ${T.heat}u && t <= ${T.toxin}u) { elemental = S[4u + t] + params[${P.separate - T.heat}u + t]; }
     var typeBonus = 1.0;
     if (t == ${T.toxin}u) { typeBonus = 1.0 + params[${P.toxinStatusBonus}u]; }
     let scale = dotC[e] * (1.0 + elemental) * (1.0 + S[${CH.statusDamage}u]) * typeBonus * kFaction;
@@ -2468,9 +2478,9 @@ fn layerDps(at: f32, firing: f32, inf: bool, beam: f32) -> vec4<f32> {
     if (t == ${T.gas}u && stacked > ${GAS_CAP.toFixed(1)}) { kept = ${GAS_CAP.toFixed(1)} / stacked; }
     var mergedOne = 0.0;
     if (merged) { mergedOne = (1.0 - exp(-stacked)) * scale; }
-    // The extra hit's guaranteed proc is seeded by that hit (JS layerDps).
-    var seeded = weighted * rawTick;
-    if (f32(t) == params[${P.extraHitType}u]) { seeded += kMultishot * kPulls * averageCrit * (kExtraHit - kSeed) * kFaction * scale; }
+    // An extra hit's guaranteed proc is seeded by that hit (JS layerDps).
+    let seeded = weighted * rawTick
+      + kMultishot * kPulls * averageCrit * (params[${P.extraHit}u + t] * kExtraHit - params[${P.extraProcs}u + t] * kSeed) * kFaction * scale;
     let landed = (seeded * ticks * kept + mergedOne) * kZoneMul * (1.0 + hm) * landedShare;
     dotDps += landed * (1.0 - tdr) * viral * dotBeam;
     var tickType = t;

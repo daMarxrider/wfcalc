@@ -45,7 +45,7 @@ export type BuffKind =
   | 'damage' // multiplies total weapon damage (same bucket as Serration)
   | 'multiplier' // separate final damage multiplier (wiki: Eclipse is multiplicative with Serration)
   | 'faction' // faction damage bonus: multiplicative with damage mods
-  | 'element' // adds a damage type worth N% of base damage
+  | 'element' // adds a damage type worth N% of base damage; scaled by Ability Strength it combines with nothing
   | 'speed' // attack / fire rate
   | 'weakPoint' // multiplies weak-point damage
   | 'flatCrit' // flat critical chance added after mods
@@ -56,7 +56,7 @@ export type BuffKind =
   | 'vulnerability' // each of `elements` hurts the target more, per Void Sling (Magus Accelerant)
   | 'overguardDamage' // multiplies damage to Overguard (Fornax Ante Over-Under: +50%)
   | 'multishot' // adds to the multishot mods
-  | 'extraHit'; // a second hit worth N% of each hit, of the element the caster picked, with that status (Resupply)
+  | 'extraHit'; // a second hit worth N% of each hit, of `element` or the one the caster picked (Resupply), with a status of its own
 
 export interface BuffDefinition {
   /** Stable id used by the CLI/UI. */
@@ -74,6 +74,10 @@ export interface BuffDefinition {
   categories?: string[];
   /** Weapon categories the buff does not work on. */
   notCategories?: string[];
+  /** The buff does not work on exalted weapons. Garuda's Talons are none: they take it (patch notes 45.0). */
+  notExalted?: boolean;
+  /** Ends when the weapon reloads: not for battery weapons and Incarnon forms (wiki: Resupply, Extra Hit). */
+  untilReload?: boolean;
   /** Picks the right number when the infobox lists several stats. */
   pick?: (ability: AbilityData, context: BuffContext) => number | null;
   /** The lower max-rank value on another Warframe (wiki, "Helminth" section of the ability's page); absent when it is not reduced. */
@@ -129,14 +133,15 @@ const byLabel =
  * | Roar | +50% damage to all factions (Helminth 30%), "considered Faction Damage Bonus" | Rhino/Roar |
  * | Eclipse | +200% weapon damage (day side; Helminth 30%), its own multiplier | Mirage/Eclipse |
  * | Vex Armor | up to +275% weapon damage (Fury, fully charged) | Chroma/Vex_Armor |
- * | Xata's Whisper | adds Void damage worth 26% of base | Xaku/Xata's_Whisper |
- * | Toxic Lash | adds Toxin damage worth 30% to guns | Saryn/Toxic_Lash |
+ * | Xata's Whisper | extra hit of 26% Void, with the weapon's status chance; a weak point counts twice | Xaku/Xata's_Whisper, Extra_Hit |
+ * | Toxic Lash | extra hit of 30% Toxin (melee 60%) with a guaranteed status | Saryn/Toxic_Lash, Extra_Hit |
  * | Nourish | adds Viral damage worth 75% of base (Helminth 45%) | Grendel/Nourish |
  * | Shock Trooper | adds 100% Electricity | Volt/Shock_Trooper (augment) |
  * | Freeze Force | adds 100% Cold | Frost/Freeze_Force (augment) |
  * | Fireball Frenzy | adds 100% Heat | Ember/Fireball_Frenzy (augment) |
  * | Smite Infusion | adds 100% Radiation | Oberon/Smite_Infusion (augment) |
  * | Venom Dose | adds 100% Corrosive | Saryn/Venom_Dose (augment) |
+ * | (these five) | "does not combine with other elements, and is additive with elemental mods"; not on exalted weapons, Shock Trooper not on archguns | their pages |
  * | Warcry | +50% melee attack speed (Helminth 30%) | Valkyr/Warcry |
  * | Haste Mote | +30% fire rate, +20% melee attack speed | Wisp/Reservoirs |
  * | Sonar | weak points take ×5 damage | Banshee/Sonar |
@@ -175,17 +180,17 @@ export const BUFFS: BuffDefinition[] = [
   { id: 'roar', ability: 'Roar', kind: 'faction', helminth: 30 },
   { id: 'eclipse', ability: 'Eclipse', kind: 'multiplier', pick: byLabel('damage', 'bonus'), helminth: 30, note: 'day side' },
   { id: 'vex-armor', ability: 'Vex Armor', kind: 'damage', pick: byLabel('fury', 'max'), note: 'Fury at maximum', ramps: true },
-  { id: 'xatas-whisper', ability: "Xata's Whisper", kind: 'element', element: 'void' },
-  { id: 'toxic-lash', ability: 'Toxic Lash', kind: 'element', element: 'toxin', pick: byLabel('gun') },
+  { id: 'xatas-whisper', ability: "Xata's Whisper", kind: 'extraHit', element: 'void', note: 'extra hit of 26% of the whole hit' },
+  { id: 'toxic-lash', ability: 'Toxic Lash', kind: 'extraHit', element: 'toxin', pick: (ability, { melee }) => byLabel(melee ? 'melee' : 'gun')(ability), note: 'extra hit of 30% of the whole hit (melee 60%) with a guaranteed Toxin status' },
   { id: 'nourish', ability: 'Nourish', kind: 'element', element: 'viral', pick: byLabel('damage buff'), helminth: 45 },
-  { id: 'shock-trooper', ability: 'Shock Trooper', kind: 'element', element: 'electricity', augment: true, pick: byLabel('damage') },
-  { id: 'freeze-force', ability: 'Freeze Force', kind: 'element', element: 'cold', augment: true, pick: byLabel('damage') },
-  { id: 'fireball-frenzy', ability: 'Fireball Frenzy', kind: 'element', element: 'heat', augment: true, pick: byLabel('damage') },
-  { id: 'smite-infusion', ability: 'Smite Infusion', kind: 'element', element: 'radiation', augment: true, pick: byLabel('damage') },
-  { id: 'venom-dose', ability: 'Venom Dose', kind: 'element', element: 'corrosive', augment: true, pick: byLabel('damage') },
+  { id: 'shock-trooper', ability: 'Shock Trooper', kind: 'element', element: 'electricity', augment: true, notExalted: true, notCategories: ['archgun'], pick: byLabel('damage') },
+  { id: 'freeze-force', ability: 'Freeze Force', kind: 'element', element: 'cold', augment: true, notExalted: true, pick: byLabel('damage') },
+  { id: 'fireball-frenzy', ability: 'Fireball Frenzy', kind: 'element', element: 'heat', augment: true, notExalted: true, pick: byLabel('damage') },
+  { id: 'smite-infusion', ability: 'Smite Infusion', kind: 'element', element: 'radiation', augment: true, notExalted: true, pick: byLabel('damage') },
+  { id: 'venom-dose', ability: 'Venom Dose', kind: 'element', element: 'corrosive', augment: true, notExalted: true, pick: byLabel('damage') },
   { id: 'warcry', ability: 'Warcry', kind: 'speed', categories: ['melee'], pick: byLabel('attack', 'speed'), helminth: 30, note: 'melee attack speed only' },
   { id: 'sonar', ability: 'Sonar', kind: 'weakPoint', unit: 'multiplier' },
-  { id: 'resupply', ability: 'Resupply', kind: 'extraHit', categories: ['primary', 'secondary'], pick: (ability, { sniper }) => byLabel(sniper ? 'sniper' : 'weapon', 'damage')(ability), note: 'extra hit of 25% (sniper rifles 50%) with a guaranteed status, until you reload; counted as always up' },
+  { id: 'resupply', ability: 'Resupply', kind: 'extraHit', categories: ['primary', 'secondary'], untilReload: true, pick: (ability, { sniper }) => byLabel(sniper ? 'sniper' : 'weapon', 'damage')(ability), note: 'extra hit of 25% (sniper rifles 50%) with a guaranteed status, until you reload; counted as always up' },
   { id: 'amp', ability: 'Amp', kind: 'damage', note: 'minimum roll' },
   { id: 'haste-mote', ability: 'Reservoirs', kind: 'speed', pick: (ability, { melee }) => byLabel(melee ? 'attack speed' : 'fire rate')(ability), note: "Wisp's Haste Mote: +30% fire rate, +20% melee attack speed" },
   { id: 'covenant', ability: 'Covenant', kind: 'flatCrit', pick: byLabel('base', 'critical'), note: 'Retaliation: needs the damage prevented' },
@@ -242,7 +247,7 @@ const SCALED_BUFFS: Partial<Record<BuffKind, (value: number, raw: string, defini
   multiplier: (value, raw) => ({ target: 'damageMultiplier', op: 'mult', value, raw }),
   // Roar is explicitly a faction damage bonus: multiplicative with damage mods.
   faction: (value, raw) => ({ target: 'factionDamage', faction: 'all', op: 'add', value, raw }),
-  element: (value, raw, definition) => ({ target: 'element', element: definition.element, op: 'add', value, raw }),
+  element: (value, raw, definition) => ({ target: 'element', element: definition.element, separate: true, op: 'add', value, raw }),
   speed: (value, raw) => ({ target: 'fireRate', op: 'add', value, raw }),
   // Sonar replaces the weak-point multiplier (default x2) with its scaled value.
   weakPoint: (value, raw) => ({ target: 'weakPointOverride', op: 'add', value, raw }),
@@ -314,7 +319,7 @@ function scaledBuff(ability: AbilityData, definition: BuffDefinition, strength: 
   // Bonuses are fractions (+50% -> 0.5); multipliers are factors (x2.5 -> 2.5).
   const scale = strength / 100;
   const value = isMultiplier ? base * scale : (base / 100) * scale;
-  if (definition.kind === 'extraHit') return [{ target: 'extraHit', element: context.resupplyElement ?? 'heat', op: 'add', value, raw: `${raw}, as an extra hit` }];
+  if (definition.kind === 'extraHit') return [{ target: 'extraHit', element: definition.element ?? context.resupplyElement ?? 'heat', op: 'add', value, raw: `${raw}, as an extra hit` }];
   const effect = lookup(SCALED_BUFFS, definition.kind);
   return effect ? [effect(value, raw, definition)] : [];
 }

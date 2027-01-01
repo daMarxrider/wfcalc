@@ -19,7 +19,7 @@ export interface BaseEnds { most: ResolvedBuild; least: ResolvedBuild }
 /** Pools the stacks of the base may move: where more is more damage. */
 const RAISED = new Set<string>([...CONDITIONAL_POOLS, 'critChanceFlat', 'critDamageFlat', 'statusChanceFlat']);
 /** What else the ceiling reads from the base, which stacks must leave alone. */
-const SAME = ['forcedProcs', 'elementBonuses', 'impactProcs', 'debuffs', 'baseStats', 'ammo', 'elementMultipliers', 'vulnerable'] as const satisfies readonly (keyof ResolvedBuild)[];
+const SAME = ['forcedProcs', 'extraHits', 'elementBonuses', 'impactProcs', 'debuffs', 'baseStats', 'ammo', 'elementMultipliers', 'vulnerable'] as const satisfies readonly (keyof ResolvedBuild)[];
 /** Conditions a build can be unable to meet, which then count no stacks (build.ts resolveGated). */
 const canBeIdle = (condition: string): boolean => condition === 'on_critical_hit' || /^on_(?:\w+_)?status_effect$/.test(condition);
 

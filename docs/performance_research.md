@@ -2928,6 +2928,23 @@ So let a *virtual pull* be `1 / f_max` seconds of a fight, with `f_max` the fire
 
 **Not covered.** Triggers that reload, spool up or ramp up while kills change their fire rate (Gorgon Frenzy). The room bound and the step simulation.
 
+#### 26. Extra hits (#449)
+
+`leaf-ceiling-case.ts` (`wholeHit`, `directCeiling`, `moreOfExtras`). Toxic Lash, Xata's Whisper and Resupply add a hit of a share `x` of every hit, of one type `e` (`dot.ts` `extraHitDamage`, `procWorth`).
+
+**Claim.** With these terms the claim of section 14 holds for a base with any number of extra hits.
+
+*Proof.* `x` and `e` come from the base alone: no mod changes Ability Strength, the weapon or the picked element. Xata's `x` also takes `bodyPart`, which reads the hit zone, the head's share and weak point pools; mods on those are refused or are constants of the base.
+
+1. **The hit.** `projectileTotal` is the sum of the rounded types and the flat damage. `wholeHit` takes every type at its most, half a rounding step more, times the largest damage bonuses, plus the flat damage at its most. So it is at least `projectileTotal`. The extra hit is `x` of that times the faction bonus, which is at its most too, and lands like the hit's own damage of type `e`: same crit, location, multishot, armour and statuses. So it is added to the sums that are multiplied by those.
+2. **The least damage of a type.** Each type deals at least 1 a pellet to armour. The extra hit shares the floor of its type when the hit has the type. When not, it is one type more, which `types` counts.
+3. **Toxin past shields** goes into `bypass`, and the ticks then may all land on health, as when the hit has Toxin.
+4. **The ticks.** A guaranteed proc of an extra hit ticks for `(x * projectileTotal * f^2 + one) * scale` instead of `(seed * f + one) * scale`. `always` counts the proc with the weapon's seed, `more` adds the difference with `wholeHit` for `projectileTotal`. The two together are the product of the proc's own numbers, each at its most, also when the difference is below 0.
+5. **Statuses.** The procs count in `forced` for the stacks, and the types in `marks` for the per-status bonuses. Xata's Void has neither ticks nor stacks that raise damage.
+6. **The least.** `killsAtLeast` and the shares of the status rolls take the hit without extra hits. The shares do not read them, and for a kill they only add damage. QED
+
+**Checked.** `tests/extra-hits-limits.test.ts`: random builds with one, two and three extra hits against their own numbers, and pruned against full walks for ttk and group.
+
 ## Appendix D. The room bound for mission searches
 
 **State 2026-12-27: on in every mission search that prunes (#492, `roomBelow` in src/engine/pruning.ts), proven given the assumptions listed below. `prune: false` turns it off.**

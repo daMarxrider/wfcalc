@@ -25,10 +25,10 @@
  * `procsPerSecond × tickDamage × ticks`.
  */
 import { type DamageType, type EnemyData, type Snapshot } from '../types.ts';
-import type { ResolvedBuild } from './build.ts';
+import type { ForcedProc, ResolvedBuild } from './build.ts';
 import { EIDOLON_ATTENUATION } from './attenuation.ts';
 import { armorDamageReduction, type ScaledEnemy } from './enemy.ts';
-import { hitProfile } from './hit.ts';
+import { hitProfile, type HitProfile } from './hit.ts';
 import { lookup } from '../lookup.ts';
 import { exceeds, isPositive } from '../numbers.ts';
 
@@ -436,20 +436,26 @@ interface DotShared {
 }
 
 /**
- * Resupply's extra hit (wiki: Extra Hit), as raw damage of its type per pellet: a share of the whole hit, elements included.
- * The crit and the body part are in the hit already, as is the faction bonus, which counts a second time here and a third
- * time in the extra hit's ticks.
+ * The extra hits (wiki: Extra Hit), as raw damage of their type per pellet: each a share of the whole hit, elements included,
+ * and not of one another. The crit and the body part are in the hit already, as is the faction bonus, which counts a second
+ * time here and a third time in the extra hit's ticks. Xata's Whisper, the only one of Void, takes the body part twice too:
+ * "the only extra hit that does not have a forced 1x weakpoint multiplier".
+ * shortcut: that second time is the body part's own multiplier, without weak point mods (the wiki does not say, #486); on a shot
+ * that also explodes it is averaged over the damage, as the crits are.
  * shortcut: a hit that kills has no extra hit; here it does.
  */
-export function extraHitDamage({ extraHit, damage }: Pick<ResolvedBuild, 'extraHit' | 'damage'>, type: DamageType, factionMultiplier: number): number {
-  return extraHit?.type === type ? extraHit.share * damage.projectileTotal * factionMultiplier : 0;
+export function extraHitDamage({ extraHits, damage }: Pick<ResolvedBuild, 'extraHits' | 'damage'>, type: DamageType, factionMultiplier: number, hit: Pick<HitProfile, 'bodyPart'>): number {
+  let share = 0;
+  for (const extra of extraHits) if (extra.type === type) share += extra.share;
+  return share * damage.projectileTotal * factionMultiplier * (type === 'void' ? hit.bodyPart : 1);
 }
 
-/** A tick of the extra hit's guaranteed status over one of the weapon's own statuses of that type: seeded by the extra hit, all else the same. */
-export function extraHitWorth(build: ResolvedBuild, type: DamageType, factionMultiplier: number): number {
+/** A tick of a guaranteed status over one of the weapon's own statuses of that type: an extra hit's is seeded by that hit, all else the same. */
+export function procWorth(build: ResolvedBuild, { type, extraHit }: ForcedProc, factionMultiplier: number): number {
+  if (extraHit === undefined) return 1;
   const one = MERGED_TICKS.has(type) || type === 'blast' ? 0 : 1;
   const own = build.dotSeed * factionMultiplier + one;
-  return own > 0 ? (extraHitDamage(build, type, factionMultiplier) * factionMultiplier + one) / own : 1;
+  return own > 0 ? (extraHit * build.damage.projectileTotal * factionMultiplier * factionMultiplier + one) / own : 1;
 }
 
 /**
@@ -505,14 +511,15 @@ function fixedDot(shared: DotShared, type: DamageType): FixedDot | null {
   // worked examples do it: ((seed x faction) + 1) x C x (1 + element bonus) x status x faction.
   const scale = tickScale(shared, type);
   const merged = MERGED_TICKS.has(type);
-  const more = build.extraHit?.type === type ? shared.pelletsPerSecond * (extraHitWorth(build, type, factionMultiplier) - 1) : 0;
+  let more = 0;
+  for (const proc of build.forcedProcs) if (proc.type === type && proc.extraHit !== undefined) more += shared.pelletsPerSecond * (procWorth(build, proc, factionMultiplier) - 1);
   const dotType = TICK_DAMAGE_TYPE[type];
   const taken = dotType === 'true' ? 1 : (1 + healthModifier(shared.snapshot, dotType, shared.scaled.enemy.healthClass)) * vulnerability(build, shared.scaled.enemy, dotType);
   // Stacks on the target at once: procs per second x seconds each lasts.
   const active = procsPerSecond * 6 * shared.durationScale;
   return {
     type, procsPerSecond, onCrit,
-    // The extra hit's own proc counts for what its ticks are worth.
+    // An extra hit's own proc counts for what its ticks are worth.
     average: natural + extra + forced - onCrit + more,
     // Blast is one hit, not a DoT: no +1 (wiki: Blast).
     rawTick: ((seed * factionMultiplier) + (merged || type === 'blast' ? 0 : 1)) * scale,

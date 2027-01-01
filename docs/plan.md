@@ -210,7 +210,7 @@ down so the "what next" question has a starting point.
 | Candidate | What it needs |
 |---|---|
 | **Heat inherit** | Track the heat proc seed from the source weapon and every later heat proc inheriting it; needs the proc-snapshot rules from the wiki |
-| **Xata's Whisper explosive interaction** | The Void damage instance and how it composes with AoE; the buff is modelled, the interaction is not |
+| **Xata's Whisper explosive interaction** | The Void hit on Blast detonations; the extra hit on the weapon's own hits is modelled |
 | **Nova's Molecular Prime (4th)** | The "unattributed damage" mechanic, which is a separate pipeline from weapon damage |
 | **Riven tiers and re-roll combinations** | Tier grading (A–F) and the distribution of stat combinations per roll; the calculator takes manual riven stats today |
 

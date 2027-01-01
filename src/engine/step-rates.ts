@@ -65,11 +65,11 @@ export class StepRates {
     const debuffs = { ...build.debuffs, armorBase: armor?.amount };
     this.armor = armorBeforeStatus(scaled.armor, debuffs);
     const { enemy } = scaled;
-    const { location } = hitProfile(build, enemy.faction);
+    const hit = hitProfile(build, enemy.faction);
     this.types = DAMAGE_TYPES.flatMap((type) => {
-      const raw = (build.damage.perProjectile[type] ?? 0) + extraHitDamage(build, type, this.faction);
+      const raw = (build.damage.perProjectile[type] ?? 0) + extraHitDamage(build, type, this.faction, hit);
       if (raw <= 0) return [];
-      const landed = raw * location;
+      const landed = raw * hit.location;
       const taken = landed * (1 + healthModifier(snapshot, type, enemy.healthClass)) * vulnerability(build, enemy, type);
       const bypasses = type === 'toxin' && enemy.toxinBypassesShields;
       return [{

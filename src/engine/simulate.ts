@@ -55,7 +55,7 @@
 import { DAMAGE_TYPES, type DamageType, type Snapshot } from '../types.ts';
 import type { ResolvedBuild } from './build.ts';
 import { armorDamageReduction, type ScaledEnemy } from './enemy.ts';
-import { atLeastTen, COMBINED_DURATION, COMBINED_PARTS, dotTicks, effectiveArmor, ENCUMBER_TYPES, extraHitDamage, extraHitWorth, GAS_CAP, healthModifier, impactHitRatio, MERGED_TICKS, pullsBy, shieldTakes, TICK_COEFFICIENT, TICK_DAMAGE_TYPE, vulnerability, type DotContext } from './dot.ts';
+import { atLeastTen, COMBINED_DURATION, COMBINED_PARTS, dotTicks, effectiveArmor, ENCUMBER_TYPES, extraHitDamage, GAS_CAP, healthModifier, impactHitRatio, MERGED_TICKS, procWorth, pullsBy, shieldTakes, TICK_COEFFICIENT, TICK_DAMAGE_TYPE, vulnerability, type DotContext } from './dot.ts';
 import type { PullCeiling } from './run-bound.ts';
 import { profileCrit, hitProfile, type HitProfile } from './hit.ts';
 import { lookup } from '../lookup.ts';
@@ -653,9 +653,9 @@ class KillSimulation {
     const perProjectile = build.damage.perProjectile;
     this.perProjectile = perProjectile;
     this.total = build.damage.projectileTotal || 1;
-    const types = DAMAGE_TYPES.filter((type) => (perProjectile[type] ?? 0) > 0 || build.extraHit?.type === type);
+    const types = DAMAGE_TYPES.filter((type) => (perProjectile[type] ?? 0) > 0 || build.extraHits.some((extra) => extra.type === type));
     this.types = types;
-    this.landed = types.map((type) => ((perProjectile[type] ?? 0) + extraHitDamage(build, type, this.faction)) * this.hit.location);
+    this.landed = types.map((type) => ((perProjectile[type] ?? 0) + extraHitDamage(build, type, this.faction, this.hit)) * this.hit.location);
     this.healthMod = types.map((type) => this.modOf(type));
     this.overguardMod = types.map((type) => this.modOf(type, 'Overguard') * (build.overguardDamageMultiplier));
     this.bypass = types.map((type) => type === 'toxin' && this.toxinBypass);
@@ -668,7 +668,7 @@ class KillSimulation {
     this.heatSeed = this.tickSeed('heat', lookup(TICK_COEFFICIENT, 'heat') ?? 0.5);
     this.blastSeed = (build.dotSeed) * this.faction * BLAST_COEFFICIENT * this.statusDamage * this.faction * this.hit.location;
     this.typeTargets = types.map(procTargets);
-    this.forced = (build.forcedProcs).map((proc) => ({ ...procTargets(proc.type), chance: proc.chance, requiresCrit: proc.requiresCrit, worth: proc.extraHit ? extraHitWorth(build, proc.type, this.faction) : 1 }));
+    this.forced = (build.forcedProcs).map((proc) => ({ ...procTargets(proc.type), chance: proc.chance, requiresCrit: proc.requiresCrit, worth: procWorth(build, proc, this.faction) }));
     const ammoCost = build.ammo.cost;
     this.clip = {
       rate: Math.max(0.01, build.fireRate),
