@@ -61,6 +61,12 @@ const TOMBFINGER_RADIUS = { quick: { radius: 1.7, reduction: 0.25 }, charged: { 
 const KITGUN_RECHARGE: Record<string, [number, number]> = {
   Catchmoon: [5, 50], Gaze: [50, 50], Rattleguts: [50, 50], Sporelacer: [5, 25], Tombfinger: [50, 50], Vermisplicer: [50, 25],
 };
+/**
+ * Beam chambers (#465): the wiki's FireRate table for them holds the beam's range ("the Grip chosen with the Gaze affects the
+ * range of the beam, and not the fire rate"). It gives no fire rate; Overframe's builds show 12 for both chambers.
+ */
+const BEAM_CHAMBERS = new Set(['Gaze', 'Vermisplicer']);
+const BEAM_FIRE_RATE = 12;
 /** Gaze primary: a 3 m field at the impact point deals the beam's damage again, unaffected by multishot (wiki Gaze). */
 const GAZE_FIELD_RADIUS = 3;
 
@@ -181,7 +187,7 @@ function kitgunStats(chamber: KitgunChamber, loader: KitgunLoader, gripName: str
     critChance: chamber.CritChance + loader.CritChance,
     critMultiplier: chamber.CritMultiplier + loader.CritMultiplier,
     statusChance: chamber.StatusChance + loader.StatusChance,
-    fireRate: lookup(chamber.FireRate, gripName) ?? 1,
+    fireRate: BEAM_CHAMBERS.has(chamber.Name) ? BEAM_FIRE_RATE : lookup(chamber.FireRate, gripName) ?? 1,
     multishot: chamber.Multishot ?? 1,
     magazineSize: lookup(chamber.Magazine, loader.Magazine) ?? 1,
     reloadTime: loader.Reload,

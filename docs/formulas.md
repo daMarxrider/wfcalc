@@ -388,6 +388,9 @@ Notes:
   Catchmoon 5/50, Gaze 50/50, Rattleguts 50/50, Sporelacer 5/25, Tombfinger 50/50, Vermisplicer
   50/25. Reload-triggered mods and arcanes (Pressurized Magazine, Arcane Awakening) never fire.
   The GPU pre-filter mirrors the refill (`rechargePerRound`).
+- **Beam kitguns** (Gaze, Vermisplicer; `BEAM_FIRE_RATE` in modular.ts): 12 ticks a second with every grip. The wiki's FireRate
+  table for these two holds the beam's range, and its text says that the grip changes range and damage, not the fire rate. 12 is
+  what Overframe's builds show; not yet read in the game's arsenal (#465).
 - **Residual Malodor / Viremia** (DE: 20% chance on kitgun kill, 40 Cold / Toxin damage per
   second for 3/6/9/12 s): the zone sits at the kill spot, so it counts only in the group
   objective, where the other enemies stand together. Each kill adds to every neighbour
