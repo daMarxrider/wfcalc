@@ -50,9 +50,8 @@ void test('a faction bonus counts twice in the extra hit and three times in its 
   close(rawOf(roar, 'toxin'), 25 * 1.5);
   const toxin = defined(hit(roar).dot.find((entry) => entry.type === 'toxin'));
   const taken = 1 + (game.modifiers.toxin[target.enemy.healthClass] ?? 0) / 100;
-  close(toxin.damagePerProc / toxin.ticks, ((100 * 1.5) + 1) * 0.5 * 1.5 * taken);
   // One proc a pull, each tick seeded by the extra hit and not by the whole shot.
-  close(toxin.dps / toxin.procsPerSecond / toxin.ticks, ((25 * 1.5 * 1.5) + 1) * 0.5 * 1.5 * taken);
+  close(toxin.damagePerProc / toxin.ticks, ((25 * 1.5 * 1.5) + 1) * 0.5 * 1.5 * taken);
 });
 
 void test('every hit gives one status of the element, whatever the status chance', () => {
@@ -79,8 +78,8 @@ void test('not on archguns, melee weapons, battery weapons and Incarnon forms, w
     assert.deepEqual(build.forcedProcs.filter((proc) => proc.extraHit), []);
     assert.ok(build.warnings.some((warning) => warning.startsWith('Resupply: ') && warning.includes(why)), build.warnings.join('; '));
   };
-  refused(shot({}, { category: 'archgun' }), 'does not work on');
-  refused(shot({}, { category: 'melee' }), 'does not work on');
+  refused(shot({}, { category: 'archgun' }), 'primary and secondary only');
+  refused(shot({}, { category: 'melee' }), 'primary and secondary only');
   const real = (name: string, extra: Partial<Build> = {}): ResolvedBuild => resolveBuild(game, { weapon: name, mods: [], buffs: ['resupply'], ...extra });
   refused(real('Cycron'), 'battery');
   refused(real('Braton Prime', { incarnon: ['form'] }), 'Incarnon');

@@ -1402,7 +1402,8 @@ function buffCategoryMiss({ categories, notCategories }: BuffDefinition, categor
 }
 
 /** Resupply lasts until the weapon reloads, and its extra hit is not for Incarnon forms (wiki: Resupply, Extra Hit). */
-function extraHitMiss(r: Resolving): string | null {
+function extraHitMiss(r: Resolving, definition: BuffDefinition): string | null {
+  if (definition.kind !== 'extraHit') return null;
   if (hasBattery(r)) return 'does not work on battery weapons';
   return r.incarnonFormActive ? 'does not work on Incarnon forms' : null;
 }
@@ -1440,7 +1441,7 @@ function addBuffSources(r: Resolving, abilityStrength: number): string[] {
       continue;
     }
     warnNotSubsumable(r, definition);
-    const wrongWeapon = buffCategoryMiss(definition, r.weapon.category) ?? (definition.kind === 'extraHit' ? extraHitMiss(r) : null);
+    const wrongWeapon = buffCategoryMiss(definition, r.weapon.category) ?? extraHitMiss(r, definition);
     if (wrongWeapon) {
       collected.warnings.push(`${definition.ability}: ${wrongWeapon}, buff ignored`);
       continue;
@@ -1696,13 +1697,16 @@ function routeAttackDamage(r: Resolving, source: Source, effect: Effect, value: 
 
 /**
  * Effects kept apart from the bonus pools: throw damage, timed ammo buffs (their value is the
- * chance per event, ammo.ts), ammo multipliers, base-stat adds. False for any other effect.
+ * chance per event, ammo.ts), ammo multipliers, Resupply's extra hit, base-stat adds. False for any other effect.
  */
 function routeSpecial(r: Resolving, source: Source, effect: Effect, value: number): boolean {
   const { collected } = r;
   if (routeAttackDamage(r, source, effect, value)) return true;
   if (effect.target === 'ammoBuff' && effect.ammoBuff) {
     if (value > 0) collected.ammoBuffs.push({ ...effect.ammoBuff, name: source.name, chance: value });
+  } else if (effect.target === 'extraHit' && effect.element) {
+    collected.extraHit = { type: effect.element, share: value };
+    collected.forcedProcs.push({ type: effect.element, chance: 1, requiresCrit: false, extraHit: true });
   } else if (effect.target === 'ammoEfficiencyMult') {
     collected.ammoMultipliers.push(value);
   } else if (effect.base || effect.critChanceBelow !== undefined) {
@@ -1747,9 +1751,6 @@ function routeAdd(collected: Collected, effect: Effect, value: number): void {
     else addTo(collected.byTarget, `element:${element}`, value);
   } else if (effect.flat && FLAT_POOLS.has(effect.target)) {
     addTo(collected.byTarget, `${effect.target}Flat`, value);
-  } else if (effect.target === 'extraHit' && element) {
-    collected.extraHit = { type: element, share: value };
-    collected.forcedProcs.push({ type: element, chance: 1, requiresCrit: false, extraHit: true });
   } else if (effect.target === 'forcedProc' && element) {
     // Hunter Munitions wording: the proc only happens on critical hits.
     collected.forcedProcs.push({ type: element, chance: value, requiresCrit: /critical|crit/i.test(effect.raw) });
