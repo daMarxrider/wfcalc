@@ -35,6 +35,10 @@ export const EFFECTS: [string, Case][] = [
   ['evolution damage and Galvanized Shot, added (Dual Toxocyst)', search('Dual Toxocyst', { ...MAX, incarnon: ['Carnage Reign', 'form'], buffs: ['eclipse'] }, { form: 'incarnon', fixed: ['Galvanized Shot'] })],
   ['evolution damage and Galvanized Shot, multiplied (Kunai)', search('Kunai', { ...MAX, incarnon: ["Sage's Resolve", 'form'] }, { form: 'incarnon', fixed: ['Galvanized Shot'] })],
   ['Microwave counts as a status type (Kuva Nukor)', search('Kuva Nukor', MAX, { fixed: ['Galvanized Shot'] })],
+  // #450: a second hit of 25% (50%) of each hit, of a type the builds may or may not have, whose proc that hit seeds.
+  ["Resupply's extra hit, Heat", search('Soma Prime', { buffs: ['resupply', 'roar'] }, { form: 'normal' })],
+  ["Resupply's extra hit, Viral from a sniper rifle", search('Vectis Prime', { buffs: ['resupply'], resupplyElement: 'viral' }, { form: 'normal' })],
+  ['Covenant on a shot that hits the head and explodes', search('Kuva Bramma', { hit: 'head', buffs: ['covenant'], conditions: { covenantDamage: 1000 } })],
   ['a share of its own (Innodem)', search('Innodem', { mode: 'Dagger Projectile' }, { fixed: ['Condition Overload'] })],
 ];
 

@@ -68,6 +68,7 @@ void test('a value outside a fixed list is refused by name, with the list', asyn
   await refused('/api/calc', { hit: 'weakpoint' }, 'hit must be one of head, body');
   await refused('/api/calc', { stackMode: 'all' }, 'stackMode must be one of none, max, custom');
   await refused('/api/calc', { residualElement: 'viral' }, 'residualElement');
+  await refused('/api/calc', { resupplyElement: 'void' }, 'resupplyElement');
   await refused('/api/calc', { chromaticElement: 'fire' }, 'chromaticElement');
   await refused('/api/search', { hit: 'weakpoint' }, 'hit');
   await refused('/api/bruteforce', { stackMode: 'all' }, 'stackMode');

@@ -334,10 +334,11 @@ describes in prose and therefore lives in a curated registry (`src/engine/buffs.
 
 | Kind | Meaning | Examples |
 |---|---|---|
-| `damage` | Shares the damage-mod bucket with Serration | Vex Armor +275%, Resupply +25% |
+| `damage` | Shares the damage-mod bucket with Serration | Vex Armor +275% |
 | `multiplier` | Its own final multiplier; status ticks inherit it (wiki: Eclipse, Damage over Time) | Eclipse +200% |
 | `faction` | Faction damage bonus, multiplicative with everything, applied against the target's faction | Roar +50% |
 | `element` | Adds a damage type worth N% of base damage; participates in elemental combination | Toxic Lash +30% Toxin, Nourish +75% Viral, Xata's Whisper +26% Void, the elemental augments +100% |
+| `extraHit` | A second hit on every hit, worth N% of it, with a guaranteed status of its element | Resupply 25%, sniper rifles 50% |
 | `speed` | Fire rate / attack speed | Warcry +50% (melee only), Haste Mote +30% fire rate and +20% melee attack speed |
 | `weakPoint` | Replaces the weak-point multiplier (default ×2) | Sonar ×5 |
 | `maduraiPhysical` | Physical damage worth 30% of the whole base damage (elements included), added after physical mods and split over the physical types by their modded weight (wiki `Focus/Madurai`) | Phoenix Talons (`--buff phoenix-talons`) |
@@ -364,6 +365,15 @@ Notes:
   the damage of the explosion when the Warframe is hit.
 - **Warcry** raises melee attack speed only, and **Haste Mote** (https://wiki.warframe.com/w/Reservoirs)
   "melee Attack Speed by 20% and Fire Rate by 30%".
+- **Resupply** (#450; wiki: Resupply, Extra Hit) adds an extra hit to every hit of a primary or secondary weapon: 25% x Ability
+  Strength of the whole hit (sniper rifles 50%), in the element that the caster picked (`resupplyElement`, default Heat).
+  ```
+  extra hit = hit (elements, crit and body part included) x share x (1 + faction bonus)
+  its tick  = (extra hit x (1 + faction bonus) + 1) x C x (1 + element bonus) x status damage x (1 + faction bonus)
+  ```
+  It always applies its status, changes neither the weapon's elements nor its status shares, and does not work on archguns,
+  battery weapons and Incarnon forms. Shortcuts: it is always up, although a reload ends it, and a hit that kills has one too.
+  Builds with it have no limits in the brute force (`leaf-ceiling.ts` BASE_RULES); the GPU model follows it.
 - **Void Strike** "does not work on Archguns" (https://wiki.warframe.com/w/Focus/Madurai).
 - Accelerant is gone: Immolation replaced it in Update 26 (https://wiki.warframe.com/w/Accelerant).
 - Sonar's ×5 is a replacement, not a multiplier on the base ×2 (which would be ×10).

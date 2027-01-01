@@ -370,6 +370,8 @@ export interface ModularSource {
  */
 export type EffectTarget =
   | 'baseDamage'
+  /** Resupply's extra hit: a share of each hit as a second one of `element`. */
+  | 'extraHit'
   | 'multishot'
   | 'critChance'
   | 'critDamage'

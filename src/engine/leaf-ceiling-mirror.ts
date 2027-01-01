@@ -33,7 +33,8 @@ export const KEYS_READ = [
   'exodiaForce', 'fireRate', 'fireRateLock', 'fireRateMult', 'headshotMultiplier', 'headshotMultiplierMult', 'heavyAttackSpeed', 'impactProc:', 'influence',
   'influenceSeconds', 'irradiate', 'maduraiPhysical', 'magazine', 'multishot', 'multishotLock', 'nonCritDamage', 'overguardDamage', 'overguardDamageMult', 'overloadAdd',
   'overloadDirect', 'physicalMod:', 'platedRound', 'procDamage', 'punchThrough', 'punctureStacks', 'reloadSpeed', 'residualZone', 'residualZoneSeconds',
-  'scourge', 'statusChance', 'statusChanceFlat', 'statusDamage', 'statusDuration', 'vulnerability:', 'weakPointCritChance', 'weakPointDamage', 'weakPointOverride',
+  'scourge', 'statusChance', 'statusChanceFlat', 'statusDamage', 'statusDuration', 'vulnerability:', 'weakPointCritChance', 'weakPointCritChanceFlat',
+  'weakPointDamage', 'weakPointOverride',
 ] as const;
 /** Keys that are read but change nothing a run's time depends on (the mission room, display). */
 export const READ_BUT_INERT = new Set(['blastRadius', 'blastRadiusFlat', 'punchThrough', 'exodiaForce', 'influence', 'influenceSeconds', 'irradiate', 'residualZone', 'residualZoneSeconds']);

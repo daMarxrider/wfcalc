@@ -7,6 +7,7 @@
 import type { Build, BuildMod } from './engine/build.ts';
 import { attenuationProfile, withOverrides, type AttenuationProfile } from './engine/attenuation.ts';
 import { RESIDUAL_ELEMENTS } from './engine/arcanes.ts';
+import { RESUPPLY_ELEMENTS } from './engine/buffs.ts';
 import { CHROMATIC_ELEMENTS } from './engine/exalted.ts';
 import { resolveStrip, type StripOptions } from './engine/strip.ts';
 import { InputError } from './errors.ts';
@@ -177,6 +178,7 @@ export function buildFromJson(snapshot: Snapshot, input: unknown, weaponName: st
     comboHits: setNumber(body, 'comboHits'),
     heavyAttack: flagField(body, 'heavyAttack'),
     residualElement: choiceField(body, 'residualElement', RESIDUAL_ELEMENTS),
+    resupplyElement: choiceField(body, 'resupplyElement', RESUPPLY_ELEMENTS),
     riven: rivenFrom(body.riven),
     debuffs: { ...(body.debuffs ?? {}), ...strip },
     mode: setText(body.mode),

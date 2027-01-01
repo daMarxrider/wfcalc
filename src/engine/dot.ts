@@ -431,7 +431,25 @@ interface DotShared {
   hit: ReturnType<typeof hitProfile>;
   rates: ReturnType<typeof procRates>;
   critOnly: ReturnType<typeof procRates>;
+  pelletsPerSecond: number;
   debilitated: Partial<Record<DamageType, number>>;
+}
+
+/**
+ * Resupply's extra hit (wiki: Extra Hit), as raw damage of its type per pellet: a share of the whole hit, elements included.
+ * The crit and the body part are in the hit already, as is the faction bonus, which counts a second time here and a third
+ * time in the extra hit's ticks.
+ * shortcut: a hit that kills has no extra hit; here it does.
+ */
+export function extraHitDamage({ extraHit, damage }: Pick<ResolvedBuild, 'extraHit' | 'damage'>, type: DamageType, factionMultiplier: number): number {
+  return extraHit?.type === type ? extraHit.share * damage.projectileTotal * factionMultiplier : 0;
+}
+
+/** A tick of the extra hit's guaranteed status over one of the weapon's own statuses of that type: seeded by the extra hit, all else the same. */
+export function extraHitWorth(build: ResolvedBuild, type: DamageType, factionMultiplier: number): number {
+  const one = MERGED_TICKS.has(type) || type === 'blast' ? 0 : 1;
+  const own = build.dotSeed * factionMultiplier + one;
+  return own > 0 ? (extraHitDamage(build, type, factionMultiplier) * factionMultiplier + one) / own : 1;
 }
 
 /**
@@ -487,13 +505,15 @@ function fixedDot(shared: DotShared, type: DamageType): FixedDot | null {
   // worked examples do it: ((seed x faction) + 1) x C x (1 + element bonus) x status x faction.
   const scale = tickScale(shared, type);
   const merged = MERGED_TICKS.has(type);
+  const more = build.extraHit?.type === type ? shared.pelletsPerSecond * (extraHitWorth(build, type, factionMultiplier) - 1) : 0;
   const dotType = TICK_DAMAGE_TYPE[type];
   const taken = dotType === 'true' ? 1 : (1 + healthModifier(shared.snapshot, dotType, shared.scaled.enemy.healthClass)) * vulnerability(build, shared.scaled.enemy, dotType);
   // Stacks on the target at once: procs per second x seconds each lasts.
   const active = procsPerSecond * 6 * shared.durationScale;
   return {
     type, procsPerSecond, onCrit,
-    average: natural + extra + forced - onCrit,
+    // The extra hit's own proc counts for what its ticks are worth.
+    average: natural + extra + forced - onCrit + more,
     // Blast is one hit, not a DoT: no +1 (wiki: Blast).
     rawTick: ((seed * factionMultiplier) + (merged || type === 'blast' ? 0 : 1)) * scale,
     loneTick: ((seed * factionMultiplier) + 1) * scale,
@@ -573,6 +593,7 @@ function dotShared(snapshot: Snapshot, build: ResolvedBuild, target: DotTarget):
     perProjectileTotal: build.damage.projectileTotal || 1,
     statusDamageBonus: 1 + build.statusDamageBonus,
     durationScale: 1 + Math.max(-0.9, build.statusDurationBonus),
+    pelletsPerSecond: pullsPerSecond * build.multishot,
     critOnly: procRates({ ...build, forcedProcs: build.forcedProcs.filter((proc) => proc.requiresCrit) }, pullsPerSecond, pCrit),
     debilitated: arcaneProcRates(build, pullsPerSecond, (type) => rates(type).natural + rates(type).forced),
   };

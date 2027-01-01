@@ -98,6 +98,9 @@ function channelsOf(snapshot: Snapshot, resolved: Resolved, mods: BuildMod[], { 
   if (resolved.incarnonFormActive) out[CH.magazine] = 0;
   // A product of (1 + x) factors, not a sum: kept as its excess over 1.
   out[CH.damageMultiplier] = (lookup(totals, 'damageMultiplier') ?? 1) - 1;
+  // Covenant on a shot that also explodes: flat, where the channel is a share of the weapon's own crit chance.
+  const headCrit = lookup(totals, 'weakPointCritChanceFlat') ?? 0;
+  if (headCrit) out[CH.weakPointCritChance] += headCrit / resolved.baseStats.critChance;
   typeChannels(out, resolved);
   out[CH.faction] = (lookup(resolved.factionBonus, faction) ?? 0) + (lookup(resolved.factionBonus, 'all') ?? 0);
   for (const proc of resolved.forcedProcs) out[CH[`${proc.requiresCrit ? 'forcedCrit' : 'forced'}:${proc.type}`]] += proc.chance;
@@ -314,6 +317,9 @@ function extraParams({ enemy, zero, params }: ParamSource): void {
   params[P.beamStart] = beamStart(zero) ?? 0;
   params[P.madurai] = lookup(zero.bonusTotals, 'maduraiPhysical') ?? 0;
   params[P.comboFactor] = Math.max(0, zero.comboMultiplier - 1);
+  // Resupply's extra hit; its guaranteed status is in the forced channels.
+  params[P.extraHit] = zero.extraHit?.share ?? 0;
+  params[P.extraHitType] = zero.extraHit ? DAMAGE_TYPES.indexOf(zero.extraHit.type) : -1;
 }
 
 /** The target: armour after the player's strips, pools, zones and status floors. */
