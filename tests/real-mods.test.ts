@@ -436,7 +436,7 @@ void test('snapshot: stack mode none turns every conditional effect of every wea
 });
 
 void test('snapshot: stack mode max with every switch on and head hits turns every conditional effect on', () => {
-  const allSwitches = { aiming: true, sliding: true, airborne: true, firstShot: true, throwing: true, mercyOpen: true };
+  const allSwitches = { aiming: true, sliding: true, airborne: true, firstShot: true, throwing: true, mercyOpen: true, enemyLifted: true, wallLatched: true };
   assert.deepEqual(conditionalLines(snap, 'off', { stackMode: 'max', hit: 'head', conditions: allSwitches }), []);
 });
 
