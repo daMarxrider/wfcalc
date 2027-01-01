@@ -36,13 +36,13 @@ import { frameStatsOf, isMovementEffect, type FrameStats } from './frame-stats.t
 import { abilityStrengthFromMods, buffById, buffEffects, ownAbilityWeapon, ownsAbility, type BuffContext, type BuffDefinition } from './buffs.ts';
 import { shardEffects, type ShardSpec } from './shards.ts';
 import { hasRivenSlot, rivenEffects, type RivenSpec } from './riven.ts';
-import { arcaneEffectsAt, arcaneScopeMiss, GATED_OFF, energyDepletedUptime, enervateCritChance, enervateHitsPerShot, isDualPistols, reloadBuffSeconds, reloadConditionUptime, reloadUptimeIn, RESIDUAL_ARCANE_ELEMENT, type ResidualElement } from './arcanes.ts';
+import { arcaneEffectsAt, arcaneScopeMiss, energyDepletedUptime, enervateCritChance, enervateHitsPerShot, isDualPistols, noEffectWarning, reloadBuffSeconds, reloadConditionUptime, reloadUptimeIn, RESIDUAL_ARCANE_ELEMENT, type ResidualElement } from './arcanes.ts';
 import { ammoCost, incarnonAmmoEffects, modAmmoEffects, roundsPerTick, weaponAmmoEffects, type AmmoBuff } from './ammo.ts';
-import { COMBO, ignoresMultishot, isBatteryWeapon, necrophagicVigor, NEXT_SHOT, shellReload, spoolSeconds, weaponTraitEffects } from './traits.ts';
+import { COMBO, HIDDEN_STATUS, ignoresMultishot, isBatteryWeapon, necrophagicVigor, NEXT_SHOT, shellReload, spoolSeconds, weaponTraitEffects } from './traits.ts';
 import { arcaneProcRates, ENCUMBER_TYPES, procRates, sustainedPulls } from './dot.ts';
 import { critTierAverage, hitProfile } from './hit.ts';
 import { InputError } from '../errors.ts';
-import { overloadMultiplies } from './overload.ts';
+import { overloadMultiplies, overloadShare } from './overload.ts';
 import { EXALTED, exaltedDefaultMode, exaltedSetup, hasAbilityCombo, hasFixedRate, type ChromaticElement } from './exalted.ts';
 import { lookup } from '../lookup.ts';
 import { arsenalAttack, attackModes, attackTrigger, baseSum, clusterNote, explosionProfile, incarnonFormRate, isFireMode, plainHeadshots, radialChildren, radialOf, statsForMode, type ExplosionAttack } from './attacks.ts';
@@ -242,6 +242,10 @@ export interface ResolvedBuild {
   headshotFactor: number;
   /** Share of the damage a headshot multiplies: the direct hit's, the rest is radial and lands as a body hit (Update 32). */
   headShare: number;
+  /** What a per-status bonus (Condition Overload) counts for on the whole shot: the direct hit's share, times the attack's own (overload.ts). */
+  overloadScale: number;
+  /** How much more damage of a type the target takes, whatever deals it (Magus Accelerant); not an Eidolon (dot.ts vulnerability). */
+  vulnerable: Partial<Record<DamageType, number>>;
   /** Seconds a magazine loses to spool-up (traits.ts), 0 for weapons without one. */
   spoolSeconds: number;
   /** Durations of the on-reload buffs counted in this build (Infinity: until the next reload); empty when none (#127). */
@@ -434,6 +438,8 @@ function maxedStacks(condition: string, conditions: Conditions, hit: HitZone, ca
   const parts = condition.split('+');
   const playedOff = PLAYED_CONDITIONS.some((played) => parts.includes(played) && !conditions[played]);
   const stacks = (WEAK_POINT_CONDITION.test(condition) && hit !== 'head') || playedOff ? 0 : cap;
+  // Void Slings add up without a limit: there is no cap to go to.
+  if (parts.includes('voidSlings')) return Number(lookup(conditions, 'voidSlings') ?? 1);
   const { surgeShot } = conditions;
   return parts.includes('surgeShot') && typeof surgeShot === 'number' ? Math.min(stacks, surgeShot) : stacks;
 }
@@ -448,7 +454,7 @@ function countedStacks(condition: string, conditions: Conditions, hit: HitZone, 
   for (const part of condition.split('+')) {
     // A ramping buff the player picked counts as fully built (all its stacks) unless they say otherwise.
     const assumed = part === 'buffRamp' || (hit === 'head' && isHeadHitTrigger(part)) ? cap : undefined;
-    const raw = lookup(conditions, part) ?? assumed;
+    const raw = lookup(conditions, part) ?? (part === 'voidSlings' ? 1 : assumed);
     if (!raw) return 0; // undefined, false or 0 -> effect inactive
     if (typeof raw === 'number' && raw > stacks) stacks = raw;
     // Secondary Surge counts Energy: a plain "on" means a fully charged shot.
@@ -716,10 +722,13 @@ function resolveGated(snapshot: Snapshot, build: Build): ResolvedBuild {
   return { ...gated, inactiveConditions };
 }
 
+/** Status types on the target from other sources: the player's number, and the hidden one of the weapon's own (traits.ts HIDDEN_STATUS). */
+export const extraStatusTypesOf = (build: Pick<Build, 'weapon' | 'extraStatusTypes'>): number => Math.max(0, build.extraStatusTypes ?? 0) + (HIDDEN_STATUS.has(build.weapon) ? 1 : 0);
+
 /** resolveBuild without the gating of sources the build never triggers: what the build counts when they do. */
 export function resolveCounted(snapshot: Snapshot, build: Build): ResolvedBuild {
   if (build.conditions?.statusTypes !== undefined) return resolveOnce(snapshot, build);
-  const extra = Math.max(0, build.extraStatusTypes ?? 0);
+  const extra = extraStatusTypesOf(build);
   const withCount = (count: number): Build => ({ ...build, conditions: { ...(build.conditions ?? {}), statusTypes: Math.max(1, count) } });
   const first = resolveOnce(snapshot, withCount(1 + extra));
   if (!first.usesStatusTypes) return first;
@@ -786,6 +795,8 @@ interface Resolving {
   windUp: number;
   /** Share of base damage in the direct hit: direct-only multipliers scale by it. */
   directShare: number;
+  /** The combo multiplier in the attack's damage (useHeavyAttack), 1 when it has none. */
+  attackCombo: number;
   /** ResolvedBuild.singleExplosion. */
   singleExplosion: WeaponStats | null;
   /** Equipped pieces per set. */
@@ -924,6 +935,7 @@ function useHeavyAttack(r: Resolving, throwing: boolean): string | null {
   if ((!r.build.heavyAttack && !abilityCombo) || r.spectralForm) return null;
   const normalAttack = !throwing && isNormalAttack(r);
   const factor = (normalAttack && r.build.heavyAttack ? heavyMultiplierOf(weapon) : 1) * r.comboMultiplier;
+  r.attackCombo = r.comboMultiplier;
   if (factor !== 1) r.stats = { ...r.stats, ...Object.fromEntries(DAMAGE_TYPES.map((type) => [type, (lookup(r.stats, type) ?? 0) * factor])) };
   if (!normalAttack || !r.build.heavyAttack) return null;
   r.windUp = weapon.windUp ?? 0;
@@ -975,6 +987,7 @@ function startResolving(snapshot: Snapshot, build: Build, weapon: WeaponData, ex
     comboMultiplier: comboMultiplierOf(snapshot, weapon, build),
     windUp: 0,
     directShare: 1,
+    attackCombo: 1,
     singleExplosion: null,
     setPieces: new Map(),
     reloadBuffs: new Set(),
@@ -1164,8 +1177,8 @@ function addWeaponArcanes(r: Resolving): number | null {
     if (arcane.name === 'Primary Compression') compressionRank = Math.min(rank ?? arcane.maxRank, arcane.maxRank);
     // Values come at the equipped rank already (arcanes.ts), so no further rank scaling.
     const effects = arcaneEffectsAt(arcane, rank, { heavyAttack: Boolean(build.heavyAttack), dualPistols: isDualPistols(weapon), comboMultiplier: r.comboMultiplier, pellets: r.stats.multishot });
-    const gatedOff = effects.length ? undefined : lookup(GATED_OFF, arcane.name);
-    if (gatedOff) collected.warnings.push(`${arcane.name} is ${gatedOff}`);
+    const without = effects.length ? null : noEffectWarning(arcane.name);
+    if (without) collected.warnings.push(without);
     r.sources.push(plainSource(arcane.name, effects, 'weaponArcane'));
   }
   return compressionRank;
@@ -1309,7 +1322,10 @@ function addWarframeArcanes(r: Resolving): void {
     if (miss?.inactive) collected.inactive.push(miss.inactive);
     if (miss || !arcane) continue;
     // Ability Strength is already handled by the strength calculation, so that line is left out.
-    const effects = arcaneEffectsAt(arcane, named.rank, options).filter((effect) => effect.target !== 'abilityStrength');
+    const all = arcaneEffectsAt(arcane, named.rank, options);
+    const without = all.length ? null : noEffectWarning(arcane.name);
+    if (without) collected.warnings.push(without);
+    const effects = all.filter((effect) => effect.target !== 'abilityStrength');
     r.sources.push(plainSource(arcane.name, effects, 'warframeArcane'));
   }
 }
@@ -1557,6 +1573,15 @@ function motovoreFactor(r: Resolving, source: Source, effect: Effect): number {
     && (PHYSICAL_TYPES as readonly string[]).includes(effect.element ?? '') ? 6 : 1;
 }
 
+/** ResolvedBuild.vulnerable. */
+function vulnerableTo(r: Resolving): ResolvedBuild['vulnerable'] {
+  const more = DAMAGE_TYPES.map((type) => [type, r.collected.byTarget.get(`vulnerability:${type}`) ?? 0] as const);
+  return Object.fromEntries(more.filter(([, value]) => value > 0));
+}
+
+/** ResolvedBuild.overloadScale. */
+const overloadScaleOf = (r: Resolving): number => r.directShare * (r.incarnonFormActive ? 1 : overloadShare(r.weapon.name, r.mode?.name ?? null, r.attackCombo));
+
 /** An effect's value with every scaling: rank, stacks, combo, bows, set, direct share, Motovore. */
 function scaledEffectValue(r: Resolving, source: Source, effect: Effect, stacks: number): number {
   const rankFraction = source.maxRank > 0 ? rankScale({ maxRank: source.maxRank } as ModData, source.rank) : 1;
@@ -1565,7 +1590,7 @@ function scaledEffectValue(r: Resolving, source: Source, effect: Effect, stacks:
   // "(x2 for Bows)": the mod text doubles the effect on bows.
   const bowFactor = effect.doublesForBows && /bow/i.test(r.weapon.type) ? 2 : 1;
   const setFactor = 1 + amplifyFor(r, source.set, source.name, effect.target);
-  const directOnly = effect.perStatusType || effect.overloadBucket ? r.directShare : 1;
+  const directOnly = effect.perStatusType || effect.overloadBucket ? overloadScaleOf(r) : 1;
   return effect.value * rankFraction * stacks * comboFactor * bowFactor * setFactor * directOnly * motovoreFactor(r, source, effect) * heavyFactor(r, source, effect);
 }
 
@@ -1639,6 +1664,8 @@ function routeOverload(r: Resolving, effect: Effect, value: number): boolean {
 
 /** Targets whose flat values (no %) have a pool of their own: base damage, blast radius in metres (Volatile Quick Return, #264). */
 const FLAT_POOLS = new Set<string>(['baseDamage', 'blastRadius']);
+/** Targets with a pool for each damage type. */
+const POOLS_BY_TYPE = new Set<string>(['impactProc', 'vulnerability']);
 
 /**
  * An additive effect into its pool. A base element joins the elemental combination; "+60% Impact"
@@ -1657,8 +1684,8 @@ function routeAdd(collected: Collected, effect: Effect, value: number): void {
   } else if (effect.target === 'forcedProc' && element) {
     // Hunter Munitions wording: the proc only happens on critical hits.
     collected.forcedProcs.push({ type: element, chance: value, requiresCrit: /critical|crit/i.test(effect.raw) });
-  } else if (effect.target === 'impactProc' && element) {
-    addTo(collected.byTarget, `impactProc:${element}`, value);
+  } else if (POOLS_BY_TYPE.has(effect.target) && element) {
+    addTo(collected.byTarget, `${effect.target}:${element}`, value);
   } else if (effect.target === 'factionDamage' && effect.faction) {
     addTo(collected.faction, effect.faction, value);
   } else {
@@ -2083,8 +2110,9 @@ function finalFactorOf(r: Resolving, bonus: Bonus, bucket: number): number {
 }
 
 /** The share of the hit left without the per-status damage (Condition Overload), added to the base-damage bucket or multiplied (routeOverload). */
-function withoutOverloadOf(r: Resolving, bonus: Bonus, bucket: number, finalFactor: number): number {
-  const added = bucket > 0 && finalFactor > 0 ? bonus('overloadAdd') / bucket / finalFactor : 0;
+function withoutOverloadOf(r: Resolving, bonus: Bonus, { bucket, finalFactor, flatShare }: { bucket: number; finalFactor: number; flatShare: number }): number {
+  // An added bonus is none of the evolutions' damage (moddedDamage), a multiplying one is on all of it.
+  const added = bucket > 0 && finalFactor > 0 ? (1 - flatShare) * bonus('overloadAdd') / bucket / finalFactor : 0;
   const direct = 1 + (r.collected.byTarget.get('directDamage') ?? 0);
   return (1 - added) * (direct > 0 ? 1 - bonus('overloadDirect') / direct : 1);
 }
@@ -2109,9 +2137,8 @@ function applyElementMultipliers(damage: Damage, multipliers: Map<DamageType, nu
 interface Modded extends Firing, DamageScale {
   damage: Damage;
   projectileTotal: number;
-  flatBase: number;
   flatShare: number;
-  finalFactor: number;
+  dotSeed: number;
   withoutOverload: number;
   compression: { add: number; multiplier: number; ammo: number };
   sniperComboMultiplier: number;
@@ -2134,7 +2161,10 @@ function moddedDamage(r: Resolving, bonus: Bonus, { compressionRank, shards, sni
   const damageBonus = Math.max(0, bucket) * compression.multiplier;
   // Flat base damage (Incarnon perks: "Increase Base Damage by +51") is spread over the
   // weapon's existing damage distribution, like any other base damage.
+  // Condition Overload and its like leave it out where they add to the other damage bonuses (wiki: Condition Overload
+  // (Mechanic), Math, "Base Damage increases from Incarnon Genesis Evolutions"), and multiply it where they multiply (Kunai).
   const flatBase = r.collected.byTarget.get('baseDamageFlat') ?? 0;
+  const flatDamage = flatBase * Math.max(0, bucket - bonus('overloadAdd')) * compression.multiplier;
   const scale = { baseTotal, damageBonus };
   const damage = physicalDamage(r, bonus, scale);
   addInnateCombined(damage, r, bonus, scale);
@@ -2144,17 +2174,19 @@ function moddedDamage(r: Resolving, bonus: Bonus, { compressionRank, shards, sni
   const sniperComboMultiplier = sniperComboOf(r, sniper);
   if (sniperComboMultiplier !== 1) scaleDamage(damage, sniperComboMultiplier);
   const finalFactor = finalFactorOf(r, bonus, bucket);
-  const directDamageBonus = (1 + (r.collected.byTarget.get('directDamage') ?? 0)) * finalFactor;
+  const directDamage = 1 + (r.collected.byTarget.get('directDamage') ?? 0);
+  const directDamageBonus = directDamage * finalFactor;
   if (directDamageBonus !== 1) scaleDamage(damage, directDamageBonus);
   let flatShare = 0;
-  if (flatBase > 0) {
-    spreadFlatBase(damage, flatBase * damageBonus);
-    flatShare = (flatBase * damageBonus) / (Object.values(damage).reduce((sum, value) => sum + value, 0) || 1);
+  if (flatDamage > 0) {
+    spreadFlatBase(damage, flatDamage * directDamage);
+    flatShare = (flatDamage * directDamage) / (Object.values(damage).reduce((sum, value) => sum + value, 0) || 1);
   }
   applyElementMultipliers(damage, r.collected.elementMultipliers);
   const projectileTotal = Object.values(damage).reduce((sum, value) => sum + value, 0);
   const blastRadiusMultiplier = (1 + bonus('blastRadius')) * compression.radius;
-  return { ...firing, baseTotal, damageBonus, damage, projectileTotal, flatBase, flatShare, finalFactor, withoutOverload: withoutOverloadOf(r, bonus, bucket, finalFactor), compression, sniperComboMultiplier, blastRadiusMultiplier, tauLine };
+  const dotSeed = (baseTotal * damageBonus * finalFactor + flatDamage * (r.collected.byTarget.get('damageMultiplier') ?? 1)) * sniperComboMultiplier;
+  return { ...firing, baseTotal, damageBonus, damage, projectileTotal, flatShare, dotSeed, withoutOverload: withoutOverloadOf(r, bonus, { bucket, finalFactor, flatShare }), compression, sniperComboMultiplier, blastRadiusMultiplier, tauLine };
 }
 
 /** "Multishot cannot be modified" (Acuity mods): multishot stays the weapon's own, whatever mods, riven, arcanes and buffs add or take. */
@@ -2518,6 +2550,8 @@ function resolveAsGiven(snapshot: Snapshot, build: Build, explosion?: ExplosionA
     headshotMultiplierBonus: bonus('headshotMultiplier'),
     headshotFactor: collected.byTarget.get('headshotMultiplierMult') ?? 1,
     headShare: headShareOf(r),
+    overloadScale: overloadScaleOf(r),
+    vulnerable: vulnerableTo(r),
     bodyshotMultiplierBonus: bonus('bodyshotMultiplier'),
     weakPointCritChance: shot.weakPointCritChance,
     weakPointOverride: shot.weakPointOverride,
@@ -2531,7 +2565,7 @@ function resolveAsGiven(snapshot: Snapshot, build: Build, explosion?: ExplosionA
     usesStatusTypes,
     toxinStatusDamageBonus: shards.toxinStatusDamage,
     corrosiveCapBonus: shards.corrosiveStacks,
-    dotSeed: (modded.baseTotal + modded.flatBase) * modded.damageBonus * modded.sniperComboMultiplier * modded.finalFactor,
+    dotSeed: modded.dotSeed,
     elementBonus,
     debilitateChance: bonus('debilitate'),
     encumberChance: bonus('encumber'),

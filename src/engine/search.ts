@@ -1146,7 +1146,7 @@ const RELEVANT_ARCANE_TARGETS = new Set([
   'element', 'directDamage', 'factionDamage', 'headshotMultiplier', 'reloadSpeed',
   'statusDamage', 'weakPointOverride', 'weakPointCritChance', 'damageMultiplier', 'doughty', 'duplicateChance',
   'elementMultiplier', 'platedRound', 'enervateResets', 'overguardDamage', 'procDamage', 'debilitate', 'encumber', 'cryogenic', 'exodiaForce', 'influence', 'irradiate',
-  'weakPointDamage', 'scourge',
+  'weakPointDamage', 'scourge', 'vulnerability',
 ]);
 
 /** The slot group of an arcane that fits the weapon. */

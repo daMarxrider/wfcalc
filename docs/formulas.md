@@ -169,6 +169,22 @@ direct hit + explosion (Kuva Zarr, Kuva Bramma, Tenet Envoy) the bonus is scaled
 hit's share of base damage, which is exact because every later step is linear. Adding bonuses
 reach status ticks through the base-damage bucket; Multiplying ones do not (the wiki is silent).
 
+**Evolution damage** ("Increase Base Damage by +60") is left out of an Adding bonus and inside a Multiplying one (the page's Math
+section; Dual Toxocyst's page: "this bonus does not apply to the 60 bonus damage provided by this evolution"). Dual Toxocyst's form
+with Carnage Reign, Hornet Strike and +306% from two statuses: `75 x (1 + 2.2 + 3.06) + 60 x (1 + 2.2) = 661.5`. Kunai's form
+multiplies: `(40 + 80) x 3.2 x (1 + bonus)`.
+
+**Shares** (the page's column "CO Damage Bonus Relative To Base Damage", `SHARES` in `overload.ts`): the bonus counts for 20% on Tenet
+Agendus' Energy Disk, 25% on Edun's throw, 33% on Argo & Vel's glaive, 200% on Innodem's daggers, 20% and 10% on Arum Spinosa's
+and 40% and 20% on Quassus Prime's heavy attacks. Except for Edun and Innodem the melee combo multiplies the attack and not the bonus.
+
+**Status types** are the build's own, plus the number the user gives (`extraStatusTypes`), plus one for Microwave, the hidden status of
+Nukor and Kuva Nukor, taken as always there.
+
+Not modelled: charged shots and launcher clusters (#454); Stropha's heavy shot (25%) and the spectral rapiers of the Destrezas (200%),
+attacks the data does not have; Zenistar's disc, where the table (1040%) and the weapon's own page ("does not affect the disc's
+damage") disagree. Lifted, Knockdown and Glue count as status types in the game and not here: add them to `extraStatusTypes`.
+
 ### Faction damage
 
 `Bane of Grineer` and friends are a separate multiplier bucket
@@ -356,9 +372,13 @@ Notes:
 - Weapon arcanes are parsed from the same text format as mods and obey their stack
   conditions (`--stacks onKill=5`). Arcane slots are enforced (a Melee arcane on a rifle
   gives a warning, not a silent wrong answer).
-- **Beam kitguns** (Gaze, Vermisplicer; `BEAM_FIRE_RATE` in modular.ts): 12 ticks a second with every grip. The wiki's FireRate
-  table for these two holds the beam's range, and its text says that the grip changes range and damage, not the fire rate. 12 is
-  what Overframe's builds show; not yet read in the game's arsenal (#465).
+- **Magus Accelerant / Destruct** (Operator arcanes, #466): each Void Sling at the target makes it take +12/25/37/50/60/65% more
+  Heat or Puncture damage by rank, from every source, for good and without a limit; the slings add up (x2.95 after three). It is
+  a property of the target (wiki: Damage Vulnerability), so hits and ticks take it once, on every layer (`vulnerability` in dot.ts).
+  Eidolons ignore it. On an amp they are arcanes, for every other weapon buffs (`magus-accelerant`, `magus-destruct`). One sling
+  counts unless the stack picker or `--stacks voidSlings=3` says more, in stack mode "max" too, as there is no cap to go to.
+  Assumed: it works on shields and Overguard as well; the wiki does not say. Warframe abilities (`wfcalc ability`) leave it out.
+- An arcane the app knows no effect of gives a warning (`noEffectWarning`).
 - **Pax Charge** (kitgun slot; DE: "Battery Recharge Delay is reduced by 12.5/25/37.5/50%",
   wiki `Pax_Charge`): every kitgun becomes a battery weapon.
   ```
@@ -368,6 +388,9 @@ Notes:
   Catchmoon 5/50, Gaze 50/50, Rattleguts 50/50, Sporelacer 5/25, Tombfinger 50/50, Vermisplicer
   50/25. Reload-triggered mods and arcanes (Pressurized Magazine, Arcane Awakening) never fire.
   The GPU pre-filter mirrors the refill (`rechargePerRound`).
+- **Beam kitguns** (Gaze, Vermisplicer; `BEAM_FIRE_RATE` in modular.ts): 12 ticks a second with every grip. The wiki's FireRate
+  table for these two holds the beam's range, and its text says that the grip changes range and damage, not the fire rate. 12 is
+  what Overframe's builds show; not yet read in the game's arsenal (#465).
 - **Residual Malodor / Viremia** (DE: 20% chance on kitgun kill, 40 Cold / Toxin damage per
   second for 3/6/9/12 s): the zone sits at the kill spot, so it counts only in the group
   objective, where the other enemies stand together. Each kill adds to every neighbour
