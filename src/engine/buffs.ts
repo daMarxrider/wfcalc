@@ -12,7 +12,7 @@
  * Ability Strength is a percentage: 100 = unmodded, 284 = a typical Intensify build.
  */
 import type { AbilityData, DamageType, Effect, Faction, Snapshot } from '../types.ts';
-import type { Conditions } from './build.ts';
+import type { Conditions, ResolvedBuild } from './build.ts';
 import { arcaneEffectsAt, slingVulnerability } from './arcanes.ts';
 import { byExactName, normalizeName } from '../data.ts';
 import { lookup } from '../lookup.ts';
@@ -319,12 +319,12 @@ export function abilityStrengthFromMods(
   snapshot: Snapshot,
   mods: (string | { name: string; rank?: number })[],
   arcanes: (string | { name: string; rank?: number })[] = [],
-  conditions: Conditions = {},
-): { strength: number; bonus: number; mods: string[]; warnings: string[]; hasStrengthSource: boolean } {
-  const total: StrengthTotal = { bonus: 0, used: [], warnings: [], hasStrengthSource: false };
-  addArcaneStrength(snapshot, arcanes, conditions, total);
+  { conditions = {}, pinned = {} }: Partial<StrengthStacks> = {},
+): { strength: number; bonus: number; mods: string[]; warnings: string[]; hasStrengthSource: boolean; sources: StrengthTotal['sources'] } {
+  const total: StrengthTotal = { bonus: 0, used: [], warnings: [], hasStrengthSource: false, sources: [] };
+  addArcaneStrength(snapshot, arcanes, { conditions, pinned }, total);
   addModStrength(snapshot, mods, total);
-  return { strength: 100 * (1 + total.bonus), bonus: total.bonus, mods: total.used, warnings: total.warnings, hasStrengthSource: total.hasStrengthSource };
+  return { strength: 100 * (1 + total.bonus), bonus: total.bonus, mods: total.used, warnings: total.warnings, hasStrengthSource: total.hasStrengthSource, sources: total.sources };
 }
 
 type ModEntry = string | { name: string; rank?: number };
@@ -334,10 +334,12 @@ const entryRank = (entry: ModEntry): number | undefined => (typeof entry === 'st
  * The Ability Strength bonus summed so far, with the sources used and what was skipped.
  * `hasStrengthSource`: a mod or arcane that carries Ability Strength at all (an aura alone does not).
  */
-interface StrengthTotal { bonus: number; used: string[]; warnings: string[]; hasStrengthSource: boolean }
+interface StrengthTotal { bonus: number; used: string[]; warnings: string[]; hasStrengthSource: boolean; sources: ResolvedBuild['strengthSources'] }
+/** What decides an arcane's stacks: the player's count for the arcane itself, else the conditions. */
+interface StrengthStacks { conditions: Conditions; pinned: Record<string, number> }
 
 /** Ability Strength from Warframe arcanes (Molt Augmented: +0.24% per kill x250), at their stacks. */
-function addArcaneStrength(snapshot: Snapshot, arcanes: ModEntry[], conditions: Conditions, total: StrengthTotal): void {
+function addArcaneStrength(snapshot: Snapshot, arcanes: ModEntry[], stacks: StrengthStacks, total: StrengthTotal): void {
   for (const entry of arcanes) {
     const wanted = entryName(entry);
     const arcane = byExactName(snapshot.arcanes, wanted);
@@ -349,18 +351,21 @@ function addArcaneStrength(snapshot: Snapshot, arcanes: ModEntry[], conditions: 
       total.warnings.push(`${arcane.name} is a ${String(arcane.slot)} arcane, not a Warframe arcane`);
       continue;
     }
-    addArcaneEffectsStrength(arcaneEffectsAt(arcane, entryRank(entry)), conditions, total);
+    addArcaneEffectsStrength(arcane.name, arcaneEffectsAt(arcane, entryRank(entry)), stacks, total);
     total.used.push(arcane.name);
   }
 }
 
 /** One Warframe arcane's Ability Strength effects at their stacks. */
-function addArcaneEffectsStrength(effects: Effect[], conditions: Conditions, total: StrengthTotal): void {
+function addArcaneEffectsStrength(name: string, effects: Effect[], { conditions, pinned }: StrengthStacks, total: StrengthTotal): void {
   for (const effect of effects) {
     if (effect.target !== 'abilityStrength') continue;
     total.hasStrengthSource = true;
-    const stacks = effect.condition ? Number(conditions[effect.condition] ?? 0) : 1;
-    if (stacks > 0) total.bonus += effect.value * Math.min(stacks, effect.maxStacks ?? stacks);
+    const stacks = effect.condition ? pinned[name] ?? Number(conditions[effect.condition] ?? 0) : 1;
+    const counted = Math.min(stacks, effect.maxStacks ?? stacks);
+    if (effect.condition) total.sources.push({ name, kind: 'warframeArcane', cap: effect.maxStacks ?? 1, stacks: Math.round(counted), conditions: [effect.condition] });
+    // Bellicose is rounded to whole percent (wiki).
+    if (stacks > 0) total.bonus += effect.condition === 'maxHealth' ? Math.round(100 * effect.value * counted) / 100 : effect.value * counted;
   }
 }
 

@@ -42,8 +42,8 @@ void test('Update 45: Primary Plated Round cannot go on a battery weapon (Haalvu
 void test('Update 45: Primary Compression works on arch-guns and AoE alt-fires (Kuva Ayanga, Stahlta, Tenet Tetra)', () => {
   const gain = (weapon: string, mode: string) =>
     resolve(weapon, { mode, arcanes: ['Primary Compression'], conditions: { aiming: true }, stackMode: 'max' }).shotDamage / resolve(weapon, { mode }).shotDamage;
-  // Rank 5 multiplies: 1 + (0.5 + 0.5) x 0.8 x radius (9 m, 7.2 m, 8 m in the wiki table).
-  close(gain('Kuva Ayanga', 'Explosion'), 1 + 0.8 * 9);
+  // Rank 5 multiplies: 1 + (0.5 + 0.5) x 0.8 x radius (6 m on the ground, 7.2 m, 8 m in the wiki table).
+  close(gain('Kuva Ayanga', 'Explosion'), 1 + 0.8 * 6);
   close(gain('Stahlta', 'Alt-Fire AoE'), 1 + 0.8 * 7.2);
   close(gain('Tenet Tetra', 'Grenade AoE'), 1 + 0.8 * 8);
 });

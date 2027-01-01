@@ -111,6 +111,9 @@ const WEAPON_SCOPE: Record<string, { label: string; fits: (weapon: WeaponData) =
 export const isDualPistols = (weapon: WeaponData): boolean => weapon.category === 'secondary'
   && (weapon.type === 'Dual Pistols' || /^(?:(?:Kuva|Prisma|Telos|Tenet|Dex) )?(?:Ak[a-z]|Twin |Dual |Afuris)/.test(weapon.name));
 
+/** Akimbo Slip Shot also goes on the Dual Decurion arch-guns (wiki; Update 40.0.3). */
+export const takesSlipShot = (weapon: WeaponData): boolean => isDualPistols(weapon) || /\bDual Decurion/.test(weapon.name);
+
 /** Which weapons a Warframe arcane buffs, or null when it buffs this one. */
 export function arcaneScopeMiss(name: string, weapon: WeaponData): string | null {
   const scope = lookup(WEAPON_SCOPE, name);
@@ -132,18 +135,15 @@ export interface ArcaneContext {
   heavyAttack: boolean;
   /** The Residual zone the player stands in (Theorem Demulcent); Toxin (Residual Viremia) when unset. */
   residualElement?: ResidualElement;
-  /** The weapon is a pair of pistols (Akimbo Slip Shot). */
+  /** Akimbo Slip Shot works on the weapon (takesSlipShot). */
   dualPistols?: boolean;
-  /** Melee combo multiplier of the attack (Melee Scourge works below 5x); 1 when unset. */
+  /** Melee combo multiplier of the attack (Melee Scourge works below 6x); 1 when unset. */
   comboMultiplier?: number;
-  /** Pellets per shot before mods (Shotgun Chipflip); 1 when unset. */
-  pellets?: number;
 }
 
 /** Why a gated CURATED arcane gives no effects on this attack, for a warning. */
 const GATED_OFF: Record<string, string> = {
-  'Melee Scourge': 'off at 5x combo or more (searches assume 12x when combo is unset; set 1-79 hits)',
-  'Shotgun Chipflip': 'off: the shot has fewer base pellets than this rank needs (8 - rank)',
+  'Melee Scourge': 'off at 6x combo or more (searches assume 12x when combo is unset; set 1-99 hits)',
   'Akimbo Slip Shot': 'off: it needs a pair of pistols',
   'Melee Animosity': 'off: it counts on heavy attacks only',
   'Melee Assimilation': 'off: it counts on heavy attacks only',
@@ -158,6 +158,11 @@ export function noEffectWarning(name: string): string | null {
   if (gatedOff) return `${name} is ${gatedOff}`;
   return HANDLED_APART.has(name) ? null : `${name}: the app knows no effect of this arcane on the damage, so it changes nothing`;
 }
+
+const dexterity = (rank: number): Effect[] => [
+  effect('baseDamage', 0.1 * (rank + 1), `On Melee Kill: +${pct(0.1 * (rank + 1))} Damage for 20s, up to 6x`, { condition: 'onMeleeKill', maxStacks: 6 }),
+  ...(rank === 5 ? [effect('comboCount', 7.5, '+7.5s Combo Duration', { flat: true })] : []),
+];
 
 /** Damage vulnerability per Void Sling, by rank (wiki: Magus Accelerant, Magus Destruct). */
 const SLING_VULNERABILITY = [0.12, 0.25, 0.37, 0.5, 0.6, 0.65];
@@ -282,18 +287,43 @@ const CURATED: Record<string, (r: number, context: ArcaneContext) => Effect[]> =
   // Needs invisibility and an Overguard target: a played condition, "max" never assumes it.
   // shortcut: once triggered the buff counts for the whole fight; at low ranks it lasts 4-20 s.
   'Primary Darkshot': (r) => [effect('critChance', 0.5 * (r + 1), `While invisible, on damaging Overguard: +${pct(0.5 * (r + 1))} Critical Chance for ${String(4 * (r + 1))}s`, { condition: 'invisibleOverguard' })],
-  // A shot with `8 - r` pellets off the weak point buffs the next 4 s of weak-point hits. The engine
-  // hits all-head or all-body, where neither half ever applies, so a played switch says the shots
-  // split; the Non-Weak Point Status Chance half is left out (no body pellets on a head shot here).
-  // shortcut: base pellets, multishot mods ignored; a split model would need a per-pellet head share.
-  'Shotgun Chipflip': (r, { pellets = 1 }) => (pellets >= 8 - r
-    ? [effect('weakPointDamage', 2, `Non-Weak Point hits with ${String(8 - r)} pellets: +200% Weak Point Damage for 4s`, { condition: 'weakPointSplit' })]
-    : []),
+  // Reworked in Update 45.0.4 (wiki): two buffs of 5 s, each up while shots keep landing `8 - r` pellets on a weak point, or
+  // off one. The pellets are counted after multishot mods. The engine hits all-head or all-body, so one of the two is up; one
+  // stack in the picker puts up both, for a player who mixes the hits.
+  // shortcut: the average pellets of a shot have to be enough; a shot with only a chance of the last pellet counts as without.
+  'Shotgun Chipflip': (r) => [
+    effect('critChance', 1.5, `On a weak point hit with ${String(8 - r)} pellets: +150% Critical Chance for 5s`, { condition: 'onWeakPointHit', minPellets: 8 - r }),
+    effect('critDamage', 1.5, `On a hit off the weak point with ${String(8 - r)} pellets: +150% Critical Damage for 5s`, { condition: 'onBodyHit', minPellets: 8 - r }),
+  ],
+  // A multiplier of its own, which leaves the part of Galvanized Aptitude alone where that adds (wiki): "[(1 + Serration) x
+  // (1 + Longbow Sharpshot)] + Galvanized Aptitude".
+  // shortcut: up for every shot at the head; the first one of a fight does not have it.
+  'Longbow Sharpshot': (r) => [effect('damageMultiplier', 0.5 * (r + 1), `On Weak Point Hit: +${pct(0.5 * (r + 1))} damage on the next shot`, { op: 'mult', condition: 'onWeakPointHit' })],
+  // "On Melee Kill" on a gun's arcane: its own kills do not count (wiki). A melee mod's card says the same and means its own weapon.
+  'Primary Dexterity': dexterity,
+  'Secondary Dexterity': dexterity,
+  // Ability Strength (buffs.ts addArcaneStrength counts it, at the stacks the player gives).
+  // Bellicose: 1% steps, rounded (wiki: 2,980 health are enough for 72%); build.ts frameStrengthOf fills in the health.
+  'Arcane Bellicose': (r) => [effect('abilityStrength', (r + 1) / 25000, `+${String(r + 1)}% Ability Strength per 250 Max Health, up to ${String(12 * (r + 1))}%`, { condition: 'maxHealth', maxStacks: 3000 })],
+  'Arcane Power Ramp': (r) => {
+    const value = [0.02, 0.03, 0.045, 0.06, 0.075, 0.09][r];
+    return [effect('abilityStrength', value, `On Ability Cast: +${pct(value)} Ability Strength on the next ability, up to 4x`, { condition: 'onAbilityCast', maxStacks: 4 })];
+  },
+  'Arcane Camisado': (r) => [effect('abilityStrength', 0.01 * (r + 1), `Per attack of a summoned minion: +${String(r + 1)}% Ability Strength on the next ability, up to 10x`, { condition: 'onMinionAttack', maxStacks: 10 })],
+  'Molt Vigor': (r) => [effect('abilityStrength', 0.15 + 0.06 * r, `On Operator Ability: +${pct(0.15 + 0.06 * r)} Ability Strength on the next ability`, { condition: 'onOperatorAbility' })],
+  // One stack per status type the abilities apply; the wiki lists 18 that count.
+  'Arcane Impetus': (r) => [
+    effect('abilityStrength', 0.01 * (r + 1), `Per status type from abilities: +${String(r + 1)}% Ability Strength for 20s`, { condition: 'onAbilityStatus', maxStacks: 18 }),
+    effect('abilityEfficiency', 0.005 * (r + 1), `Per status type from abilities: +${pct(0.005 * (r + 1))} Ability Efficiency for 20s`, { condition: 'onAbilityStatus', maxStacks: 18 }),
+  ],
+  'Pax Bolt': (r) => ['abilityStrength', 'abilityEfficiency'].map((target) =>
+    effect(target, 0.075 * (r + 1), `On Headshot Kill: +${pct(0.075 * (r + 1))} ${target === 'abilityStrength' ? 'Ability Strength' : 'Ability Efficiency'} on the next ability within 4s`, { condition: 'onWeakPointKill' })),
   // 200% of the 3..18 Overguard consumed per hit as flat base damage; needs the player's own Overguard.
   'Secondary Dauntless': (r) => [effect('baseDamage', 6 * (r + 1), `Consume ${String(3 * (r + 1))} Overguard per hit: +${String(6 * (r + 1))} Base Damage`, { flat: true, condition: 'playerOverguard' })],
   // Value = random statuses per hit (15% chance of 2..7); dot.ts and simulate.ts add them like Encumber's.
-  'Melee Scourge': (r, { comboMultiplier = 1 }) => (comboMultiplier < 5
-    ? [effect('scourge', 0.15 * (r + 2), `On Melee Hit: 15% chance to apply ${String(r + 2)} random Status Effects below 5x Combo`)]
+  // The card says below 5x; "being at 5x combo does not prevent triggering", 6x does (wiki).
+  'Melee Scourge': (r, { comboMultiplier = 1 }) => (comboMultiplier < 6
+    ? [effect('scourge', 0.15 * (r + 2), `On Melee Hit: 15% chance to apply ${String(r + 2)} random Status Effects below 6x Combo`)]
     : []),
   // Assumed additive with damage mods (Serration's bucket): the text does not say.
   'Arcane Rapport': (r) => [effect('baseDamage', 0.5 * (r + 1), `On Ability Blast Damage: +${pct(0.5 * (r + 1))} Companion Weapon Damage for 5s`, { condition: 'onAbilityBlast' })],
@@ -343,7 +373,18 @@ export function arcaneEffectsAt(arcane: ArcaneData, rank: number | undefined, co
   if (curated) return curated(at, context);
   return arcane.effects
     .map((line) => ({ ...line, value: line.value * arcaneRankScale(arcane, line, at) }))
-    .filter((line) => line.value !== 0);
+    .filter((line) => line.value !== 0)
+    .map((line) => ({ ...line, ...stackCapAt(arcane, line, at) }));
+}
+
+/**
+ * The stack cap in the rank's own text, where the arcane has one: Arcane Ice Storm goes from 10 stacks at rank 0 to 20 at rank 5,
+ * and Melee Exposure stops at 240% at every rank, which is 24 stacks of 10%, 4.8 of 50% or 4 of 60%. Nothing where the text gives none.
+ */
+function stackCapAt(arcane: ArcaneData, line: Effect, rank: number): { maxStacks?: number } {
+  const cap = line.maxStacks === undefined ? null : /stacks up to (\d+(?:\.\d+)?)\s*([x%])/i.exec(clean(arcane.levels?.[rank] ?? ''));
+  if (!cap) return {};
+  return { maxStacks: cap[2] === '%' ? Math.round(Number(cap[1]) * 1e4 / line.value) / 1e6 : Number(cap[1]) };
 }
 
 /**

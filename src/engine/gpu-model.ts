@@ -107,7 +107,7 @@ function channelsOf(snapshot: Snapshot, resolved: Resolved, mods: BuildMod[], { 
   out[CH.gladiator] = setCount(snapshot, mods, SETS.gladiator);
   // On a gun these two channels are free (gpu-search.js CH.compression, CH.plated).
   if (!resolved.weapon.category.includes('melee')) {
-    out[CH.compression] = resolved.compression.add + resolved.compression.multiplier - 1;
+    out[CH.compression] = compressionChannel(resolved);
     out[CH.plated] = lookup(totals, 'platedRound') ?? 0;
   }
   if (amplifySet) out[CH.setAmplify] = setCount(snapshot, mods, amplifySet);
@@ -267,6 +267,9 @@ function lateParams({ plan, weapon, zero, params }: ParamSource): void {
   params[P.lateStats] = [P.doughty, P.duplicate, P.enervate, P.nextChance, P.gatedBelow].some((at) => params[at] > 0) ? 1 : 0;
 }
 
+/** Primary Compression's damage bonus, or its Ammo Efficiency on the weapons where that is all it gives (build.ts compressionOf). */
+const compressionChannel = ({ compression }: Resolved): number => compression.add + compression.multiplier - 1 || compression.ammo;
+
 /**
  * A timed trait buff (Athodai's Overdrive) is in the fixed part: the shader blends it by uptime.
  * Ammo (ammo.ts): the fixed part's Ammo Efficiency, its multiplicative sources (Overdrive's
@@ -280,7 +283,7 @@ function ammoParams({ plan, zero, params }: ParamSource): void {
   params[P.timedFireRate] = plain ? (lookup(zero.bonusTotals, 'fireRate') ?? 0) - (lookup(plain.bonusTotals, 'fireRate') ?? 0) : 0;
   const scale = (multipliers: number[]) => multipliers.reduce((cost, value) => cost * (1 - Math.min(1, value)), 1);
   // Primary Compression's part grows with the radius, like its damage bonus: counted from that channel.
-  const bonus = zero.compression.add + zero.compression.multiplier - 1;
+  const bonus = compressionChannel(zero);
   params[P.compressionAmmo] = bonus > 0 ? zero.compression.ammo / bonus : 0;
   params[P.ammoEfficiency] = zero.ammo.efficiency - params[P.compressionAmmo] * bonus;
   params[P.ammoScale] = scale(zero.ammo.multipliers);
@@ -497,7 +500,8 @@ export function vectorModel(snapshot: Snapshot, plan: ModelPlan, items: ModelIte
   const target: ChannelTarget = { faction, amplifySet: amplifySet?.name };
   const resolve = (mods: BuildMod[], statusTypes: number, riven?: RivenSpec, stacks: Record<string, number> = {}, reloadedAgo?: number): Resolved => resolveBuild(snapshot, {
     ...plan.base, weapon: weapon.name, mods, quantize: false, explosionPerPellet: 1, ...(riven ? { riven } : {}),
-    conditions: { ...(plan.base.conditions ?? {}), statusTypes },
+    // The vectors add up, so Shotgun Chipflip cannot wait for the modded pellets: taken as enough, the exact pass counts them.
+    conditions: { pelletsPerShot: Infinity, ...(plan.base.conditions ?? {}), statusTypes },
     sourceStacks: { ...(plan.base.sourceStacks ?? {}), ...stacks },
     ...(reloadedAgo === undefined ? {} : { reloadedAgo }),
   });
