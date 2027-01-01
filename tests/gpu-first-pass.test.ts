@@ -96,7 +96,7 @@ void test('rule T: both fights of a build far under the bar are given up', () =>
 /** Wrong versions of the rules, and a model that shows it. */
 const MUTANTS: [string, string, string, () => GpuModel][] = [
   ['R for a buff that moves the fire rate', 'limits: rule >= RELOAD_RULE.limit', 'limits: true', MODELS.springLoaded],
-  ['S for a buff that is not Plated Round', 'rule === RELOAD_RULE.plated && platedStays(reloads, shares, out.plated)', 'rule >= RELOAD_RULE.limit', MODELS.awakening],
+  ['S for a buff that is not Plated Round', 'rule === RELOAD_RULE.plated && shares.every(', 'rule >= RELOAD_RULE.limit || shares.every(', MODELS.awakening],
   ['S before the magazine is covered', 'const COVERED = 1.000001;', 'const COVERED = 0.8;', MODELS.plated],
   ['S on the first pass alone', 'plated * share >= COVERED', 'plated >= COVERED', MODELS.plated],
   ['T with the bar itself for the plain fight', 'plainBar(first.score, bar, seconds)', 'bar', MODELS.overdrive],
@@ -109,8 +109,10 @@ for (const [name, from, to, model] of MUTANTS) {
   });
 }
 
-void test('every reload slot of a model without rules is priced as before', () => {
+void test('a reload buff without rules is priced until the length of the fight settles', () => {
   const model = MODELS.springLoaded();
   assert.equal(model.params[P.reload], RELOAD_RULE.timed);
-  assert.ok(fights(model, 0).every((build) => build.fights === 4 * build.orders));
+  const priced = fights(model, 0);
+  assert.ok(priced.every((build) => build.fights >= 2 * build.orders && build.fights <= 7 * build.orders));
+  assert.ok(priced.some((build) => build.fights < 4 * build.orders) && priced.some((build) => build.fights > 4 * build.orders));
 });
