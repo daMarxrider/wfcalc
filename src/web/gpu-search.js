@@ -612,12 +612,12 @@ function scoreAmmo(params, A, B, order, plain, run) {
     // The pass whose score is the answer may stop at a fight too slow to matter, and so may a first pass that
     // limits the others; any other pass feeds the next one.
     const last = k === passes - 1;
-    const out = { stop: last || (k === 0 && limits) ? stop : 0, stopped: false, limit: 0 };
+    const out = { stop: last || (k === 0 && limits) ? stop : 0, stopped: false, limit: 0, leastWork: 1, clearWork: () => 1 };
     if (limit) limit.fights++;
     const a = withReloads(params, withUps(params, A, 0, fractions), 0, reloads, shares);
     const b = withReloads(params, withUps(params, B, NC, fractions), NC, reloads, shares);
     const speed = scoreState(params, a, b, order, plain, spacing, out);
-    score = speed > 0 ? speed / out.clearWork() : speed;
+    score = speed / out.clearWork();
     run.stopped = out.stopped;
     if (!(score > 0) || last) break;
     if (k === 0) {
