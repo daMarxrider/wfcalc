@@ -80,14 +80,13 @@ type Mapped = Pick<Effect, 'target' | 'element' | 'faction' | 'op' | 'convertsTo
  */
 const TARGET_RULES: [RegExp, Mapped][] = [
   // Conditions that live inside the line itself rather than in a header.
-  [/^damage on first shot in magazine$/, { target: 'baseDamage', op: 'add' }],
-  [/^damage on first shot$/, { target: 'baseDamage', op: 'add' }],
+  // Primed Chamber, Charged Chamber: after every other modifier, not added to Serration (wiki; build.ts ATTACK_ONLY).
+  [/^damage on first shot(?: in magazine)?$/, { target: 'firstShotDamage', op: 'add' }],
 
   // "Direct Damage" (Galvanized Aptitude/Savvy/Shot) is a SEPARATE multiplier bucket from
   // base damage mods: it multiplies Serration's result instead of adding to it.
   [/^(?:direct|weapon) damage$/, { target: 'directDamage', op: 'add' }],
   [/^(?:melee |base |rifle |pistol |shotgun |bow |sniper )?damage$/, { target: 'baseDamage', op: 'add' }],
-  [/^damage$/, { target: 'baseDamage', op: 'add' }],
 
   [/^(?:critical chance|crit chance)$/, { target: 'critChance', op: 'add' }],
   [/^(?:critical damage|critical multiplier|crit damage)$/, { target: 'critDamage', op: 'add' }],
@@ -109,8 +108,6 @@ const TARGET_RULES: [RegExp, Mapped][] = [
   [/^(?:ammo maximum|ammo capacity)$/, { target: 'ammoMax', op: 'add' }],
   [/^punch through$/, { target: 'punchThrough', op: 'add' }],
   [/^accuracy$/, { target: 'accuracy', op: 'add' }],
-  [/^recoil$/, { target: 'recoil', op: 'add' }],
-  [/^zoom$/, { target: 'zoom', op: 'add' }],
   [/^(?:combo duration|combo count chance)$/, { target: 'comboCount', op: 'add' }],
   [/^initial combo$/, { target: 'initialCombo', op: 'add' }],
   [/^heavy attack efficiency$/, { target: 'heavyAttackEfficiency', op: 'add' }],
@@ -129,11 +126,10 @@ const TARGET_RULES: [RegExp, Mapped][] = [
   [/^finisher damage$/, { target: 'finisherDamage', op: 'add' }],
   [/^heavy attack damage$/, { target: 'heavyAttackDamage', op: 'add' }],
   [/^slam attack damage$/, { target: 'slamAttackDamage', op: 'add' }],
-  [/^range$/, { target: 'range', op: 'add' }],
   [/^projectile speed$/, { target: 'projectileSpeed', op: 'add' }],
   [/^(?:weapon )?(?:spread|recoil)$/, { target: 'recoil', op: 'add' }],
   [/^(?:weapon )?zoom(?: while aim gliding)?$/, { target: 'zoom', op: 'add' }],
-  [/^(?:weapon )?fire rate$/, { target: 'fireRate', op: 'add' }],
+  [/^(?:weapon )?fire rate$|^fire\/charge rate$/, { target: 'fireRate', op: 'add' }],
   [/^heavy attack wind ?up speed$/, { target: 'heavyAttackSpeed', op: 'add' }],
   [/^(?:blast radius|blast range)$/, { target: 'blastRadius', op: 'add' }],
   [/^chance to explode.*$/, { target: 'explodeChance', op: 'add' }],
@@ -193,6 +189,8 @@ export function mapTarget(rest: string): Mapped | null {
 export interface ConditionInfo {
   key: string;
   maxStacks?: number;
+  /** The effects read under it so far. */
+  effects?: Effect[];
 }
 
 /** Recognises a `Condition:` header line, e.g. "On Kill:" or "On Weak Point Hit:". */
@@ -216,6 +214,7 @@ export function readConditionHeader(line: string): ConditionInfo | null {
     [/^on consecutive throw/, 'consecutiveThrow'],
     [/^while airborne$/, 'airborne'],
     [/^on block$|^when blocking$/, 'blocking'],
+    [/^after wall latch$/, 'wallLatched'],
   ];
   for (const [re, key] of matchers) if (re.test(head)) return { key, maxStacks: stacks ? Number(stacks[1]) : undefined };
   return { key: head.replace(/\W+/g, '_') };
@@ -314,12 +313,10 @@ const NOISE_RULES: RegExp[] = [
   /^\d+%? (?:heavy attack efficiency|combo efficiency)$/i,
   /^\d+%? magazine reloaded\/s/i,
   /^\d+%? (?:weapon )?recoil and/i,
-  /^\d+%? from health orbs$/i,
   /^\d+%? movement speed( when aiming| for \d+s)?$/i,
-  /^\d+%? magazine reloaded\/s/i,
   /^reduces the chance an enemy will hear gunfire/i,
   /^\d+\s*(heal rate|bounce|attraction range|parry angle)/i,
-  /^\d+%? (sprint|dodge|revive|fire\/charge) (speed|rate)$/i,
+  /^\d+%? (sprint|dodge|revive) (speed|rate)$/i,
   /^\d+%? mobility/i,
   /^\d+%? chance to reduce the stagger/i,
   /^\d+ health stolen each hit/i,
@@ -331,7 +328,6 @@ const NOISE_RULES: RegExp[] = [
   /^\d+%? additional combo count chance on lifted/i,
   /^melee attacks knock down enemies/i,
   /^\d+%? magazine capacity for .* on secondary weapon/i,
-  /^\d+%? fire\/charge rate$/i,
   /^\d+%? beam range for .*stacks up to/i,
   /^\d+ initial combo for .*stacks up to/i,
   /damage block$/i,
@@ -363,7 +359,7 @@ const OUT_OF_SCOPE_KEYWORDS: RegExp[] = [
   /canticle|invocation|conclave|fighting form/i,
   /combo count chance|combo counter|reset melee combo/i,
   /secondary weapon for|squad begins|allies gain|affinity range/i,
-  /charge rate|fire\/charge/i,
+  /charge rate/i,
   /drop a universal orb|universal orb/i,
   // Stats on a different weapon or on the player, not on this weapon's damage.
   /secondary weapon/i,
@@ -397,6 +393,10 @@ export function isNoise(line: string): boolean {
 export function splitStatLines(stats: string[]): string[] {
   return stats
     .flatMap((s) => cleanStatText(s).split('\n'))
+    // Proton Snap: what it gives lasts 20 s from the latch, so it is a condition like "On Kill:".
+    .map((s) => s.replace(/^hold wall latch for \d+s to gain /i, 'After Wall Latch: '))
+    // Volatile Variant: the status chance is the explosion's alone (wiki).
+    .map((s) => s.replace(/^(.*strike enemies directly have \+\d+m radius and \+\d+% status chance)\.?$/i, '$1 (explosion only)'))
     // Arcanes pack the condition inline: "On Weak Point Hit: Gain +300% damage".
     .flatMap((s) => {
       const inline = /^((?:On|When|While|After)\b[^:]{0,40}?): ?(\S.*)$/i.exec(s);
@@ -407,7 +407,7 @@ export function splitStatLines(stats: string[]): string[] {
     .flatMap((s) => {
       const parts = s.split(/ and (?=[+-]?\d)/);
       const tail = / (?:for \d+(?:\.\d+)? ?s\b.*|stacks? up to .*)$/i.exec(parts[parts.length - 1])?.[0] ?? '';
-      return parts.map((part, i) => (i < parts.length - 1 ? part + tail : part));
+      return parts.map((part, i) => (part && i < parts.length - 1 ? part + tail : part));
     })
     // "+25% Critical Chance and Damage" means both stats.
     .flatMap((s) => {
@@ -438,11 +438,13 @@ export function splitStatLines(stats: string[]): string[] {
  * the line itself. Both can apply: "On Kill:\n+120% Critical Damage when Aiming" needs both toggles.
  */
 function conditionOf(num: NumberMatch, header: ConditionInfo | null): string | undefined {
-  const inline = /\bwhen (aiming|sliding|holstered)\b|\bwhile (aiming|sliding)\b/i.exec(num.rest);
-  const inlineKey = inline ? (lookup(inline, 1) ?? lookup(inline, 2) ?? '').toLowerCase() : undefined;
+  const inlineWord = /\b(?:when|while) (aiming|sliding|holstered|aim gliding)\b/i.exec(num.rest)?.[1].toLowerCase();
+  // One switch stands for both ("sliding / aim gliding").
+  const inlineKey = inlineWord === 'aim gliding' ? 'sliding' : inlineWord;
   let condition = header?.key;
   if (inlineKey) condition = condition ? `${condition}+${inlineKey}` : inlineKey;
   if (!condition && /^damage on first shot/i.test(num.rest)) condition = 'firstShot';
+  if (!condition && /\bon lifted enemies\b/i.test(num.rest)) condition = 'enemyLifted';
   if (/\bopen to mercy kills\b/i.test(num.rest)) condition = condition ? `${condition}+mercyOpen` : 'mercyOpen';
   return condition;
 }
@@ -471,6 +473,8 @@ function lineEffect(line: string, header: ConditionInfo | null): Effect | null {
   // Conversion mods carry no number: "Convert all base Physical Damage to Slash Damage".
   if (!num) return mapped?.op === 'convert' && mapped.convertsTo ? { ...mapped, value: 1, raw: line } : null;
   if (!mapped) return null;
+  // Amalgam Furax Body Count: a melee mod whose Fire Rate goes to another weapon.
+  if (/\bfor secondary weapons$/i.test(line)) return null;
   // A timed Sprint Speed line (Runtime "for 15s after Hacking", Hysterical Assault "for 5s") is no standing bonus; "after" alone never maps to the target.
   if ((mapped.target === 'sprintSpeed' || mapped.target === 'energyMax') && /\bfor \d/i.test(line)) return null;
 
@@ -479,8 +483,11 @@ function lineEffect(line: string, header: ConditionInfo | null): Effect | null {
   if (condition) effect.condition = condition;
   const maxStacks = maxStacksOf(num, header);
   if (maxStacks !== undefined) effect.maxStacks = maxStacks;
+  if (header) shareCap(header, effect);
   addFlags(effect, num);
   if (mapped.op === 'convert') effect.value = Math.abs(effect.value);
+  // Proton Snap (wiki): its status chance is added after the mods, not to them.
+  if (condition === 'wallLatched' && mapped.target === 'statusChance') effect.op = 'flat';
   return effect;
 }
 
@@ -490,7 +497,17 @@ function addFlags(effect: Effect, num: NumberMatch): void {
   // "(x2 for Bows)": fire rate and similar stats double on bows.
   if (/x2 for bows/i.test(num.rest)) effect.doublesForBows = true;
   if (/\bper (?:status type|status|unique status|status effect)/i.test(num.rest)) effect.perStatusType = true;
+  if (/\(explosion only\)/i.test(num.rest)) effect.explosionOnly = true;
   if (num.unit === null) effect.flat = true;
+}
+
+/**
+ * "On Hit: +100% Multishot, -180% Accuracy for 2s. Stacks up to 4x.": the cap on the last line is the whole condition's (wiki,
+ * Split Flights).
+ */
+function shareCap(header: ConditionInfo, effect: Effect): void {
+  header.effects = [...header.effects ?? [], effect];
+  if (effect.maxStacks) for (const earlier of header.effects) earlier.maxStacks ??= effect.maxStacks;
 }
 
 /**

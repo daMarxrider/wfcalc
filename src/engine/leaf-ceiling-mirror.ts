@@ -5,7 +5,7 @@
  *
  * This mirrors build.ts collectEffect, scaledEffectValue and routeEffect and has to follow them.
  */
-import type { ResolvedBuild } from './build.ts';
+import { firstShotShare, isSlam, NIRA_SET, type ResolvedBuild } from './build.ts';
 import { modAmmoEffects } from './ammo.ts';
 import { isMovementEffect } from './frame-stats.ts';
 import { BASE_ELEMENTS, DAMAGE_TYPES, PHYSICAL_TYPES, type BaseElement, type DamageType, type Effect, type ModData, type Snapshot } from '../types.ts';
@@ -14,7 +14,7 @@ import { lookup } from '../lookup.ts';
 /** Bonus pools of build.ts the ceiling follows, each summed over the mods. */
 export const POOLS = [
   'baseDamage', 'directDamage', 'multishot', 'critChance', 'critDamage', 'statusChance', 'fireRate', 'magazine', 'reloadSpeed',
-  'statusDuration', 'statusDamage', 'faction', 'punctureStacks', 'impact', 'puncture', 'slash', 'heat', 'cold', 'electricity', 'toxin',
+  'statusDuration', 'statusDamage', 'faction', 'attackDamage', 'magazineFlat', 'punctureStacks', 'impact', 'puncture', 'slash', 'heat', 'cold', 'electricity', 'toxin',
   'element:blast', 'element:corrosive', 'element:gas', 'element:magnetic', 'element:radiation', 'element:viral', 'element:true', 'element:void',
   'element:tau', 'physicalMod:impact', 'physicalMod:puncture', 'physicalMod:slash',
 ] as const;
@@ -28,17 +28,17 @@ export const P = Object.fromEntries(POOLS.map((pool, index) => [pool, index])) a
  * tests/leaf-ceiling-mirror.test.ts checks this list against the source of build.ts.
  */
 export const KEYS_READ = [
-  'ammoEfficiency', 'baseDamage', 'baseDamageFlat', 'blastRadius', 'blastRadiusFlat', 'bodyshotMultiplier', 'critChance', 'critChanceFlat', 'critDamage',
+  'ammoEfficiency', 'attackDamage', 'baseDamage', 'baseDamageFlat', 'blastRadius', 'blastRadiusFlat', 'bodyshotMultiplier', 'critChance', 'critChanceFlat', 'critDamage',
   'critDamageFlat', 'cryogenic', 'damageMultiplier', 'debilitate', 'directDamage', 'doughty', 'duplicateChance', 'element:', 'encumber', 'enervateResets',
   'exodiaForce', 'fireRate', 'fireRateLock', 'fireRateMult', 'headshotMultiplier', 'headshotMultiplierMult', 'heavyAttackSpeed', 'impactProc:', 'influence',
-  'influenceSeconds', 'irradiate', 'maduraiPhysical', 'magazine', 'multishot', 'multishotLock', 'nonCritDamage', 'overguardDamage', 'overguardDamageMult', 'overloadAdd',
+  'influenceSeconds', 'irradiate', 'maduraiPhysical', 'magazine', 'magazineFlat', 'multishot', 'multishotLock', 'nonCritDamage', 'overguardDamage', 'overguardDamageMult', 'overloadAdd',
   'overloadDirect', 'physicalMod:', 'platedRound', 'procDamage', 'punchThrough', 'punctureStacks', 'reloadSpeed', 'residualZone', 'residualZoneSeconds',
   'scourge', 'statusChance', 'statusChanceFlat', 'statusDamage', 'statusDuration', 'vulnerability:', 'weakPointCritChance', 'weakPointDamage', 'weakPointOverride',
 ] as const;
 /** Keys that are read but change nothing a run's time depends on (the mission room, display). */
 export const READ_BUT_INERT = new Set(['blastRadius', 'blastRadiusFlat', 'punchThrough', 'exodiaForce', 'influence', 'influenceSeconds', 'irradiate', 'residualZone', 'residualZoneSeconds']);
 /** Conditional effects are followed on these pools only: at their cap they raise damage and nothing else. */
-export const CONDITIONAL_POOLS = new Set<string>(['baseDamage', 'directDamage', 'multishot', 'critChance', 'critDamage', 'statusChance', 'statusDamage', 'faction']);
+export const CONDITIONAL_POOLS = new Set<string>(['baseDamage', 'directDamage', 'multishot', 'critChance', 'critDamage', 'statusChance', 'statusDamage', 'faction', 'attackDamage']);
 /** Pools only a hit on the head reads (hit.ts profileOf gives the head a share of 0 on a body hit). */
 const HEAD_ONLY = new Set(['weakPointDamage', 'weakPointCritChance', 'headshotMultiplier']);
 export const COMBINED_ADDS = ['blast', 'corrosive', 'gas', 'magnetic', 'radiation', 'viral', 'true', 'void'] as const;
@@ -110,13 +110,20 @@ export interface MirrorContext { snapshot: Snapshot; resolved: ResolvedBuild; ov
  */
 const neverIdle = ({ baseStats, reloadTime, spoolSeconds }: ResolvedBuild): boolean => baseStats.reloadTime === 0 && !baseStats.reloadDelay && reloadTime === 0 && spoolSeconds === 0;
 
+/** Why a mod is not followed, whatever its effects are. */
+function unfollowedMod(mod: ModData, rank: number | undefined, resolved: ResolvedBuild): string | null {
+  if (mod.name === 'Necrophagic Vigor') return 'its bonus depends on the frame';
+  if (mod.set === NIRA_SET && isSlam(resolved.mode)) return 'its set raises the slam damage';
+  return modAmmoEffects(mod.name, rank ?? mod.maxRank, mod.maxRank).length ? 'it changes the ammo' : null;
+}
+
 /** build.ts collectEffect and routeEffect for one mod, as bounds. */
 export function mirrorOf(context: MirrorContext, mod: ModData, rank: number | undefined): Mirror {
   const { snapshot, resolved } = context;
   const mirror: Mirror = { opaque: null, plain: new Float64Array(POOLS.length), perType: new Float64Array(POOLS.length), overload: { plain: 0, perType: 0 }, low: new Float64Array(POOLS.length), elements: [], leads: [], forced: [], lock: false, multishotLock: false, set: mod.set ?? null, touched: [], marks: 0 };
   const refuse = (why: string): void => { mirror.opaque ??= `${mod.name}: ${why}`; };
-  if (mod.name === 'Necrophagic Vigor') refuse('its bonus depends on the frame');
-  if (modAmmoEffects(mod.name, rank ?? mod.maxRank, mod.maxRank).length) refuse('it changes the ammo');
+  const unfollowed = unfollowedMod(mod, rank, resolved);
+  if (unfollowed) refuse(unfollowed);
   // build.ts rankScale.
   const rankFraction = rank === undefined || mod.maxRank <= 0 ? 1 : Math.max(0, Math.min(1, (rank + 1) / (mod.maxRank + 1)));
   const noIdle = neverIdle(resolved);
@@ -147,11 +154,13 @@ export function rivenMod(effects: Effect[]): ModData {
 
 const isOverload = (effect: Effect): boolean => Boolean(effect.perStatusType) || Boolean(effect.overloadBucket);
 
-/** build.ts scaledEffectValue without the rank and the stacks: the combo steps, a bow's double, what an overload bonus counts for. */
+/** build.ts scaledEffectValue without the rank and the stacks: the combo steps, a bow's double, what an overload bonus, an explosion's bonus or a first shot's counts for. */
 function scaleOf(resolved: ResolvedBuild, effect: Effect): number {
   const combo = effect.scalesWithCombo ? Math.max(0, resolved.comboMultiplier - 1) : 1;
   const bow = effect.doublesForBows && /bow/i.test(resolved.weapon.type) ? 2 : 1;
-  return combo * bow * (isOverload(effect) ? resolved.overloadScale : 1);
+  const explosion = effect.explosionOnly ? 1 - resolved.directShare : 1;
+  const first = effect.condition === 'firstShot' ? firstShotShare(resolved.baseStats) : 1;
+  return combo * bow * explosion * first * (isOverload(effect) ? resolved.overloadScale : 1);
 }
 
 /** `amplified`: the most a set multiplies the value by. `noIdle`: neverIdle. */
@@ -233,13 +242,24 @@ const ROUTES: Record<string, Routed> = { heavyAttackDamage: INERT, heavyAttackSp
 /** And for a plain additive effect. */
 const ROUTES_ADDED: Record<string, Routed> = { impactProc: OPAQUE, fireRateLock: { kind: 'lock' }, multishotLock: { kind: 'multishotLock' }, blastRadius: INERT };
 
+/** And for one with a flat amount: base damage is added before the pools multiply it, rounds after. */
+const ROUTES_FLAT: Record<string, Routed> = { baseDamage: OPAQUE, magazine: { kind: 'pool', pool: P.magazineFlat } };
+
 const fixedRoute = ({ resolved }: MirrorContext, target: string): Routed | undefined => (HEAD_ONLY.has(target) && resolved.hitZone !== 'head' ? INERT : lookup(ROUTES_ADDED, target));
+
+/** build.ts ATTACK_ONLY: the bonuses of a throw, of a magazine's first shot and of a slam. */
+function attackDamageRoute({ resolved }: MirrorContext, target: string): Routed | undefined {
+  const pool: Routed = { kind: 'pool', pool: P.attackDamage };
+  if (target === 'throwDamage') return resolved.mode?.trigger === 'Thrown' ? OPAQUE : INERT;
+  if (target === 'firstShotDamage') return resolved.incarnonFormActive ? INERT : pool;
+  if (target === 'slamAttackDamage') return isSlam(resolved.mode) ? pool : INERT;
+  return undefined;
+}
 
 /** build.ts routeEffect for one effect. */
 function routeOf(context: MirrorContext, effect: Effect): Routed {
   if (effect.timed || effect.form || effect.base || effect.critChanceBelow !== undefined || effect.ammoBuff) return OPAQUE;
-  if (effect.target === 'throwDamage') return context.resolved.mode?.trigger === 'Thrown' ? OPAQUE : INERT;
-  const fixed = lookup(ROUTES, effect.target);
+  const fixed = attackDamageRoute(context, effect.target) ?? lookup(ROUTES, effect.target);
   if (fixed) return fixed;
   if (effect.op !== 'add') return effect.op === 'flat' && !isRead(`${effect.target}Flat`) ? INERT : OPAQUE;
   if (isOverload(effect) && (effect.target === 'directDamage' || effect.target === 'baseDamage')) return { kind: 'pool', pool: P[context.overloadTarget] };
@@ -263,8 +283,8 @@ function routeAdded(context: MirrorContext, effect: Effect): Routed {
   if (target === 'element' && element) return routeElement(element);
   const fixed = fixedRoute(context, target);
   if (fixed) return fixed;
-  // Flat base damage is added before the pools multiply it.
-  if (effect.flat && target === 'baseDamage') return OPAQUE;
+  const flat = effect.flat ? lookup(ROUTES_FLAT, target) : undefined;
+  if (flat) return flat;
   if (target === 'forcedProc' && element) return { kind: 'forced', type: element };
   // A faction effect per status type (routeOf sends the others to routeFaction).
   if (target === 'factionDamage' && effect.faction) return effect.value >= 0 ? { kind: 'pool', pool: P.faction, mostOnly: true } : OPAQUE;

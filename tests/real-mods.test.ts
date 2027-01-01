@@ -126,9 +126,9 @@ const CARDS: [string, string[]][] = [
   // Reloads and the first shot of a magazine.
   ['Deadly Efficiency', ['baseDamage +1.2 onReloadEmpty']],
   ['Primed Deadly Efficiency', ['baseDamage +2.2 onReloadEmpty']],
-  ['Primed Chamber', ['baseDamage +1 firstShot']],
-  ['Charged Chamber', ['baseDamage +0.4 firstShot']],
-  ['Primed Charged Chamber', ['baseDamage +1.1 firstShot']],
+  ['Primed Chamber', ['firstShotDamage +1 firstShot']],
+  ['Charged Chamber', ['firstShotDamage +0.4 firstShot']],
+  ['Primed Charged Chamber', ['firstShotDamage +1.1 firstShot']],
   ['Kill Switch', ['reloadSpeed +0.5 onKill']],
   ['Power Throw', ['punchThrough +2 flat', 'throwDamage +1 consecutiveThrow x3']],
   // A proc per Impact proc (x2 below 2.5 fire rate, applied by the engine).

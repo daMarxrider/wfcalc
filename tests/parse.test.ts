@@ -181,8 +181,8 @@ void test('mapTarget: headshot multiplier, weak-point damage and weak-point crit
   );
 });
 
-void test('mapTarget: "Damage on first shot in Magazine" is base damage (Primed Chamber)', () => {
-  assert.equal(mapTarget('Damage on first shot in Magazine')?.target, 'baseDamage');
+void test('mapTarget: "Damage on first shot in Magazine" is a damage bonus of its own (Primed Chamber)', () => {
+  assert.equal(mapTarget('Damage on first shot in Magazine')?.target, 'firstShotDamage');
 });
 
 void test('mapTarget: an unnamed "chance to apply on Critical" is a forced Slash proc (Hunter Munitions)', () => {

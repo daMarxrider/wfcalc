@@ -1336,6 +1336,9 @@ function addKinboundSet(mods: Record<string, ModData>, setBonuses: Snapshot['set
   setBonuses[KINBOUND.set] ??= KINBOUND.bonus;
 }
 
+/** Nira's Set, which Module:Mods/data gives no bonus for. Wiki: Nira's Set, "Increase damage from Slam Attack by X%" (patch 39: +150% a piece). */
+const NIRA = { set: 'Nira Set', kind: 'table' as const, table: { 1: 1.5, 2: 3, 3: 4.5 }, description: 'Nira Set: +X% Slam Attack Damage, added to Seismic Wave (curated, wiki).' };
+
 // ----------------------------------------------------------------- abilities
 
 function buildAbilities(): Record<string, AbilityData> {
@@ -1387,6 +1390,7 @@ function main(): void {
   const mods = buildMods(unmatched);
   const setBonuses = buildSetBonuses();
   addKinboundSet(mods, setBonuses);
+  setBonuses[NIRA.set] ??= NIRA;
   const snapshot: Snapshot = {
     version: 1,
     generatedAt: new Date().toISOString(),

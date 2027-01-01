@@ -1362,6 +1362,8 @@ Options: --mod NAME[:R<rank>]  --arcane NAME[:R<rank>] (search: auto)  --buff ro
          --stacks surgeShot=1400     (Secondary Surge: Energy on the next shot)
          --stacks voidSlings=3       (Magus Accelerant, Magus Destruct: Void Slings at the target)
          --stacks mercyOpen=1        (target open to a Mercy Kill: Exploitation, Death Sender, Final Mercy)
+         --stacks enemyLifted=1      (target Lifted: Enduring Affliction)
+         --stacks wallLatched=1      (a 2 s Wall Latch in the last 20 s: Proton Snap)
          --aoe-distance 4            (AoE falloff distance in metres)
          --capacity 30|60            (Orokin Catalyst: 60, default)
          --enemy NAME  --level N  --faction NAME  --mode "Name"

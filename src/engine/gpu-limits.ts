@@ -17,7 +17,7 @@ const ROUNDING = 1e-9;
 /** H1: the least each channel may add up to in a build. These multiply damage as 1 + sum (floor -1) or as the sum itself (floor 0). */
 const FLOORS: [string, number][] = [
   ...['damageMultiplier', 'directDamage', 'statusDamage', 'faction', 'headshotMultiplier'].map((name): [string, number] => [name, -1]),
-  ...['overloadAdd', 'compression', 'baseDamageFlat', 'weakPointDamage', 'impactProc:slash', 'impactProc:magnetic'].map((name): [string, number] => [name, 0]),
+  ...['overloadAdd', 'attackDamage', 'compression', 'baseDamageFlat', 'weakPointDamage', 'impactProc:slash', 'impactProc:magnetic'].map((name): [string, number] => [name, 0]),
   // The physical types are cut off at nothing on their own (gpu-search.js composition).
   ...DAMAGE_TYPES.filter((type) => !['impact', 'puncture', 'slash'].includes(type)).map((type): [string, number] => [`type:${type}`, 0]),
   ...DAMAGE_TYPES.flatMap((type): [string, number][] => [[`forced:${type}`, 0], [`forcedCrit:${type}`, 0]]),
