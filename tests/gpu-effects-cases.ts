@@ -15,7 +15,7 @@ export const EFFECTS: [string, Case][] = [
   // A small magazine: the fights go on after the first reload, where the arcane starts.
   ['Primary Plated Round', search('Latron Prime', { ...MAX, arcanes: ['Primary Plated Round'] }, { form: 'normal' })],
   ['Primary Compression, multiplied', search('Kuva Bramma', { arcanes: ['Primary Compression'], conditions: { aiming: 1 } })],
-  ['Primary Compression, added', search('Ambassador', { arcanes: ['Primary Compression'], conditions: { aiming: 1 } })],
+  ['Primary Compression, added', search('Ambassador', { mode: 'Charge', arcanes: ['Primary Compression'], conditions: { aiming: 1 } })],
   ['Melee Doughty', search('Fragor Prime', { arcanes: ['Melee Doughty'] })],
   ['Melee Duplicate', search('Nikana Prime', { arcanes: ['Melee Duplicate'], comboHits: 100 })],
   ["Dual Toxocyst's Frenzy", search('Dual Toxocyst', { ...MAX, hit: 'head' }, { form: 'normal' })],

@@ -1868,20 +1868,25 @@ function applyBaseAdds(r: Resolving): void {
   if (r.build.quantize !== false) r.stats = { ...r.stats, critMultiplier: quantizeCritBase(r.stats.critMultiplier) };
 }
 
-/** The explosion radius Primary Compression reads for the attack fired. */
+/** Attacks the arcane's table names whose explosion the weapon data leave out or give another radius (Secura Penta: 6 m, the table 4 m). */
+const COMPRESSED_ATTACKS: Record<string, RegExp> = {
+  Alternox: /^Alt-Fire/, 'Alternox Prime': /^Alt-Fire/, Arbucep: /Attack/, 'Artemis Bow': /^Concentrated Arrow/, 'Artemis Bow Prime': /^Concentrated Arrow/,
+  Komorex: /Attack/, Miter: /^Charged Shot/, Panthera: /^Normal Attack/, Quanta: /^Cube/, 'Quanta Vandal': /^Cube/, 'Tenet Quanta': /^Cube/,
+  'Secura Penta': /^Grenade/, Simulor: /^Orb/, 'Synoid Simulor': /^Orb/,
+};
+
+/** The row of Primary Compression's table for the attack fired: the one with the radius of its explosion. An attack without a row gets nothing (#566). */
 function compressionEntry(r: Resolving): NonNullable<Snapshot['compression']>[string][number] | undefined {
-  // The Incarnon form's attacks have rows of their own (Braton's "Incarnon Form + AoE"); Torid's form has none (wiki: 0%, Doesn't Work).
-  const table = r.snapshot.compression;
-  const inSpace = lookup(table ?? {}, r.weapon.name);
+  const table = r.snapshot.compression ?? {};
   // Archguns are calculated for the ground (#470), where some explosions are smaller: the table's "(Atmosphere)" row.
-  const rows = inSpace && (lookup(table ?? {}, `${r.weapon.name} (Atmosphere)`) ?? inSpace);
-  const entries = (rows ?? []).filter((entry) => /incarnon/i.test(entry.attack) === r.incarnonFormActive);
-  if (entries.length < 2) return entries[0];
-  // Two explosions, two rows (Morgha's shots and its mortar): the row nearest to the radius of the attack fired.
-  const end = r.incarnonFormActive ? undefined : lookup(explosionsOf(r), 0)?.falloff.end;
-  if (end !== undefined) return entries.reduce((best, entry) => (Math.abs(entry.radius - end) < Math.abs(best.radius - end) ? entry : best), entries[0]);
-  const wanted = normalizeName(r.mode?.name ?? '');
-  return (wanted ? entries.find((candidate) => normalizeName(candidate.attack).includes(wanted)) : undefined) ?? entries[0];
+  const rows = lookup(table, `${r.weapon.name} (Atmosphere)`) ?? lookup(table, r.weapon.name) ?? [];
+  // The Incarnon form's attacks have rows of their own (Braton's "Incarnon Form + AoE"); Torid's form has none (wiki: 0%, Doesn't Work).
+  const entries = rows.filter((entry) => /incarnon/i.test(entry.attack) === r.incarnonFormActive);
+  const mode = r.mode ?? arsenalAttack(r.weapon);
+  const radii = explosionsOf({ ...r, mode }).map(({ falloff }) => falloff.end);
+  const fired = (mode ?? lookup(r.weapon.modes, 0))?.name ?? '';
+  return entries.find((entry) => radii.some((radius) => Math.abs(radius - entry.radius) < 0.05))
+    ?? (lookup(COMPRESSED_ATTACKS, r.weapon.name)?.test(fired) ? entries[0] : undefined);
 }
 
 /**
@@ -1901,7 +1906,7 @@ function compressionOf(r: Resolving, rank: number | null, bonus: Bonus): { multi
   }) > 0;
   const entry = compressionEntry(r);
   if (!entry) {
-    r.collected.warnings.push(`Primary Compression: no explosion radius known for ${r.weapon.name}, so no damage bonus`);
+    r.collected.warnings.push(`Primary Compression does nothing for this attack of ${r.weapon.name}: the wiki's table has no explosion for it`);
     return none;
   }
   if (!active) {
