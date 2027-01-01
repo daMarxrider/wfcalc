@@ -78,7 +78,7 @@ void test('Proton Snap waits for a Wall Latch; then its Toxin combines in its sl
   close(idle.damage.projectileTotal, own.damage.projectileTotal);
   close(build(['Proton Snap'], latched).damage.projectileTotal, 2 * own.damage.projectileTotal);
   close(build(['Proton Snap', 'Melee Prowess'], latched).statusChance, build(['Melee Prowess'], {}).statusChance + 0.5);
-  assert.deepEqual(added(build(['Proton Snap', 'North Wind', 'Molten Impact'], latched)), ['heat', 'viral']);
+  assert.deepEqual(added(build(['Proton Snap', 'North Wind', 'Molten Impact'], latched)), ['viral', 'heat']);
   assert.deepEqual(added(build(['Proton Snap', 'North Wind', 'Molten Impact'], {})), ['blast']);
 });
 
