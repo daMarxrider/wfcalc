@@ -409,6 +409,8 @@ function scalarsOf(frame: Frame, mirrors: Mirror[], { pools, lows, overload }: S
   // Condition Overload over a base damage below 0 can turn the final factor negative, and a second negative would make damage of it.
   const finalMultiplier = finalMultiplierOf(frame.resolved);
   if (finalMultiplier !== 1 && (1 + lows[P.directDamage] < 0 || 1 + lows[P.statusDamage] < 0)) return null;
+  // Of a first shot or a slam, above 0 and on all of the damage.
+  const allDamage = finalMultiplier * (1 + pools[P.attackDamage]);
   // Tau that some builds of the order have and others do not would pair in some only (addTau).
   if (pools[P['element:tau']] > 0 && lows[P['element:tau']] <= 0) return null;
   const delay = stats.reloadDelay ?? 0;
@@ -417,14 +419,14 @@ function scalarsOf(frame: Frame, mirrors: Mirror[], { pools, lows, overload }: S
     firing: {
       fireRate: mirrors.some((mirror) => mirror.lock) ? stats.fireRate : Math.max(0.05, stats.fireRate * (1 + pools[P.fireRate]) * flat.fireRateMult),
       // An Incarnon form's charges ignore magazine mods (build.ts firingOf). At exactly half a round the build's own sum, in its slot order, can round up where this one would not.
-      magazineSize: Math.max(1, frame.resolved.incarnonFormActive ? stats.magazineSize : Math.round(stats.magazineSize * (1 + pools[P.magazine]) + CRUMB)),
+      magazineSize: Math.max(1, frame.resolved.incarnonFormActive ? stats.magazineSize : Math.round(stats.magazineSize * (1 + pools[P.magazine]) + pools[P.magazineFlat] + CRUMB)),
       reloadTime: delay + (stats.reloadTime - delay) / (1 + pools[P.reloadSpeed]),
       ammo: frame.resolved.ammo,
       spoolSeconds: 0,
       startPhase: 0,
     },
-    seedBonus: Math.max(0, 1 + pools[P.baseDamage]) * finalMultiplier,
-    flatSeedBonus: Math.max(0, 1 + pools[P.baseDamage] - overload) * finalMultiplier,
+    seedBonus: Math.max(0, 1 + pools[P.baseDamage]) * allDamage,
+    flatSeedBonus: Math.max(0, 1 + pools[P.baseDamage] - overload) * allDamage,
     directBonus: Math.max(0, 1 + pools[P.directDamage]),
     multishot: mirrors.some((mirror) => mirror.multishotLock) ? stats.multishot : Math.max(frame.multishotFloor, stats.multishot * (1 + pools[P.multishot])),
     critChance: Math.max(0, stats.critChance * (1 + pools[P.critChance] + setBonus('Gladiator Set') * frame.comboSteps) + flat.critChance),
