@@ -970,6 +970,28 @@ GPU pass time from timestamp queries, RTX 3050 Ti Mobile, versions in turns, 3 r
 
 Searches that use none of this, against the shader with only the change above: Soma Prime 1.02, Hek 1.01, Torid Incarnon 1.04, Nikana Prime 0.99, Lex Prime with Arcane Pistoleer 1.02, Hek with Primary Blight 1.06 (3 rounds). Against main in a later session (4 rounds, noisier): Soma Prime 0.89, Hek 0.88, Torid Incarnon 0.86, Nikana Prime 0.90. So the rules cost the other searches a few percent at most, less than the runs differ.
 
+## GPU pre-filter: no limit for arcanes that add more than damage, and reload rounds as in the exact ranking (#561, 2027-01-01)
+
+Two corrections; the first makes some searches slower.
+
+- **Build-up arcanes.** An order whose fight with full stacks is under the bar was dropped. That is right only where fewer stacks cannot help, so it is now done only for arcanes that add base damage or crit damage (appendix J of [performance_research.md](performance_research.md)).
+- **Reload buffs.** The shader priced three rounds after the first fight. The exact ranking stops once the length moves by less than 0.5%, after up to six. The shader and its JS copy now do the same. 300 random builds each, Primary Plated Round, Bombard at level 150, 1 kill: the worst gap to the exact score goes from 20.4% to 0.005% on Latron Prime and from 133% to 0.004% on Soma Prime.
+
+GPU time, RTX 3050 Ti Mobile, versions in turns, 3 rounds, cut pools, shortlist of 2,000. "Before" is the shader with both changes above, "first" the one before all of them.
+
+| Search | New / before | New / first |
+|---|---|---|
+| Lex Prime, Arcane Velocity | 2.47 | 1.60 |
+| Grinlok, Arcane Acceleration | 3.14 | 2.39 |
+| Grinlok, Primary Crux | 1.70 | 1.46 |
+| Hek, Primary Frostbite | 1.35 | 1.23 |
+| Hek, Primary Blight | 1.21 | 1.04 |
+| Acceltra, Primary Deadhead (keeps the limit) | 1.07 | not measured |
+| Latron Prime, Plated Round, 1 kill | 1.10 | not measured |
+| Soma Prime, Spring-Loaded Chamber timed | 0.92 | not measured |
+
+The lists are the same in the first six. With Plated Round 46 of 2,000 builds change, and scores move by up to 6.6%, because of the new rounds. With Spring-Loaded Chamber scores move by up to 0.06%.
+
 ## Attempts
 
 | Idea | Baseline → result | Verdict | Why |
@@ -1003,6 +1025,7 @@ Searches that use none of this, against the shader with only the change above: S
 | GPU pre-filter: the fight called in one place of the shader instead of two (2027-01-01) | GPU time 0.79 to 0.85 on Soma Prime, Hek, Torid Incarnon and Nikana Prime, 0.48 to 0.68 with a buff that needs several passes; compile 35.9 s to 11.9 s | kept | the compiler copies a function per call; same lists, scores to the last bit |
 | GPU pre-filter: the first fight of a reload buff limits the later ones, and both fights of Overdrive stop at what they have to reach (2027-01-01) | GPU time 0.06 to 0.23 of main with Plated Round, Arcane Awakening or Athodai, with the row above | kept | with the buff at its highest the first fight is the best one; same lists |
 | Rule S also for an order whose third or fourth fight repeats the first, by keeping the first one's score (2027-01-01) | not measured alone | not built | rare, and the shader has to carry two more values |
+| GPU pre-filter: a build-up arcane limits its second fight only if it adds nothing but damage (#561, 2027-01-01) | GPU time 1.2 to 3.1 times as long with Arcane Velocity, Arcane Acceleration, Primary Crux, Primary Frostbite or Primary Blight | kept | with more fire rate a gun can reload before its kill, so the limit lost builds; for status chance and multishot it is not proven |
 | Rule guns out by one fight before the build is resolved, the one with the fewest pulls as well as the shortest (2026-12-31) | time to kill, 10 kills, whole walks of 16 workers on one shared floor: 0.83 of the CPU time on Hek, 0.88 on Torid Incarnon, 0.94 on Soma Prime (old, new, new, old; 0.85, 0.90 and 0.93 in eight walks each before the last merge of main). Torid without the form 0.95 and 1.02, in one thread 0.97: no clear change. Builds resolved: -49%, -51%, -32%, -14%. Nikana Prime in one thread: every count the same. The same 800 builds and scores everywhere | kept | a shared floor is high enough for most builds that reach the scorer to be refused before their first fight, and this refuses them without resolving them |
 
 ## Open leads (measured, not yet done)
