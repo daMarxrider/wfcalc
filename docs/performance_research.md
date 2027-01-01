@@ -2766,6 +2766,7 @@ builds do not find it, so the test is this model.
 
 **Checked** on 773,150 questions about 55,225 random slot orders (three runs of melee weapons, one of all weapons; one of the melee runs against shielded enemies only, one with Eclipse in most plans and one of Sensate Strike, Heat, Cold, Condition Overload and on-kill mods forced into most sets), at 0.3 to 3 times the real run. 185,435 were answered "too slow", none of them for a
 run that fits. The closest limit was 0.999 of its run. That was with the other question asked as well. On the code as it is now, 224,406 more questions about melee weapons: 57,227 answered "too slow", none wrong.
+With both questions asked for guns too (2026-12-31): random plans of all weapons through `makeRunBound`, for time to kill and kills a minute, one of three runs on guns only. 584,770 questions at times the real run fits, none answered "too slow"; 118,101 refusals at times it does not fit.
 Tests: `tests/leaf-ceiling-fights.test.ts` (the question by hand), `tests/leaf-fight-limit.test.ts` (real runs, and one tick of each status against the build's own), `tests/leaf-fight-limit-walk.test.ts`.
 
 #### 23. A group run is asked about its kills' share of the seconds
