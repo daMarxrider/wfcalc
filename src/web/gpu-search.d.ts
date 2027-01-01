@@ -20,10 +20,10 @@ export function binomial(n: number, k: number): number;
 export function critTierAverage(crit: number, tier: number, perTier: number): number;
 /** The orders of the base elements in `mask` that pair up differently (heat 0, cold 1, electricity 2, toxin 3). */
 export function pairings(mask: number): number[][];
-/** WGSL of the combination search; `unroll` off for software adapters. */
-export function shaderSource(unroll?: boolean, single?: boolean): string;
+/** WGSL of the combination search; `unroll` off for software adapters, `single` and `group` on for models with P.single and P.group. */
+export function shaderSource(unroll?: boolean, single?: boolean, group?: boolean): string;
 /** WGSL of the riven picker, with the same options. */
-export function rivenShaderSource(unroll?: boolean, single?: boolean): string;
+export function rivenShaderSource(unroll?: boolean, single?: boolean, group?: boolean): string;
 /** Chance a Poisson count with this mean is 10 or more (dot.ts atLeastTen). */
 export function atLeastTen(mean: number): number;
 /** With `limit`, a build that cannot beat `bar` may score anything up to it, and `fights` counts the fights priced. */

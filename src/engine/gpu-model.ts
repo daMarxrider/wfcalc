@@ -10,7 +10,7 @@ import { extraStatusTypesOf, framePiecesOf, quantizeCritBase, resolveBuild, reso
 import { arcaneBuildUp, enervateHitsPerShot, meanRunStacks, reloadConditionUptime, runKillSources, type BuildUpSource } from './arcanes.ts';
 import { exilusCost, gpuPlan, twinRequirements, type BruteForcePlan, type BruteForceRequest } from './bruteforce.ts';
 import { modElement } from './element-orders.ts';
-import { MAX_KILLS } from './damage.ts';
+import { GROUP_SIZE, MAX_KILLS } from './damage.ts';
 import { effectiveArmor, shieldTakes, vulnerability } from './dot.ts';
 import { scaleEnemy, type ScaledEnemy } from './enemy.ts';
 import { headBaseOf, hitProfile } from './hit.ts';
@@ -280,10 +280,11 @@ const compressionChannel = ({ compression }: Resolved): number => compression.ad
  * Ammo (ammo.ts): the fixed part's Ammo Efficiency, its multiplicative sources (Overdrive's
  * Infinite Ammo is one, gone in the plain state) and its timed buffs.
  */
-function ammoParams({ zero, params }: ParamSource): void {
+function ammoParams({ plan, zero, params }: ParamSource): void {
   const timed = zero.timedBuff;
   const plain = timed?.off;
-  params[P.timedSeconds] = timed?.off ? timed.seconds : 0;
+  // The exact ranking blends no group time: it takes the fight with the buff (damage.ts blendedHit).
+  params[P.timedSeconds] = timed?.off && plan.objective !== 'group' ? timed.seconds : 0;
   params[P.timedFireRate] = plain ? (lookup(zero.bonusTotals, 'fireRate') ?? 0) - (lookup(plain.bonusTotals, 'fireRate') ?? 0) : 0;
   const scale = (multipliers: number[]) => multipliers.reduce((cost, value) => cost * (1 - Math.min(1, value)), 1);
   // Primary Compression's part grows with the radius, like its damage bonus: counted from that channel.
@@ -381,7 +382,7 @@ function statusParams({ snapshot, plan, zero, params }: ParamSource): void {
  * Drain lower bound (every mod in a matching slot): exact with unlimited Forma, a pre-filter
  * with a Forma budget (the exact pass checks the real placement). Then the objective's switches.
  */
-function capacityParams({ snapshot, plan, weapon, params }: ParamSource): void {
+function capacityParams({ snapshot, plan, weapon, scaled, params }: ParamSource): void {
   const rivenMod = plan.base.riven ? rivenAsMod(plan.base.riven) : null;
   const fixedHalf = [
     ...plan.fixed.map((mod) => snapshot.mods[mod.name].baseDrain + (mod.rank ?? 0)),
@@ -392,6 +393,8 @@ function capacityParams({ snapshot, plan, weapon, params }: ParamSource): void {
   // The exact ranking estimates the status build-up only when the fight is simulated.
   params[P.steady] = plan.simulate ? 1 : 0;
   params[P.kpm] = plan.objective === 'kpm' ? 1 : 0;
+  // An enemy without health has no clear (damage.ts multiTarget).
+  params[P.group] = plan.objective === 'group' && scaled.health > 0 ? GROUP_SIZE : 0;
   params[P.kills] = Math.min(MAX_KILLS, Math.max(1, Math.floor(plan.kills)));
 }
 

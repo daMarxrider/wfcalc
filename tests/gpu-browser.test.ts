@@ -45,6 +45,8 @@ const REQUESTS = [
   { weapon: 'Furis', enemy: 'Bombard', level: 100, pool: 14, simulate: true, kills: 10, limit: 1, form: 'incarnon', base: { incarnon: ['form'] } },
   // Melee Scourge (#186): random procs per hit in the shader's arcaneExtra; 1 hit (1x), as the API reads 0 as unset (12x).
   { weapon: 'Nikana Prime', enemy: 'Heavy Gunner', level: 150, pool: 14, simulate: true, kills: 1, limit: 1, base: { arcanes: ['Melee Scourge'], comboHits: 1 } },
+  // The group objective (#565): Electricity, Gas and Blast that spread, in the shader's clearWork.
+  { weapon: 'Latron Prime', enemy: 'Bombard', level: 150, pool: 14, simulate: true, kills: 1, limit: 1, form: 'normal', objective: 'group' as const },
 ];
 
 /** What the page sends back from a GPU search and its exact pass. */
@@ -115,6 +117,9 @@ const STOPS = [
   // Reload buffs whose first pass limits the later ones (src/engine/gpu-limits.ts); with Plated Round it often is the last.
   { weapon: 'Latron Prime', enemy: 'Bombard', form: 'normal', kills: 1, base: { stackMode: 'max', arcanes: ['Primary Plated Round'] } },
   { weapon: 'Lex Prime', enemy: 'Bombard', form: 'normal', kills: 1, reloadTiming: true, base: { stackMode: 'max', conditions: { aiming: 1 }, warframeArcanes: ['Arcane Awakening'] } },
+  // The group objective (#565), whose limits differ: one fight, and a first fight that limits the later ones.
+  { weapon: 'Hek', enemy: 'Bombard', kills: 1, objective: 'group' },
+  { weapon: 'Latron Prime', enemy: 'Bombard', form: 'normal', kills: 1, objective: 'group', base: { stackMode: 'max', arcanes: ['Primary Plated Round'] } },
 ];
 
 // One server and one browser for every test of the file. Each case is its own test, so CI can split
@@ -249,4 +254,32 @@ void test('GPU drift: the shader scores each effect of #457 as its JS copy does'
     return gaps.length < 100 || apart > gaps.length / 100 || Math.max(...gaps) > 5e-3 ? [`${name}: ${error ?? ''} ${String(apart)} of ${String(gaps.length)} builds apart, worst ${String(Math.max(...gaps))}`] : [];
   });
   assert.deepEqual(wrong, []);
+});
+
+// What spreads is counted only for the group objective, so the checks above do not run that code.
+void test('GPU drift: the shader scores a group search as its JS copy does', { skip, timeout: TIMEOUT }, async () => {
+  const fight = { enemy: 'Bombard', level: 150, pool: 11, simulate: true, kills: 1, limit: 1, objective: 'group' };
+  const cases = [
+    { ...fight, weapon: 'Latron Prime', form: 'normal' }, { ...fight, weapon: 'Hek', kills: 10 }, { ...fight, weapon: 'Kuva Nukor', level: 30 },
+    { ...fight, weapon: 'Lex Prime', form: 'normal', level: 30, base: { buffs: ['resupply'], resupplyElement: 'blast' } },
+    { ...fight, weapon: 'Latron Prime', form: 'normal', enemy: 'Corpus Tech' }, { ...fight, weapon: 'Soma Prime', form: 'normal', simulate: false, level: 5 },
+  ];
+  const found = await opened().evaluate(page, `(async () => {
+    const { P, gpuSearch, proxyScore } = await import('/gpu-search.js');
+    const out = [];
+    for (const body of ${JSON.stringify(cases)}) {
+      const model = await fetch('/api/bruteforce/gpu-model', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }).then((r) => r.json());
+      const { winners } = await gpuSearch({ ...model, slots: 4, keep: 20000 }, { allowFallback: true });
+      const alone = { ...model, slots: 4, params: model.params.map((value, i) => (i === P.group ? 0 : value)) };
+      out.push({ name: body.weapon + ' vs ' + body.enemy, gaps: winners.map(({ score, combo }) => Math.abs(score / proxyScore(model, combo) - 1)),
+        spread: winners.filter(({ score, combo }) => proxyScore(alone, combo) / score < 4.9).length });
+    }
+    return out;
+  })()`) as { name: string; gaps: number[]; spread: number }[];
+  assert.equal(found.length, cases.length);
+  for (const { name, gaps, spread } of found) {
+    assert.ok(gaps.length > 100 && spread > 20, `${name}: ${String(spread)} of ${String(gaps.length)} builds spread`);
+    // As above: a few builds sit on a tie that single precision settles the other way.
+    assert.ok(gaps.filter((gap) => gap >= 1e-4).length <= gaps.length / 100 && Math.max(...gaps) < 5e-3, `${name}: worst gap ${String(Math.max(...gaps))}`);
+  }
 });

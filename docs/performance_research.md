@@ -4415,6 +4415,31 @@ With `on` and `plain` the scores with and without the buff and `s` its seconds, 
 
 It is a weighted mean, so it is at most the larger of the two. For a fixed `on` it rises with `plain`, and it reaches a bar `B` exactly when `plain ≥ B / (s·(on - B) + 1)`; if that denominator is not above 0, never. So the buffed fight may stop at `B`. If it did, the plain one may too, and if both did, the blend is under `B`. If the buffed one did not stop, the plain one may stop at the value above. If only the buffed one stopped, it is priced again in full. Nothing is assumed about the fights. `B` is the bar with its margin already taken off, so the blend is short of the bar by the whole margin, however short the kills are. (With the margin on the plain score instead, `s·plain` would eat it up.)
 
+### The group objective
+
+The score of a group search (#565) is the kill speed divided by the kills' worth of time the whole group takes, `W` (`clearWork`, as `groupWork` in `damage.ts`). With `c` the share of its health each other enemy loses per kill, `W = Σ max(0, 1 - j·min(1, c))` over `j` = 0 to 4. So `W` lies between 1 (`c ≥ 1`) and 5 (`c = 0`), and it falls as `c` rises.
+
+The limits above rest on two statements, and only the first one survives:
+
+- **A later kill never scores higher.** Of the kill speed this stays true. Of the score it is false: in a longer fight more Electricity, Gas and Blast lands on the others, so `W` falls.
+- **Less damage never scores higher.** Also true of the speed only: a build with less damage fights longer, and more ticks may land.
+
+So each limit on the speed is turned into one on the score with a `W` that no fight of the build can go under (`leastWork`):
+
+- **5 if nothing spreads.** The settled state has no Electricity or Gas damage and no Blast stacks. These are products of the type's damage and its procs. A type without damage has none in any state of the fight, so `c = 0` throughout. In the passes of a reload buff the types keep their shares (rule R, step 1), and a pass without damage scores 0, so it holds for the later passes too.
+- **1 otherwise.**
+
+With it:
+
+| Limit | For a group |
+|---|---|
+| Giving a fight up at the bar | Holds with `finish(t) / leastWork`: the kill comes after `t`, so its speed is at most `finish(t)`, and `W ≥ leastWork` |
+| Rule R and the limit of the build-up arcanes | Holds with `finish(t*) / leastWork`: steps 1 to 4 are about the speed. The first pass's own score is no limit. |
+| Rule S | Holds: the later fight is the same fight, so what spreads is the same |
+| Rule T | Not used. The exact ranking blends no group time for Overdrive, it takes the buffed fight, and the model does the same |
+
+A sharper `leastWork` was measured and left out. While the target's shields and Overguard are gone, Electricity and Gas take no more from the others than the target has left, so `c` is at most what has spread so far plus the rest of its health. It does not hold for Blast, whose burst can be larger than what the target has left, nor in a first pass that limits later ones.
+
 ### Single precision
 
 The shader computes in 32-bit floats, so "no higher" becomes "higher by rounding". That is measured, not proven. In a changed shader every build was its own bar: first priced in full, then again with the rules against a bar just under its own score, by a chosen margin. 11.4 million builds of 14 searches (Plated Round on Latron Prime, Soma Prime and Hek, Arcane Awakening on Lex Prime; Bombard, Corpus Tech and an Eximus Heavy Gunner; levels 30 and 150; 1 to 10 kills, time to kill and kills per minute, rivens, elements, random pools):

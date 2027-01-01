@@ -992,6 +992,36 @@ GPU time, RTX 3050 Ti Mobile, versions in turns, 3 rounds, cut pools, shortlist 
 
 The lists are the same in the first six. With Plated Round 46 of 2,000 builds change, and scores move by up to 6.6%, because of the new rounds. With Spring-Loaded Chamber scores move by up to 0.06%.
 
+## GPU pre-filter: a group search ranks by the group's time (#565, 2027-01-01)
+
+Up to here the shader ranked a group search by the time to kill one enemy, so a build got no credit for the damage it spreads and could miss the shortlist of 20,000. It now divides the kill speed by the kills' worth of time the whole group takes, with Electricity, Gas and Blast. The limits that hold for this score are in appendix J of [performance_research.md](performance_research.md). The other objectives compile the same shader as before.
+
+Place of the exact best build in the shader's order, cut pools of 21 to 22 mods, Bombard at level 150, 10 kills:
+
+| Search | Before | Now |
+|---|---|---|
+| Latron Prime | 2,779 | 191 |
+| Soma Prime | 1,854 | 11 |
+| Nikana Prime | 95 | 3 |
+| Soma Prime, Primary Merciless | 42 | 148 |
+| Hek, Torid Incarnon | 1 | 1 |
+
+Of one fight the score matches the exact ranking to 0.1%. What is left comes from runs of kills, which the model prices as one fight at its mean stacks. With Primary Merciless that is where the place gets worse: the builds above the best one kill up to 1.9 times as fast in the model as in the exact ranking, and some of them spread as well.
+
+The whole Latron Prime search (314 million combinations, 81 s of GPU time): the best build is the same, the second goes from 0.0912 to 0.1055 and the twentieth from 0.0837 to 0.0956 kills a second, as the group search counts them. 29 builds were known to beat the old second and to be missing from the shortlist. All 29 are in it now, the deepest at place 17,099 of 20,000. The margin is thin there, so good builds can still be missing.
+
+GPU time, RTX 3050 Ti Mobile, timestamp queries, versions in turns, 3 rounds, pools of 30 mods, shortlist of 2,000:
+
+| Search | New / old | Control (old / old) | The added arithmetic alone |
+|---|---|---|---|
+| Latron Prime, group | 1.22 | 0.98 | 1.00 |
+| Soma Prime, group | 1.42 | 1.02 | 1.03 |
+| Hek, group | 1.54 | 1.02 | 1.03 |
+
+"The added arithmetic alone" is the new shader on a group of one enemy, which has the old list. So the new terms cost up to 3%. The rest is the limits: a build that spreads anything may still gain up to five times its score, so its fight is given up later. On the pools of 21 to 22 mods the ratio is 1.28 to 1.47, and 2.03 on Latron Prime.
+
+Time to kill: 0.99 to 1.00 on Soma Prime, Hek, Torid Incarnon and Nikana Prime, 0.95 on Latron Prime with the control at 0.95 (6 rounds). Same lists, scores to the last bit.
+
 ## Attempts
 
 | Idea | Baseline → result | Verdict | Why |
@@ -1026,6 +1056,8 @@ The lists are the same in the first six. With Plated Round 46 of 2,000 builds ch
 | GPU pre-filter: the first fight of a reload buff limits the later ones, and both fights of Overdrive stop at what they have to reach (2027-01-01) | GPU time 0.06 to 0.23 of main with Plated Round, Arcane Awakening or Athodai, with the row above | kept | with the buff at its highest the first fight is the best one; same lists |
 | Rule S also for an order whose third or fourth fight repeats the first, by keeping the first one's score (2027-01-01) | not measured alone | not built | rare, and the shader has to carry two more values |
 | GPU pre-filter: a build-up arcane limits its second fight only if it adds nothing but damage (#561, 2027-01-01) | GPU time 1.2 to 3.1 times as long with Arcane Velocity, Arcane Acceleration, Primary Crux, Primary Frostbite or Primary Blight | kept | with more fire rate a gun can reload before its kill, so the limit lost builds; for status chance and multishot it is not proven |
+| GPU pre-filter: a group search ranks by the group's time, with Electricity, Gas and Blast (#565, 2027-01-01) | GPU time of a group search 1.2 to 1.5 times as long, other objectives unchanged; the exact best build of Latron Prime moves from place 2,779 to 191 | kept | builds that spread damage were missing from the shortlist |
+| For a group, a sharper limit from the health the target has left (2027-01-01) | GPU time 1.00 to 0.90 of the plain limit | not built | it does not hold for Blast, shields or a first fight that limits later ones, so it needs a check of the whole pool for a small gain |
 | Rule guns out by one fight before the build is resolved, the one with the fewest pulls as well as the shortest (2026-12-31) | time to kill, 10 kills, whole walks of 16 workers on one shared floor: 0.83 of the CPU time on Hek, 0.88 on Torid Incarnon, 0.94 on Soma Prime (old, new, new, old; 0.85, 0.90 and 0.93 in eight walks each before the last merge of main). Torid without the form 0.95 and 1.02, in one thread 0.97: no clear change. Builds resolved: -49%, -51%, -32%, -14%. Nikana Prime in one thread: every count the same. The same 800 builds and scores everywhere | kept | a shared floor is high enough for most builds that reach the scorer to be refused before their first fight, and this refuses them without resolving them |
 
 ## Open leads (measured, not yet done)
