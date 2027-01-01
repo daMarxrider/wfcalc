@@ -1359,8 +1359,8 @@ export function makeRunBound(snapshot: Snapshot, weapon: string, base: Partial<B
   // A required status needs a build that has it: only a resolved one tells.
   const covered = objective !== 'mission' && !target.requireStatus?.length;
   const ceiling = covered ? makeLeafCeiling(snapshot, { weapon, base, kills, attenuation: target.attenuation, targets: objective === 'group' ? GROUP_SIZE : undefined, mustKill: objective === 'dps' }, scaled) : null;
-  // Only for melee, whose short fights are often ruled out one by one: guns get no faster (docs/performance.md). Its proof is about the seconds of the kills, so not for group or dps.
-  const asksFights = ceiling && snapshot.weapons[weapon].category === 'melee' && (objective === 'ttk' || objective === 'kpm');
+  // Its proof is about the seconds of the kills, so not for group or dps.
+  const asksFights = ceiling && (objective === 'ttk' || objective === 'kpm');
   const fights = asksFights ? makeFightLimit(snapshot, { weapon, base, kills, attenuation: target.attenuation }, scaled) : null;
   return { fewestSeconds, secondsAllowed: allowed, ceiling, fights };
 }

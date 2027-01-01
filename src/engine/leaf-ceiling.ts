@@ -18,7 +18,7 @@ import { armorBeforeStatus, healthModifier, shieldTakes, vulnerability } from '.
 import { hitProfile } from './hit.ts';
 import { bareBaseKills, killsAtLeast, type LeastOfOrder } from './leaf-ceiling-kills.ts';
 import { overloadMultiplies } from './overload.ts';
-import { fightTooLong, type OrderFights } from './leaf-ceiling-fights.ts';
+import { fewestPullsTooLong, fightTooLong, type OrderFights } from './leaf-ceiling-fights.ts';
 import { fewestGroupSeconds, fewestSeconds } from './leaf-ceiling-seconds.ts';
 import { SPREAD_TYPES, spreadsByItself } from './group-share.ts';
 import { isBatteryWeapon, NEXT_SHOT, shellReload, spoolSeconds } from './traits.ts';
@@ -225,7 +225,7 @@ export function makeFightLimit(snapshot: Snapshot, plan: Omit<CeilingPlan, 'targ
   return fightsOf && ((order, exilus, seconds) => {
     if (!Number.isFinite(seconds) || seconds <= 0) return false;
     const fights = fightsOf(order, exilus, seconds);
-    return fights !== null && fightTooLong(fights, kills, seconds);
+    return fights !== null && (fewestPullsTooLong(fights, kills, seconds) || fightTooLong(fights, kills, seconds));
   });
 }
 
