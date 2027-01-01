@@ -13,7 +13,7 @@
  */
 import type { AbilityData, DamageType, Effect, Faction, Snapshot } from '../types.ts';
 import type { Conditions } from './build.ts';
-import { arcaneEffectsAt } from './arcanes.ts';
+import { arcaneEffectsAt, slingVulnerability } from './arcanes.ts';
 import { byExactName, normalizeName } from '../data.ts';
 import { lookup } from '../lookup.ts';
 
@@ -43,6 +43,7 @@ export type BuffKind =
   | 'ammoEfficiency' // multiplies the ammo per shot (Energized Munitions)
   | 'maduraiPhysical' // Phoenix Talons: physical damage worth N% of the whole base damage
   | 'typeMultiplier' // multiplies each of `elements` in the final damage (Fornax Ante: +25% Cold & Radiation)
+  | 'vulnerability' // each of `elements` hurts the target more, per Void Sling (Magus Accelerant)
   | 'overguardDamage' // multiplies damage to Overguard (Fornax Ante Over-Under: +50%)
   | 'multishot'; // adds to the multishot mods
 
@@ -54,7 +55,7 @@ export interface BuffDefinition {
   kind: BuffKind;
   /** Which damage type the buff adds, when relevant. */
   element?: DamageType;
-  /** The damage types a `typeMultiplier` buff multiplies. */
+  /** The damage types a `typeMultiplier` or `vulnerability` buff is for. */
   elements?: DamageType[];
   /** The faction a fixed `faction` buff is against (Heavy Metal: Sentients). */
   faction?: Faction;
@@ -201,6 +202,9 @@ export const BUFFS: BuffDefinition[] = [
   { id: 'fornax-street-thug', ability: 'Street Thug', kind: 'typeMultiplier', elements: ['impact', 'puncture', 'slash'], fixed: { value: 0.25, frame: 'Fornax Ante' }, note: 'Fornax missions only' },
   { id: 'fornax-heavy-metal', ability: 'Heavy Metal', kind: 'faction', faction: 'sentient', categories: ['archgun'], fixed: { value: 0.25, frame: 'Fornax Ante' }, note: 'Fornax missions only, archguns vs Sentients' },
   { id: 'fornax-over-under', ability: 'Over-Under', kind: 'overguardDamage', fixed: { value: 0.5, frame: 'Fornax Ante' }, note: 'Fornax missions only' },
+  // The Operator's arcanes: on an amp they can be equipped, for every other weapon they are picked here.
+  { id: 'magus-accelerant', ability: 'Magus Accelerant', kind: 'vulnerability', elements: ['heat'], fixed: { value: 0.65, frame: 'Operator' }, note: 'max rank, +65% Heat damage taken per Void Sling at the target, without a limit; not on Eidolons. One sling counts, set more under Stacks' },
+  { id: 'magus-destruct', ability: 'Magus Destruct', kind: 'vulnerability', elements: ['puncture'], fixed: { value: 0.65, frame: 'Operator' }, note: 'max rank, +65% Puncture damage taken per Void Sling at the target, without a limit; not on Eidolons. One sling counts, set more under Stacks' },
 ];
 
 export const buffById = (id: string): BuffDefinition | undefined =>
@@ -216,6 +220,7 @@ const FIXED_BUFFS: Partial<Record<BuffKind, (definition: BuffDefinition, value: 
   faction: ({ ability, faction }, value) => [{ target: 'factionDamage', faction, op: 'add', value, raw: `${ability}: +${String(value * 100)}% damage to ${String(faction)}` }],
   // The engine applies (1 + value) to each type in the final damage.
   typeMultiplier: ({ ability, elements = [] }, value) => elements.map((element) => ({ target: 'elementMultiplier', element, op: 'mult' as const, value, raw: `${ability}: +${String(value * 100)}% ${element} damage` })),
+  vulnerability: ({ elements = [] }) => elements.map((element) => slingVulnerability(element)),
   overguardDamage: ({ ability }, value) => [{ target: 'overguardDamageMult', op: 'mult', value, raw: `${ability}: +${String(value * 100)}% damage to Overguard` }],
   multishot: ({ ability }, value) => [{ target: 'multishot', op: 'add', value, raw: `${ability}: +${(value * 100).toFixed(0)}% Multishot` }],
 };

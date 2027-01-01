@@ -11,7 +11,7 @@ import { arcaneBuildUp, enervateHitsPerShot, meanRunStacks, reloadConditionUptim
 import { exilusCost, gpuPlan, twinRequirements, type BruteForcePlan, type BruteForceRequest } from './bruteforce.ts';
 import { modElement } from './element-orders.ts';
 import { MAX_KILLS } from './damage.ts';
-import { effectiveArmor, shieldTakes } from './dot.ts';
+import { effectiveArmor, shieldTakes, vulnerability } from './dot.ts';
 import { scaleEnemy, type ScaledEnemy } from './enemy.ts';
 import { headBaseOf, hitProfile } from './hit.ts';
 import { rivenAsMod, type RivenSpec } from './riven.ts';
@@ -189,8 +189,8 @@ function damageParams({ snapshot, plan, weapon, enemy, zero, params }: ParamSour
   const modifier = (type: string, healthClass: string): number => (lookup(snapshot.modifiers, type)?.[healthClass] ?? 0) / 100;
   DAMAGE_TYPES.forEach((type, t) => {
     params[P.stats + t] = lookup(stats, type) ?? 0;
-    params[P.healthMod + t] = modifier(type, enemy.healthClass);
-    params[P.overguardMod + t] = modifier(type, 'Overguard');
+    params[P.healthMod + t] = (1 + modifier(type, enemy.healthClass)) * vulnerability(zero, enemy, type) - 1;
+    params[P.overguardMod + t] = (1 + modifier(type, 'Overguard')) * vulnerability(zero, enemy, type) - 1;
     params[P.shieldTakes + t] = shieldTakes(enemy, type);
     params[P.typeMult + t] = lookup(zero.elementMultipliers, type) ?? 1;
   });

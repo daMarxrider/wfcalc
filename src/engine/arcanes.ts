@@ -141,10 +141,32 @@ export interface ArcaneContext {
 }
 
 /** Why a gated CURATED arcane gives no effects on this attack, for a warning. */
-export const GATED_OFF: Record<string, string> = {
+const GATED_OFF: Record<string, string> = {
   'Melee Scourge': 'off at 5x combo or more (searches assume 12x when combo is unset; set 1-79 hits)',
   'Shotgun Chipflip': 'off: the shot has fewer base pellets than this rank needs (8 - rank)',
+  'Akimbo Slip Shot': 'off: it needs a pair of pistols',
+  'Melee Animosity': 'off: it counts on heavy attacks only',
+  'Melee Assimilation': 'off: it counts on heavy attacks only',
 };
+
+/** Arcanes without effects here that do something elsewhere: compressionOf, and the zone's element for the Theorem arcanes. */
+const HANDLED_APART = new Set(['Primary Compression', ...Object.keys(RESIDUAL_ARCANE_ELEMENT)]);
+
+/** The warning for an arcane that gives no effects here (#466): why it is off, or that the app knows none; null when it needs none. */
+export function noEffectWarning(name: string): string | null {
+  const gatedOff = lookup(GATED_OFF, name);
+  if (gatedOff) return `${name} is ${gatedOff}`;
+  return HANDLED_APART.has(name) ? null : `${name}: the app knows no effect of this arcane on the damage, so it changes nothing`;
+}
+
+/** Damage vulnerability per Void Sling, by rank (wiki: Magus Accelerant, Magus Destruct). */
+const SLING_VULNERABILITY = [0.12, 0.25, 0.37, 0.5, 0.6, 0.65];
+/**
+ * What each Void Sling at the target adds to the damage it takes of one type, from every source and for good. The slings add
+ * up "with no limit": the cap here is only the stack picker's. One is counted unless the player gives a number.
+ */
+export const slingVulnerability = (element: DamageType, rank = SLING_VULNERABILITY.length - 1): Effect =>
+  effect('vulnerability', SLING_VULNERABILITY[rank], `Per Void Sling at the target: +${pct(SLING_VULNERABILITY[rank])} ${element} damage taken (not Eidolons)`, { element, condition: 'voidSlings', maxStacks: 99 });
 
 const CURATED: Record<string, (r: number, context: ArcaneContext) => Effect[]> = {
   'Arcane Awakening': (r) => [effect('baseDamage', 0.25 * (r + 1), `On Reload: +${pct(0.25 * (r + 1))} Damage to Pistols`, { condition: 'onReload' })],
@@ -232,6 +254,8 @@ const CURATED: Record<string, (r: number, context: ArcaneContext) => Effect[]> =
   'Virtuos Null': (r) => [effect('reloadSpeed', 0.05 * (r + 1), `On Kill: +${pct(0.05 * (r + 1))} Amp Energy Regeneration for 4s`, { condition: 'onKill' })],
   // Multiplies the Heat the amp deals (a Virtuos Forge conversion).
   'Magus Melt': (r) => [effect('elementMultiplier', 0.3, `On Void Sling: +30% Heat Damage in Operator Mode for 15s, up to ${String(r + 2)}x`, { op: 'mult', element: 'heat', condition: 'onVoidSling', maxStacks: r + 2 })],
+  'Magus Accelerant': (r) => [slingVulnerability('heat', r)],
+  'Magus Destruct': (r) => [slingVulnerability('puncture', r)],
   // Kitgun arcanes (DE's ExportArcanes, wiki Pax Charge / Residual Malodor / Residual Viremia).
   // Pax Charge: the magazine becomes a battery. Its recharge delay is the reload time over (1 + this
   // + reload speed mods); the refill rate is the chamber's (modular.ts KITGUN_RECHARGE). build.ts
