@@ -46,7 +46,7 @@ const REQUESTS = [
   // Melee Scourge (#186): random procs per hit in the shader's arcaneExtra; 1 hit (1x), as the API reads 0 as unset (12x).
   { weapon: 'Nikana Prime', enemy: 'Heavy Gunner', level: 150, pool: 14, simulate: true, kills: 1, limit: 1, base: { arcanes: ['Melee Scourge'], comboHits: 1 } },
   // The group objective (#565): Electricity, Gas and Blast that spread, in the shader's clearWork.
-  { weapon: 'Latron Prime', enemy: 'Bombard', level: 150, pool: 14, simulate: true, kills: 1, limit: 1, objective: 'group' as const },
+  { weapon: 'Latron Prime', enemy: 'Bombard', level: 150, pool: 14, simulate: true, kills: 1, limit: 1, form: 'normal', objective: 'group' as const },
 ];
 
 /** What the page sends back from a GPU search and its exact pass. */
@@ -260,8 +260,8 @@ void test('GPU drift: the shader scores each effect of #457 as its JS copy does'
 void test('GPU drift: the shader scores a group search as its JS copy does', { skip, timeout: TIMEOUT }, async () => {
   const fight = { enemy: 'Bombard', level: 150, pool: 11, simulate: true, kills: 1, limit: 1, objective: 'group' };
   const cases = [
-    { ...fight, weapon: 'Latron Prime' }, { ...fight, weapon: 'Hek', kills: 10 }, { ...fight, weapon: 'Kuva Nukor', level: 30 },
-    { ...fight, weapon: 'Latron Prime', enemy: 'Corpus Tech' }, { ...fight, weapon: 'Soma Prime', simulate: false, level: 5 },
+    { ...fight, weapon: 'Latron Prime', form: 'normal' }, { ...fight, weapon: 'Hek', kills: 10 }, { ...fight, weapon: 'Kuva Nukor', level: 30 },
+    { ...fight, weapon: 'Latron Prime', form: 'normal', enemy: 'Corpus Tech' }, { ...fight, weapon: 'Soma Prime', form: 'normal', simulate: false, level: 5 },
   ];
   const found = await opened().evaluate(page, `(async () => {
     const { P, gpuSearch, proxyScore } = await import('/gpu-search.js');
