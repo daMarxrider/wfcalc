@@ -90,6 +90,19 @@ void test('Ability Strength from Bellicose, Impetus, Power Ramp, Camisado and Mo
   close(picked.damage.projectileTotal / resolve('Exalted Blade').damage.projectileTotal, 1.3, 1e-6);
 });
 
+void test('Pax Bolt: Ability Strength after a headshot kill, on top of the frame or the typed figure', () => {
+  const strength = (extra: Partial<Build>, rank = 3) => resolve('Catchmoon / Gibber / Bashrack', { arcanes: [{ name: 'Pax Bolt', rank }], ...extra }).abilityStrength;
+  const conditions = { onWeakPointKill: 1 };
+  close(strength({ conditions }), 130, 1e-9);
+  close(strength({ conditions }, 0), 107.5, 1e-9);
+  close(strength({ conditions, abilityStrength: 200 }), 230, 1e-9);
+  close(strength({ conditions, frameMods: ['Intensify'] }), 160, 1e-9);
+  close(strength({ sourceStacks: { 'Pax Bolt': 1 } }), 130, 1e-9);
+  close(strength({}), 100, 1e-9);
+  // On a weapon that cannot hold it, nothing.
+  close(resolve('Braton', { arcanes: ['Pax Bolt'], conditions }).abilityStrength, 100, 1e-9);
+});
+
 void test('caps by rank: Arcane Ice Storm 2% x 10 to 20, Melee Exposure 240% at every rank', () => {
   [10, 12, 14, 16, 18, 20].forEach((stacks, rank) => { close(blade('Arcane Ice Storm', { conditions: { on_enemy_frozen: 99 } }, rank), 1 + 0.02 * stacks, 1e-6); });
   for (let rank = 0; rank <= 5; rank += 1) {

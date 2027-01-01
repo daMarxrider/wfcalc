@@ -57,7 +57,7 @@ export function parseCompressionTable(wikitext: string, before: Record<string, C
     const [weaponCell, attack, effectivenessCell, stackingCell, , radiusCell] = cells(row);
     if (!weaponCell || !radiusCell) continue;
     if (/bugged/i.test(stackingCell)) {
-      for (const [name, entry] of buggedRow(weaponCell, attack, before)) add(name, entry);
+      buggedRow(weaponCell, attack, before).forEach(([name, entry]) => { add(name, entry); });
       continue;
     }
     const effectiveness = /(\d+(?:\.\d+)?)%/.exec(effectivenessCell ?? '');

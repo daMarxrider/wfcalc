@@ -1260,12 +1260,6 @@ function useExalted(r: Resolving, exalted: ExaltedSetup): void {
   }
 }
 
-/**
- * Archon Shards and Ability Strength: shard weapon bonuses join the mod pools; Crimson strength
- * only adds to a strength derived from frame mods (a typed-in strength is the frame's final figure).
- * Frame mods decide the strength only when one of them (or a frame arcane) carries Ability
- * Strength: an aura or Vitality alone keeps the typed-in figure.
- */
 /** Pax Bolt on the kitgun: Ability Strength for an ability cast within 4 s of a headshot kill (wiki: additive with Intensify). */
 function paxBoltStrength(r: Resolving): number {
   const equipped = r.weapon.type === 'Kitgun' || r.weapon.modular ? (r.build.arcanes ?? []).map((entry) => (typeof entry === 'string' ? { name: entry } : entry)) : [];
@@ -1275,7 +1269,10 @@ function paxBoltStrength(r: Resolving): number {
   return arcane && up > 0 ? arcaneEffectsAt(arcane, bolt.rank)[0].value : 0;
 }
 
-/** Ability Strength from the frame's mods and arcanes, when one of them carries it; null otherwise. */
+/**
+ * Ability Strength from the frame's mods and arcanes, when one of them carries it; null otherwise: an aura or Vitality alone
+ * keeps the typed-in figure.
+ */
 function frameStrengthOf(r: Resolving): number | null {
   const { build } = r;
   if (!build.frameMods?.length && !build.warframeArcanes?.length) return null;
@@ -1283,16 +1280,21 @@ function frameStrengthOf(r: Resolving): number | null {
   const derived = abilityStrengthFromMods(r.snapshot, build.frameMods ?? [], build.warframeArcanes ?? [], { conditions, pinned: build.sourceStacks });
   for (const warning of derived.warnings) r.collected.warnings.push(`frame: ${warning}`);
   r.strengthSources = derived.sources;
-  return derived.hasStrengthSource ? derived.strength + 100 * paxBoltStrength(r) : null;
+  return derived.hasStrengthSource ? derived.strength : null;
 }
 
+/**
+ * Archon Shards and Ability Strength: shard weapon bonuses join the mod pools; Crimson strength
+ * only adds to a strength derived from frame mods (a typed-in strength is the frame's final figure).
+ * Pax Bolt adds to either: it is a buff in the mission, in no arsenal's figure.
+ */
 function addStrengthSources(r: Resolving): { abilityStrength: number; strengthFromFrame: boolean; shards: ReturnType<typeof shardEffects>; exalted: ReturnType<typeof exaltedSetup> } {
   const { build, collected, weapon } = r;
   const frameStrength = frameStrengthOf(r);
   const shards = shardEffects(build.shards, weapon.category);
   for (const warning of shards.warnings) collected.warnings.push(warning);
   const strengthFromFrame = frameStrength !== null;
-  const abilityStrength = frameStrength !== null ? frameStrength + shards.abilityStrength : build.abilityStrength ?? 100;
+  const abilityStrength = (frameStrength !== null ? frameStrength + shards.abilityStrength : build.abilityStrength ?? 100) + 100 * paxBoltStrength(r);
   const exalted = exaltedSetup(weapon, {
     strength: abilityStrength, frameMods: [...(build.frameMods ?? []), ...(build.augments ?? [])], frame: build.frame,
     modeName: r.mode?.name ?? weapon.modes[0]?.name, chromaticElement: build.chromaticElement, stackMode: build.stackMode,
