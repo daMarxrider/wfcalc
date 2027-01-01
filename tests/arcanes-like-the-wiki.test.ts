@@ -121,8 +121,8 @@ void test('Primary Compression: no damage on the bugged weapons, the Ammo Effici
 });
 
 void test('Primary Compression: a second explosion has its own row', () => {
-  // Morgha's shots 3 m and its mortar 20 m; Javlok's shots 2.4 m and its throw 6 m.
-  for (const [weapon, mode, radius] of [['Morgha', 'Auto-Burst', 3], ['Morgha', 'Charged Shot', 20], ['Javlok', 'Spear Throw Impact', 6], ['Javlok', 'Projectile Impact', 2.4]] as const) {
+  // Morgha's shots 3 m and its mortar 12 m on the ground (20 m in space); Javlok's shots 2.4 m and its throw 6 m.
+  for (const [weapon, mode, radius] of [['Morgha', 'Auto-Burst', 3], ['Morgha', 'Charged Shot', 12], ['Javlok', 'Spear Throw Impact', 6], ['Javlok', 'Projectile Impact', 2.4]] as const) {
     close(compressed(weapon, mode).damage.projectileTotal / resolve(weapon, { mode }).damage.projectileTotal, 1 + 0.8 * radius, 1e-6);
   }
 });

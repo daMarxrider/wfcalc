@@ -1840,7 +1840,11 @@ function applyBaseAdds(r: Resolving): void {
 /** The explosion radius Primary Compression reads for the attack fired. */
 function compressionEntry(r: Resolving): NonNullable<Snapshot['compression']>[string][number] | undefined {
   // The Incarnon form's attacks have rows of their own (Braton's "Incarnon Form + AoE"); Torid's form has none (wiki: 0%, Doesn't Work).
-  const entries = (r.snapshot.compression?.[r.weapon.name] ?? []).filter((entry) => /incarnon/i.test(entry.attack) === r.incarnonFormActive);
+  const table = r.snapshot.compression;
+  const inSpace = lookup(table ?? {}, r.weapon.name);
+  // Archguns are calculated for the ground (#470), where some explosions are smaller: the table's "(Atmosphere)" row.
+  const rows = inSpace && (lookup(table ?? {}, `${r.weapon.name} (Atmosphere)`) ?? inSpace);
+  const entries = (rows ?? []).filter((entry) => /incarnon/i.test(entry.attack) === r.incarnonFormActive);
   if (entries.length < 2) return entries[0];
   // Two explosions, two rows (Morgha's shots and its mortar): the row nearest to the radius of the attack fired.
   const end = r.incarnonFormActive ? undefined : lookup(explosionsOf(r), 0)?.falloff.end;

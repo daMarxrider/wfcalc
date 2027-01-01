@@ -1119,7 +1119,8 @@ While aiming the radius drops to 20%: `bonus = (0.5 + 0.1 × rank) × 0.8 × rad
 radius after radius mods. Per-attack radius, effectiveness and whether the bonus multiplies or
 adds to Serration come from the wiki's table (`npm run compression`). Kuva Bramma: +664%, or
 +956.16% with Primed Firestorm, as the table lists. A weapon with two explosions has a row for each (Morgha's shots
-3 m, its mortar 20 m; Javlok's shot and throw): the one nearest to the radius of the attack fired counts.
+3 m, its mortar 12 m; Javlok's shot and throw): the one nearest to the radius of the attack fired counts.
+Archguns take their "(Atmosphere)" row, as they are calculated for the ground (#470).
 
 The rows marked "Bugged" (Shedu, Bubonico, Coda Bubonico, Trumna, Trumna Prime; #467) lost the damage bonus and keep the
 Ammo Efficiency ("always granted based on radius lost"). Their radius is the one the table gave before. Assumed: with no
