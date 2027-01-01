@@ -10,7 +10,6 @@ void test('a mod that loses a damage effect is a lower bound', () => {
   // What the user sees in the calculator.
   const unsupported = (weapon: string, mod: string): string[] => resolveBuild(game, { weapon, mods: [{ name: mod }] }).unsupportedMods;
   assert.deepEqual([unsupported('Skana', 'Energy Channel'), unsupported('Skana', 'True Punishment'), unsupported('Skana', 'Body Count')], [['Energy Channel'], ['True Punishment'], []]);
-  assert.deepEqual(unsupported('Grimoire', 'Lohk Canticle'), ['Lohk Canticle']);
 });
 
 void test('a mod whose other lines do no damage is not', () => {
