@@ -10,7 +10,7 @@ import { modAmmoEffects } from './ammo.ts';
 import { isMovementEffect } from './frame-stats.ts';
 import { BASE_ELEMENTS, DAMAGE_TYPES, PHYSICAL_TYPES, type BaseElement, type DamageType, type Effect, type ModData, type Snapshot } from '../types.ts';
 import { lookup } from '../lookup.ts';
-import { modFitter } from '../data.ts';
+import { modFitter, needsSemiAuto } from '../data.ts';
 
 /** Bonus pools of build.ts the ceiling follows, each summed over the mods. */
 export const POOLS = [
@@ -114,8 +114,8 @@ const neverIdle = ({ baseStats, reloadTime, spoolSeconds }: ResolvedBuild): bool
 /** Why a mod is not followed, whatever its effects are. */
 function unfollowedMod(mod: ModData, rank: number | undefined, resolved: ResolvedBuild): string | null {
   if (mod.name === 'Necrophagic Vigor') return 'its bonus depends on the frame';
-  // build.ts ignores it (checkModFits), and what it would do is no limit then. A riven has no class to fit by.
-  if (!mod.isRiven && !modFitter(resolved.weapon, resolved.from.incarnon)(mod)) return 'it does not fit the weapon';
+  // build.ts ignores it (checkModFits), and what it would do is no limit then.
+  if (needsSemiAuto(mod) && !modFitter(resolved.weapon, resolved.from.incarnon)(mod)) return 'it does not fit the weapon';
   if (mod.set === NIRA_SET && isSlam(resolved.mode)) return 'its set raises the slam damage';
   return modAmmoEffects(mod.name, rank ?? mod.maxRank, mod.maxRank).length ? 'it changes the ammo' : null;
 }
