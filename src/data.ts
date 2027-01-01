@@ -109,11 +109,21 @@ export function augmentFits(weapon: WeaponData, modClass: string): boolean {
 }
 
 /**
+ * Whether the Cannonade mods fit: every fire mode has to be semi-auto, the Incarnon form's too (wiki: Semi-Rifle, Semi-Pistol
+ * and Semi-Shotgun Cannonade). A Genesis counts once the build has one of its evolutions (`incarnon`).
+ */
+function takesCannonade(weapon: WeaponData, incarnon: readonly string[]): boolean {
+  return Boolean(weapon.trigger?.startsWith('Semi')) && (weapon.alsoFires === undefined || (weapon.alsoFires === 'genesis' && !incarnon.length));
+}
+/** Whether a mod is one of the Cannonade mods. */
+export const needsSemiAuto = (mod: ModData): boolean => mod.effects.some((effect) => effect.target === 'requiresSemiTrigger');
+
+/**
  * Whether a mod can go on a weapon: one of its classes is the weapon's own, the category's catch-all
  * ("Primary" mods such as Hunter Munitions fit every primary), or an augment or variant rule. The one
  * rule both the pickers and the build use (#144).
  */
-export function modFitter(weapon: WeaponData): (mod: ModData) => boolean {
+export function modFitter(weapon: WeaponData, incarnon: readonly string[] = []): (mod: ModData) => boolean {
   const classes = new Set(weapon.modClasses.map((c) => c.toLowerCase()));
   // No wildcard for the bare "Mod" and "Antique" classes: those are fusion cores, transmute
   // cores and Operator focus arcanes, none of which can be equipped on a weapon. Letting them
@@ -146,15 +156,16 @@ export function modFitter(weapon: WeaponData): (mod: ModData) => boolean {
     const ammo = mod.compatibilityTags?.filter(isAmmo) ?? [];
     return !knowsAmmo || !ammo.length || ammo.some((tag) => tags.has(tag));
   };
-  return (mod) => tagsAllow(mod) && mod.classes.some((c) => {
+  const cannonade = takesCannonade(weapon, incarnon);
+  return (mod) => tagsAllow(mod) && (cannonade || !needsSemiAuto(mod)) && mod.classes.some((c) => {
     const key = c.toLowerCase();
     return classes.has(key) || extra.includes(key) || augmentFits(weapon, c);
   });
 }
 
 /** Mods that fit a weapon, cheapest filter to build pickers from. */
-export function modsForWeapon(snap: Snapshot, weapon: WeaponData): ModData[] {
-  const fits = modFitter(weapon);
+export function modsForWeapon(snap: Snapshot, weapon: WeaponData, incarnon?: readonly string[]): ModData[] {
+  const fits = modFitter(weapon, incarnon);
   // Flawed mods are obsolete beginner variants and only clutter the picker.
   return Object.values(snap.mods).filter((mod) => !mod.name.startsWith("Flawed ") && fits(mod));
 }

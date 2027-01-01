@@ -31,7 +31,7 @@ import {
   type WeaponMode,
   type WeaponStats,
 } from '../types.ts';
-import { byExactName, findWarframe, modFitter, normalizeName } from '../data.ts';
+import { byExactName, findWarframe, modFitter, needsSemiAuto, normalizeName } from '../data.ts';
 import { frameStatsOf, isMovementEffect, type FrameStats } from './frame-stats.ts';
 import { abilityStrengthFromMods, buffById, buffEffects, ownAbilityWeapon, ownsAbility, type BuffContext, type BuffDefinition } from './buffs.ts';
 import { shardEffects, type ShardSpec } from './shards.ts';
@@ -1085,7 +1085,8 @@ function directShareOf(radial: WeaponMode, radialFactor: number, modeStats: Weap
 function checkModFits(r: Resolving, mod: ModData, fits: ReturnType<typeof modFitter>, equipped: string[]): boolean {
   const { weapon, collected } = r;
   if (!fits(mod)) {
-    collected.warnings.push(`${mod.name} does not fit a ${weapon.type} (${weapon.modClasses.join('/')}); ignored`);
+    const why = needsSemiAuto(mod) ? `needs a weapon whose every fire mode is semi-auto, which ${weapon.name} is not` : `does not fit a ${weapon.type} (${weapon.modClasses.join('/')})`;
+    collected.warnings.push(`${mod.name} ${why}; ignored`);
     collected.modsThatDoNotFit.push(mod.name);
     return false;
   }
@@ -1110,7 +1111,7 @@ function modSources(r: Resolving, mod: ModData, rank: number | undefined): Sourc
 }
 
 function addModSources(r: Resolving): void {
-  const fits = modFitter(r.weapon);
+  const fits = modFitter(r.weapon, r.build.incarnon);
   const equipped: string[] = [];
   for (const entry of r.build.mods) {
     const wanted = typeof entry === 'string' ? entry : entry.name;

@@ -410,7 +410,7 @@ function planBase(weapon: WeaponData, request: BruteForceRequest, assumptions: s
 
 /** Fixed mods: resolve names, keep ranks, split off an Exilus mod. */
 function fixedMods(snapshot: Snapshot, weapon: WeaponData, request: BruteForceRequest): { fixed: BuildMod[]; exilus: BuildMod | null } {
-  const fitting = new Set(modsForWeapon(snapshot, weapon).map((mod) => mod.name));
+  const fitting = new Set(modsForWeapon(snapshot, weapon, request.base?.incarnon).map((mod) => mod.name));
   const fixed: BuildMod[] = [];
   let exilus: BuildMod | null = null;
   for (const entry of request.fixed ?? []) {

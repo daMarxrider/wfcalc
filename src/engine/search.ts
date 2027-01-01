@@ -240,14 +240,12 @@ export function searchableMods(snapshot: Snapshot, weapon: WeaponData, excluded 
   const { exilus = false, factionMods = false, base = {} } = options;
   // modsForWeapon also accepts the category-wide classes ("Primary": Hunter Munitions), which a
   // match on the weapon's own class ("Rifle") alone left out of every search.
-  return modsForWeapon(snapshot, weapon).filter((mod) => {
+  return modsForWeapon(snapshot, weapon, base.incarnon).filter((mod) => {
     if (mod.conclave) return false;
     if (excluded.has(mod.name.toLowerCase())) return false;
     // Exilus mods only fit the Exilus slot, and nothing else does.
     if (Boolean(mod.isExilus) !== exilus) return false;
     if (!factionMods && isFactionMod(mod)) return false;
-    // Cannonade mods lock the trigger to semi-auto, so they only fit weapons that have one.
-    if (mod.effects.some((effect) => effect.target === 'requiresSemiTrigger') && weapon.trigger !== 'Semi') return false;
     // A set piece counts towards its set bonus even when its own line does nothing for damage
     // (Vigilante Supplies: enhanced crits), so it is worth searching too.
     if (mod.set && DAMAGE_SETS.has(mod.set)) return true;
@@ -438,7 +436,8 @@ function searchSetup(snapshot: Snapshot, request: SearchRequest): SearchSetup {
   const assumedCombo = weapon.category === 'melee' && request.base?.comboHits === undefined;
   const given = hasRivenSlot(weapon) ? request.base ?? {} : { ...request.base, riven: undefined };
   const base = assumedCombo ? { ...given, comboHits: 220 } : given;
-  const fitsWeapon = searchableMods(snapshot, weapon, excluded, { factionMods: request.factionMods, base });
+  // The evolutions the search picks itself decide what fits too (data.ts takesCannonade).
+  const fitsWeapon = searchableMods(snapshot, weapon, excluded, { factionMods: request.factionMods, base: request.chooseIncarnon ? { ...base, incarnon: ['auto'] } : base });
   const rivenMod = base.riven ? rivenAsMod(base.riven) : null;
   const rivenSlots = rivenMod ? 1 : 0;
   const slots = SEARCH_SLOTS - rivenSlots;

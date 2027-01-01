@@ -244,6 +244,11 @@ export interface WeaponData {
    */
   incarnonFormTrigger?: string;
   /**
+   * On a semi-auto weapon that can also fire another way, which no Cannonade mod takes (data.ts takesCannonade): with an attack
+   * of its own (Argonak's automatic mode, Phenmor's innate form), or only in the form of an Incarnon Genesis (Torid's beam).
+   */
+  alsoFires?: 'attack' | 'genesis';
+  /**
    * The form fires a spectral projectile instead of swinging the weapon. The wiki states that
    * those hits ignore melee damage bonuses (Pressure Point, Arcane Fury, the stance and the
    * combo multiplier) while still taking elemental, faction, crit, status and Condition
