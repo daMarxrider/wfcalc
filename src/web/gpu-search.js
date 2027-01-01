@@ -70,7 +70,7 @@ export const UP_SLOTS = 3;
 export const UP_FIELDS = 5;
 export const UP = { status: 1, anyStatus: 2, crit: 3, hit: 4, kill: 5 };
 /**
- * On-reload buffs (#127, build.ts reloadGate): slots of in use, the item it comes with (-1: the
+ * On-reload buffs (#127, build.ts reloadGate): slots of in use (RELOAD_RULE), the item it comes with (-1: the
  * fixed part), the buff's seconds (RELOAD_FOREVER: until the next reload) and the long-fight share
  * the vectors carry. Each slot's channels with the buff fully on minus off follow the build-up
  * slots in `params` (2 x NC per slot). A slot is active when its item is in the combination.
@@ -79,6 +79,13 @@ export const UP = { status: 1, anyStatus: 2, crit: 3, hit: 4, kill: 5 };
 export const RELOAD_SLOTS = 4;
 export const RELOAD_FIELDS = 4;
 export const RELOAD_FOREVER = 1e30;
+/**
+ * A reload slot's first field, when it is in use: what the first pass (the buff at its long-fight share) says about the
+ * later ones. timed: nothing. limit: no later pass scores higher (rule R). plated: also, they all are the first pass as
+ * long as Primary Plated Round still covers the magazine (rule S). src/engine/gpu-limits.ts decides; the proofs are in
+ * docs/performance_research.md, appendix J.
+ */
+export const RELOAD_RULE = { timed: 1, limit: 2, plated: 3 };
 /** Passes scoreAmmo runs with an active reload buff: damage.ts builtUpHit's rounds, cut at three. */
 const RELOAD_PASSES = 4;
 /** Additive Ammo Efficiency cap (ammo.ts AMMO_EFFICIENCY_CAP). */
@@ -141,6 +148,8 @@ const FIRST_STEP = 0.05;
 const LONGEST_STEP = 0.5;
 /** The shader gives a fight up only this far below the bar, so that rounding never drops a build at it. */
 const STOP_MARGIN = 0.9999;
+/** Plated Round's seconds x fire rate over the magazine from which rule S counts it as covered: a little over 1, so that rounding never does. */
+const COVERED = 1.000001;
 /** Beam ramp (simulate.ts): climb to full over this many seconds of fire, decay after a pause. */
 const BEAM_RAMP_TIME = 0.6;
 const BEAM_DECAY_DELAY = 0.8;
@@ -402,8 +411,13 @@ function sums(model, combo) {
   return { A, B };
 }
 
-/** Proxy score (higher is better: 1 / seconds to kill) of one combination of candidate indices. 0 = infeasible. */
-export function proxyScore(model, combo) {
+/**
+ * Proxy score (higher is better: 1 / seconds to kill) of one combination of candidate indices. 0 = infeasible.
+ * With `limit` this copy takes the shader's short cuts too: a build that cannot beat `limit.bar` may come back as any
+ * score up to it, and `limit.fights` counts the fights priced. Without it every pass of every order is priced in full,
+ * which is what the short cuts and the shader are checked against.
+ */
+export function proxyScore(model, combo, limit = null) {
   const params = model.params;
   // Incompatible pairs and the drain lower bound (every mod in a matching slot).
   let half = 0;
@@ -425,7 +439,7 @@ export function proxyScore(model, combo) {
   const reloads = reloadMask(params, combo);
   let best = 0;
   for (const pair of tauPairs(params, A, B)) {
-    for (const elements of pairings(mask)) best = Math.max(best, scoreOrder(params, A, B, { elements, pair }, reloads));
+    for (const elements of pairings(mask)) best = Math.max(best, scoreOrder(params, A, B, { elements, pair }, { reloads, limit, best }));
   }
   return best;
 }
@@ -458,6 +472,26 @@ export function reloadMask(params, items) {
     if (params[at] > 0 && (params[at + 1] < 0 || items.includes(params[at + 1]))) mask |= 1 << j;
   }
   return mask;
+}
+
+/** How many passes scoreAmmo prices, the RELOAD_RULE of its reload slots, and whether no later pass can score higher than the first. */
+function passesOf(params, ups, plain, reloads) {
+  const timed = reloads && params[P.steady] > 0 && !plain;
+  if (timed) {
+    const rule = reloadRule(params, reloads);
+    return { passes: RELOAD_PASSES, rule, limits: rule >= RELOAD_RULE.limit };
+  }
+  return { passes: params[P.killBuffs] > 0 || ups > 0 ? 2 : 1, rule: RELOAD_RULE.timed, limits: params[P.upPrune] > 0 && !reloads };
+}
+
+/** Whether every shot of the magazine still has Plated Round at these shares: then the later passes are the first one (rule S). */
+const platedStays = (reloads, shares, plated) => shares.every((share, j) => !(reloads & (1 << j)) || plated * share >= COVERED);
+
+/** What the first pass says about the later ones with these reload slots active: the least of their RELOAD_RULEs. */
+function reloadRule(params, reloads) {
+  let rule = RELOAD_RULE.plated;
+  for (let j = 0; j < RELOAD_SLOTS; j++) if (reloads & (1 << j)) rule = Math.min(rule, params[P.reload + j * RELOAD_FIELDS]);
+  return rule;
 }
 
 /** Where reload slot j's A half starts in `params` (its B half follows). */
@@ -518,14 +552,33 @@ function offFireRate(params, out, reloads) {
 /**
  * A timed trait buff (Athodai's Overdrive, damage.ts hitEnemy): the kill speed with it and without
  * it, blended by its uptime, seconds / (seconds + kill time at the plain rate).
+ * With a bar (rule T, docs/performance_research.md, appendix J): the blend is a weighted mean, so two fights under
+ * the bar are a blend under it; and with one of them known, plainBar says what the plain one has to reach.
  */
-function scoreOrder(params, A, B, order, reloads = 0) {
-  const on = scoreAmmo(params, A, B, order, false, reloads);
+function scoreOrder(params, A, B, order, { reloads, limit, best }) {
+  const bar = limit ? Math.max(limit.bar, best) * STOP_MARGIN : 0;
+  const price = (plain, stop) => {
+    const run = { reloads, limit, stop, stopped: false };
+    return { score: scoreAmmo(params, A, B, order, plain, run), stopped: run.stopped };
+  };
+  const first = price(false, bar);
   const seconds = params[P.timedSeconds];
-  if (!(seconds > 0) || !(on > 0)) return on;
-  const plain = scoreAmmo(params, A, B, order, true, reloads);
+  if (!(seconds > 0) || (first.score <= 0 && !first.stopped)) return first.score;
+  const plain = price(true, first.stopped ? bar : plainBar(first.score, bar, seconds)).score;
+  // The buffed fight was given up, but the plain one reaches the bar: the blend needs the buffed one whole.
+  const on = first.stopped && plain > 0 ? price(false, 0).score : first.score;
+  if (!(on > 0)) return on;
   const uptime = plain > 0 ? seconds / (seconds + 1 / plain) : 0;
   return uptime * on + (1 - uptime) * plain;
+}
+
+/**
+ * The plain kill speed at which the blend above reaches `bar`: it is plain x (seconds x on + 1) / (seconds x plain + 1),
+ * which rises with plain. 0 (no limit) when no plain speed is enough.
+ */
+function plainBar(on, bar, seconds) {
+  const room = seconds * (on - bar) + 1;
+  return room > 0 ? bar / room : 0;
 }
 
 /**
@@ -536,10 +589,12 @@ function scoreOrder(params, A, B, order, reloads = 0) {
  * stacks halfway through that kill (upFraction). Active reload buffs (#127) move from their
  * long-fight share to their share of the fight each pass saw, the first reload at the fire rate
  * without them (damage.ts builtUpHit: the same rounds, damped from the third).
+ * `run.stop` is the score to reach; 0 prices every pass in full.
  */
-function scoreAmmo(params, A, B, order, plain, reloads = 0) {
+function scoreAmmo(params, A, B, order, plain, run) {
+  const { reloads, limit, stop } = run;
   const ups = upCount(params);
-  const passes = reloads && params[P.steady] > 0 && !plain ? RELOAD_PASSES : 2;
+  const { passes, rule, limits } = passesOf(params, ups, plain, reloads);
   const kills = Math.max(1, Math.floor(params[P.kills]) || 1);
   let fractions = new Array(ups).fill(1);
   let shares = null;
@@ -549,13 +604,18 @@ function scoreAmmo(params, A, B, order, plain, reloads = 0) {
   let firstReload = 0;
   let cycle = 0;
   for (let k = 0; k < passes; k++) {
-    const out = {};
+    // The pass whose score is the answer may stop at a fight too slow to matter, and so may a first pass that
+    // limits the others; any other pass feeds the next one.
+    const last = k === passes - 1;
+    const out = { stop: last || (k === 0 && limits) ? stop : 0, stopped: false, limit: 0 };
+    if (limit) limit.fights++;
     const a = withReloads(params, withUps(params, A, 0, fractions), 0, reloads, shares);
     const b = withReloads(params, withUps(params, B, NC, fractions), NC, reloads, shares);
     score = scoreState(params, a, b, order, plain, spacing, out);
-    if (!(score > 0) || k === passes - 1) break;
+    run.stopped = out.stopped;
+    if (!(score > 0) || last) break;
     if (k === 0) {
-      if (passes === 2 && !(params[P.killBuffs] > 0 || ups > 0)) break;
+      if (limits && Math.max(score, out.limit) <= stop) break;
       if (params[P.killBuffs] > 0) spacing = 1 / score;
       fractions = fractions.map((_, i) => upFraction(params, i, plain, out));
       cycle = out.cycle;
@@ -564,6 +624,7 @@ function scoreAmmo(params, A, B, order, plain, reloads = 0) {
     if (!reloads || !(out.kill > 0)) continue;
     seconds = k <= 1 ? kills * out.kill : (seconds + kills * out.kill) / 2;
     shares = Array.from({ length: RELOAD_SLOTS }, (_, j) => reloadShare(seconds, firstReload, cycle, params[P.reload + j * RELOAD_FIELDS + 2]));
+    if (limit && k === 0 && rule === RELOAD_RULE.plated && platedStays(reloads, shares, out.plated)) break;
   }
   return score;
 }
@@ -679,9 +740,12 @@ function attackAt(params, multishot) {
   return { stats: shared, innate: innate.map((value, e) => value - params[P.radial + 3 + e] * less), directScale: sum(stats) / sum(shared) };
 }
 
+/** Rounds fired while Primary Plated Round is up, in magazines: from 1 on every shot has it. */
+const platedCover = (params, S, shells, fireRate) => (S[CH.plated] * fireRate * params[P.perShot]) / shells;
+
 /** Primary Plated Round's share of the base damage bucket (build.ts platedRoundOf). */
 function platedRound(params, S, shells, fireRate) {
-  return params[P.plated] > 0 ? 0.15 * Math.sqrt(5 * shells) * Math.min(1, (S[CH.plated] * fireRate * params[P.perShot]) / shells) : 0;
+  return params[P.plated] > 0 ? 0.15 * Math.sqrt(5 * shells) * Math.min(1, platedCover(params, S, shells, fireRate)) : 0;
 }
 
 /** Shots after which an Enervate cycle is cut off; it ends long before (each adds up to 10% crit chance). */
@@ -809,7 +873,7 @@ function scoreState(params, A, B, order, plain, killSpacing, out = {}) {
   const cycle = fireTime + pause;
   const pulls = magazine / cycle;
   // For the reload buffs' passes (scoreAmmo).
-  Object.assign(out, { cycle, magazine, pause, fireRate, fireRateLocked: S[CH.fireRateLock] > 0 });
+  Object.assign(out, { cycle, magazine, pause, fireRate, fireRateLocked: S[CH.fireRateLock] > 0, plated: platedCover(params, S, shells, fireRate) });
   const duration = 1 + Math.max(-0.9, S[CH.statusDuration]);
   const forcedOf = (t, pCrit) => S[CH['forcedCrit:impact'] + t] * pCrit + S[CH['forced:impact'] + t];
   // build.ts gates the overlap on the body-shot crit chance.
@@ -1052,6 +1116,8 @@ function scoreState(params, A, B, order, plain, killSpacing, out = {}) {
   let step = FIRST_STEP;
   let checked = false;
   for (let i = 0; i < 48; i++) {
+    // The kill comes after t, and a later kill never scores higher.
+    if (out.stop > 0 && t > 0 && finish(t) < out.stop) { out.stopped = true; return 0; }
     // The grid runs to the kill; a build whose settled rate never kills stops (damage.ts run, #352).
     if (t >= settled && !checked) {
       checked = true;
@@ -1059,7 +1125,11 @@ function scoreState(params, A, B, order, plain, killSpacing, out = {}) {
     }
     let next = Math.min(t + Math.min(step, Math.max(FIRST_STEP, t), Math.max(LONGEST_STEP, t / 8)), breaks.find((x) => x > t + 1e-9) ?? Infinity);
     const kill = progress(t, next);
-    if (kill !== null) return finish(t + killIn(lastsFrom(t), next - t, kill));
+    if (kill !== null) {
+      // A state with less damage is alive at t too, so no kill of its own scores above this (rule R).
+      out.limit = t > 0 ? finish(t) : Infinity;
+      return finish(t + killIn(lastsFrom(t), next - t, kill));
+    }
     pools = after;
     if (pools[0] + pools[1] + pools[2] <= 1e-3 * pooled) return finish(next);
     t = next;
@@ -1385,17 +1455,34 @@ fn compose(db: f32, orderIn: array<u32, 4>, len: u32) {
 }
 
 // A timed trait buff (Athodai's Overdrive): on and plain kill speeds blended by uptime (JS scoreOrder).
-// Turn 0 prices the fight with the buff, turn 1 without it. One call site in a loop: the compiler copies the whole
-// fight per call site, and with two every search was slower, buff or not (docs/performance.md).
+// Turn 0 prices the fight with the buff, turn 1 without it, each up to the score it has to reach (rule T, JS plainBar).
+// Turn 2 prices the first again, whole: it was given up, but the plain one reaches the bar. One call site in a loop:
+// the compiler copies the whole fight per call site, and with two every search was slower (docs/performance.md).
 fn scoreOrder(order: array<u32, 4>, len: u32) -> f32 {
   let seconds = params[${P.timedSeconds}u];
+  let bar = max(kBound, kBest) * ${STOP_MARGIN};
   var on = 0.0;
   var plain = 0.0;
-  for (var turn = 0u; turn < 2u; turn++) {
+  var givenUp = false;
+  kBar = bar;
+  for (var turn = 0u; turn < 3u; turn++) {
+    kStopped = false;
     let score = scoreAmmo(order, len, turn == 1u);
-    if (turn == 1u) { plain = score; break; }
-    if (!(seconds > 0.0) || !(score > 0.0)) { return score; }
+    if (turn == 1u) {
+      plain = score;
+      if (!(givenUp && plain > 0.0)) { break; }
+      kBar = 0.0;
+      continue;
+    }
     on = score;
+    givenUp = kStopped;
+    if (!(seconds > 0.0) || (!(on > 0.0) && !givenUp)) { return on; }
+    if (turn == 2u) { break; }
+    if (!givenUp) {
+      let room = seconds * (on - bar) + 1.0;
+      kBar = 0.0;
+      if (room > 0.0) { kBar = bar / room; }
+    }
   }
   var uptime = 0.0;
   if (plain > 0.0) { uptime = seconds / (seconds + 1.0 / plain); }
@@ -1412,8 +1499,14 @@ fn scoreAmmo(order: array<u32, 4>, len: u32, plain: bool) -> f32 {
     kUpFrac[i] = 1.0;
     if (params[${P.buildUp}u + i * ${UP_FIELDS}u] > 0.0) { kUps = i + 1u; }
   }
-  var passes = 2u;
-  if (kReloads != 0u && params[${P.steady}u] > 0.0 && !plain) { passes = ${RELOAD_PASSES}u; }
+  let timed = kReloads != 0u && params[${P.steady}u] > 0.0 && !plain;
+  var passes = 1u;
+  if (params[${P.killBuffs}u] > 0.0 || kUps > 0u) { passes = 2u; }
+  if (timed) { passes = ${RELOAD_PASSES}u; }
+  var rule = ${RELOAD_RULE.timed}.0;
+  if (timed) { rule = reloadRule(); }
+  // Whether no later pass can score higher than the first one.
+  let limits = rule >= ${RELOAD_RULE.limit}.0 || (params[${P.upPrune}u] > 0.0 && kReloads == 0u);
   let kills = max(1.0, floor(params[${P.kills}u]));
   var score = 0.0;
   var spacing = 0.0;
@@ -1424,22 +1517,22 @@ fn scoreAmmo(order: array<u32, 4>, len: u32, plain: bool) -> f32 {
   for (var k = 0u; k < passes; k++) {
     if (k >= 1u) { applyUps(1.0); }
     if (moved) { applyReloads(1.0); }
-    // The pass whose score is the answer may stop at a fight too slow to matter; an earlier one feeds the next
-    // pass, except where the check below ends the order on the same bar. A timed buff blends two scores.
-    let last = k + 1u >= passes || (passes == 2u && !(params[${P.killBuffs}u] > 0.0 || kUps > 0u));
+    // The pass whose score is the answer may stop at a fight too slow to matter, and so may a first pass that
+    // limits the others; any other pass feeds the next one.
+    let last = k + 1u >= passes;
+    kLimits = k == 0u && !last && limits;
+    kLimit = 0.0;
     kStop = 0.0;
-    if (!(params[${P.timedSeconds}u] > 0.0) && (last || (params[${P.upPrune}u] > 0.0 && kReloads == 0u))) { kStop = max(kBound, kBest) * ${STOP_MARGIN}; }
+    if (last || kLimits) { kStop = kBar; }
     score = scoreState(order, len, plain, spacing);
     if (k >= 1u) { applyUps(-1.0); }
     if (moved) { applyReloads(-1.0); }
-    if (!(score > 0.0) || k + 1u >= passes) { break; }
+    if (!(score > 0.0) || last) { break; }
     if (k == 0u) {
-      if (passes == 2u && !(params[${P.killBuffs}u] > 0.0 || kUps > 0u)) { break; }
-      // With only bonuses in the slots, fewer stacks never score higher: an order that cannot beat the
-      // shortlist's threshold or this combination's best order skips the second pass (upPrune). The JS
-      // proxy always runs it, so a skipped order only differs below that bound. A reload buff's share
-      // can end above its long-fight one (a faster magazine), so not with one.
-      if (params[${P.upPrune}u] > 0.0 && kReloads == 0u && score <= max(kBound, kBest)) { break; }
+      // Fewer stacks of a build-up arcane that only adds (upPrune), or less of a reload buff that only raises the
+      // damage (rule R), never score higher: an order that cannot reach the bar here is dropped. So its score differs
+      // from the JS copy's, but both are under the bar.
+      if (kLimits && max(score, kLimit) <= kBar) { break; }
       if (params[${P.killBuffs}u] > 0.0) { spacing = 1.0 / score; }
       for (var i = 0u; i < kUps; i++) { kUpFrac[i] = upFraction(i, plain); }
       cycle = kCycle;
@@ -1450,9 +1543,26 @@ fn scoreAmmo(order: array<u32, 4>, len: u32, plain: bool) -> f32 {
     for (var j = 0u; j < ${RELOAD_SLOTS}u; j++) {
       kShare[j] = reloadShare(seconds, firstReload, cycle, params[${P.reload}u + j * ${RELOAD_FIELDS}u + 2u]);
     }
+    // Every shot of the magazine still has Plated Round: the later passes are this one (rule S).
+    if (k == 0u && rule == ${RELOAD_RULE.plated}.0 && platedStays()) { break; }
     moved = true;
   }
   return score;
+}
+
+// What the first pass says about the later ones: the least RELOAD_RULE of the active slots (JS reloadRule).
+fn reloadRule() -> f32 {
+  var rule = ${RELOAD_RULE.plated}.0;
+  for (var j = 0u; j < ${RELOAD_SLOTS}u; j++) {
+    if (((kReloads >> j) & 1u) == 1u) { rule = min(rule, params[${P.reload}u + j * ${RELOAD_FIELDS}u]); }
+  }
+  return rule;
+}
+fn platedStays() -> bool {
+  for (var j = 0u; j < ${RELOAD_SLOTS}u; j++) {
+    if (((kReloads >> j) & 1u) == 1u && !(kPlatedCover * kShare[j] >= ${COVERED})) { return false; }
+  }
+  return true;
 }
 
 // Moves the active reload slots from their long-fight share to kShare (sign 1), or back (sign -1).
@@ -1670,7 +1780,10 @@ ${single ? `    shareExplosion();
     // Floor as in build.ts: a damage bonus of -100% or worse deals no damage (the JS mirror).
     bucket = 1.0 + S[${CH.baseDamage}u] + S[${CH.compression}u] * params[${P.compressionAdd}u];
     // Primary Plated Round (JS platedRound).
-    if (params[${P.plated}u] > 0.0) { bucket += 0.15 * sqrt(5.0 * shells) * min(1.0, S[${CH.plated}u] * kFireRate * params[${P.perShot}u] / shells); }
+    if (params[${P.plated}u] > 0.0) {
+      kPlatedCover = S[${CH.plated}u] * kFireRate * params[${P.perShot}u] / shells;
+      bucket += 0.15 * sqrt(5.0 * shells) * min(1.0, kPlatedCover);
+    }
     if (!(bucket > 0.0)) { return 0.0; }
     db = bucket * (1.0 + S[${CH.compression}u] * params[${P.compressionScale}u]);
   }
@@ -1795,8 +1908,11 @@ ${single ? `    shareExplosion();
   var side = 0;
   var checked = false;
   for (var turn = 0u; turn <= 240u; turn++) {
-    // The kill comes after t (and after the root's lower end), and a later kill never scores higher.
-    if (kStop > 0.0 && t + rootLow > 0.0 && finish(t + rootLow) < kStop) { return 0.0; }
+    // The kill comes after t (and after the root's lower end), and a later kill never scores higher. A fight that
+    // limits other passes counts from t: they are proven alive there, but not at a time inside the step (rule R).
+    var alive = t + rootLow;
+    if (kLimits) { alive = t; }
+    if (kStop > 0.0 && alive > 0.0 && finish(alive) < kStop) { kStopped = true; return 0.0; }
     kPools = pools;
     let kill = progress(t, next, turn == 0u);
     if (turn == 0u) {
@@ -1808,6 +1924,7 @@ ${single ? `    shareExplosion();
     }
     if (!rooting && kill >= 0.0) {
       rooting = true;
+      if (kLimits) { kLimit = 1e30; if (t > 0.0) { kLimit = finish(t); } }
       rootLength = next - t;
       rootHigh = rootLength;
       rootHighF = rootLength - kill;
@@ -1960,8 +2077,16 @@ var<private> kUpFrac: array<f32, ${UP_SLOTS}>;
 // The score an order must beat to matter: the shortlist's threshold, and the best order so far (upPrune).
 var<private> kBound: f32;
 var<private> kBest: f32;
-// The score below which this pass's fight is given up; 0 runs it to the kill (scoreAmmo).
+// The score this state has to reach (scoreOrder), and the one below which this pass's fight is given up; 0 runs it to the
+// kill (scoreAmmo). kStopped: whether a fight was.
+var<private> kBar: f32;
 var<private> kStop: f32;
+var<private> kStopped: bool;
+// Whether this fight limits the later passes, and the most a pass that kills in the same step can score (scoreAmmo).
+var<private> kLimits: bool;
+var<private> kLimit: f32;
+// Rounds fired while Plated Round is up, in magazines (JS platedCover).
+var<private> kPlatedCover: f32;
 var<private> kKill: f32;
 // Active reload slots (bit j) and each one's share of the fight in the current pass (scoreAmmo).
 var<private> kReloads: u32;

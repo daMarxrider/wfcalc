@@ -952,6 +952,24 @@ GPU pass time from timestamp queries, RTX 3050 Ti Mobile, Chromium, versions in 
 
 Compile time with nothing cached, one run each: 35.9 s to 11.9 s. Why a smaller program runs faster was not measured, as with the change of 2026-12-30.
 
+## GPU pre-filter: reload buffs and Overdrive priced once where once is enough (2027-01-01)
+
+With Primary Plated Round or Arcane Awakening the shader prices every slot order four times, because the buff's share of the fight depends on how long the fight is. The first of the four has the buff at its highest, and the buff only raises the damage, so no later one can score more. Now an order whose first fight is under the bar is dropped (rule R), and where Plated Round still covers the whole magazine the later fights are skipped, because they would be the same one (rule S). Athodai's Overdrive blends two fights, and both now stop where the blend can no longer reach the bar (rule T). `src/engine/gpu-limits.ts` checks for each model whether the rules hold; the proofs are in [performance_research.md](performance_research.md), appendix J.
+
+GPU pass time from timestamp queries, RTX 3050 Ti Mobile, versions in turns, 3 rounds, cut pools, shortlist of 2,000, level 150. All lists are the same by mod names; the largest change of a score is 3.3e-7 (Arcane Awakening).
+
+| Search | Combinations | New / main |
+|---|---|---|
+| Latron Prime, Plated Round, 1 kill | 735,471 | 0.08 |
+| Latron Prime, Plated Round, 10 kills | 319,770 | 0.06 |
+| Soma Prime, Plated Round, 10 kills | 319,770 | 0.12 |
+| Lex Prime, Arcane Awakening (timed) | 735,471 | 0.23 |
+| Athodai (Overdrive) | 2,220,075 | 0.12 |
+
+"Main" is the shader before the change above, so both changes are in these numbers; the one above alone gives 0.48 to 0.61. Athodai is the product of two measured ratios (0.48 and 0.25). Searches started at the bar a whole search of the full pool ends with (Latron Prime, no build of the cut pool reaches it): 0.05 for 1 kill, 0.09 for 10 kills. A second session, with the GPU switching between two clock speeds from run to run, gave 0.08, 0.15, 0.16, 0.38 and 0.29 (a smaller Athodai pool).
+
+Searches that use none of this, against the shader with only the change above: Soma Prime 1.02, Hek 1.01, Torid Incarnon 1.04, Nikana Prime 0.99, Lex Prime with Arcane Pistoleer 1.02, Hek with Primary Blight 1.06 (3 rounds). Against main in a later session (4 rounds, noisier): Soma Prime 0.89, Hek 0.88, Torid Incarnon 0.86, Nikana Prime 0.90. So the rules cost the other searches a few percent at most, less than the runs differ.
+
 ## Attempts
 
 | Idea | Baseline → result | Verdict | Why |
@@ -983,6 +1001,8 @@ Compile time with nothing cached, one run each: 35.9 s to 11.9 s. Why a smaller 
 | A run's equal fights walked once for weapons that never wait: no reload, spool-up or beam ramp, mostly melee (2026-12-31) | time to kill, 10 kills: 0.85 of the walk's CPU time on Orthos Prime, 0.89 on Nikana Prime, 0.96 on Hek, where nothing changes (noise); the same 800 builds in the same order | kept | scores move by up to 8e-16, because the later fights differed by rounding only |
 | The cheap limit and the tree walk without their bookkeeping: no text keys, one pair of damage lists for all slot orders of a set, one growing list in the walk (2026-12-31) | time to kill, 10 kills, whole walks of 16 workers: 0.81 of the CPU time on Hek, 0.83 on Soma Prime, 0.78 on Torid Incarnon, 0.73 on Nikana Prime (old, new, new, old; two runs of the same code differ by up to 13%); the same 800 builds and scores to the last bit | kept | the limit is about half the CPU time of such a walk, and more than half of its cost was keys and lists; a few more steps (set bonuses kept by the number of pieces, the element order as a number without a list) would save about 2% more of a walk (estimate) and were left out as harder to read |
 | GPU pre-filter: the fight called in one place of the shader instead of two (2027-01-01) | GPU time 0.79 to 0.85 on Soma Prime, Hek, Torid Incarnon and Nikana Prime, 0.48 to 0.68 with a buff that needs several passes; compile 35.9 s to 11.9 s | kept | the compiler copies a function per call; same lists, scores to the last bit |
+| GPU pre-filter: the first fight of a reload buff limits the later ones, and both fights of Overdrive stop at what they have to reach (2027-01-01) | GPU time 0.06 to 0.23 of main with Plated Round, Arcane Awakening or Athodai, with the row above | kept | with the buff at its highest the first fight is the best one; same lists |
+| Rule S also for an order whose third or fourth fight repeats the first, by keeping the first one's score (2027-01-01) | not measured alone | not built | rare, and the shader has to carry two more values |
 | Rule guns out by one fight before the build is resolved, the one with the fewest pulls as well as the shortest (2026-12-31) | time to kill, 10 kills, whole walks of 16 workers on one shared floor: 0.83 of the CPU time on Hek, 0.88 on Torid Incarnon, 0.94 on Soma Prime (old, new, new, old; 0.85, 0.90 and 0.93 in eight walks each before the last merge of main). Torid without the form 0.95 and 1.02, in one thread 0.97: no clear change. Builds resolved: -49%, -51%, -32%, -14%. Nikana Prime in one thread: every count the same. The same 800 builds and scores everywhere | kept | a shared floor is high enough for most builds that reach the scorer to be refused before their first fight, and this refuses them without resolving them |
 
 ## Open leads (measured, not yet done)

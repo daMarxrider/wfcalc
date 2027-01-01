@@ -112,6 +112,9 @@ const STOPS = [
   { weapon: 'Hek', enemy: 'Corpus Tech', base: { stackMode: 'max', arcanes: ['Primary Blight'] } },
   { weapon: 'Braton Prime', enemy: 'Heavy Gunner', form: 'normal', reloadTiming: true, fixed: ['Spring-Loaded Chamber'], base: { stackMode: 'max', conditions: { aiming: 1 } } },
   { weapon: 'Athodai', enemy: 'Bombard', base: { stackMode: 'max', hit: 'head' } },
+  // Reload buffs whose first pass limits the later ones (src/engine/gpu-limits.ts); with Plated Round it often is the last.
+  { weapon: 'Latron Prime', enemy: 'Bombard', form: 'normal', kills: 1, base: { stackMode: 'max', arcanes: ['Primary Plated Round'] } },
+  { weapon: 'Lex Prime', enemy: 'Bombard', form: 'normal', kills: 1, reloadTiming: true, base: { stackMode: 'max', conditions: { aiming: 1 }, warframeArcanes: ['Arcane Awakening'] } },
 ];
 
 // One server and one browser for every test of the file. Each case is its own test, so CI can split
