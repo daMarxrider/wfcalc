@@ -438,8 +438,8 @@ export function splitStatLines(stats: string[]): string[] {
  * the line itself. Both can apply: "On Kill:\n+120% Critical Damage when Aiming" needs both toggles.
  */
 function conditionOf(num: NumberMatch, header: ConditionInfo | null): string | undefined {
-  const inlineWord = /\b(?:when|while) (aiming|sliding|holstered|aim gliding)\b/i.exec(num.rest)?.[1].toLowerCase();
-  // One switch stands for both ("sliding / aim gliding").
+  const inlineWord = /\b(?:when|while) (aiming|sliding|holstered|(?<!^zoom while )aim gliding)\b/i.exec(num.rest)?.[1].toLowerCase();
+  // One switch stands for both ("sliding / aim gliding"). Zoom changes no result, so it needs none.
   const inlineKey = inlineWord === 'aim gliding' ? 'sliding' : inlineWord;
   let condition = header?.key;
   if (inlineKey) condition = condition ? `${condition}+${inlineKey}` : inlineKey;
