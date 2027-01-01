@@ -335,7 +335,7 @@ function calculate(body: JsonBody) {
     warnings: [...resolved.warnings, ...against.warnings],
     unsupportedMods: resolved.unsupportedMods,
     inactiveConditions: resolved.inactiveConditions,
-    conditionalSources: resolved.conditionalSources,
+    conditionalSources: [...resolved.conditionalSources, ...resolved.strengthSources],
     hitZone: resolved.hitZone,
     target: against.target,
   };

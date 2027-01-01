@@ -33,13 +33,17 @@ export function baseEnds(snapshot: Snapshot, input: Build): { ends?: BaseEnds; w
   const built = new Set(arcaneBuildUp(snapshot, input, counted).map((source) => source.name));
   const moving = counted.conditionalSources.filter(({ name, stacks, conditions }) => !(name in pinned)
     && (earned.has(name) || (stacks > 0 && (built.has(name) || conditions.some(canBeIdle)))));
-  if (!moving.length) return { ends: { most: counted, least: counted }, why: null };
+  const byPellets = !input.conditions?.pelletsPerShot && counted.weapon.type === 'Shotgun' && (input.arcanes ?? []).some((entry) => (typeof entry === 'string' ? entry : entry.name) === 'Shotgun Chipflip');
+  if (!moving.length && !byPellets) return { ends: { most: counted, least: counted }, why: null };
   // Every arcane's conditional effects are bonuses; nothing is known of other sources' signs.
   const other = moving.find((source) => !/arcane/i.test(source.kind));
   if (other) return { why: `stacks of ${other.name}` };
-  const at = (stacks: Record<string, number>): ResolvedBuild => resolveCounted(snapshot, { ...input, sourceStacks: { ...pinned, ...stacks } });
-  const most = at(Object.fromEntries(moving.filter(({ name }) => earned.has(name)).map(({ name, cap, stacks }) => [name, Math.max(cap, stacks)])));
-  const least = at(Object.fromEntries(moving.map(({ name }) => [name, 0])));
+  // Shotgun Chipflip waits for the pellets the mods bring: with it at the most, without it at the least.
+  const at = (stacks: Record<string, number>, pellets: number): ResolvedBuild => resolveCounted(snapshot, {
+    ...input, sourceStacks: { ...pinned, ...stacks }, ...(byPellets ? { conditions: { ...input.conditions, pelletsPerShot: pellets } } : {}),
+  });
+  const most = at(Object.fromEntries(moving.filter(({ name }) => earned.has(name)).map(({ name, cap, stacks }) => [name, Math.max(cap, stacks)])), Infinity);
+  const least = at(Object.fromEntries(moving.map(({ name }) => [name, 0])), 0);
   const moved = movedBeside(most, least);
   return moved === null ? { ends: { most, least }, why: null } : { why: `stacks that move ${moved}` };
 }

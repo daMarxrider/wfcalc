@@ -338,7 +338,7 @@ The finish request may be up to 24 MB (every other route: 1 MB).
   They count from the full armour; Polarize's points come off on top.
   `stripFrom` uses `abilityStrength` for its scaling.
 - `conditions` toggles conditional mods: `onKill` (stacks; over a run of `kills` above 1, the stacks
-  the first kill starts with: the run earns more, see formulas.md section 16), `onWeakPointHit`,
+  the first kill starts with: the run earns more, see formulas.md section 16), `onMeleeKill`, `onWeakPointHit`,
   `onWeakPointKill`, `onReload`, `aiming`, `sliding`, `holstered`, `statusTypes` (count).
 
 Response (abridged; `frameStats` appears only when `frame` names a known Warframe):

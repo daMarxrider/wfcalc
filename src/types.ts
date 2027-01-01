@@ -415,6 +415,8 @@ export interface Effect {
   doublesForBows?: boolean;
   /** True when the value is a flat amount (e.g. ``+1.2 Punch Through``), not a fraction. */
   flat?: boolean;
+  /** The shot has to have this many pellets, multishot mods included (Shotgun Chipflip). */
+  minPellets?: number;
   /** Maximum stacks of a stacking effect. */
   maxStacks?: number;
   /** Converted-into damage type, for `convert` effects. */
