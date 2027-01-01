@@ -2855,6 +2855,7 @@ const TIPS = {
   'compare-clear': 'Forget B: it is the current build again, plus the fields below.',
   'compare-link': 'Paste a share link (the Build tab\'s "copy link") to use that build as B.',
   'residual-element': 'The Residual Arcane zone you stand in: Theorem Demulcent adds up to +180% of its element, combined with your elemental mods like one more element mod.',
+  'resupply-element': 'The element Cyte-09 picked for Resupply: its extra hit deals this element and always applies its status. Counts with the Resupply buff on.',
   'surge-shot': 'Secondary Surge: Energy built up for the next shot after a cast (+0.5% damage per point, up to x8 at 1,400). Empty: off; the arcane only buffs that one shot, so "all" stacks never assume it.',
   'sliding': 'Sliding or aim gliding: turns on "while sliding" effects (Akimbo Slip Shot, Felarx and Laetum Incarnon Ammo Efficiency). Like aiming, "all" stacks never assume it.',
   'airborne': 'Airborne: turns on "while airborne" effects (Zazvat-Kar\'s Ammo Efficiency). Like aiming, "all" stacks never assume it.',
@@ -3039,6 +3040,7 @@ function syncInputs() {
   $('covenant-damage').value = state.conditions.covenantDamage ? String(state.conditions.covenantDamage) : '';
   $('surge-shot').value = state.conditions.surgeShot ? String(state.conditions.surgeShot) : '';
   $('residual-element').value = state.residualElement ?? 'toxin';
+  $('resupply-element').value = state.resupplyElement ?? 'heat';
   renderArcaneFields();
   $('strength-input').value = $('find-strength').value = $('exalted-strength').value = String(state.abilityStrength ?? 100);
   $('find-strength-value').textContent = $('strength-value').textContent = $('exalted-strength-value').textContent = `${state.abilityStrength ?? 100}%`;
@@ -3215,6 +3217,10 @@ function bindEvents() {
   conditionInput('surge-shot', 'surgeShot', true);
   $('residual-element').addEventListener('change', (event) => {
     state.residualElement = event.target.value;
+    recalc();
+  });
+  $('resupply-element').addEventListener('change', (event) => {
+    state.resupplyElement = event.target.value;
     recalc();
   });
 

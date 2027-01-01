@@ -55,7 +55,7 @@
 import { DAMAGE_TYPES, type DamageType, type Snapshot } from '../types.ts';
 import type { ResolvedBuild } from './build.ts';
 import { armorDamageReduction, type ScaledEnemy } from './enemy.ts';
-import { atLeastTen, COMBINED_DURATION, COMBINED_PARTS, dotTicks, effectiveArmor, ENCUMBER_TYPES, GAS_CAP, healthModifier, impactHitRatio, MERGED_TICKS, pullsBy, shieldTakes, TICK_COEFFICIENT, TICK_DAMAGE_TYPE, vulnerability, type DotContext } from './dot.ts';
+import { atLeastTen, COMBINED_DURATION, COMBINED_PARTS, dotTicks, effectiveArmor, ENCUMBER_TYPES, extraHitDamage, extraHitWorth, GAS_CAP, healthModifier, impactHitRatio, MERGED_TICKS, pullsBy, shieldTakes, TICK_COEFFICIENT, TICK_DAMAGE_TYPE, vulnerability, type DotContext } from './dot.ts';
 import type { PullCeiling } from './run-bound.ts';
 import { profileCrit, hitProfile, type HitProfile } from './hit.ts';
 import { lookup } from '../lookup.ts';
@@ -326,7 +326,7 @@ interface DirectHit { toHealth: number; toxinHealth: number; toShield: number; t
 interface DotHit { health: number; shield: number; toxin: number; dealt: Float64Array }
 interface StepDamage { shot: DirectHit; volley: number; dot: DotHit }
 
-type ForcedTarget = ProcTarget & { chance: number; requiresCrit?: boolean };
+type ForcedTarget = ProcTarget & { chance: number; requiresCrit?: boolean; worth: number };
 
 /** What a build fires with: pulls a second, pulls a magazine, and the seconds without fire after it (reload and spool-up). */
 interface Clip { rate: number; magazine: number; wait: number }
@@ -653,9 +653,9 @@ class KillSimulation {
     const perProjectile = build.damage.perProjectile;
     this.perProjectile = perProjectile;
     this.total = build.damage.projectileTotal || 1;
-    const types = DAMAGE_TYPES.filter((type) => (perProjectile[type] ?? 0) > 0);
+    const types = DAMAGE_TYPES.filter((type) => (perProjectile[type] ?? 0) > 0 || build.extraHit?.type === type);
     this.types = types;
-    this.landed = types.map((type) => (perProjectile[type] ?? 0) * this.hit.location);
+    this.landed = types.map((type) => ((perProjectile[type] ?? 0) + extraHitDamage(build, type, this.faction)) * this.hit.location);
     this.healthMod = types.map((type) => this.modOf(type));
     this.overguardMod = types.map((type) => this.modOf(type, 'Overguard') * (build.overguardDamageMultiplier));
     this.bypass = types.map((type) => type === 'toxin' && this.toxinBypass);
@@ -668,7 +668,7 @@ class KillSimulation {
     this.heatSeed = this.tickSeed('heat', lookup(TICK_COEFFICIENT, 'heat') ?? 0.5);
     this.blastSeed = (build.dotSeed) * this.faction * BLAST_COEFFICIENT * this.statusDamage * this.faction * this.hit.location;
     this.typeTargets = types.map(procTargets);
-    this.forced = (build.forcedProcs).map((proc) => ({ ...procTargets(proc.type), chance: proc.chance, requiresCrit: proc.requiresCrit }));
+    this.forced = (build.forcedProcs).map((proc) => ({ ...procTargets(proc.type), chance: proc.chance, requiresCrit: proc.requiresCrit, worth: proc.extraHit ? extraHitWorth(build, proc.type, this.faction) : 1 }));
     const ammoCost = build.ammo.cost;
     this.clip = {
       rate: Math.max(0.01, build.fireRate),
@@ -927,7 +927,7 @@ class KillSimulation {
     }
     for (const proc of this.build.forcedProcs) this.procHit(state, proc.type, pellets * proc.chance * (proc.requiresCrit ? state.pCrit : 1));
     for (const proc of this.forced) {
-      this.addProcs(state, proc, pellets * proc.chance * (proc.requiresCrit ? state.pCrit : 1), (proc.requiresCrit ? state.critOnCrit : state.averageCrit) * this.ramp);
+      this.addProcs(state, proc, pellets * proc.chance * (proc.requiresCrit ? state.pCrit : 1), (proc.requiresCrit ? state.critOnCrit : state.averageCrit) * this.ramp * proc.worth);
     }
     // The weapon's own Impact procs so far; what the arcanes add below counts as hits of its own.
     const ownImpactProcs = this.impactProcs;

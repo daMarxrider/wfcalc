@@ -14,7 +14,7 @@ import {
   COLD_OVERGUARD_CAP, coldCritBonus, dotTimingOf, factionMultiplierOf, firedWithin, HEAT_RAMP_STEPS, pulledWithin, rampAt, seededBeam, steadyProcRate,
   type EnemyHit, type HitOptions,
 } from './damage.ts';
-import { armorAfterStatus, armorBeforeStatus, dotAttack, dotToHealth, fixedDots, healthModifier, shieldTakes, sustainedPulls, TICK_DAMAGE_TYPE, viralMultiplier, vulnerability, type FixedDot } from './dot.ts';
+import { armorAfterStatus, armorBeforeStatus, dotAttack, dotToHealth, extraHitDamage, fixedDots, healthModifier, shieldTakes, sustainedPulls, TICK_DAMAGE_TYPE, viralMultiplier, vulnerability, type FixedDot } from './dot.ts';
 import { armorDamageReduction, type ScaledEnemy } from './enemy.ts';
 import { hitProfile, profileOf } from './hit.ts';
 import { lookup } from '../lookup.ts';
@@ -67,7 +67,7 @@ export class StepRates {
     const { enemy } = scaled;
     const { location } = hitProfile(build, enemy.faction);
     this.types = DAMAGE_TYPES.flatMap((type) => {
-      const raw = build.damage.perProjectile[type] ?? 0;
+      const raw = (build.damage.perProjectile[type] ?? 0) + extraHitDamage(build, type, this.faction);
       if (raw <= 0) return [];
       const landed = raw * location;
       const taken = landed * (1 + healthModifier(snapshot, type, enemy.healthClass)) * vulnerability(build, enemy, type);

@@ -29,7 +29,17 @@ export interface BuffContext {
   amp?: boolean;
   /** Who wields this ability weapon (the build's frame, else the exalted weapon's own); absent for other weapons. */
   exaltedFrame?: string;
+  /** A sniper rifle (Resupply gives it twice as much). */
+  sniper?: boolean;
+  /** Share of the shot's damage that is its direct hit; the rest is an explosion, which never hits a weak point. Absent: all of it. */
+  directShare?: number;
+  /** The element of Resupply's extra hit (default Heat). */
+  resupplyElement?: ResupplyElement;
 }
+
+/** The elements Cyte-09 can pick for Resupply (wiki). */
+export const RESUPPLY_ELEMENTS = ['heat', 'cold', 'electricity', 'toxin', 'blast', 'radiation', 'gas', 'magnetic', 'viral', 'corrosive'] as const satisfies readonly DamageType[];
+export type ResupplyElement = typeof RESUPPLY_ELEMENTS[number];
 
 export type BuffKind =
   | 'damage' // multiplies total weapon damage (same bucket as Serration)
@@ -45,7 +55,8 @@ export type BuffKind =
   | 'typeMultiplier' // multiplies each of `elements` in the final damage (Fornax Ante: +25% Cold & Radiation)
   | 'vulnerability' // each of `elements` hurts the target more, per Void Sling (Magus Accelerant)
   | 'overguardDamage' // multiplies damage to Overguard (Fornax Ante Over-Under: +50%)
-  | 'multishot'; // adds to the multishot mods
+  | 'multishot' // adds to the multishot mods
+  | 'extraHit'; // a second hit worth N% of each hit, of the element the caster picked, with that status (Resupply)
 
 export interface BuffDefinition {
   /** Stable id used by the CLI/UI. */
@@ -129,7 +140,7 @@ const byLabel =
  * | Warcry | +50% melee attack speed (Helminth 30%) | Valkyr/Warcry |
  * | Haste Mote | +30% fire rate, +20% melee attack speed | Wisp/Reservoirs |
  * | Sonar | weak points take ×5 damage | Banshee/Sonar |
- * | Resupply | +25% weapon damage | Cyte-09/Resupply |
+ * | Resupply | extra hit of 25% (sniper rifles 50%) with a guaranteed status | Cyte-09/Resupply |
  * | Energized Munitions | 75% Ammo Efficiency, multiplicative with other sources | Helminth/Energized_Munitions |
  * | Phoenix Talons | physical damage worth 30% of the whole base, after physical mods | Focus/Madurai |
  * | Void Strike | +1000% weapon damage at full energy, additive with the base damage bonuses; not on archguns | Focus/Madurai |
@@ -174,7 +185,7 @@ export const BUFFS: BuffDefinition[] = [
   { id: 'venom-dose', ability: 'Venom Dose', kind: 'element', element: 'corrosive', augment: true, pick: byLabel('damage') },
   { id: 'warcry', ability: 'Warcry', kind: 'speed', categories: ['melee'], pick: byLabel('attack', 'speed'), helminth: 30, note: 'melee attack speed only' },
   { id: 'sonar', ability: 'Sonar', kind: 'weakPoint', unit: 'multiplier' },
-  { id: 'resupply', ability: 'Resupply', kind: 'damage', pick: byLabel('weapon', 'damage') },
+  { id: 'resupply', ability: 'Resupply', kind: 'extraHit', categories: ['primary', 'secondary'], pick: (ability, { sniper }) => byLabel(sniper ? 'sniper' : 'weapon', 'damage')(ability), note: 'extra hit of 25% (sniper rifles 50%) with a guaranteed status, until you reload; counted as always up' },
   { id: 'amp', ability: 'Amp', kind: 'damage', note: 'minimum roll' },
   { id: 'haste-mote', ability: 'Reservoirs', kind: 'speed', pick: (ability, { melee }) => byLabel(melee ? 'attack speed' : 'fire rate')(ability), note: "Wisp's Haste Mote: +30% fire rate, +20% melee attack speed" },
   { id: 'covenant', ability: 'Covenant', kind: 'flatCrit', pick: byLabel('base', 'critical'), note: 'Retaliation: needs the damage prevented' },
@@ -240,20 +251,20 @@ const SCALED_BUFFS: Partial<Record<BuffKind, (value: number, raw: string, defini
 /**
  * Harrow's Retaliation: 5% base plus 1.5% per 100 damage prevented, x strength, as a FLAT crit
  * chance added after mods. The whole bonus is multiplied by 4 on weak point hits. Caps: 50% on body
- * shots, 200% on weak points (wiki: Covenant).
+ * shots, 200% on weak points (wiki: Covenant). A shot at the head that also explodes has both: the explosion the body's, and
+ * the direct hit the rest on top, as weak point crit chance.
  */
-function covenantCrit(ability: AbilityData, base: number, strength: number, context: BuffContext): Effect {
+function covenantCrit(ability: AbilityData, base: number, strength: number, context: BuffContext): Effect[] {
   const perHundred = ability.segments.find((entry) => entry.label.includes('per 100'))?.max ?? 1.5;
   const damagePrevented = Number(context.conditions?.covenantDamage ?? 0);
-  const bonus = (base + perHundred * (damagePrevented / 100)) * (strength / 100) * (context.headshot ? 4 : 1);
-  const cap = context.headshot ? 200 : 50;
-  const capped = Math.min(cap, bonus);
-  return {
-    target: 'critChance',
-    op: 'flat',
-    value: capped / 100,
-    raw: `Covenant ${capped.toFixed(0)}% flat crit chance (${String(damagePrevented)} damage prevented, cap ${String(cap)}%)`,
-  };
+  const bonus = (base + perHundred * (damagePrevented / 100)) * (strength / 100);
+  const body = Math.min(50, bonus);
+  const head = Math.min(200, 4 * bonus);
+  const note = (percent: number, cap: number): string => `Covenant ${percent.toFixed(0)}% flat crit chance (${String(damagePrevented)} damage prevented, cap ${String(cap)}%)`;
+  const everywhere = (percent: number, cap: number): Effect => ({ target: 'critChance', op: 'flat', value: percent / 100, raw: note(percent, cap) });
+  if (!context.headshot) return [everywhere(body, 50)];
+  if ((context.directShare ?? 1) >= 1) return [everywhere(head, 200)];
+  return [everywhere(body, 50), { target: 'weakPointCritChance', op: 'flat', value: (head - body) / 100, raw: `${note(head, 200)} on the direct hit` }];
 }
 
 /**
@@ -296,13 +307,14 @@ function scaledBuff(ability: AbilityData, definition: BuffDefinition, strength: 
   const own = definition.pick ? definition.pick(ability, context) : ability.value;
   const base = context.frame && !ownsAbility(context.frame, ability) ? definition.helminth ?? own : own;
   if (base === null) return [];
-  if (definition.kind === 'flatCrit') return [covenantCrit(ability, base, strength, context)];
+  if (definition.kind === 'flatCrit') return covenantCrit(ability, base, strength, context);
 
   const isMultiplier = definition.unit === 'multiplier';
   const raw = `${definition.ability} ${String(base)}${isMultiplier ? 'x' : '%'} × ${String(strength)}% strength`;
   // Bonuses are fractions (+50% -> 0.5); multipliers are factors (x2.5 -> 2.5).
   const scale = strength / 100;
   const value = isMultiplier ? base * scale : (base / 100) * scale;
+  if (definition.kind === 'extraHit') return [{ target: 'extraHit', element: context.resupplyElement ?? 'heat', op: 'add', value, raw: `${raw}, as an extra hit` }];
   const effect = lookup(SCALED_BUFFS, definition.kind);
   return effect ? [effect(value, raw, definition)] : [];
 }

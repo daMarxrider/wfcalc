@@ -311,6 +311,8 @@ The finish request may be up to 24 MB (every other route: 1 MB).
   search endpoints and overrides `"form"` in `incarnon`; without it the `incarnon` list decides.
 - `elementBonus` is the Kuva/Tenet bonus (`value` as a fraction or a percentage).
 - `conditions.covenantDamage` feeds Harrow's Covenant (damage prevented).
+- `resupplyElement` is the element of Resupply's extra hit (the `resupply` buff): `heat` (default), `cold`, `electricity`,
+  `toxin`, `blast`, `radiation`, `gas`, `magnetic`, `viral` or `corrosive`.
 - `eximus` adds the level-scaled Eximus Overguard; `overguard` sets an explicit amount instead, `0` also switches off what a Nox or Scaldra Dedicant always has.
 - `targets` reports a group: abilities hit N enemies at full damage; Torid's Incarnon chains to
   N targets in total (75% per link); an AoE weapon gives the extras only the radial share. A

@@ -41,7 +41,7 @@ import { buildFromJson, enemyFrom, flagField, numberField, shardsFrom } from './
 import { InputError } from './errors.ts';
 import { enemyWarnings, scaleEnemy } from './engine/enemy.ts';
 import { DEFAULT_KILLS, hitEnemy } from './engine/damage.ts';
-import { BUFFS, availableBuffs } from './engine/buffs.ts';
+import { BUFFS, RESUPPLY_ELEMENTS, availableBuffs } from './engine/buffs.ts';
 import { RIVEN_ATTRIBUTES, type RivenSpec } from './engine/riven.ts';
 import { shardsFromText, type ShardSpec } from './engine/shards.ts';
 import type { ModularKind, Snapshot } from './types.ts';
@@ -260,6 +260,7 @@ function buildFromArgs(snapshot: Snapshot, args: Args, mods: string[]): Build {
     sniperCombo: flag(args, 'sniper-combo') ? Number(flag(args, 'sniper-combo')) : undefined,
     heavyAttack: args.flags.has('heavy'),
     residualElement: RESIDUAL_ELEMENTS.find((element) => element === flag(args, 'residual')),
+    resupplyElement: RESUPPLY_ELEMENTS.find((element) => element === flag(args, 'resupply')),
     // Augments go here, not into --frame-mods: frame mods replace --strength with their own total.
     augments: flagAll(args, 'augment').flatMap((entry) => entry.split(',')).map((e) => parseModArg(e.trim())).filter((e) => e.name),
     chromaticElement: CHROMATIC_ELEMENTS.find((element) => element === flag(args, 'chromatic')),
@@ -1357,6 +1358,7 @@ Options: --mod NAME[:R<rank>]  --arcane NAME[:R<rank>] (search: auto)  --buff ro
          --shattering-impact 30      (melee hits that chipped the target's base armour)
          --combo-hits 220  --heavy   (melee combo multiplier / heavy attack)
          --residual toxin            (Residual zone element for Theorem Demulcent)
+         --resupply viral            (element of Resupply's extra hit, with --buff resupply; default heat)
          --augment "Chromatic Blade:R3"  (the frame's augments for its exalted weapon)
          --chromatic cold            (Chromatic Blade element on Exalted Blade; default heat)
          --stacks surgeShot=1400     (Secondary Surge: Energy on the next shot)

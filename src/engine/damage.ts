@@ -13,7 +13,7 @@ import { DAMAGE_TYPES, type DamageType, type Snapshot, type WeaponChain } from '
 import { radialOf, resolveBuild, resolveExplosion, statsForMode, type Build, type ResolvedBuild } from './build.ts';
 import { arcaneBuildUp, buildUpStacksAt, runKillSources, type BuildUpSource } from './arcanes.ts';
 import { armorDamageReduction, type ScaledEnemy } from './enemy.ts';
-import { arcaneProcRates, atLeastTen, computeDot, firingStretches, GAS_CAP, procRates, pullsBy, pullsIntegral, shieldTakes, sustainedPulls, effectiveArmor, TICK_DAMAGE_TYPE, viralMultiplier, vulnerability, type DotContext, type DotEntry } from './dot.ts';
+import { arcaneProcRates, atLeastTen, computeDot, extraHitDamage, firingStretches, GAS_CAP, procRates, pullsBy, pullsIntegral, shieldTakes, sustainedPulls, effectiveArmor, TICK_DAMAGE_TYPE, viralMultiplier, vulnerability, type DotContext, type DotEntry } from './dot.ts';
 import { automaticAttenuation, resolveAttenuation, type AttenuationProfile, type ResolvedAttenuation } from './attenuation.ts';
 import { hitProfile, type HitProfile } from './hit.ts';
 import { StepRates } from './step-rates.ts';
@@ -699,7 +699,7 @@ function sameShares(a: ResolvedBuild, b: ResolvedBuild): boolean {
 
 /** Whether two builds have the same guaranteed procs, element, Impact and faction bonuses and debuffs. */
 const sameProcs = (a: ResolvedBuild, b: ResolvedBuild): boolean =>
-  (['forcedProcs', 'elementBonuses', 'impactProcs', 'factionBonus', 'debuffs'] as const).every((key) => JSON.stringify(a[key]) === JSON.stringify(b[key]));
+  (['forcedProcs', 'extraHit', 'elementBonuses', 'impactProcs', 'factionBonus', 'debuffs'] as const).every((key) => JSON.stringify(a[key]) === JSON.stringify(b[key]));
 
 /**
  * The build a run's ceiling is read from (pullCeiling): its on-kill stacks at their caps. Null where more
@@ -1793,13 +1793,17 @@ function typeDamage(context: HitContext, type: DamageType, raw: number): { entry
 /** Every damage type of one projectile, summed per layer. */
 function projectileDamage(context: HitContext): { breakdown: TypeBreakdown[]; shield: number; health: number; overguard: number } {
   const breakdown: TypeBreakdown[] = [];
+  const { build, factionMultiplier, totalRaw } = context;
   let shield = 0;
   let health = 0;
   let overguard = 0;
   for (const type of DAMAGE_TYPES) {
-    const raw = context.build.damage.perProjectile[type] ?? 0;
+    // The extra hit is a second hit, and rolls no status of the weapon's.
+    const own = build.damage.perProjectile[type] ?? 0;
+    const raw = own + extraHitDamage(build, type, factionMultiplier);
     if (raw <= 0) continue;
     const typed = typeDamage(context, type, raw);
+    typed.entry.procShare = own / totalRaw;
     overguard += typed.overguard;
     breakdown.push(typed.entry);
     health += typed.entry.toHealth;
