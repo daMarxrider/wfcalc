@@ -749,8 +749,9 @@ needs 1 - j c of a kill and `groupTimeToKill` = time to kill x sum of those. Nei
 as identical and in range; the Blast burst at 10 stacks is not modelled. Without the simulation
 the steady estimate uses the Electricity and Gas dps over the kill plus 1.5 s of pending Blast.
 Objective `group` (search, brute force, Find tab, CLI/API `--objective group`) ranks by
-`groupTimeToKill` for 5 enemies (`GROUP_SIZE`); the GPU pre-filter still ranks by single-target
-time to kill, and the exact pass on its shortlist re-ranks by group time.
+`groupTimeToKill` for 5 enemies (`GROUP_SIZE`). The GPU pre-filter ranks by the same rule (#565): it counts
+Electricity, Gas and Blast, but not what a few extras spread (Exodia Force, the lingering zone of Residual
+kitguns, Corecracker's overspheres). The exact pass on its shortlist counts those too.
 
 A tick is seeded when it procs (crit, location, faction, status damage of that hit) and lands
 through the target's state at that moment. Heat on expected values: a chain is alive with

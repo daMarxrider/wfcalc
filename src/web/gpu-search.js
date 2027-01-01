@@ -123,6 +123,8 @@ export const P = (() => {
   // Changes to the crit, status and multishot after their sums (gpu-model.ts lateParams); all skipped unless lateStats is on.
   field('lateStats'); field('doughty'); field('duplicate'); field('enervate'); field('enervatePellets');
   field('nextChance'); field('nextOnCrit'); field('nextCrit'); field('nextStatus'); field('gatedBelow'); field('gatedMultiplier'); field('gatedBonus');
+  // The enemies of the group objective, 0 for another one.
+  field('group');
   layout.size = at;
   return layout;
 })();
@@ -591,6 +593,7 @@ function plainBar(on, bar, seconds) {
  * stacks halfway through that kill (upFraction). Active reload buffs (#127) move from their
  * long-fight share to their share of the fight each pass saw, the first reload at the fire rate
  * without them (damage.ts builtUpHit: the same rounds, damped from the third).
+ * For a group the score is the kill speed over the kills' worth of time the whole group takes (clearWork).
  * `run.stop` is the score to reach; 0 prices every pass in full.
  */
 function scoreAmmo(params, A, B, order, plain, run) {
@@ -613,12 +616,13 @@ function scoreAmmo(params, A, B, order, plain, run) {
     if (limit) limit.fights++;
     const a = withReloads(params, withUps(params, A, 0, fractions), 0, reloads, shares);
     const b = withReloads(params, withUps(params, B, NC, fractions), NC, reloads, shares);
-    score = scoreState(params, a, b, order, plain, spacing, out);
+    const speed = scoreState(params, a, b, order, plain, spacing, out);
+    score = speed > 0 ? speed / out.clearWork() : speed;
     run.stopped = out.stopped;
     if (!(score > 0) || last) break;
     if (k === 0) {
-      if (limits && Math.max(score, out.limit) <= stop) break;
-      if (params[P.killBuffs] > 0) spacing = 1 / score;
+      if (limits && Math.max(speed / out.leastWork, out.limit) <= stop) break;
+      if (params[P.killBuffs] > 0) spacing = 1 / speed;
       fractions = fractions.map((_, i) => upFraction(params, i, plain, out));
       cycle = out.cycle;
       firstReload = out.magazine / offFireRate(params, out, reloads) + out.pause;
@@ -631,6 +635,13 @@ function scoreAmmo(params, A, B, order, plain, run) {
     if (k === 0 && platedStays(rule, reloads, shares, out.plated)) break;
   }
   return score;
+}
+
+/** The kills' worth of time a group takes when each kill takes `share` of every other enemy's health (damage.ts groupWork). */
+function groupWork(targets, share) {
+  let work = 0;
+  for (let enemy = 0; enemy < targets; enemy++) work += Math.max(0, 1 - enemy * Math.min(1, share));
+  return work;
 }
 
 /** Build-up slots in use. */
@@ -955,6 +966,9 @@ function scoreState(params, A, B, order, plain, killSpacing, out = {}) {
   // sustained pull rate (damage.ts hitOnce in steady mode: withSteadyCrit, steadyStatusDebuffs).
   // Cold procs per pull before the build-up (damage.ts coldProcsPerPull), set by layerDps.
   let coldPerPull = 0;
+  // What spreads to the enemies beside the target (damage.ts groupClear), set by layerDps: the Electricity and Gas damage a second,
+  // and per pull the Blast stacks and their damage if they burst.
+  let spread = { chain: 0, burst: 0, stacks: 0 };
   // `coldStep`: mid-fight, the Cold bonus the step's shots average on Cold's timeline (coldTimeline).
   const layerDps = (at, firing, beam, half = 0, coldStep = undefined) => {
     const stacks = (rate, life, cap) => (steady ? Math.min(cap, rate * pulledWithin(at, life, half)) : 0);
@@ -1023,6 +1037,7 @@ function scoreState(params, A, B, order, plain, killSpacing, out = {}) {
     const dotBeam = midFight ? 1 : beam;
     let dotDps = 0;
     let dotShield = 0;
+    spread = { chain: 0, burst: 0, stacks: 0 };
     for (const [t, coefficient, fixedTicks, delay, length] of DOT) {
       const ticks = fixedTicks || Math.max(1, Math.floor(6 * duration + 1e-9));
       const share = damage[t] / total;
@@ -1055,8 +1070,12 @@ function scoreState(params, A, B, order, plain, killSpacing, out = {}) {
       const active = procs * 6 * duration;
       const kept = t === T.gas && active > GAS_CAP ? GAS_CAP / active : 1;
       const plusOne = merged ? (1 - Math.exp(-active)) * scale : 0;
-      const attacker = (weighted * raw * ticks * kept + plusOne) * toShield * landed;
+      const sustained = (weighted * raw * ticks * kept + plusOne) * toShield;
+      const attacker = sustained * landed;
       dotDps += attacker * toHealth * dotBeam;
+      if (t === T.electricity || t === T.gas) spread.chain += attacker * toHealth * dotBeam;
+      // A burst deals 300% where the proc deals 30%, with the beam ramp of the hit (damage.ts blastStretchOf).
+      if (t === T.blast) { spread.burst = (10 * sustained * toHealth * beam) / pulls; spread.stacks = procs / pulls; }
       // Slash ticks are True damage (dot.ts TICK_DAMAGE_TYPE).
       if (params[P.shield] > 0 && !(t === T.toxin && params[P.toxinBypass] > 0)) dotShield += attacker * dotBeam * magnetic * params[P.shieldTakes + (t === T.slash ? T.true : t)];
     }
@@ -1074,6 +1093,26 @@ function scoreState(params, A, B, order, plain, killSpacing, out = {}) {
   const pooled = pools[0] + pools[1] + pools[2];
   const full = layerDps(Infinity, 1, beamShare(Infinity));
   const killTime = spendLayers([...pools], Infinity, full);
+  const group = params[P.group];
+  // The least clearWork can get, however the fight goes on: a kill per enemy when nothing spreads, else one (docs/performance_research.md, appendix J).
+  out.leastWork = spread.chain > 0 || spread.stacks > 0 ? 1 : Math.max(1, group);
+  // What each enemy beside the target had taken at the last step's start (as if all Blast procs burst), and the seconds the fight ends at (finish).
+  let before = { seconds: 0, chain: 0, bursts: 0 };
+  let end = killTime;
+  /** The kills' worth of time the group takes with the fight over at `end` (damage.ts groupClear, blastFightOf, blendBlast); 1 for another objective. */
+  out.clearWork = () => {
+    if (group === 0) return 1;
+    const since = Math.max(0, end - before.seconds);
+    let health = before.chain + spread.chain * since;
+    if (spread.stacks > 0) {
+      const fired = steady ? firedBy(end) - firedBy(before.seconds) : pulls * since;
+      const lastFuse = Math.max(1, firedBy(end) - firedBy(end - 1.5 * duration));
+      const pending = lastFuse * spread.burst;
+      const reach = atLeastTen(lastFuse * spread.stacks);
+      health += (1 - reach) * pending + reach * Math.max(pending, before.bursts + spread.burst * fired);
+    }
+    return groupWork(group, health / params[P.health]);
+  };
   if (!(killTime > 0)) return 0;
   if (!steady) return 1 / killTime;
   // Kills per minute (damage.ts killRate): pulls per second over the pulls the kill took, so a
@@ -1083,6 +1122,7 @@ function scoreState(params, A, B, order, plain, killSpacing, out = {}) {
   // at a magazine's end no longer jumps by a whole reload.
   const kills = Math.max(1, Math.floor(params[P.kills]) || 1);
   const finish = (seconds) => {
+    end = seconds;
     // Seconds per kill, for the build-up arcanes (upFraction).
     out.kill = kills > 1 ? secondsToFire(kills * firedBy(seconds)) / kills : seconds;
     if (kills > 1) return kills / secondsToFire(kills * firedBy(seconds));
@@ -1121,7 +1161,7 @@ function scoreState(params, A, B, order, plain, killSpacing, out = {}) {
   let checked = false;
   for (let i = 0; i < 48; i++) {
     // The kill comes after t, and a later kill never scores higher.
-    if (out.stop > 0 && t > 0 && finish(t) < out.stop) { out.stopped = true; return 0; }
+    if (out.stop > 0 && t > 0 && finish(t) / out.leastWork < out.stop) { out.stopped = true; return 0; }
     // The grid runs to the kill; a build whose settled rate never kills stops (damage.ts run, #352).
     if (t >= settled && !checked) {
       checked = true;
@@ -1131,11 +1171,12 @@ function scoreState(params, A, B, order, plain, killSpacing, out = {}) {
     const kill = progress(t, next);
     if (kill !== null) {
       // A state with less damage is alive at t too, so no kill of its own scores above this (rule R).
-      out.limit = t > 0 ? finish(t) : Infinity;
+      out.limit = t > 0 ? finish(t) / out.leastWork : Infinity;
       return finish(t + killIn(lastsFrom(t), next - t, kill));
     }
     pools = after;
     if (pools[0] + pools[1] + pools[2] <= 1e-3 * pooled) return finish(next);
+    before = { seconds: next, chain: before.chain + spread.chain * (next - t), bursts: before.bursts + spread.burst * (firedBy(next) - firedBy(t)) };
     t = next;
     step *= 1.6;
   }
@@ -1332,8 +1373,9 @@ export function cpuSearch(model, limit = model.keep) {
  * The damage model in WGSL, shared by both searches; layout constants baked in. `unroll` writes
  * layerDps's two loops out per type: 1.7x faster on hardware GPUs in Chromium and Firefox, but
  * SwiftShader's compiler needs over 5 GB for it, so software adapters get the loops.
+ * `single` and `group` add what only an explosion that ignores multishot and the group objective need.
  */
-function scoringWgsl(unroll, single) {
+function scoringWgsl(unroll, single, group) {
   // The base damage of a pellet; only the few weapons with an explosion that ignores multishot pay for the difference (JS attackAt).
   const base = (t) => (single ? `(params[${P.stats}u + ${t}] - params[${P.radial}u + ${t}] * kLess)` : `params[${P.stats}u + ${t}]`);
   const innate = (e) => (single ? `(params[${P.innate}u + ${e}] - params[${P.radial + 3}u + ${e}] * kLess)` : `params[${P.innate}u + ${e}]`);
@@ -1529,7 +1571,12 @@ fn scoreAmmo(order: array<u32, 4>, len: u32, plain: bool) -> f32 {
     kStop = 0.0;
     if (last || kLimits) { kStop = kBar; }
     score = scoreState(order, len, plain, spacing);
-    if (k >= 1u) { applyUps(-1.0); }
+${group ? `    let speed = score;
+    if (speed > 0.0) {
+      score = speed / clearWork();
+      if (kLimits) { kLimit = max(kLimit, speed / kLeastWork); }
+    }
+` : ''}    if (k >= 1u) { applyUps(-1.0); }
     if (moved) { applyReloads(-1.0); }
     if (!(score > 0.0) || last) { break; }
     if (k == 0u) {
@@ -1537,7 +1584,7 @@ fn scoreAmmo(order: array<u32, 4>, len: u32, plain: bool) -> f32 {
       // damage (rule R), never score higher: an order that cannot reach the bar here is dropped. So its score differs
       // from the JS copy's, but both are under the bar.
       if (kLimits && max(score, kLimit) <= kBar) { break; }
-      if (params[${P.killBuffs}u] > 0.0) { spacing = 1.0 / score; }
+      if (params[${P.killBuffs}u] > 0.0) { spacing = 1.0 / ${group ? 'speed' : 'score'}; }
       for (var i = 0u; i < kUps; i++) { kUpFrac[i] = upFraction(i, plain); }
       cycle = kCycle;
       firstReload = kMagazine / offFireRate() + (kCycle - kFireTime);
@@ -1913,24 +1960,29 @@ ${single ? `    shareExplosion();
   var rootHighF = 0.0;
   var side = 0;
   var checked = false;
-  for (var turn = 0u; turn <= 240u; turn++) {
+${group ? `  kTaken = vec2<f32>(0.0);
+  kSince = 0.0;
+` : ''}  for (var turn = 0u; turn <= 240u; turn++) {
     // The kill comes after t (and after the root's lower end), and a later kill never scores higher. A fight that
     // limits other passes counts from t: they are proven alive there, but not at a time inside the step (rule R).
     var alive = t + rootLow;
     if (kLimits) { alive = t; }
-    if (kStop > 0.0 && alive > 0.0 && finish(alive) < kStop) { kStopped = true; return 0.0; }
+    if (kStop > 0.0 && alive > 0.0 && finish(alive)${group ? ' / kLeastWork' : ''} < kStop) { kStopped = true; return 0.0; }
     kPools = pools;
     let kill = progress(t, next, turn == 0u);
     if (turn == 0u) {
       full = kRates;
       if (!(kill > 0.0)) { return 0.0; }
-      if (!kSteady) { return 1.0 / kill; }
+${group ? `      // A kill per enemy when nothing spreads, else at least one (JS leastWork).
+      kLeastWork = select(params[${P.group}u], 1.0, kSpread.x > 0.0 || kSpread.z > 0.0);
+      kEnd = kill;
+` : ''}      if (!kSteady) { return 1.0 / kill; }
       coldStart();
       continue;
     }
     if (!rooting && kill >= 0.0) {
       rooting = true;
-      if (kLimits) { kLimit = 1e30; if (t > 0.0) { kLimit = finish(t); } }
+      if (kLimits) { kLimit = 1e30; if (t > 0.0) { kLimit = finish(t)${group ? ' / kLeastWork' : ''}; } }
       rootLength = next - t;
       rootHigh = rootLength;
       rootHighF = rootLength - kill;
@@ -1966,7 +2018,9 @@ ${single ? `    shareExplosion();
     pools = kPools;
     if (pools.x + pools.y + pools.z <= 1e-3 * pooled) { return finish(next); }
     if (cOn) { coldCommit(); }
-    t = next;
+${group ? `    kTaken += vec2<f32>(kSpread.x * (next - t), kSpread.y * (firedBy(next) - firedBy(t)));
+    kSince = next;
+` : ''}    t = next;
     step *= 1.6;
     steps++;
     shrinks = 0u;
@@ -1986,7 +2040,36 @@ ${single ? `    shareExplosion();
   if (rest < 0.0) { return 0.0; }
   return finish(secondsToFire(firedBy(t) + rest * kPulls));
 }
-
+${group ? `
+// What spreads to the enemies beside the target at the last step's state (JS spread): Electricity and Gas damage a second, and
+// per pull the Blast damage if it bursts and the Blast stacks.
+var<private> kSpread: vec3<f32>;
+// The last step's start, and the Electricity and Gas and the Blast bursts each of them had taken by then (JS before).
+var<private> kSince: f32;
+var<private> kTaken: vec2<f32>;
+// The seconds the fight ends at (finish), and the least clearWork can get.
+var<private> kEnd: f32;
+var<private> kLeastWork: f32;
+fn groupWork(share: f32) -> f32 {
+  var work = 0.0;
+  for (var enemy = 0.0; enemy < params[${P.group}u]; enemy += 1.0) { work += max(0.0, 1.0 - enemy * min(1.0, share)); }
+  return work;
+}
+// The kills' worth of time the group takes with the fight over at kEnd (JS clearWork).
+fn clearWork() -> f32 {
+  let since = max(0.0, kEnd - kSince);
+  var health = kTaken.x + kSpread.x * since;
+  if (kSpread.z > 0.0) {
+    var fired = kPulls * since;
+    if (kSteady) { fired = firedBy(kEnd) - firedBy(kSince); }
+    let lastFuse = max(1.0, firedBy(kEnd) - firedBy(kEnd - 1.5 * kDuration));
+    let pending = lastFuse * kSpread.y;
+    let reach = atLeastTen(lastFuse * kSpread.z);
+    health += (1.0 - reach) * pending + reach * max(pending, kTaken.y + kSpread.y * fired);
+  }
+  return groupWork(health / params[${P.health}u]);
+}
+` : ''}
 // Steps end where the state jumps: the DoT delays, Blast's window, and with a Heat chain its strip steps (JS breaks).
 fn nextBreak(t: f32, heat: bool) -> f32 {
   var best = 1e30;
@@ -2042,7 +2125,8 @@ fn seededBeam(t: f32, life: f32) -> f32 {
 fn finish(seconds: f32) -> f32 {
   // A run of kills (JS finish): N times the pulls this kill took, with whole reloads, per kill.
   let kills = max(1.0, floor(params[${P.kills}u]));
-  kKill = seconds;
+${group ? `  kEnd = seconds;
+` : ''}  kKill = seconds;
   if (kills > 1.0) { kKill = secondsToFire(kills * firedBy(seconds)) / kills; }
   if (kills > 1.0) { return kills / secondsToFire(kills * firedBy(seconds)); }
   if (params[${P.kpm}u] > 0.0) { return kPulls / firedBy(seconds); }
@@ -2391,7 +2475,8 @@ fn layerDps(at: f32, firing: f32, inf: bool, beam: f32) -> vec4<f32> {
   let perShot = averageCrit * kMultishot * kFaction;
 
   var dotDps = 0.0;
-  // Mid-fight the ticks carry their own beam ramp (seededBeam); settled they take the magazine's mean.
+${group ? `  kSpread = vec3<f32>(0.0);
+` : ''}  // Mid-fight the ticks carry their own beam ramp (seededBeam); settled they take the magazine's mean.
   var dotBeam = beam;
   if (kSteady && !inf) { dotBeam = 1.0; }
   var dotShield = 0.0;
@@ -2456,7 +2541,13 @@ fn layerDps(at: f32, firing: f32, inf: bool, beam: f32) -> vec4<f32> {
     if (merged) { mergedOne = (1.0 - exp(-stacked)) * scale; }
     let landed = (weighted * rawTick * ticks * kept + mergedOne) * kZoneMul * (1.0 + hm) * landedShare;
     dotDps += landed * (1.0 - tdr) * viral * dotBeam;
-    var tickType = t;
+${group ? `    if (t == ${T.electricity}u || t == ${T.gas}u) { kSpread.x += landed * (1.0 - tdr) * viral * dotBeam; }
+    // A burst deals 300% where the proc deals 30%, with the beam ramp of the hit (JS layerDps).
+    if (t == ${T.blast}u) {
+      kSpread.y = 10.0 * weighted * rawTick * kZoneMul * (1.0 + hm) * (1.0 - tdr) * viral * beam / kPulls;
+      kSpread.z = procs / kPulls;
+    }
+` : ''}    var tickType = t;
     if (t == ${T.slash}u) { tickType = ${T.true}u; }
     if (params[${P.shield}u] > 0.0 && !(t == ${T.toxin}u && params[${P.toxinBypass}u] > 0.0)) { dotShield += landed * dotBeam * magnetic * params[${P.shieldTakes}u + tickType]; }
   }`)}
@@ -2540,8 +2631,8 @@ fn bestScore(mask: u32) -> f32 {
 const MAX_SLOTS = 8;
 
 /** WGSL for the combination search, the same for every model: a compile takes tens of seconds on some drivers. */
-export function shaderSource(unroll = true, single = false) {
-  return scoringWgsl(unroll, single) + /* wgsl */ `
+export function shaderSource(unroll = true, single = false, group = false) {
+  return scoringWgsl(unroll, single, group) + /* wgsl */ `
 struct Batch { top: u32, base: u32, count: u32, threshold: f32, slots: u32 }
 struct Hit { score: f32, rank: u32 }
 @group(0) @binding(2) var<storage, read> clash: array<u32>;
@@ -2622,8 +2713,8 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>, @builtin(num_workgroups) 
  * WGSL for the riven picker: thread (riven r, slot i) scores the build without its mod i plus the
  * riven's four stat vectors (candidates slots + ... in the model; an empty one for a stat it lacks).
  */
-export function rivenShaderSource(unroll = true, single = false) {
-  return scoringWgsl(unroll, single) + /* wgsl */ `
+export function rivenShaderSource(unroll = true, single = false, group = false) {
+  return scoringWgsl(unroll, single, group) + /* wgsl */ `
 struct RivenBatch { base: u32, count: u32, slots: u32, pad: u32 }
 @group(0) @binding(2) var<storage, read> rivens: array<u32>;
 @group(0) @binding(3) var<uniform> rivenBatch: RivenBatch;
@@ -2730,7 +2821,7 @@ export async function gpuSearch(model, { onProgress, signal, allowFallback = fal
   // Every slot is fixed: one build, nothing to dispatch. The exact pass scores it.
   if (model.slots === 0) return { winners: [{ score: proxyScore(model, []), combo: [] }], drift: 0, adapter: adapterName(adapter), timing: { dispatches: 0, waitMs: 0, setupMs: 0 } };
   const setupStarted = performance.now();
-  const { device, pipeline } = await devicePipeline(adapter, shaderSource(!isFallback(adapter), model.params[P.single] > 0));
+  const { device, pipeline } = await devicePipeline(adapter, shaderSource(!isFallback(adapter), model.params[P.single] > 0, model.params[P.group] > 0));
   const setupMs = performance.now() - setupStarted;
   const buffers = [];
   try {
@@ -2865,7 +2956,7 @@ export async function gpuRivenSearch(model, { onProgress, signal, allowFallback 
   const adapter = await gpuAdapter(allowFallback);
   if (!adapter) throw new Error('WebGPU: no hardware GPU adapter in this browser');
   const started = performance.now();
-  const { device, pipeline } = await devicePipeline(adapter, rivenShaderSource(!isFallback(adapter), model.params[P.single] > 0));
+  const { device, pipeline } = await devicePipeline(adapter, rivenShaderSource(!isFallback(adapter), model.params[P.single] > 0, model.params[P.group] > 0));
   const buffers = [];
   try {
     const slots = model.slots;
