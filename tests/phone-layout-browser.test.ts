@@ -214,7 +214,7 @@ const FILL = `(async () => {
   if (![...document.querySelectorAll('#find-out .chip')].some((chip) => chip.textContent.trim().startsWith('planned'))) throw new Error('no planned-vs-budget chip');
   // the other tabs
   tab('abilities'); document.getElementById('ability-run').click(); await until(() => document.getElementById('ability-out').children.length, 'ability result');
-  tab('compare'); document.getElementById('compare-run').click(); await until(() => document.getElementById('compare-out').children.length, 'compare result');
+  tab('compare'); document.querySelector('.compare-list li:last-child .compare-pick').click(); await until(() => document.querySelector('#compare-out table.compare'), 'compare result');
   tab('riven'); document.getElementById('riven-run').click(); await until(() => document.getElementById('riven-out').children.length, 'riven result');
   tab('drops'); setValue('drops-q', 'Serration'); await until(() => document.querySelector('#drops-matches > *'), 'drops matches');
   const match = document.querySelector('#drops-matches > *'); if (match) match.click();

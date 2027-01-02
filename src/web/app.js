@@ -14,6 +14,7 @@ import { showPortauTab } from './portau.js';
 import { RENAMED_MODS } from './renamed-mods.js';
 import { askInToast, initScreenshotImport, openChoices, readScreenshot, showImportToast } from './build-import.js';
 import { ARCANE_SET_TRIES, arcaneCandidates, bestSetResult } from './all-rounder.js';
+import { createCompareTab } from './compare-tab.js';
 import { createStatusLine, statusLineEnabled, STATUS_KEY } from './find-progress.js';
 import { bruteRoute, enemyRoomText, missionChips, missionRequestFields, noKillLines, resultScore, withMissionAsked } from './mission.js';
 
@@ -191,6 +192,8 @@ let allMods = [];
 /** Weapon metadata by name, for capacity and polarity matching. */
 const weaponData = new Map();
 let allBuffs = [];
+/** Every weapon arcane, from /api/arcanes. */
+let allArcanes = [];
 /** Archon Shard bonuses by colour, from /api/shards. */
 let shardCatalog = {};
 /** Sniper zoom levels and combo minimums, from /api/snipers. */
@@ -421,15 +424,16 @@ const nameSuggestions = (text, names) => {
     .map((name) => ({ value: `${lead}${name}`, name }));
 };
 
-/** Mod names that fit a weapon, fetched once per weapon. */
-const modNameCache = new Map();
-const modNamesFor = (weapon) => {
-  if (!modNameCache.has(weapon)) {
-    modNameCache.set(weapon, getJson(`/api/mods?weapon=${encodeURIComponent(weapon)}`)
-      .then((mods) => mods.map((mod) => mod.name)).catch(() => []));
+/** The mods that fit a weapon, fetched once per weapon. */
+const modCache = new Map();
+const modsFor = (weapon) => {
+  if (!modCache.has(weapon)) {
+    modCache.set(weapon, getJson(`/api/mods?weapon=${encodeURIComponent(weapon)}`)
+      .catch(() => []));
   }
-  return modNameCache.get(weapon);
+  return modCache.get(weapon);
 };
+const modNamesFor = async (weapon) => (await modsFor(weapon)).map((mod) => mod.name);
 
 /** The one suggestion menu, shared by every autocompleted input: shows `name`, inserts `value`. */
 const completeMenu = document.createElement('ul');
@@ -528,13 +532,6 @@ const rivenText = (riven) => (riven
     ...(riven.malus ? [`-${riven.malus}${riven.values?.[riven.malus] !== undefined ? `=${riven.values[riven.malus]}` : ''}`] : [])].join(',')
   : '');
 
-const parseElementBonus = (text) => {
-  const [type, raw] = text.split(':');
-  const amount = Number((raw ?? '').replace('%', ''));
-  if (!type?.trim() || !Number.isFinite(amount)) return null;
-  return { type: type.trim().toLowerCase(), value: amount > 1 ? amount / 100 : amount };
-};
-
 const parseNameList = (text) =>
   text.split(',').map((name) => name.trim()).filter(Boolean).map((name) => ({ name }));
 
@@ -551,6 +548,7 @@ function showTab(name) {
   if (name === 'find') renderFindForm();
   renderContext();
   renderStageSums();
+  if (name === 'compare') compareTab.show();
   if (name === 'riven') renderRivenTab();
   if (name === 'drops') showDropsTab();
   if (name === 'primes') showPrimesTab();
@@ -634,7 +632,6 @@ function renderStageSums() {
   const text = (id) => $(id).tagName === 'SELECT' ? $(id).selectedOptions[0]?.textContent : $(id).value.trim();
   const mods = state.mods.filter((mod) => mod?.name).length;
   const build = `${state.weapon || 'No weapon'} · ${mods} mod${mods === 1 ? '' : 's'} · ${state.enemy || 'No enemy'} L${state.level}`;
-  $('cmp-a-sum').textContent = build;
   $('riven-build-sum').textContent = build;
   const dock = (id, rows) => { $(id).innerHTML = rows.map(([k, v]) => `<div title="${escapeHtml(k + ': ' + v)}">${k}<b>${escapeHtml(v)}</b></div>`).join(''); };
   const method = { search: 'Quick search', bruteforce: 'Brute force', parts: 'Modular parts' }[findMethod()];
@@ -646,11 +643,6 @@ function renderStageSums() {
   dock('ability-sum', [
     ['Ability', text('ability-select') || '—'],
     ['Target', `${$('ability-enemy').value.trim() || $('ability-enemy').placeholder} · L${$('ability-level').value}${$('ability-sp').checked ? ' · SP' : ''}`],
-  ]);
-  const bMods = $('b-mods').value.split(',').filter((name) => name.trim()).length;
-  dock('compare-sum', [
-    ['A', `${state.weapon || '—'} · current`],
-    ['B', compareB && !bMods && !$('b-weapon').value.trim() ? compareB.label : `${$('b-weapon').value.trim() || compareB?.state.weapon || 'same weapon'} · ${bMods ? `${bMods} mod${bMods === 1 ? '' : 's'}` : compareB ? compareB.label : 'A\'s mods'}`],
   ]);
   dock('riven-sum', [['Weapon', state.weapon || '—'], ['Goal', text('riven-objective')]]);
 }
@@ -2016,6 +2008,7 @@ async function recalc() {
   saveToUrl();
   renderContext();
   renderStageSums();
+  if ($('tab-compare').classList.contains('active')) compareTab.show();
   if (!state.weapon) {
     $('stats').innerHTML = '<p class="hint">Pick a weapon to start.</p>';
     for (const id of ['weapon-summary', 'damage-bars', 'contributions', 'target-report', 'notes']) $(id).innerHTML = '';
@@ -2034,88 +2027,26 @@ async function recalc() {
 
 /** ---------- compare ---------- */
 
-const COMPARE_KEY = 'wfcalc.compareB';
-let compareB = (() => {
-  try {
-    return JSON.parse(localStorage.getItem(COMPARE_KEY));
-  } catch {
-    return null;
-  }
-})();
-
-/** Slot B = a full build snapshot (label + state); null means "A with the override fields". */
-function setCompareB(label, snapshot) {
-  const copy = JSON.parse(JSON.stringify(snapshot));
+/** A saved or shared state in full: every field set, today's mod names, one copy of each mod (like dedupeMods does for the Build tab). */
+function completeState(snapshot) {
+  const copy = { ...emptyState(), ...structuredClone(snapshot) };
   const seen = new Set();
-  // one copy of each mod, like dedupeMods does for A
   copy.mods = (copy.mods ?? []).map((mod) => (mod?.name ? { ...mod, name: RENAMED_MODS[mod.name] ?? mod.name } : mod))
     .map((mod) => (!mod?.name || seen.has(mod.name) ? { name: '' } : (seen.add(mod.name), mod)));
-  compareB = { label, state: { ...emptyState(), ...copy } };
-  persistCompareB();
+  return copy;
 }
 
-function persistCompareB() {
-  if (compareB) localStorage.setItem(COMPARE_KEY, JSON.stringify(compareB));
-  else localStorage.removeItem(COMPARE_KEY);
-  renderCompareB();
-}
-
-function renderCompareB() {
-  const mods = compareB?.state.mods.filter((mod) => mod.name).length;
-  $('compare-b-source').textContent = compareB
-    ? `B: ${compareB.label} · ${compareB.state.weapon} · ${mods} mods`
-    : 'B: same build as A (use the fields below to change it)';
-  $('compare-swap').hidden = $('compare-clear').hidden = !compareB;
-  renderStageSums();
-}
-
-async function runCompare() {
-  if (!state.weapon) {
-    $('compare-out').innerHTML = '<p class="hint">Pick a weapon in Build first.</p>';
-    return;
-  }
-  const bState = compareB?.state ?? state;
-  const bMods = parseFixed($('b-mods').value);
-  const bWeapon = $('b-weapon').value.trim() || bState.weapon;
-  const bElement = parseElementBonus($('b-element').value);
-  const bArcane = $('b-arcane').value.trim();
-  const bBase = buildPayload({ contributions: false }, bState);
-
-  const [a, b] = await Promise.all([
-    postCalc(buildPayload({ contributions: false })),
-    postCalc({
-      ...bBase,
-      weapon: bWeapon,
-      mods: bMods.length ? bMods : bBase.mods,
-      elementBonus: $('b-element').value.trim() ? bElement : bState.elementBonus,
-      arcanes: bArcane ? [{ name: bArcane }] : bState.arcanes,
-    }),
-  ]);
-
-  if (a.error || b.error) {
-    $('compare-out').innerHTML = `<p class="error">${escapeHtml(a.error ?? b.error)}</p>`;
-    return;
-  }
-  const rows = [
-    ['Damage / projectile', fmt(a.projectileTotal, 1), fmt(b.projectileTotal, 1), ratioCell(a.projectileTotal, b.projectileTotal)],
-    ['Burst DPS', fmt(a.burstDps, 0), fmt(b.burstDps, 0), ratioCell(a.burstDps, b.burstDps)],
-    ['Sustained DPS', fmt(a.sustainedDps, 0), fmt(b.sustainedDps, 0), ratioCell(a.sustainedDps, b.sustainedDps)],
-    ['Elements', a.elements.map((e) => `${e.type} ${pct(e.share)}`).join(', '), b.elements.map((e) => `${e.type} ${pct(e.share)}`).join(', '), ''],
-    ['Time to kill', a.target?.timeToKill != null ? `${fmt(a.target.timeToKill, 2)}s` : '—', b.target?.timeToKill != null ? `${fmt(b.target.timeToKill, 2)}s` : '—', ratioCell(b.target?.timeToKill ?? 0, a.target?.timeToKill ?? 0)],
-  ];
-  $('compare-out').innerHTML = `<table class="breakdown compare">
-    <thead><tr><th></th><th>A (current)</th><th>B</th><th>B vs A</th></tr></thead>
-    <tbody>${rows.map(([label, left, right, delta]) => `<tr><td>${label}</td><td>${left}</td><td>${right}</td><td class="delta">${delta}</td></tr>`).join('')}</tbody>
-  </table>`;
-}
-
-/** ratio of B against A, as a signed percentage. */
-function ratioCell(b, a) {
-  if (!a || !b || !Number.isFinite(a) || !Number.isFinite(b)) return '—';
-  const change = (b / a - 1) * 100;
-  const cls = change > 0.5 ? 'up' : change < -0.5 ? 'down' : '';
-  return `<span class="${cls}">${change > 0 ? '+' : ''}${change.toFixed(1)}%</span>`;
-}
+const compareTab = createCompareTab({
+  current: () => state,
+  complete: completeState,
+  saved: loadLibrary,
+  calculate: (build) => postCalc(buildPayload({ contributions: false }, build)),
+  maxRanks: async (weapon) => new Map([...await modsFor(weapon), ...allArcanes].map((entry) => [entry.name, entry.maxRank])),
+  targetText: () => [state.enemy || 'no enemy', `level ${effectiveLevel(state.level, state.steelPath, state.steelPathNodeLevel)}`, state.steelPath && 'Steel Path',
+    state.hit === 'head' && 'headshots', `${findKills()} kill${findKills() === 1 ? '' : 's in a row'}`].filter(Boolean).join(' · '),
+  decode: decodeState,
+  escapeHtml, fmt, pct,
+});
 
 /** ---------- find a build ---------- */
 
@@ -2777,8 +2708,8 @@ function renderSaved() {
         .map(
           (entry, index) => `<div class="saved-item">
             <div>
-              <b>${entry.name}</b>
-              <small>${entry.state.weapon} · ${entry.state.mods.filter((mod) => mod.name).length} mods · ${entry.state.enemy}</small>
+              <b>${escapeHtml(entry.name)}</b>
+              <small>${escapeHtml(`${entry.state.weapon} · ${entry.state.mods.filter((mod) => mod.name).length} mods · ${entry.state.enemy}`)}</small>
             </div>
             <div class="saved-actions">
               <button data-load="${index}" class="ghost">load</button>
@@ -2805,9 +2736,8 @@ function renderSaved() {
     button.onclick = () => {
       const entry = loadLibrary()[Number(button.dataset.compare)];
       if (!entry) return;
-      setCompareB(entry.name, entry.state);
+      compareTab.compareSaved(entry);
       showTab('compare');
-      runCompare();
     };
   }
   for (const button of $('saved-list').querySelectorAll('[data-delete]')) {
@@ -2848,11 +2778,9 @@ const TIPS = {
   'setting-gpu': 'Run the brute force on this device\'s GPU through WebGPU. Off: the server\'s CPU threads do it.',
   'setting-gpu-reloads': 'On-reload buffs (Spring-Loaded Chamber, Deadly Efficiency, Arcane Awakening...) only start after the first reload. Off: the GPU\'s quick model counts them from the first shot and can rank those builds too high; the exact scoring of the shortlist times them either way.',
   'ability-run': 'Price one cast of the ability against the target.',
-  'compare-run': 'Compare build A (the Build tab) with B.',
-  'copy-mods': 'Copy the mod names (with :R ranks) to paste into the B: mods field on the Compare tab.',
-  'set-as-b': 'Use this build as slot B on the Compare tab.',
-  'compare-swap': 'Make B the current build and the current build B.',
-  'compare-clear': 'Forget B: it is the current build again, plus the fields below.',
+  'copy-mods': 'Copy the mod names (with :R ranks), for a “must include” field or a chat.',
+  'set-as-b': 'Keep this build as B on the Compare tab, to compare it with what you change next.',
+  'compare-swap': 'Trade places: A becomes B. The Build tab does not change.',
   'compare-link': 'Paste a share link (the Build tab\'s "copy link") to use that build as B.',
   'residual-element': 'The Residual Arcane zone you stand in: Theorem Demulcent adds up to +180% of its element, combined with your elemental mods like one more element mod.',
   'resupply-element': 'The element Cyte-09 picked for Resupply: its extra hit deals this element and always applies its status. Counts with the Resupply buff on.',
@@ -2929,10 +2857,6 @@ const TIPS = {
   'ability-enemy': 'Target for the ability.',
   'ability-level': 'The enemy\'s actual level.',
   'ability-sp': 'Steel Path: enemy health and shields x2.5.',
-  'b-weapon': 'Build B: another weapon, or empty for the same.',
-  'b-mods': 'Build B: its mods in slot order.',
-  'b-element': 'Build B: Kuva/Tenet element bonus.',
-  'b-arcane': 'Build B: its arcane.',
 };
 const SHARED_TIPS = { 'find-sp': 'sp-toggle', 'find-sp-offset': 'sp-offset', 'find-hit-head': 'hit-head', 'find-simulate': 'simulate' };
 
@@ -3298,7 +3222,6 @@ function bindEvents() {
   for (const id of ['find-must', 'find-exclude']) {
     autocomplete($(id), async (text) => nameSuggestions(text, await modNamesFor($('find-weapon').value.trim() || state.weapon)));
   }
-  autocomplete($('b-mods'), async (text) => nameSuggestions(text, await modNamesFor($('b-weapon').value.trim() || state.weapon)));
   autocomplete($('framemods-input'), (text) => nameSuggestions(text, frameModNames));
   $('riven-input').addEventListener('change', (event) => {
     state.riven = parseRivenInput(event.target.value);
@@ -3396,7 +3319,6 @@ function bindEvents() {
     $('ability-strength-value').textContent = `${event.target.value}%`;
   });
 
-  $('compare-run').onclick = runCompare;
   $('copy-mods').onclick = async () => {
     const list = state.mods.filter((mod) => mod.name && mod.name !== RIVEN).map((mod) => (mod.rank !== undefined ? `${mod.name}:R${mod.rank}` : mod.name)).join(', ');
     try {
@@ -3408,36 +3330,10 @@ function bindEvents() {
     }
   };
   $('set-as-b').onclick = () => {
-    setCompareB('current build', state);
+    compareTab.keepAsB(state);
     $('set-as-b').textContent = 'set';
     setTimeout(() => ($('set-as-b').textContent = 'set as B'), 1200);
   };
-  $('compare-clear').onclick = () => {
-    compareB = null;
-    persistCompareB();
-  };
-  $('compare-swap').onclick = () => {
-    if (!compareB) return;
-    const previousA = JSON.parse(JSON.stringify(state));
-    state = { ...compareB.state };
-    setCompareB('previous A', previousA);
-    dedupeMods();
-    syncInputs();
-    recalc();
-    runCompare();
-  };
-  $('compare-link').onchange = () => {
-    const pasted = decodeState($('compare-link').value);
-    $('compare-link').value = '';
-    if (!pasted) {
-      $('compare-out').innerHTML = '<p class="error">That is not a wfcalc share link.</p>';
-      return;
-    }
-    setCompareB('shared link', pasted);
-    runCompare();
-  };
-  renderCompareB();
-
   $('save-build').onclick = () => {
     const name = prompt('Name this build', `${state.weapon} ${new Date().toLocaleDateString()}`);
     if (!name) return;
@@ -3473,6 +3369,7 @@ async function loadStaticLists() {
     getJson('/api/riven-stats'),
     getJson('/api/frame-mods'),
   ]);
+  allArcanes = arcanes;
   shardCatalog = shards;
   rivenStatCatalog = rivenStats;
   frameModNames = frameMods.map((mod) => mod.name);
