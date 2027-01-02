@@ -14,6 +14,7 @@ import { showPortauTab } from './portau.js';
 import { RENAMED_MODS } from './renamed-mods.js';
 import { askInToast, initScreenshotImport, openChoices, readScreenshot, showImportToast } from './build-import.js';
 import { ARCANE_SET_TRIES, arcaneCandidates, bestSetResult } from './all-rounder.js';
+import { compareStats } from './compare.js';
 import { createStatusLine, statusLineEnabled, STATUS_KEY } from './find-progress.js';
 import { bruteRoute, enemyRoomText, missionChips, missionRequestFields, noKillLines, resultScore, withMissionAsked } from './mission.js';
 
@@ -2096,25 +2097,14 @@ async function runCompare() {
     $('compare-out').innerHTML = `<p class="error">${escapeHtml(a.error ?? b.error)}</p>`;
     return;
   }
-  const rows = [
-    ['Damage / projectile', fmt(a.projectileTotal, 1), fmt(b.projectileTotal, 1), ratioCell(a.projectileTotal, b.projectileTotal)],
-    ['Burst DPS', fmt(a.burstDps, 0), fmt(b.burstDps, 0), ratioCell(a.burstDps, b.burstDps)],
-    ['Sustained DPS', fmt(a.sustainedDps, 0), fmt(b.sustainedDps, 0), ratioCell(a.sustainedDps, b.sustainedDps)],
-    ['Elements', a.elements.map((e) => `${e.type} ${pct(e.share)}`).join(', '), b.elements.map((e) => `${e.type} ${pct(e.share)}`).join(', '), ''],
-    ['Time to kill', a.target?.timeToKill != null ? `${fmt(a.target.timeToKill, 2)}s` : '—', b.target?.timeToKill != null ? `${fmt(b.target.timeToKill, 2)}s` : '—', ratioCell(b.target?.timeToKill ?? 0, a.target?.timeToKill ?? 0)],
-  ];
+  const shown = (value, { digits, time }) => (value === null ? '—' : `${fmt(value, digits)}${time ? 's' : ''}`);
+  const elements = (result) => result.elements.map((e) => `${e.type} ${pct(e.share)}`).join(', ');
+  const rows = compareStats(a, b).map((row) => [row.label, shown(row.a, row), shown(row.b, row), `<span class="${row.change.tone}">${row.change.text}</span>`]);
+  rows.splice(-1, 0, ['Elements', elements(a), elements(b), '']);
   $('compare-out').innerHTML = `<table class="breakdown compare">
     <thead><tr><th></th><th>A (current)</th><th>B</th><th>B vs A</th></tr></thead>
     <tbody>${rows.map(([label, left, right, delta]) => `<tr><td>${label}</td><td>${left}</td><td>${right}</td><td class="delta">${delta}</td></tr>`).join('')}</tbody>
   </table>`;
-}
-
-/** ratio of B against A, as a signed percentage. */
-function ratioCell(b, a) {
-  if (!a || !b || !Number.isFinite(a) || !Number.isFinite(b)) return '—';
-  const change = (b / a - 1) * 100;
-  const cls = change > 0.5 ? 'up' : change < -0.5 ? 'down' : '';
-  return `<span class="${cls}">${change > 0 ? '+' : ''}${change.toFixed(1)}%</span>`;
 }
 
 /** ---------- find a build ---------- */
@@ -2777,8 +2767,8 @@ function renderSaved() {
         .map(
           (entry, index) => `<div class="saved-item">
             <div>
-              <b>${entry.name}</b>
-              <small>${entry.state.weapon} · ${entry.state.mods.filter((mod) => mod.name).length} mods · ${entry.state.enemy}</small>
+              <b>${escapeHtml(entry.name)}</b>
+              <small>${escapeHtml(`${entry.state.weapon} · ${entry.state.mods.filter((mod) => mod.name).length} mods · ${entry.state.enemy}`)}</small>
             </div>
             <div class="saved-actions">
               <button data-load="${index}" class="ghost">load</button>
